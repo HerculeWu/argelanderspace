@@ -10,7 +10,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  type CopilotViewActionResult,
   type DiscoveryGraph,
   type DiscoveryPage,
   type DiscoveryPaper,
@@ -18,6 +17,7 @@ import {
   discoveryReachableBibcodes,
   discoveryVisibleNodes,
 } from "@argelanderspace/contracts";
+import type { ViewActionOutcome } from "../argelander/panes";
 import { captureDiscoveryPage } from "../copilot/discovery-context";
 import type { GraphCanvasController } from "../graph/GraphCanvas";
 import { Icon } from "../lib/icons";
@@ -40,7 +40,7 @@ const visibleNodes = (graph: DiscoveryGraph, q: string, filter: ExploreFilter): 
 
 /** What the Copilot can ask this page to do with the controls it owns (the rest is the stack's, see LibraryView). */
 export interface ExploreControl {
-  apply: (action: DiscoveryViewAction) => Promise<Pick<CopilotViewActionResult, "ok" | "detail">>;
+  apply: (action: DiscoveryViewAction) => Promise<ViewActionOutcome>;
 }
 
 export function ExploreMode({

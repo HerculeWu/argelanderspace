@@ -208,11 +208,12 @@ describe("bound-view actions drive the controls' own state", () => {
     await waitFor(() => expect(lib().selectedRefId).toBe("doi:10.1000/p999"));
   });
 
-  it("a tab needs an open work; the temporary colour dot is display-only and never written", async () => {
+  // The refusals (a tab with no open work, an unknown id on set_temp_label, ...) are table-tested in library-actions.test.ts.
+  it("the temporary colour dot is display-only and never written", async () => {
     await boot();
+    // closing the detail leaves no tab control to press: the page's own state, not a table, decides this
     expect(await run({ action: "select_work", refId: null })).toEqual({ ok: true });
     await waitFor(() => expect(q('[data-ui="work-detail"]')).toBeNull());
-    // Without an open detail panel there is no tab control to press.
     expect(await run({ action: "set_detail_tab", tab: "bib" })).toEqual({ ok: false, detail: "disabled" });
     expect(await run({ action: "set_temp_label", refId: "doi:10.1000/p2", label: "red" })).toEqual({ ok: true });
     await waitFor(() => expect(lib().temporaryLabels).toEqual({ "doi:10.1000/p2": "red" }));
@@ -220,7 +221,6 @@ describe("bound-view actions drive the controls' own state", () => {
     await waitFor(() => expect(lib().refs.find((r) => r.id === "doi:10.1000/p2")?.label).toBeUndefined()); // not a stored label
     expect(await run({ action: "set_temp_label", refId: "doi:10.1000/p2", label: null })).toEqual({ ok: true });
     await waitFor(() => expect(lib().temporaryLabels).toEqual({ "doi:10.1000/p2": null }));
-    expect(await run({ action: "set_temp_label", refId: "doi:10.1000/ghost", label: "blue" })).toEqual({ ok: false, detail: "not_found" });
     expect(writes).toEqual([]);
   });
 

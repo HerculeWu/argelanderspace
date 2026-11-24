@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { ContextCoverage, Conversation, CopilotFileToolsSetting, ConversationModel, CopilotConfirmation, ConversationSnapshot, CopilotOperation, CopilotProvider, CopilotViewAction, CopilotViewActionResult, PageContext, ThinkingLevel, WsCopilotEvent } from "@argelanderspace/contracts";
+import type { ContextCoverage, Conversation, CopilotFileToolsSetting, ConversationModel, CopilotConfirmation, ConversationSnapshot, CopilotOperation, CopilotProvider, CopilotViewAction, PageContext, ThinkingLevel, WsCopilotEvent } from "@argelanderspace/contracts";
 import { type ArgumentContextSummary, type PdfContextSummary, summarizeArgumentPage, summarizeDiscoveryPage, summarizeMailPage, summarizePdfPage, summarizeReaderPage, summarizeWriterPage } from "@argelanderspace/contracts";
 import { FileToolCard } from "./FileToolCard";
 import { MailSendUndo, MailSummary } from "./MailConfirmation";
@@ -11,6 +11,7 @@ import { fmtDate } from "../plan/model";
 import { fetchProviders } from "../api/providers";
 import { onPlanChanged, subscribeCopilot } from "../api/ws";
 import { fetchUndoableState } from "../api/plans";
+import type { ViewActionOutcome } from "../argelander/panes";
 import { ActionButton, Badge, Button, Dialog, getConfiguredIcon, Select } from "../ui";
 import { ProviderSettingsDialog } from "./ProviderSettings";
 import type { ConversationRequest, IntakeKind, IntakeRequest } from "./intake";
@@ -188,7 +189,7 @@ function WriterSummary({ summary, title }: { summary: { mode: "list" | "editor";
 
 const isApplied = (operation: CopilotOperation) => operation.status === "ok" || operation.status === "noop";
 
-export type CopilotViewActionHandler = (action: CopilotViewAction) => Promise<Pick<CopilotViewActionResult, "ok" | "detail" | "http" | "folded">>;
+export type CopilotViewActionHandler = (action: CopilotViewAction) => Promise<ViewActionOutcome>;
 
 export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, settingsAsked = 0, intakeAsked, conversationAsked, fileTools, onOpenFileToolsSettings, viewReady = true, onAttention, guards }: { open: boolean; /** A request from the Library to move in an existing project (project-intake ticket 06): each new `seq` reads the model catalog afresh; with a usable model and the file permission not off it opens a new conversation and sends one fixed message, otherwise a card in the panel says what is missing and the user starts it by hand. A request that arrives while another is in flight is dropped. */ intakeAsked?: IntakeRequest; /** A request to show one saved conversation (the tutorial replay's "take me there"): each new `seq` re-reads the list and, when it holds `id`, shows that conversation as picking it in the list does. Nothing is sent or created; an unknown id changes nothing. */ conversationAsked?: ConversationRequest; /** The Copilot file and command permission as the settings last gave it; `undefined` when not known (then nothing is held back). `off`: a move-in reads files, so it waits behind a card until the user turns the permission on. */ fileTools?: CopilotFileToolsSetting; /** Opens the settings page at the Copilot group, where that permission is. */ onOpenFileToolsSettings?: () => void; /** Counts the requests to open the provider settings dialog from elsewhere (the settings page's entry): each new count opens it, as the panel's own settings button does. */ settingsAsked?: number; /** The page's own guards before an approval takes something open away (unsaved draft protection); false keeps the card. A missing guard lets the approval through. */ guards?: Partial<ConfirmationGuards>; context: PageContext; onClose: () => void; onViewAction?: CopilotViewActionHandler; /** Shows the panel itself: an explicit request to open its settings must be visible. */ onOpenPanel?: () => void; /** False until this tab knows its view id is its own: nothing subscribes or publishes before. */ viewReady?: boolean; /** True while a confirmation waits for the user, so a collapsed panel can say so. */ onAttention?: (waiting: boolean) => void }) {
   const { t } = useTranslation();
@@ -351,7 +352,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
           // The provider settings dialog is this panel's own: opening it only shows the dialog, the user types any secret there.
           if (message.action.action === "open_copilot_settings") { openPanelRef.current?.(); setSettings(true); }
           const startRevision = latestContext.current.revision;
-          const outcome: Pick<CopilotViewActionResult, "ok" | "detail" | "http" | "folded"> = message.action.action === "open_copilot_settings" ? { ok: true } : viewActionRef.current ? await viewActionRef.current(message.action).catch(() => ({ ok: false, detail: "unavailable" as const })) : { ok: false, detail: "unavailable" as const };
+          const outcome: ViewActionOutcome = message.action.action === "open_copilot_settings" ? { ok: true } : viewActionRef.current ? await viewActionRef.current(message.action).catch(() => ({ ok: false, detail: "unavailable" as const })) : { ok: false, detail: "unavailable" as const };
           // What the action changed reaches the page context through a few renders: report only once the service holds the page that shows it, so a call that follows (read_discovery, save_candidate) never sees the old page.
           await settlePublished(startRevision, outcome.ok && message.action.action !== "open_copilot_settings");
           try { await postViewActionResult(message.viewId, { actionId: message.actionId, ok: outcome.ok, ...(outcome.detail ? { detail: outcome.detail } : {}), ...(outcome.http !== undefined ? { http: outcome.http } : {}), ...(outcome.folded ? { folded: outcome.folded } : {}) }); } catch { /* the service times the action out as not displayed */ }

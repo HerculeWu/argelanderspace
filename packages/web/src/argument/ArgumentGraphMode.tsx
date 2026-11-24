@@ -12,10 +12,11 @@
  * navigation waits for the answer and happens only on "discard". Deleting an argument is not confirmed and is undoable
  * for a few seconds; clearing the graph is confirmed.
  */
-import { type Argument, type ArgumentDraft, type CopilotViewActionResult, type ArgumentEdge, type ArgumentEdgeRole, type ArgumentGraph, type ArgumentSource, BLANK_ARGUMENT, addEdge, auditArgumentGraph, clearArgumentGraph, createArgument, deleteArgument, removeEdge, restoreArgument, sameArgument, updateArgument } from "@argelanderspace/contracts";
+import { type Argument, type ArgumentDraft, type ArgumentEdge, type ArgumentEdgeRole, type ArgumentGraph, type ArgumentSource, BLANK_ARGUMENT, addEdge, auditArgumentGraph, clearArgumentGraph, createArgument, deleteArgument, removeEdge, restoreArgument, sameArgument, updateArgument } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
+import type { ViewActionOutcome } from "../argelander/panes";
 import { Icon } from "../lib/icons";
 import { useElementWidth } from "../doc/auto-fold";
 import { ActionButton, Dialog, InlineMessage } from "../ui";
@@ -44,7 +45,7 @@ function workHeading(workId: string, work: LibraryRef | null): string {
 /** What the Copilot's view actions can do inside the open view (its selection; the Library page does the rest). */
 export interface ArgumentModeControl {
   /** Select an argument (the panel opens on it) or none (the panel closes); refused while a draft would be lost. */
-  select: (id: string | null) => Pick<CopilotViewActionResult, "ok" | "detail">;
+  select: (id: string | null) => ViewActionOutcome;
 }
 
 export function ArgumentGraphMode({

@@ -1,8 +1,9 @@
-import { type CopilotViewActionResult, type PlanPage, type PlanViewAction, TASK_UNDO_WINDOW_MS } from "@argelanderspace/contracts";
+import { type PlanPage, type PlanViewAction, TASK_UNDO_WINDOW_MS } from "@argelanderspace/contracts";
 import { capturePlanPage } from "../copilot/plan-context";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspace } from "../argelander/workspace";
+import type { ViewActionOutcome } from "../argelander/panes";
 import { fetchLibrary } from "../api/library";
 import { fetchPlans, fetchUndoableState, type PutPlansResult, putPlans, undoServerDelete } from "../api/plans";
 import { onLibraryChanged, onPlanChanged } from "../api/ws";
@@ -57,7 +58,7 @@ type Special = "focus" | "timeline" | null;
 
 /** What the Shell can ask the visible Plan page to do for a Copilot view action. */
 export interface PlanViewController {
-  apply: (action: PlanViewAction) => Promise<Pick<CopilotViewActionResult, "ok" | "detail">>;
+  apply: (action: PlanViewAction) => Promise<ViewActionOutcome>;
   /** Whether this page can do the action right now, decided without changing anything. */
   available: (action: PlanViewAction) => boolean;
 }

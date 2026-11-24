@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ArgumentViewAction, type CopilotViewActionResult, type DiscoveryPage, type DiscoverySavedViewAction, type DiscoveryViewAction, isArgumentViewAction, isDiscoveryViewAction, type LibraryDetailTab, type LibraryPage, type LibraryViewAction, libraryRefMatches } from "@argelanderspace/contracts";
+import { type ArgumentViewAction, type DiscoveryPage, type DiscoverySavedViewAction, type DiscoveryViewAction, isArgumentViewAction, isDiscoveryViewAction, type LibraryDetailTab, type LibraryPage, type LibraryViewAction, libraryRefMatches } from "@argelanderspace/contracts";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../lib/icons";
 import { ActionButton, Button } from "../ui";
 import type { IntakeKind } from "../copilot/intake";
+import type { ViewActionOutcome } from "../argelander/panes";
 import { useIntakeChecklist } from "./intake-entry";
 import { askWorkspaceLeave, useWorkspace, type Workspace, whenWorkspaceMayLeave } from "../argelander/workspace";
 import { fetchLibrary, type LibraryLoad } from "../api/library";
@@ -22,6 +23,7 @@ import { argumentBus, clearArgumentUrl, pushArgumentUrl } from "../lib/argument-
 import { ArgumentGraphMode, type ArgumentModeControl } from "../argument/ArgumentGraphMode";
 import type { ArgumentPage } from "../argument/page";
 import type { LibraryData, LibraryRef } from "./types";
+import { decideLibraryViewAction } from "./library-view-actions";
 import { ShelfDialog } from "../shelf/ShelfDialog";
 import { shelfTakeTarget } from "../shelf/already-on-shelf";
 
@@ -71,7 +73,7 @@ const IMPORTS = [
 /** What the Shell can ask the visible Library page to do for a Copilot view action. */
 export interface LibraryViewController {
   /** `DiscoverySavedViewAction` is the service's own state sync after it saved a candidate (never a tool action). */
-  apply: (action: LibraryViewAction | DiscoverySavedViewAction | ArgumentViewAction) => Promise<Pick<CopilotViewActionResult, "ok" | "detail" | "http">>;
+  apply: (action: LibraryViewAction | DiscoverySavedViewAction | ArgumentViewAction) => Promise<ViewActionOutcome>;
 }
 export function LibraryView({
   paneId,
@@ -381,7 +383,7 @@ function LibraryBody({
   // The explore UI's controls. Each answers what the control itself would do: an absent control is `unavailable`
   // (the page that has it is not shown), a present but unusable one `disabled`; a request the click would send is
   // sent once and reported as it ended (never retried, never followed by another hop).
-  const runDiscoveryAction = async (action: DiscoveryViewAction): Promise<Pick<CopilotViewActionResult, "ok" | "detail" | "http">> => {
+  const runDiscoveryAction = async (action: DiscoveryViewAction): Promise<ViewActionOutcome> => {
     const state = latest.current;
     const stack = state.explore;
     switch (action.action) {
@@ -443,7 +445,7 @@ function LibraryBody({
   // The argument graph view's navigation for the Copilot (ticket 09): open a Work's graph, select an argument, leave the
   // view. The model is waiting for an answer and the user has not chosen to leave, so a draft that would be lost is
   // never asked about: the guards are asked as `agent`, and a refusal is `leave_blocked`.
-  const runArgumentAction = async (action: ArgumentViewAction): Promise<Pick<CopilotViewActionResult, "ok" | "detail" | "http">> => {
+  const runArgumentAction = async (action: ArgumentViewAction): Promise<ViewActionOutcome> => {
     const state = latest.current;
     const mayLeave = () => askWorkspaceLeave("library", paneId, "agent") === true;
     if (action.action === "open_argument_graph") {
@@ -475,48 +477,32 @@ function LibraryBody({
     }
     if (isArgumentViewAction(action)) return runArgumentAction(action);
     if (isDiscoveryViewAction(action)) return runDiscoveryAction(action);
-    // Exploration replaces this page: its own controls are the discovery actions above.
-    if (state.exploring || state.argumentOpen) return { ok: false, detail: "unavailable" };
-    if (action.action === "filter_library") {
-      setQ(action.query);
-      return { ok: true };
-    }
-    if (action.action === "set_graph_labels") {
-      if (!graphControls.current) return { ok: false, detail: "unavailable" };
-      setGraphLabelsOn(action.on);
-      return { ok: true };
-    }
-    if (action.action === "graph_control") {
-      const graphButtons = graphControls.current;
-      if (!graphButtons) return { ok: false, detail: "unavailable" };
-      ({ zoom_in: graphButtons.zoomIn, zoom_out: graphButtons.zoomOut, fit: graphButtons.fit, relayout: graphButtons.relayout })[action.control]();
-      return { ok: true };
-    }
-    if (action.action === "set_sidebar") {
-      setSide(action.collapsed);
-      return { ok: true };
-    }
-    // The remaining actions name a work. An id the page does not know yet (just imported) gets one reload.
-    const target = action.refId;
-    let current = { refs: state.refs, graph: state.graph };
-    if (target && !current.refs.some((r) => r.id === target)) {
+    // The decision is pure; a work id the page does not know yet gets one reload, then is decided again.
+    const snapshot = { exploring: state.exploring, argumentOpen: state.argumentOpen, hasGraphControls: !!graphControls.current, detailOpen: !!curRefRef.current, refs: state.refs, graph: state.graph, reloaded: false };
+    let decision = decideLibraryViewAction(action, snapshot);
+    if (decision.kind === "reload") {
       const fresh = await state.onRefetch();
-      current = { refs: fresh.data.refs, graph: fresh.data.graph };
-      if (!current.refs.some((r) => r.id === target)) return { ok: false, detail: "not_found" };
+      decision = decideLibraryViewAction(action, { ...snapshot, refs: fresh.data.refs, graph: fresh.data.graph, reloaded: true });
     }
-    const nodeOf = (id: string) => current.graph.nodes.find((n) => n.ref === id)?.id ?? id;
-    if (action.action === "select_work") {
-      setSelNode(action.refId === null ? null : nodeOf(action.refId));
-      return { ok: true };
+    if (decision.kind === "reject") return decision.outcome;
+    if (decision.kind === "reload") return { ok: false, detail: "not_found" };
+    for (const change of decision.changes) {
+      switch (change.set) {
+        case "query": setQ(change.query); break;
+        case "graphLabels": setGraphLabelsOn(change.on); break;
+        case "sidebar": setSide(change.collapsed); break;
+        case "selectedNode": setSelNode(change.node); break;
+        case "detailTab": setDetailTab(change.tab); break;
+        case "tempLabel": setLabels((m) => ({ ...m, [change.refId]: change.label })); break;
+        case "graphControl": {
+          // the decision just checked the graph's buttons are mounted, with no await since
+          const graphButtons = graphControls.current!;
+          ({ zoom_in: graphButtons.zoomIn, zoom_out: graphButtons.zoomOut, fit: graphButtons.fit, relayout: graphButtons.relayout })[change.control]();
+          break;
+        }
+        default: { const never: never = change; return never; }
+      }
     }
-    if (action.action === "set_detail_tab") {
-      if (target) setSelNode(nodeOf(target));
-      else if (!curRefRef.current) return { ok: false, detail: "disabled" };
-      setDetailTab(action.tab);
-      return { ok: true };
-    }
-    // set_temp_label: the right-click menu's own state change; a display overlay in this tab only.
-    setLabels((m) => ({ ...m, [action.refId]: action.label }));
     return { ok: true };
   };
   useEffect(() => {
