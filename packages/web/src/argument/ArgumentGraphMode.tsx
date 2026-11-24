@@ -28,6 +28,7 @@ import { ArgumentPanel, type PanelSaveOutcome, ROLE_NAME, sourceAnchor } from ".
 import { rejectionMessages, serverInvalidText } from "./editText";
 import { STALE } from "./commit";
 import { RoleChooser } from "./RoleChooser";
+import { decideArgumentSelect } from "./argument-view-actions";
 import { useArgumentWrites } from "./useArgumentWrites";
 import { findingsOf, listFindings } from "./findings";
 import { OUTLINE_RAIL, OUTLINE_WIDTH, PANEL_WIDTH, argumentLayout, outlineAutoFold } from "./layout";
@@ -154,14 +155,21 @@ export function ArgumentGraphMode({
     if (!onControl) return;
     onControl({
       select: (id) => {
-        const current = graphRef.current;
-        if (!current) return { ok: false, detail: "unavailable" };
-        if (id !== null && !current.arguments.some((a) => a.id === id)) return { ok: false, detail: "not_found" };
-        if (id === selectedIdRef.current && !creatingRef.current) return { ok: true };
-        if (dirtyRef.current) return { ok: false, detail: "leave_blocked" };
-        setCreating(false);
-        setSelectedId(id);
-        return { ok: true };
+        const decision = decideArgumentSelect(id, { argumentIds: graphRef.current?.arguments.map((a) => a.id) ?? null, selectedId: selectedIdRef.current, creating: creatingRef.current, dirty: dirtyRef.current });
+        switch (decision.kind) {
+          case "reject":
+            return decision.outcome;
+          case "noop":
+            return { ok: true };
+          case "select":
+            setCreating(false);
+            setSelectedId(decision.id);
+            return { ok: true };
+          default: {
+            const never: never = decision;
+            return never;
+          }
+        }
       },
     });
     return () => onControl(null);

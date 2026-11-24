@@ -30,6 +30,7 @@ import {
   type TaskStatus,
 } from "./model";
 import { DeletePlanModal, PlanModal, TaskModal, type PlanFormValues, type TaskFormValues } from "./modals";
+import { decidePlanViewAction, type PlanViewActionSnapshot } from "./plan-view-actions";
 import { ActionButton } from "../ui";
 import { ProgressRing } from "./atoms";
 import { TaskDrawer } from "./TaskDrawer";
@@ -421,6 +422,7 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
       await reload();
       return docRef.current ? { ok: true } : { ok: false, detail: "failed" };
     }
+    // Nothing is loaded (a failed first load): there is nothing to navigate or fold. Decided here, ahead of every action below.
     if (!docRef.current) return { ok: false, detail: "unavailable" };
     // The completed group's fold lives in the list view; asking for it elsewhere is honestly "unavailable".
     if (action.action === "set_completed") {
@@ -428,39 +430,22 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
       if (!list) return { ok: false, detail: "unavailable" };
       return list.setCompletedExpanded(action.expanded) ? { ok: true } : { ok: false, detail: "not_found" };
     }
-    // Opening a linked Doc leaves this page, so the Shell (which owns the panes) does it.
-    if (action.action === "open_task_doc") return { ok: false, detail: "unavailable" };
-    const find = () => {
-      const all = docRef.current?.plans ?? [];
-      return action.action === "open_task"
-        ? all.find((p) => p.tasks.some((tk) => tk.id === action.taskId))
-        : action.action === "show" && action.planId
-          ? all.find((p) => p.id === action.planId)
-          : undefined;
-    };
-    const needsObject = (action.action === "open_task") || (action.action === "show" && Boolean(action.planId));
-    let target = find();
-    if (needsObject && !target) {
+    const snapshot = (reloaded: boolean): PlanViewActionSnapshot => ({ plans: docRef.current?.plans ?? [], reloaded });
+    let decision = decidePlanViewAction(action, snapshot(false));
+    if (decision.kind === "reload") {
       await reload();
-      target = find();
-      if (!target) return { ok: false, detail: "not_found" };
+      decision = decidePlanViewAction(action, snapshot(true));
     }
-    if (action.action === "close_task") setOpenTaskId(null);
-    else if (action.action === "open_task") {
-      setSelId(target?.id ?? null);
-      setSpecial(null);
-      setOpenTaskId(action.taskId);
-    } else if (action.view === "focus" || action.view === "timeline") {
-      if (target) setSelId(target.id);
-      setSpecial(action.view);
-      setOpenTaskId(null);
-    } else {
-      if (target) {
-        setSelId(target.id);
-        setOpenTaskId(null);
+    if (decision.kind === "reject") return decision.outcome;
+    if (decision.kind === "reload") return { ok: false, detail: "not_found" }; // unreachable: a reloaded snapshot never asks again
+    for (const change of decision.changes) {
+      switch (change.set) {
+        case "selectedPlan": setSelId(change.id); break;
+        case "special": setSpecial(change.view); break;
+        case "openTask": setOpenTaskId(change.id); break;
+        case "mode": setMode(change.mode); break;
+        default: { const never: never = change; return never; }
       }
-      setSpecial(null);
-      setMode(action.view);
     }
     return { ok: true };
   };

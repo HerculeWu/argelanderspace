@@ -25,6 +25,7 @@ import { findOnShelf, projectHas, type ShelfHit } from "../shelf/already-on-shel
 import { ActionButton } from "../ui";
 import { DiscoveryDetail } from "./DiscoveryDetail";
 import { DiscoveryGraphView } from "./DiscoveryGraphView";
+import { decideExploreViewAction } from "./explore-view-actions";
 import { MergeNoteList } from "./MergeNotes";
 import type { LibraryRef } from "./types";
 import {
@@ -198,61 +199,34 @@ export function ExploreMode({
   const applyControl = useRef<ExploreControl["apply"]>(async () => ({ ok: false, detail: "unavailable" }));
   applyControl.current = async (action) => {
     const now = latest.current;
-    switch (action.action) {
-      case "filter_discovery":
-        // the filter tabs exist once a graph is shown
-        if (!now.graph) return { ok: false, detail: "disabled" };
-        setFilter(action.filter);
-        return { ok: true };
-      case "search_discovery":
-        setQuery(action.query);
-        return { ok: true };
-      case "set_discovery_display":
-        changeDisplay(action.display);
-        return { ok: true };
-      case "select_candidate":
-        // only what the page lets the user reach: the visible nodes, the open candidate and its citations
-        if (action.bibcode !== null && !discoveryReachableBibcodes(now.page).has(action.bibcode)) return { ok: false, detail: "not_found" };
-        select(action.bibcode);
-        return { ok: true };
-      case "explore_candidate": {
-        // the inspector's "Explore from here": the candidate must be one the user can reach, and never the origin
-        if (!discoveryReachableBibcodes(now.page).has(action.bibcode)) return { ok: false, detail: "not_found" };
-        if (now.graph?.nodes.find((n) => n.bibcode === action.bibcode)?.roles.includes("seed")) return { ok: false, detail: "disabled" };
-        return exploreReport(await now.explore.startExplore(action.bibcode));
+    const decision = decideExploreViewAction(action, {
+      graph: now.graph,
+      selection: now.selection,
+      reachable: discoveryReachableBibcodes(now.page),
+      hasGraphControls: graphControls.current !== null,
+      hasError: Boolean(now.explore.error),
+    });
+    if (decision.kind === "reject") return decision.outcome;
+    const change = decision.change;
+    switch (change.set) {
+      case "filter": setFilter(change.filter); break;
+      case "query": setQuery(change.query); break;
+      case "display": changeDisplay(change.display); break;
+      case "selection": select(change.bibcode); break;
+      case "detailTab": setDetailTab(change.tab); break;
+      case "graphLabels": setLabelsOn(change.on); break;
+      case "graphControl": {
+        // the decision just checked the graph's buttons are mounted, with no await since
+        const buttons = graphControls.current!;
+        ({ zoom_in: buttons.zoomIn, zoom_out: buttons.zoomOut, fit: buttons.fit, relayout: buttons.relayout, focus_seed: buttons.focusSeed })[change.control]();
+        break;
       }
-      case "set_discovery_tab": {
-        // the tabs belong to the open inspector
-        const open = now.graph?.nodes.some((n) => n.bibcode === now.selection);
-        if (!open) return { ok: false, detail: "disabled" };
-        setDetailTab(action.tab);
-        return { ok: true };
-      }
-      case "dismiss_discovery_error":
-        if (!now.explore.error) return { ok: false, detail: "disabled" };
-        now.explore.dismissError();
-        return { ok: true };
-      case "view_candidate_in_library": {
-        const node = now.graph?.nodes.find((n) => n.bibcode === action.bibcode);
-        if (!node || !discoveryReachableBibcodes(now.page).has(action.bibcode)) return { ok: false, detail: "not_found" };
-        // the inspector shows this button only for a saved candidate
-        if (node.libraryId === null) return { ok: false, detail: "disabled" };
-        now.onViewInLibrary(node.libraryId);
-        return { ok: true };
-      }
-      case "set_discovery_graph_labels":
-        if (!graphControls.current) return { ok: false, detail: "unavailable" };
-        setLabelsOn(action.on);
-        return { ok: true };
-      case "discovery_graph_control": {
-        const buttons = graphControls.current;
-        if (!buttons) return { ok: false, detail: "unavailable" };
-        ({ zoom_in: buttons.zoomIn, zoom_out: buttons.zoomOut, fit: buttons.fit, relayout: buttons.relayout, focus_seed: buttons.focusSeed })[action.control]();
-        return { ok: true };
-      }
-      default:
-        return { ok: false, detail: "unavailable" };
+      case "dismissError": now.explore.dismissError(); break;
+      case "viewInLibrary": now.onViewInLibrary(change.libraryId); break;
+      case "exploreFrom": return exploreReport(await now.explore.startExplore(change.bibcode));
+      default: { const never: never = change; return never; }
     }
+    return { ok: true };
   };
   useEffect(() => {
     onControl?.({ apply: (action) => applyControl.current(action) });

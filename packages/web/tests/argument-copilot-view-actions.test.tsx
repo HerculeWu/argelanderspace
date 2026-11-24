@@ -94,6 +94,17 @@ describe("opening, selecting and leaving the argument graph", () => {
     expect(await act_({ action: "select_argument", workId: OTHER, argumentId: "m4" })).toEqual({ ok: false, detail: "unavailable" });
   });
 
+  it("selecting none while the new-argument form is open closes the form (the form is not a no-op: the page's selection is already none)", async () => {
+    await start();
+    await act_({ action: "open_argument_graph", workId: WORK });
+    await waitFor(() => expect(h.context?.argument?.phase).toBe("ready"));
+    fireEvent.click(q('[data-ui="create-argument"]')!);
+    await waitFor(() => expect(q('[data-ui="argument-title-input"]')).not.toBeNull());
+    expect(await act_({ action: "select_argument", workId: WORK, argumentId: null })).toEqual({ ok: true });
+    await waitFor(() => expect(q('[data-ui="argument-title-input"]')).toBeNull());
+    expect(h.context?.argument?.selectedId).toBeNull();
+  });
+
   it("select_argument with no graph open is unavailable and opens nothing", async () => {
     await start();
     expect(await act_({ action: "select_argument", workId: WORK, argumentId: "m4" })).toEqual({ ok: false, detail: "unavailable" });
