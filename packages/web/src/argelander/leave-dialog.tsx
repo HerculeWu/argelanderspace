@@ -129,6 +129,22 @@ export function useLeaveDialog(): { ask: (body: string | string[], origin?: Leav
   };
 }
 
+/** The browser's own close/refresh prompt: `unsaved()` is read when the event fires, so it always sees the latest state. */
+function useBeforeUnloadGuard(unsaved: () => boolean, enabled: boolean) {
+  const latest = useRef(unsaved);
+  latest.current = unsaved;
+  useEffect(() => {
+    if (!enabled) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!latest.current()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [enabled]);
+}
+
 /**
  * One Doc's leave question, shared by everything in it that can hold unsaved work (the PDF Reader, the text source editor,
  * the Reader's annotation drafts): a text Doc with an unsaved source and an annotation draft is asked about ONCE, the
@@ -139,6 +155,8 @@ const SourcesContext = createContext<Set<() => string | null> | null>(null);
 export function DocLeaveScope({ children }: { children: ReactNode }) {
   const [sources] = useState(() => new Set<() => string | null>());
   const { ask, dialog } = useLeaveDialog();
+  // one beforeunload listener for the whole scope: any source with something unsaved raises the browser prompt
+  useBeforeUnloadGuard(() => [...sources].some((describe) => describe() !== null), true);
   useEffect(
     () =>
       registerWorkspaceLeaveGuard((origin) => {
@@ -156,7 +174,8 @@ export function DocLeaveScope({ children }: { children: ReactNode }) {
 }
 
 /**
- * A view that holds unsaved work says what would be lost (`describe` returns the sentence while there is some, else null).
+ * A view that holds unsaved work says what would be lost (`describe` returns the sentence while there is some, else null); that same
+ * declaration also drives the browser's `beforeunload` prompt.
  * Inside a `DocLeaveScope` it joins the Doc's one question; on its own (a view rendered without the Doc around it) it
  * registers its own guard and returns the dialog to render. `describe` is read when the question is asked.
  */
@@ -165,6 +184,8 @@ export function useUnsavedSource(describe: () => string | null): ReactNode {
   const own = useLeaveDialog();
   const latest = useRef(describe);
   latest.current = describe;
+  // inside a scope the scope owns the one listener; on its own the hook raises the browser prompt itself
+  useBeforeUnloadGuard(() => latest.current() !== null, scope === null);
   useEffect(() => {
     const read = () => latest.current();
     if (scope) {

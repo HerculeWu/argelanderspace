@@ -116,15 +116,6 @@ function SessionWorkspace({ publish = true, afterPublish = false, format = "late
   // Annotation drafts live and die with this Reader (docs/annotations.md): leaving the Doc view asks first (the Doc's one
   // leave question: the app's dialog for the person, a refusal for the Copilot) and closing the page gets the browser's own prompt.
   const leaveDialog = useUnsavedSource(() => (controller.hasUnsavedDraft() ? t("doc.drafts.unsavedLeave") : null));
-  useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (controller.hasUnsavedDraft()) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-    };
-  }, [controller]);
   const ir = state.accepted?.ir;
   const [publishedSinceReady, setPublishedSinceReady] = useState(false);
   useEffect(() => (afterPublish ? onTextDocPublished((message) => { if (message.doc_id === controller.docId) setPublishedSinceReady(true); }) : undefined), [afterPublish, controller]);

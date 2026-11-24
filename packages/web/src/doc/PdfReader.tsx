@@ -344,15 +344,6 @@ function LoadedPdfDocument({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-  useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!session.hasUnsaved()) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [session]);
   useEffect(() => { if (isLoaded) onReady(); }, [isLoaded, onReady]);
   useEffect(() => {
     if (!isLoaded || !viewport) return;

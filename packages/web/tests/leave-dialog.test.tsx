@@ -177,3 +177,56 @@ describe("DocLeaveScope: one question for everything a Doc holds unsaved", () =>
     expect(askWorkspaceLeave(undefined, undefined, "agent")).toBe(false); // and nothing is left pending
   });
 });
+
+describe("beforeunload follows the unsaved-source declarations", () => {
+  const unload = () => {
+    const event = new Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(event);
+    return event;
+  };
+  function Source({ unsaved }: { unsaved: { current: boolean } }) {
+    const dialog = useUnsavedSource(() => (unsaved.current ? "unsaved" : null));
+    return <div>{dialog}</div>;
+  }
+  const flag = (value: boolean) => ({ current: value });
+
+  it("prevents the unload (returnValue set) only while a source is unsaved, read at dispatch time", () => {
+    const a = flag(false);
+    render(<Source unsaved={a} />); // no scope
+    expect(unload().defaultPrevented).toBe(false);
+    a.current = true;
+    const event = unload();
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.returnValue).toBe("");
+    a.current = false;
+    expect(unload().defaultPrevented).toBe(false);
+  });
+
+  it("in a scope any one unsaved source prompts, through a single listener", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const a = flag(false);
+    const b = flag(false);
+    render(<DocLeaveScope><Source unsaved={a} /><Source unsaved={b} /></DocLeaveScope>);
+    const listeners = add.mock.calls.filter(([type]) => type === "beforeunload");
+    add.mockRestore(); // before the assertion, so a failure here cannot leave the spy on for later tests
+    expect(listeners).toHaveLength(1);
+    expect(unload().defaultPrevented).toBe(false);
+    b.current = true;
+    expect(unload().defaultPrevented).toBe(true);
+    b.current = false;
+    a.current = true;
+    expect(unload().defaultPrevented).toBe(true);
+  });
+
+  it("stops responding once unmounted", () => {
+    const a = flag(true);
+    const alone = render(<Source unsaved={a} />);
+    expect(unload().defaultPrevented).toBe(true);
+    alone.unmount();
+    expect(unload().defaultPrevented).toBe(false);
+    const scoped = render(<DocLeaveScope><Source unsaved={a} /></DocLeaveScope>);
+    expect(unload().defaultPrevented).toBe(true);
+    scoped.unmount();
+    expect(unload().defaultPrevented).toBe(false);
+  });
+});

@@ -448,18 +448,6 @@ function TextSourceEditor({
     [docId, onState]
   );
 
-  // leaving with unsaved or unsaveable text asks first (the workspace guard) and the browser warns on close
-  useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (status.current === "saved") return;
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-    };
-  }, []);
-
   const settle = async (): Promise<boolean> => {
     await flush();
     return status.current === "saved" && getDraft() === server.current.markdown;
