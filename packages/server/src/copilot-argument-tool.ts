@@ -46,6 +46,13 @@ import { ArgumentGraphFileError, loadArgumentGraph } from "@argelanderspace/core
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { writeArgumentGraph } from "./argument-graph-actions.js";
+import {
+  type CardCommit,
+  type CardContent,
+  type ConfirmedOperation,
+  copilotRequestOf,
+  runConfirmed,
+} from "./confirmed-operation.js";
 import { ARGUMENT_GUIDE } from "./copilot-argument-guide.js";
 import { historyCost, RESULT_OVERHEAD_BYTES } from "./copilot-batching.js";
 import {
@@ -717,9 +724,6 @@ async function write<T extends object>(
   }
 }
 
-/** The catalog handlers' entrance to the one write path (`argument-operations.ts`); the tool's own calls use `write`. */
-export { write as writeArgumentProposal };
-
 // ---- The tool -------------------------------------------------------------------------------------------------- //
 
 const lit = <T extends string>(values: readonly T[]) =>
@@ -1327,130 +1331,284 @@ export const GRAPH_CHANGED_ANSWER = {
     "the argument graph changed before the write ran; nothing was written. Read again and ask only if it is still wanted",
 };
 
+/** What the card of a whole-graph replace or clear shows, spelled once for both entrances. */
+export type ReplaceCard = CardContent<"replace_argument_graph">;
+export type ReplaceRequest = Extract<ArgumentToolWrite, { action: "replace" | "clear" }>;
+
+/** Everything a replace or clear answers without writing; each entrance puts it in its own shape. */
+export type ReplaceAnswer =
+  | { kind: "unavailable"; state: UnavailableState }
+  | { kind: "conflict"; current: ArgumentGraph; info: ArgumentWork }
+  | { kind: "refused"; rev: number; rejection: ArgumentEditRejection }
+  | { kind: "already_empty"; current: ArgumentGraph; info: ArgumentWork }
+  /** The graph the card would show could not be read (the entrance decides how a system error is told). */
+  | { kind: "unreadable"; cause: unknown }
+  /** After the click: not the graph the card showed any more. */
+  | { kind: "changed"; label: string }
+  /** After the click: the check itself could not be made. */
+  | { kind: "recheck_failed"; cause: unknown; label: string };
+
+/** What the write ended as, the same for both entrances to decide what to say. */
+export type ReplaceOutcome =
+  | { kind: "unknown" }
+  | { kind: "unavailable"; state: UnavailableState }
+  /** A card was shown and the graph moved in between: "the graph changed", not a rebase hint (the card is spent). */
+  | { kind: "changed" }
+  | { kind: "conflict"; latest: ArgumentGraph | null; work: ArgumentWork }
+  | { kind: "rejected"; rejection: ArgumentEditRejection }
+  | { kind: "ok"; graph: ArgumentGraph };
+
+/** What a replace or clear is about to write, and what the card (if any) showed of the stored graph. */
+export interface ReplaceState {
+  current: ArgumentGraph;
+  info: ArgumentWork;
+  /** The proposed graph, already checked the way every write is checked. */
+  graph: ArgumentGraph;
+  baseRev: number;
+  /** The Work's title, or the label the card showed. */
+  label: string;
+  /** What the card bound itself to (absent when no card was needed). */
+  objectDigest?: string;
+}
+
+/** The answer of a replace or clear that was written. */
+export const replacedAnswer = (graph: ArgumentGraph) => ({
+  ok: true as const,
+  status: "ok" as const,
+  rev: graph.rev,
+  counts: sizeOf(graph),
+});
+
+/**
+ * `argument.replace` / `argument.clear` as the shared sequence sees it ({@link runConfirmed}): the proposed graph is
+ * checked first (a bad one is refused before anyone is asked); a graph that has arguments is replaced only after the
+ * user approved the card and the graph is still the one the card showed; a graph without arguments is replaced at once.
+ */
+export function argumentReplaceOperation(
+  deps: ArgumentOpDeps,
+  request: ReplaceRequest
+): ConfirmedOperation<ReplaceState, ReplaceCard, ReplaceAnswer, ReplaceOutcome> {
+  const { workId, expectedRev } = request;
+  return {
+    screen: () => {
+      const loaded = loadForTool(deps, workId);
+      if (loaded.kind !== "ok")
+        return { kind: "answer", answer: { kind: "unavailable", state: loaded } };
+      const { graph: current, work: info } = loaded;
+      if (current.rev !== expectedRev)
+        return { kind: "answer", answer: { kind: "conflict", current, info } };
+      // The proposed graph, checked the way every write is checked, before the user is bothered with it.
+      const built = proposedGraph(current, request);
+      if (!built.ok)
+        return {
+          kind: "answer",
+          answer: { kind: "refused", rev: current.rev, rejection: built.rejection },
+        };
+      const proposed = built.graph;
+      if (current.arguments.length === 0 && request.action === "clear")
+        return { kind: "answer", answer: { kind: "already_empty", current, info } };
+      if (current.arguments.length === 0)
+        return {
+          kind: "direct",
+          state: { current, info, graph: proposed, baseRev: current.rev, label: info.title },
+        };
+      // Whatever is there would be lost: only the real user can say yes.
+      return {
+        kind: "card",
+        label: info.title,
+        describe: async () => {
+          let described: ReturnType<typeof describeArgumentTarget>;
+          try {
+            described = describeArgumentTarget(deps, workId);
+          } catch (cause) {
+            return { ok: false, answer: { kind: "unreadable", cause } };
+          }
+          if (!described)
+            return { ok: false, answer: { kind: "unavailable", state: { kind: "no_work" } } };
+          return {
+            ok: true,
+            state: {
+              current,
+              info,
+              graph: proposed,
+              baseRev: described.rev,
+              label: described.label,
+              objectDigest: described.objectDigest,
+            },
+            card: {
+              fields: {
+                action: "replace_argument_graph",
+                label: described.label,
+                mode: request.action === "clear" ? "clear" : "replace",
+                current: described.size,
+                next: sizeOf(proposed),
+                baseRev: described.rev,
+                objectDigest: described.objectDigest,
+              },
+              object: { kind: "work", id: workId, workId },
+              ids: { workId },
+            },
+          };
+        },
+      };
+    },
+    recheck: async (state) => {
+      // Approved: the click is the commit. Check once more that it is the graph the card showed.
+      let again: ReturnType<typeof describeArgumentTarget>;
+      try {
+        again = describeArgumentTarget(deps, workId);
+      } catch (cause) {
+        return { ok: false, answer: { kind: "recheck_failed", cause, label: state.label } };
+      }
+      if (!again || again.rev !== state.baseRev || again.objectDigest !== state.objectDigest)
+        return { ok: false, answer: { kind: "changed", label: state.label } };
+      return { ok: true, state };
+    },
+    apply: async (state, gate) => {
+      const outcome = await write(deps, workId, state.info, state.baseRev, state.graph, {}, () =>
+        gate.admit()
+      );
+      switch (outcome.kind) {
+        case "not_saved":
+          return null;
+        case "unknown":
+          return { kind: "unknown" };
+        case "no_work":
+        case "library_error":
+        case "unreadable":
+          return { kind: "unavailable", state: outcome };
+        case "conflict":
+          // With a card shown, a change in between is "the graph changed", not a rebase hint (the card is spent).
+          return state.current.arguments.length > 0
+            ? { kind: "changed" }
+            : { kind: "conflict", latest: outcome.latest, work: outcome.work };
+        case "rejected":
+          return { kind: "rejected", rejection: outcome.rejection };
+        case "ok":
+          return { kind: "ok", graph: outcome.graph };
+      }
+    },
+  };
+}
+
 /** Replace the whole graph, or clear it: a card first when the stored graph has arguments. */
 async function replaceOrClear(
   context: ArgumentToolContext,
   toolCallId: string,
-  request: Extract<ArgumentToolWrite, { action: "replace" | "clear" }>,
+  request: ReplaceRequest,
   op: Op
 ): Promise<ToolResult> {
-  const { workId, expectedRev, action } = request;
-  const deps = context.argument;
-  const loaded = loadForTool(deps, workId);
-  if (loaded.kind !== "ok") return unavailable(toolCallId, action, workId, loaded);
-  const { graph: current, work: info } = loaded;
-  if (current.rev !== expectedRev)
-    return op.finish(conflict(toolCallId, action, workId, current, info, context.budget?.()));
-  // The proposed graph, checked the way every write is checked, before the user is bothered with it.
-  const built = proposedGraph(current, request);
-  if (!built.ok) return refused(toolCallId, action, workId, current.rev, built.rejection);
-  const proposed = built.graph;
-  if (current.arguments.length === 0 && request.action === "clear")
-    return op.finish(
-      done(
-        record(toolCallId, action, {
-          status: "noop",
-          rev: current.rev,
-          object: work(workId),
-          label: info.title,
-        }),
-        alreadyEmptyAnswer(current)
-      )
+  const { workId, action } = request;
+  const expired = (label: string) =>
+    done(
+      record(toolCallId, action, { status: "expired", object: work(workId), label }),
+      GRAPH_CHANGED_ANSWER
     );
-  let baseRev = current.rev;
-  let label = info.title;
-  if (current.arguments.length > 0) {
-    // Whatever is there would be lost: only the real user can say yes.
-    const unsupported = confirmUnavailable(context, {
-      tool: ARGUMENT_TOOL_NAME,
-      toolCallId,
-      action,
-      nothing: "written",
-      object: work(workId),
-      label,
-    });
-    if (unsupported) return unsupported;
-    const described = describeArgumentTarget(deps, workId);
-    if (!described) return unavailable(toolCallId, action, workId, { kind: "no_work" });
-    baseRev = described.rev;
-    label = described.label;
-    const answer = await askUser(context, {
-      tool: ARGUMENT_TOOL_NAME,
-      toolCallId,
-      action,
-      object: work(workId),
-      label,
-      request: {
-        toolCallId,
-        action: "replace_argument_graph",
-        workId,
-        label,
-        mode: request.action === "clear" ? "clear" : "replace",
-        current: described.size,
-        next: sizeOf(proposed),
-        baseRev,
-        objectDigest: described.objectDigest,
-      },
-      nothing: "written",
-      changed: "the argument graph",
-    });
-    if (!answer.approved) return answer.result;
-    // Approved. From here it is a submitted write; check once more that it is the graph the card showed.
-    const again = describeArgumentTarget(deps, workId);
-    if (!again || again.rev !== baseRev || again.objectDigest !== described.objectDigest)
-      return done(
-        record(toolCallId, action, { status: "expired", object: work(workId), label }),
-        GRAPH_CHANGED_ANSWER
-      );
-  }
-  const outcome = await op.track(
-    write(deps, workId, info, baseRev, proposed, {}, () => op.begin({ workId }, baseRev))
-  );
-  switch (outcome.kind) {
-    case "not_saved":
-      return op.notSaved("written");
-    case "unknown":
-      return done(record(toolCallId, action, { status: "unknown", object: work(workId), label }), {
-        ok: false,
-        status: "unknown",
-        detail:
-          "unexpected failure; the outcome is not known, read the argument graph before retrying",
-      });
-    case "no_work":
-    case "library_error":
-    case "unreadable":
-      // The write began: whatever it ended as is recorded (a begin alone reads as "outcome unknown").
-      return op.finish(unavailable(toolCallId, action, workId, outcome));
-    case "conflict":
-      return op.finish(
-        current.arguments.length > 0
-          ? done(
-              record(toolCallId, action, { status: "expired", object: work(workId), label }),
-              GRAPH_CHANGED_ANSWER
+  const answered = (answer: ReplaceAnswer): ToolResult => {
+    switch (answer.kind) {
+      case "unavailable":
+        return unavailable(toolCallId, action, workId, answer.state);
+      case "conflict":
+        return op.finish(
+          conflict(toolCallId, action, workId, answer.current, answer.info, context.budget?.())
+        );
+      case "refused":
+        return refused(toolCallId, action, workId, answer.rev, answer.rejection);
+      case "already_empty":
+        return op.finish(
+          done(
+            record(toolCallId, action, {
+              status: "noop",
+              rev: answer.current.rev,
+              object: work(workId),
+              label: answer.info.title,
+            }),
+            alreadyEmptyAnswer(answer.current)
+          )
+        );
+      case "unreadable":
+      case "recheck_failed":
+        // A graph that cannot be read here is the host's to report: it is not an answer of this tool.
+        throw answer.cause;
+      case "changed":
+        return expired(answer.label);
+    }
+  };
+  // `begin` is the write's own first step (after every refusal that needs no write), so it rides in as the gate.
+  const commit = (state: ReplaceState): CardCommit<ReplaceAnswer, ReplaceOutcome, ToolResult> => ({
+    refused: answered,
+    admit: () => (op.begin({ workId }, state.baseRev) ? null : op.notSaved("written")),
+    track: (pending) => op.track(pending),
+    finished(outcome) {
+      const { label } = state;
+      switch (outcome.kind) {
+        case "unknown":
+          return done(
+            record(toolCallId, action, { status: "unknown", object: work(workId), label }),
+            {
+              ok: false,
+              status: "unknown",
+              detail:
+                "unexpected failure; the outcome is not known, read the argument graph before retrying",
+            }
+          );
+        case "unavailable":
+          // The write began: whatever it ended as is recorded (a begin alone reads as "outcome unknown").
+          return op.finish(unavailable(toolCallId, action, workId, outcome.state));
+        case "changed":
+          return op.finish(expired(label));
+        case "conflict":
+          return op.finish(
+            conflict(toolCallId, action, workId, outcome.latest, outcome.work, context.budget?.())
+          );
+        case "rejected":
+          return refused(toolCallId, action, workId, undefined, outcome.rejection);
+        case "ok":
+          context.wrote?.(workId, outcome.graph.rev);
+          return op.finish(
+            done(
+              record(toolCallId, action, {
+                status: "ok",
+                rev: outcome.graph.rev,
+                object: work(workId),
+                label,
+              }),
+              replacedAnswer(outcome.graph)
             )
-          : conflict(toolCallId, action, workId, outcome.latest, outcome.work, context.budget?.())
-      );
-    case "rejected":
-      return refused(toolCallId, action, workId, undefined, outcome.rejection);
-    case "ok":
-      context.wrote?.(workId, outcome.graph.rev);
-      return op.finish(
-        done(
-          record(toolCallId, action, {
-            status: "ok",
-            rev: outcome.graph.rev,
-            object: work(workId),
-            label,
-          }),
-          {
-            ok: true,
-            status: "ok",
-            rev: outcome.graph.rev,
-            counts: sizeOf(outcome.graph),
-          }
-        )
-      );
-  }
+          );
+      }
+    },
+    failed: () => {},
+  });
+  return runConfirmed(argumentReplaceOperation(context.argument, request), {
+    // Whatever is there would be lost: only the real user can say yes.
+    preflight: (label) =>
+      confirmUnavailable(context, {
+        tool: ARGUMENT_TOOL_NAME,
+        toolCallId,
+        action,
+        nothing: "written",
+        object: work(workId),
+        ...(label !== undefined ? { label } : {}),
+      }),
+    answer: answered,
+    async ask(card, state) {
+      const answer = await askUser(context, {
+        tool: ARGUMENT_TOOL_NAME,
+        toolCallId,
+        action,
+        object: work(workId),
+        label: state.label,
+        request: copilotRequestOf(card, toolCallId),
+        nothing: "written",
+        changed: "the argument graph",
+      });
+      return answer.approved
+        ? { approved: true, commit: commit(state) }
+        : { approved: false, result: answer.result };
+    },
+    direct: commit,
+  });
 }
 
 /** Added to the base instruction when the tool exists: short, the tool description holds the actions. */

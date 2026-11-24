@@ -9,11 +9,14 @@
  * the click, so the wording of every refusal is defined once, here.
  */
 
-import { askCard } from "./confirm-card.js";
+import { cardChannel } from "./confirm-card.js";
+import { type CardContent, type ConfirmedOperation, runConfirmed } from "./confirmed-operation.js";
 import {
   applyDocDelete,
   type DocDeleteDescription,
+  type DocDeleteResult,
   type DocDeletionPort,
+  type LibraryOpDeps,
 } from "./library-actions.js";
 import type { OperationCall, OperationRuntime } from "./operation-catalog.js";
 import { cardWorkbenchRequired } from "./workbench-required.js";
@@ -94,6 +97,54 @@ export async function recheckDocDelete(
   return { ok: true, holders: again.holders };
 }
 
+/** What the card of a Doc delete shows, spelled once for both entrances. */
+export type DocDeleteCard = CardContent<"delete_doc">;
+
+/**
+ * The Doc delete as the shared sequence sees it ({@link runConfirmed}): the state is what the dialog would show, and after
+ * the click it is that again with the holders as they are then.
+ */
+export function docDeleteOperation(
+  library: LibraryOpDeps,
+  port: DocDeletionPort,
+  docId: string
+): ConfirmedOperation<DocDeleteReady, DocDeleteCard, DocDeleteRefusal, DocDeleteResult> {
+  return {
+    screen: () => ({
+      kind: "card",
+      describe: async () => {
+        const prepared = await prepareDocDelete(port, docId);
+        if (!prepared.ok) return { ok: false, answer: prepared };
+        const { described } = prepared;
+        return {
+          ok: true,
+          state: described,
+          card: {
+            fields: {
+              action: "delete_doc",
+              format: described.format,
+              works: described.works,
+              impact: described.impact,
+              baseRev: described.rev,
+              objectDigest: described.digest,
+            },
+            object: { kind: "doc", id: docId },
+            ids: { docId },
+          },
+        };
+      },
+    }),
+    recheck: async (state) => {
+      const checked = await recheckDocDelete(port, docId, state);
+      return checked.ok
+        ? { ok: true, state: { ...state, holders: checked.holders } }
+        : { ok: false, answer: checked };
+    },
+    apply: async (state, gate) =>
+      gate.admit() ? applyDocDelete(library, docId, { holders: state.holders }) : null,
+  };
+}
+
 /** The CLI's `library delete-doc`: card in the workbench's queue, the delete after the click. */
 export async function runDeleteDocOperation(
   runtime: OperationRuntime,
@@ -102,39 +153,12 @@ export async function runDeleteDocOperation(
 ): Promise<unknown> {
   const port = runtime.library.deletion;
   if (!port) return { ok: false, status: "unsupported", detail: DOC_DELETE_UNAVAILABLE };
-  // Only the running workbench has a place to show the card; without it nothing is deleted and nothing is asked.
-  if (!runtime.confirm) return cardWorkbenchRequired("library.delete_doc");
-  const prepared = await prepareDocDelete(port, params.docId);
-  if (!prepared.ok) return prepared;
-  const { described } = prepared;
-  const card = await askCard(
-    runtime,
-    {
-      action: "delete_doc",
-      object: { kind: "doc", id: params.docId },
-      format: described.format,
-      works: described.works,
-      impact: described.impact,
-      baseRev: described.rev,
-      objectDigest: described.digest,
-    },
-    call,
-    "deleted"
+  return runConfirmed(
+    docDeleteOperation(runtime.library, port, params.docId),
+    cardChannel<DocDeleteReady, "delete_doc", DocDeleteRefusal, DocDeleteResult>(runtime, call, {
+      nothing: "deleted",
+      // Only the running workbench has a place to show the card; without it nothing is deleted and nothing is asked.
+      preflight: () => (runtime.confirm ? null : cardWorkbenchRequired("library.delete_doc")),
+    })
   );
-  if (!card.approved) return card.refusal;
-  const { asked } = card;
-  // Approved: the click is the commit. Whatever happens next is reported to the decision call.
-  let result: unknown;
-  try {
-    const checked = await recheckDocDelete(port, params.docId, described);
-    result = checked.ok
-      ? await applyDocDelete(runtime.library, params.docId, { holders: checked.holders })
-      : checked;
-  } catch (e) {
-    result = { ok: false, status: "error", detail: e instanceof Error ? e.message : String(e) };
-    asked.settle(result);
-    throw e;
-  }
-  asked.settle(result);
-  return result;
 }

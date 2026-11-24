@@ -1,9 +1,17 @@
 /**
- * The confirmation-card flow every card-asking catalog operation shares (release-0.2 tickets 04, 06, 08): put the card
- * in the workbench's external-requests queue, wait for the real user, and turn anything but an approval into the
- * operation's refusal. An operation that needs a card calls {@link askCard}, does its own re-check once approved, and
- * reports the result with `asked.settle` (see `docs/operation-catalog.md`, "给后续确认卡操作").
+ * The CLI's entrance to the shared confirmation sequence (`confirmed-operation.ts`, `runConfirmed`): {@link cardChannel}
+ * puts the card in the workbench's external-requests queue, waits for the real user, turns anything but an approval into
+ * the operation's refusal, and reports how the approved operation ended to the click's decision call (`asked.settle`).
+ * An operation declares what it is (a `ConfirmedOperation`); it does not ask itself (see `docs/operation-catalog.md`,
+ * "给后续确认卡操作").
  */
+import {
+  type CardCommit,
+  type CardContent,
+  type ConfirmationChannel,
+  externalCardOf,
+} from "./confirmed-operation.js";
+import type { ConfirmationAction } from "./copilot-confirmations/kind.js";
 import type { ExternalAsk, ExternalCardFields } from "./external-requests.js";
 import type { OperationCall, OperationRuntime } from "./operation-catalog.js";
 
@@ -17,7 +25,7 @@ export type CardRefusal = {
  * Ask the user. `nothing` completes "nothing was …" in every refusal ("deleted", "written", "changed and no job was
  * started"). The caller must have checked `runtime.confirm` (its `workbench_required` answer is its own).
  */
-export async function askCard(
+async function askCard(
   runtime: OperationRuntime,
   card: ExternalCardFields,
   call: OperationCall,
@@ -53,4 +61,82 @@ export async function askCard(
       },
     };
   return { approved: true, asked };
+}
+
+/** What an operation's CLI entrance decides for itself; everything else is the same for every operation. */
+export interface CardChannelOptions<A, O> {
+  /** What was not done in every refusal ("deleted", "written", "changed and no job was started"). */
+  nothing: string;
+  /** Without a running workbench there is no place for a card: the answer, or null when one runs. */
+  preflight?: () => unknown | null;
+  /** An answer of the operation as the command prints it (default: the answer is the payload). */
+  answer?: (answer: A) => unknown;
+  /** The outcome of the write as the command prints it (default: the outcome is the payload). */
+  outcome?: (outcome: O) => unknown;
+  /** The job exists: what the decision call is told at once (the command's own answer is the job's end). */
+  submitted?: (jobId: string) => unknown;
+}
+
+/**
+ * The CLI's entrance to {@link runConfirmed}: the card goes in the workbench's external-requests queue, the answers are
+ * the command's payloads, and the click's decision call is told how the approved operation ended (`asked.settle`).
+ * A call that needs no card writes at once and tells nobody.
+ */
+export function cardChannel<S, K extends ConfirmationAction, A, O>(
+  runtime: OperationRuntime,
+  call: OperationCall,
+  options: CardChannelOptions<A, O>
+): ConfirmationChannel<S, CardContent<K>, A, O, unknown> {
+  const show = options.answer ?? ((answer: A) => answer as unknown);
+  const render = options.outcome ?? ((outcome: O) => outcome as unknown);
+  const identity = <X>(work: Promise<X>) => work;
+  const admit = () => null;
+  return {
+    ...(options.preflight ? { preflight: options.preflight } : {}),
+    answer: (answer) => show(answer),
+    async ask(card) {
+      const asked = await askCard(runtime, externalCardOf(card), call, options.nothing);
+      if (!asked.approved) return { approved: false, result: asked.refusal };
+      // Told once: the first thing that ends the operation says how (an early `submitted` or the outcome).
+      let settled = false;
+      const settle = (result: unknown): void => {
+        if (settled) return;
+        settled = true;
+        asked.asked.settle(result);
+      };
+      const commit: CardCommit<A, O, unknown> = {
+        refused(answer) {
+          const result = show(answer);
+          settle(result);
+          return result;
+        },
+        admit,
+        track: identity,
+        finished(outcome) {
+          const result = render(outcome);
+          settle(result);
+          return result;
+        },
+        failed(error) {
+          settle({
+            ok: false,
+            status: "error",
+            detail: error instanceof Error ? error.message : String(error),
+          });
+        },
+        ...(options.submitted
+          ? { submitted: (jobId: string) => settle(options.submitted?.(jobId)) }
+          : {}),
+      };
+      return { approved: true, commit };
+    },
+    direct() {
+      return {
+        admit,
+        track: identity,
+        finished: render,
+        failed: () => {},
+      };
+    },
+  };
 }

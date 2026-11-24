@@ -22,34 +22,38 @@ import {
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import {
+  type ArxivRefusal,
+  acquireArxivPdfOperation,
+  attachArxivOperation,
+} from "./acquisition-operations.js";
+import { type CardCommit, copilotRequestOf, runConfirmed } from "./confirmed-operation.js";
+import {
   askUser,
   confirmUnavailable,
   done,
   record as recordFor,
   runOperation,
   type ToolHostContext,
+  type ToolResult,
 } from "./copilot-tool-kit.js";
 import { type ViewActionOutcome, viewOutcomeResult } from "./copilot-workspace-tool.js";
 import {
   DOC_DELETE_UNAVAILABLE,
-  prepareDocDelete,
-  recheckDocDelete,
+  type DocDeleteRefusal,
+  docDeleteOperation,
 } from "./doc-delete-operation.js";
 import {
   type AcquireOutcome,
   type AttachLocalPdfOutcome,
-  applyAcquireArxivPdf,
-  applyAttachArxiv,
   applyAttachLocalPdf,
-  applyDocDelete,
   applyLibraryBibcodeImport,
   applyLibraryImport,
+  type DocDeleteResult,
   jobView,
   type LibraryImportOutcome,
   type LibraryOpDeps,
   type LibraryOpOutcome,
   type LibraryReadOutcome,
-  prepareArxivRefresh,
   type ReadJobsOutcome,
 } from "./library-actions.js";
 import { runCatalogOperation } from "./operation-catalog.js";
@@ -303,135 +307,96 @@ async function runAcquisition(input: {
       replay: (known) => liveReplay(port, known.operation, known.payload),
     },
     async (op) => {
-      // A replacement overwrites text that may carry annotations: the real user decides first.
-      let label: string | undefined;
-      type Replacement = {
-        action: "refresh_arxiv_source";
-        title: string;
-        docId: string;
-        docIds: string[];
-        binding: Record<string, unknown>;
-        /** The same check again against the library as it is now (null = no longer a replacement of this Doc). */
-        current: () => { docId: string; title: string; docIds: string[] } | null;
-      };
-      let replacement: Replacement | null = null;
-      if (kind === "source") {
-        const plan = port.describeSource(refId);
-        if (plan.kind === "refresh")
-          replacement = {
-            action: "refresh_arxiv_source",
-            title: plan.title,
-            docId: plan.docId,
-            docIds: plan.docIds,
-            binding: {},
-            current: () => {
-              const again = port.describeSource(refId);
-              return again.kind === "refresh" ? again : null;
-            },
-          };
-      }
-      if (replacement) {
-        const current = replacement;
-        label = current.title;
-        const prepared = await prepareArxivRefresh(
-          context.library,
-          refId,
-          current,
-          current.binding
-        );
-        if (!prepared.ok)
-          return done(record(toolCallId, action, { status: prepared.status, object: workObject }), {
-            ok: false,
-            status: prepared.status,
-            detail: prepared.detail,
-          });
-        const nothing = "changed and no job was started";
-        const unavailable = confirmUnavailable(context, {
-          tool: LIBRARY_TOOL_NAME,
-          toolCallId,
-          action,
-          nothing,
-          object: workObject,
-        });
-        if (unavailable) return unavailable;
-        // The wait for the user is not tracked: Stop must still be able to end the card.
-        const answer = await askUser(context, {
-          tool: LIBRARY_TOOL_NAME,
-          toolCallId,
-          action,
-          object: workObject,
-          label: prepared.title,
-          request: {
-            toolCallId,
-            action: current.action,
-            workId: refId,
-            docId: prepared.docId,
-            label: prepared.title,
-            impact: prepared.impact,
-            baseRev: prepared.rev,
-            objectDigest: prepared.digest,
-          },
-          nothing,
-          changed: "the library or the document's annotations",
-        });
-        if (!answer.approved) return answer.result;
-        // Approved. The same check the click made, now that the job is about to be submitted.
-        const again = current.current();
-        const recheck = again
-          ? await prepareArxivRefresh(context.library, refId, again, current.binding)
-          : null;
-        if (!recheck?.ok || recheck.digest !== prepared.digest)
-          return done(
+      // A replacement overwrites text that may carry annotations: the real user decides first (`attachArxivOperation`).
+      const acquire = { admitting: context.admitting };
+      const operation =
+        kind === "pdf"
+          ? acquireArxivPdfOperation(context.library, refId, acquire)
+          : attachArxivOperation(context.library, port, refId, acquire);
+      const commitFor = (
+        label: string | undefined
+      ): CardCommit<ArxivRefusal, AcquireOutcome, ToolResult> => ({
+        refused: (refusal) =>
+          done(
             record(toolCallId, action, {
-              status: "expired",
+              status: refusal.status,
               object: workObject,
-              label: prepared.title,
+              ...(label !== undefined ? { label } : {}),
             }),
-            {
+            refusal
+          ),
+        admit() {
+          // Nothing new starts once Stop or shutdown closed the door (a confirmation that came back after it too).
+          if (!context.admitting())
+            return done(record(toolCallId, action, { status: "expired", object: workObject }), {
               ok: false,
               status: "expired",
-              detail:
-                "the library or the document's annotations changed after the user confirmed; nothing was changed. Read again and ask only if it is still wanted",
-            }
-          );
-      }
-      // Nothing new starts once Stop or shutdown closed the door (a confirmation that came back after it too).
-      if (!context.admitting())
-        return done(record(toolCallId, action, { status: "expired", object: workObject }), {
-          ok: false,
-          status: "expired",
-          detail: "the run was stopped before the job was submitted; nothing was changed",
-        });
-      if (!op.begin({ workId: refId })) return op.notSaved("written");
-      const admitting = context.admitting;
-      const onSubmitted = (jobId: string) => context.journal?.submitted?.(op.operationId, jobId);
-      const ctx = { admitting, onSubmitted };
-      const outcome = await op.track<AcquireOutcome>(
-        kind === "pdf"
-          ? applyAcquireArxivPdf(context.library, refId, ctx)
-          : applyAttachArxiv(context.library, refId, ctx)
-      );
-      return op.finish(
-        outcome.ok
-          ? done(
-              record(toolCallId, action, {
-                status: outcome.status,
-                object: outcome.object,
-                ...((outcome.label ?? label) ? { label: outcome.label ?? label } : {}),
-                job: { id: outcome.job.id, status: outcome.job.status },
-                ...(outcome.docId ? { docId: outcome.docId } : {}),
-              }),
-              outcome
-            )
-          : done(
-              record(toolCallId, action, {
-                status: outcome.status,
-                object: workObject,
-                ...(outcome.job ? { job: { id: outcome.job.id, status: outcome.job.status } } : {}),
-              }),
-              outcome
-            )
-      );
+              detail: "the run was stopped before the job was submitted; nothing was changed",
+            });
+          return op.begin({ workId: refId }) ? null : op.notSaved("written");
+        },
+        submitted: (jobId) => context.journal?.submitted?.(op.operationId, jobId),
+        track: (work) => op.track(work),
+        finished: (outcome) =>
+          op.finish(
+            outcome.ok
+              ? done(
+                  record(toolCallId, action, {
+                    status: outcome.status,
+                    object: outcome.object,
+                    ...((outcome.label ?? label) ? { label: outcome.label ?? label } : {}),
+                    job: { id: outcome.job.id, status: outcome.job.status },
+                    ...(outcome.docId ? { docId: outcome.docId } : {}),
+                  }),
+                  outcome
+                )
+              : done(
+                  record(toolCallId, action, {
+                    status: outcome.status,
+                    object: workObject,
+                    ...(outcome.job
+                      ? { job: { id: outcome.job.id, status: outcome.job.status } }
+                      : {}),
+                  }),
+                  outcome
+                )
+          ),
+        failed: () => {},
+      });
+      return runConfirmed(operation, {
+        answer: (refusal) =>
+          done(record(toolCallId, action, { status: refusal.status, object: workObject }), {
+            ok: false,
+            status: refusal.status,
+            detail: refusal.detail,
+          }),
+        async ask(card, state) {
+          const nothing = "changed and no job was started";
+          const unavailable = confirmUnavailable(context, {
+            tool: LIBRARY_TOOL_NAME,
+            toolCallId,
+            action,
+            nothing,
+            object: workObject,
+          });
+          if (unavailable) return { approved: false, result: unavailable };
+          // The wait for the user is not tracked: Stop must still be able to end the card.
+          const answer = await askUser(context, {
+            tool: LIBRARY_TOOL_NAME,
+            toolCallId,
+            action,
+            object: workObject,
+            label: state.prepared?.title ?? "",
+            request: copilotRequestOf(card, toolCallId),
+            nothing,
+            changed: "the library or the document's annotations",
+          });
+          return answer.approved
+            ? { approved: true, commit: commitFor(state.prepared?.title) }
+            : { approved: false, result: answer.result };
+        },
+        direct: () => commitFor(undefined),
+      });
     }
   );
 }
@@ -571,81 +536,77 @@ async function runDocDelete(input: {
       named: { object: docObject, label: docId },
     },
     async (op) => {
-      // What the dialog would show, read without writing anything (the catalog operation's own check).
-      const prepared = await prepareDocDelete(port, docId);
-      if (!prepared.ok) return fail(prepared.status, prepared.detail);
-      const described = prepared.described;
-
-      const unavailable = confirmUnavailable(context, {
-        tool: LIBRARY_TOOL_NAME,
-        toolCallId,
-        action,
-        nothing: "deleted",
-        object: docObject,
-        label: docId,
-      });
-      if (unavailable) return unavailable;
-      // The wait for the user is not tracked: Stop must still be able to end the card.
-      const answer = await askUser(context, {
-        tool: LIBRARY_TOOL_NAME,
-        toolCallId,
-        action,
-        object: docObject,
-        label: docId,
-        request: {
-          toolCallId,
-          action: "delete_doc",
-          docId,
-          format: described.format,
-          works: described.works,
-          impact: described.impact,
-          baseRev: described.rev,
-          objectDigest: described.digest,
+      const commit: CardCommit<DocDeleteRefusal, DocDeleteResult, ToolResult> = {
+        refused: (refusal) => fail(refusal.status, refusal.detail),
+        // The click IS the commit, as on the page ("Delete permanently" deletes): a Stop after it does not undo it.
+        admit: () => (op.begin({ summary: `delete ${docId}` }) ? null : op.notSaved("deleted")),
+        track: (work) => op.track(work),
+        finished(outcome) {
+          if (outcome.ok) {
+            // The page's own three-state update of the Shell, by the work that now holds Docs.
+            const keeper = outcome.works.find((entry) => entry.remaining.length > 0);
+            try {
+              context.shellSync?.({
+                action: "doc_deleted",
+                docId,
+                remaining: keeper?.remaining ?? [],
+              });
+            } catch {
+              /* the view loads the real list when it reconnects */
+            }
+          }
+          return op.finish(
+            outcome.ok
+              ? done(
+                  record(toolCallId, action, {
+                    status: outcome.status,
+                    object: outcome.object,
+                    label: outcome.label,
+                  }),
+                  outcome
+                )
+              : done(
+                  record(toolCallId, action, {
+                    status: outcome.status,
+                    object: docObject,
+                    label: docId,
+                  }),
+                  outcome
+                )
+          );
         },
-        nothing: "deleted",
-        changed: "the Doc, the works that list it or its annotations",
-      });
-      if (!answer.approved) return answer.result;
-      // Approved. The same check the click made, now that the delete is about to run.
-      const again = await recheckDocDelete(port, docId, described);
-      if (!again.ok) return fail(again.status, again.detail);
-      // The click IS the commit, as on the page ("Delete permanently" deletes): a Stop after it does not undo it.
-      if (!op.begin({ summary: `delete ${docId}` })) return op.notSaved("deleted");
-      const outcome = await op.track(
-        applyDocDelete(context.library, docId, { holders: again.holders })
-      );
-      if (outcome.ok) {
-        // The page's own three-state update of the Shell, by the work that now holds Docs.
-        const keeper = outcome.works.find((entry) => entry.remaining.length > 0);
-        try {
-          context.shellSync?.({
-            action: "doc_deleted",
-            docId,
-            remaining: keeper?.remaining ?? [],
+        failed: () => {},
+      };
+      return runConfirmed(docDeleteOperation(context.library, port, docId), {
+        answer: (refusal) => fail(refusal.status, refusal.detail),
+        async ask(card) {
+          const unavailable = confirmUnavailable(context, {
+            tool: LIBRARY_TOOL_NAME,
+            toolCallId,
+            action,
+            nothing: "deleted",
+            object: docObject,
+            label: docId,
           });
-        } catch {
-          /* the view loads the real list when it reconnects */
-        }
-      }
-      return op.finish(
-        outcome.ok
-          ? done(
-              record(toolCallId, action, {
-                status: outcome.status,
-                object: outcome.object,
-                label: outcome.label,
-              }),
-              outcome
-            )
-          : done(
-              record(toolCallId, action, {
-                status: outcome.status,
-                object: docObject,
-                label: docId,
-              }),
-              outcome
-            )
-      );
+          if (unavailable) return { approved: false, result: unavailable };
+          // The wait for the user is not tracked: Stop must still be able to end the card.
+          const answer = await askUser(context, {
+            tool: LIBRARY_TOOL_NAME,
+            toolCallId,
+            action,
+            object: docObject,
+            label: docId,
+            request: copilotRequestOf(card, toolCallId),
+            nothing: "deleted",
+            changed: "the Doc, the works that list it or its annotations",
+          });
+          return answer.approved
+            ? { approved: true, commit }
+            : { approved: false, result: answer.result };
+        },
+        // A Doc delete always asks.
+        direct: () => commit,
+      });
     }
   );
 }

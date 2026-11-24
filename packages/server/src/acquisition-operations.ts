@@ -11,8 +11,18 @@
  * defined once with the Copilot path.
  */
 
-import { askCard } from "./confirm-card.js";
-import { type AcquireContext, applyAttachArxiv, prepareArxivRefresh } from "./library-actions.js";
+import { cardChannel } from "./confirm-card.js";
+import { type CardContent, type ConfirmedOperation, runConfirmed } from "./confirmed-operation.js";
+import {
+  type AcquireContext,
+  type AcquireOutcome,
+  type AcquisitionPort,
+  applyAcquireArxivPdf,
+  applyAttachArxiv,
+  type LibraryOpDeps,
+  prepareArxivRefresh,
+  type RefreshPreparation,
+} from "./library-actions.js";
 import type { OperationCall, OperationRuntime } from "./operation-catalog.js";
 import { needsCard, workbenchRequired } from "./workbench-required.js";
 
@@ -22,6 +32,105 @@ export function acquireContext(runtime: OperationRuntime, call: OperationCall): 
   return {
     admitting: () => signal?.aborted !== true,
     ...(runtime.jobWaitMs !== undefined ? { waitMs: runtime.jobWaitMs } : {}),
+  };
+}
+
+/** What the card of an arXiv text replacement shows, spelled once for both entrances. */
+export type ArxivRefreshCard = CardContent<"refresh_arxiv_source">;
+/** A refusal of the acquisition operations: wording defined by `prepareArxivRefresh` and the check after the click. */
+export type ArxivRefusal = {
+  ok: false;
+  status: "rejected" | "not_found" | "expired";
+  detail: string;
+};
+/** What the call is about to do: the replacement the card shows, or null when it only adds a Doc. */
+export interface ArxivState {
+  prepared: Extract<RefreshPreparation, { ok: true }> | null;
+}
+
+const ADDS_ONLY: ArxivState = { prepared: null };
+
+/**
+ * `library.attach_arxiv` as the shared sequence sees it ({@link runConfirmed}): a call that replaces the text of an
+ * existing Doc asks first (the Copilot's `refresh_arxiv_source` card), any other call submits at once. `acquire` is how
+ * the entrance waits for the job and when it stops admitting; the job's own `onSubmitted` is the gate's.
+ */
+export function attachArxivOperation(
+  library: LibraryOpDeps,
+  port: AcquisitionPort,
+  refId: string,
+  acquire: AcquireContext
+): ConfirmedOperation<ArxivState, ArxivRefreshCard, ArxivRefusal, AcquireOutcome> {
+  return {
+    screen: () => {
+      const plan = port.describeSource(refId);
+      // Not a replacement (a new Doc, or a refusal such as no_arxiv): no card, the shared submit answers.
+      if (plan.kind !== "refresh") return { kind: "direct", state: ADDS_ONLY };
+      return {
+        kind: "card",
+        describe: async () => {
+          const prepared = await prepareArxivRefresh(library, refId, plan, {});
+          if (!prepared.ok) return { ok: false, answer: prepared };
+          return {
+            ok: true,
+            state: { prepared },
+            card: {
+              fields: {
+                action: "refresh_arxiv_source",
+                label: prepared.title,
+                impact: prepared.impact,
+                baseRev: prepared.rev,
+                objectDigest: prepared.digest,
+              },
+              object: { kind: "doc", id: prepared.docId, workId: refId },
+              ids: { workId: refId, docId: prepared.docId },
+            },
+          };
+        },
+      };
+    },
+    recheck: async (state) => {
+      // The same check the click made, now that the job is about to be submitted.
+      const again = port.describeSource(refId);
+      const recheck =
+        again.kind === "refresh" ? await prepareArxivRefresh(library, refId, again, {}) : null;
+      if (!recheck?.ok || recheck.digest !== state.prepared?.digest)
+        return {
+          ok: false,
+          answer: {
+            ok: false,
+            status: "expired",
+            detail:
+              "the library or the document's annotations changed after the user confirmed; nothing was changed. Read again and ask only if it is still wanted",
+          },
+        };
+      return { ok: true, state };
+    },
+    apply: async (_state, gate) =>
+      gate.admit()
+        ? applyAttachArxiv(library, refId, {
+            ...acquire,
+            ...(gate.submitted ? { onSubmitted: gate.submitted } : {}),
+          })
+        : null,
+  };
+}
+
+/** `library.acquire_arxiv_pdf` (the Copilot's; no card, it only adds a Doc) in the same sequence. */
+export function acquireArxivPdfOperation(
+  library: LibraryOpDeps,
+  refId: string,
+  acquire: AcquireContext
+): ConfirmedOperation<ArxivState, ArxivRefreshCard, ArxivRefusal, AcquireOutcome> {
+  return {
+    screen: () => ({ kind: "direct", state: ADDS_ONLY }),
+    apply: async (_state, gate) =>
+      gate.admit()
+        ? applyAcquireArxivPdf(library, refId, {
+            ...acquire,
+            ...(gate.submitted ? { onSubmitted: gate.submitted } : {}),
+          })
+        : null,
   };
 }
 
@@ -35,72 +144,25 @@ export async function runAttachArxivOperation(
   const port = runtime.library.acquisition;
   const context = acquireContext(runtime, call);
   if (!port) return applyAttachArxiv(runtime.library, refId, context);
-  const plan = port.describeSource(refId);
-  // Not a replacement (a new Doc, or a refusal such as no_arxiv): no card, the shared submit answers.
-  if (plan.kind !== "refresh") return applyAttachArxiv(runtime.library, refId, context);
-  const nothing = "changed and no job was started";
-  if (!runtime.confirm)
-    return workbenchRequired(
-      `${needsCard("refreshing the arXiv source")} (it replaces the text of an existing Doc and may discard its annotations)`,
-      nothing
-    );
-  const prepared = await prepareArxivRefresh(runtime.library, refId, plan, {});
-  if (!prepared.ok) return prepared;
-  const card = await askCard(
-    runtime,
-    {
-      action: "refresh_arxiv_source",
-      object: { kind: "doc", id: prepared.docId, workId: refId },
-      label: prepared.title,
-      impact: prepared.impact,
-      baseRev: prepared.rev,
-      objectDigest: prepared.digest,
-    },
-    call,
-    nothing
+  return runConfirmed(
+    attachArxivOperation(runtime.library, port, refId, context),
+    cardChannel<ArxivState, "refresh_arxiv_source", ArxivRefusal, AcquireOutcome>(runtime, call, {
+      nothing: "changed and no job was started",
+      preflight: () =>
+        runtime.confirm
+          ? null
+          : workbenchRequired(
+              `${needsCard("refreshing the arXiv source")} (it replaces the text of an existing Doc and may discard its annotations)`,
+              "changed and no job was started"
+            ),
+      // The decision call is told as soon as the job exists (the job can take minutes); this command's own answer is
+      // the job's end.
+      submitted: (jobId) => ({
+        ok: true,
+        status: "submitted",
+        jobId,
+        detail: "the job was submitted; its outcome goes to the command line",
+      }),
+    })
   );
-  if (!card.approved) return card.refusal;
-  const { asked } = card;
-  // Approved: the click is the commit. The decision call is told as soon as the job exists (the job can take minutes);
-  // this command's own answer is the job's end.
-  let settled = false;
-  const settle = (result: unknown): void => {
-    if (settled) return;
-    settled = true;
-    asked.settle(result);
-  };
-  let result: unknown;
-  try {
-    // The same check the click made, now that the job is about to be submitted.
-    const again = port.describeSource(refId);
-    const recheck =
-      again.kind === "refresh"
-        ? await prepareArxivRefresh(runtime.library, refId, again, {})
-        : null;
-    if (!recheck?.ok || recheck.digest !== prepared.digest) {
-      result = {
-        ok: false,
-        status: "expired",
-        detail:
-          "the library or the document's annotations changed after the user confirmed; nothing was changed. Read again and ask only if it is still wanted",
-      };
-      settle(result);
-      return result;
-    }
-    result = await applyAttachArxiv(runtime.library, refId, {
-      ...context,
-      onSubmitted: (jobId) =>
-        settle({
-          ok: true,
-          status: "submitted",
-          jobId,
-          detail: "the job was submitted; its outcome goes to the command line",
-        }),
-    });
-  } catch (e) {
-    settle({ ok: false, status: "error", detail: e instanceof Error ? e.message : String(e) });
-    throw e;
-  }
-  settle(result);
-  return result;
 }
