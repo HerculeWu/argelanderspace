@@ -12,7 +12,7 @@
  * snapshot). Success adopts the response's bumped rev; a 409 adopts the
  * server's current document (the 409 body carries it) and toasts a conflict
  * note; other failures mark the save state `error`. `writer.changed` events
- * for the open id trigger a refetch — deferred (pendingExternal) while a
+ * for the open id trigger a refetch — deferred (rev-write-session) while a
  * local write/debounce is in flight; deletion of the open doc returns to the
  * list with a note.
  */
@@ -36,10 +36,12 @@ import {
   fetchNumbering,
   fetchTemplates,
   putManuscript,
+  type PutManuscriptResult,
   refreshNumbering,
   uploadAsset,
 } from "../api/writer";
 import { onWriterChanged } from "../api/ws";
+import { createRevWriteSession } from "../lib/rev-write-session";
 import {
   fileSlug,
   newCellId,
@@ -161,13 +163,31 @@ export function WriterEditor({
 
   // ---- write machinery (plans precedent) --------------------------------------
   const docRef = useRef<WriterManuscript | null>(null);
-  const writeChain = useRef<Promise<void>>(Promise.resolve());
-  const localWrites = useRef(0);
   const saveTimer = useRef<number | undefined>(undefined);
-  const pendingExternal = useRef(false);
+  /** The latest `refetchDoc`: the session is made once, its resync must run the render's current closure. */
+  const refetchRef = useRef<() => Promise<void>>(async () => {});
 
   /** What the server last confirmed. The local doc minus this is the unsaved draft. */
   const baseRef = useRef<WriterManuscript | null>(null);
+  /**
+   * The serial PUT chain, the rev adoption and the deferral of external changes (lib/rev-write-session). The debounce
+   * stays here: it is coupled to `dirtyRef`, the saved base and the 409 rebase, which only the Writer has. The
+   * debounce and unsent edits count as unwritten work, so `session.busy()` is true for a debounce not yet fired, a PUT in
+   * flight, and a save that failed (dirtyRef stays set). It is NOT the whole of "unsaved content": the 409 branch with no
+   * saved base sets dirty=false and `writeFailed`=true, so busy() is false there; a leave guard must read `writeFailed` too.
+   */
+  const [session] = useState(() =>
+    createRevWriteSession<WriterManuscript, Extract<PutManuscriptResult, { ok: false }>>({
+      put: putManuscript,
+      read: () => docRef.current,
+      // `applyDoc` is declared below; it runs only at call time, after the first render, and touches only `docRef`
+      // and `setDoc` (both stable), so the first render's closure is as good as any later one.
+      replace: (d) => applyDoc(d),
+      saved: (d) => { baseRef.current = d; },
+      holdsUnwritten: () => saveTimer.current !== undefined || dirtyRef.current,
+      resync: () => refetchRef.current(),
+    })
+  );
   const applyDoc = (d: WriterManuscript | null) => {
     // Unchanged cells keep their object identity (a save's answer or a refetch brings equal copies), so the memoized
     // cells are not typeset again for a document that only got a new rev.
@@ -268,7 +288,7 @@ export function WriterEditor({
       return;
     }
     // Do not let a slow external GET overwrite edits made while it was in flight.
-    if (writeBusy()) { pendingExternal.current = true; return; }
+    if (session.deferIfBusy()) return;
     const previous = docRef.current;
     if (previous && d.rev < previous.rev) return;
     adoptServerDoc(d);
@@ -280,24 +300,19 @@ export function WriterEditor({
   };
 
   // ---- autosave: debounce → serial PUT chain --------------------------------------
-  const writeBusy = () => localWrites.current > 0 || saveTimer.current !== undefined || dirtyRef.current;
+  refetchRef.current = refetchDoc;
 
   const flushSave = (): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = undefined;
-    writeChain.current = writeChain.current.then(async () => {
+    return session.enqueue(async (put) => {
       const snapshot = docRef.current;
       if (!snapshot || !dirtyRef.current) return;
       dirtyRef.current = false;
-      localWrites.current++;
       setSaveState("saving");
       try {
-        const res = await putManuscript(snapshot);
+        const res = await put(snapshot);
         if (res.ok) {
-          // adopt the bumped rev; keep newer optimistic edits, if any
-          const cur = docRef.current;
-          baseRef.current = res.doc;
-          if (cur) applyDoc(cur === snapshot ? res.doc : { ...cur, rev: res.doc.rev });
           writeFailed.current = false;
           setSaveState(dirtyRef.current ? "saving" : "saved");
         } else if (res.conflict) {
@@ -336,16 +351,8 @@ export function WriterEditor({
         writeFailed.current = true;
         setSaveState("error");
         showToast(t("writer.toast.saveFailed"));
-      } finally {
-        localWrites.current--;
-        if (!writeBusy() && pendingExternal.current) {
-          // an external change arrived while we were writing — resync now
-          pendingExternal.current = false;
-          void refetchDoc();
-        }
       }
     });
-    return writeChain.current;
   };
 
   /** The Render button (and Shift+Enter). `copilot` marks a render made for a Copilot view action (the service no longer refuses it for lack of a sandbox). */
@@ -385,8 +392,7 @@ export function WriterEditor({
         if (msg.cause === "template" || msg.id === undefined) {
           void loadTemplatesNow();
           // I031: a changed template marks previews stale via draft keys; no auto-compile.
-          if (writeBusy()) pendingExternal.current = true;
-          else void refetchDoc();
+          session.externalChanged();
           return;
         }
         if (msg.id !== id) return; // another manuscript — the list refreshes itself
@@ -400,11 +406,7 @@ export function WriterEditor({
           void fetchNumbering(id).then(acceptNumbering);
           return;
         }
-        if (writeBusy()) {
-          pendingExternal.current = true;
-          return;
-        }
-        void refetchDoc();
+        session.externalChanged();
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [id]

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspace } from "../argelander/workspace";
 import { fetchLibrary } from "../api/library";
-import { fetchPlans, fetchUndoableState, putPlans, undoServerDelete } from "../api/plans";
+import { fetchPlans, fetchUndoableState, type PutPlansResult, putPlans, undoServerDelete } from "../api/plans";
 import { onLibraryChanged, onPlanChanged } from "../api/ws";
 import { Icon } from "../lib/icons";
 import { newPlanId, newTaskId } from "../lib/planIds";
+import { createRevWriteSession } from "../lib/rev-write-session";
 import type { LibraryData } from "../library/types";
 import { BoardMode } from "./BoardMode";
 import { FocusView } from "./FocusView";
@@ -45,7 +46,7 @@ import { TimelineMode } from "./TimelineMode";
 // trigger a full reload — except the echo of our own PUT (the response
 // already resynced us; an in-flight write must not be clobbered). An
 // EXTERNAL change arriving while our write chain is busy is not skipped but
-// deferred: it sets pendingExternal and reloads once the chain drains.
+// deferred: the write session (lib/rev-write-session) reloads once the chain drains.
 //
 // Known boundary, accepted: the write chain is in-memory, so closing the tab
 // with an in-flight PUT loses that last optimistic edit (the document on
@@ -73,8 +74,6 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
   const [doc, setDoc] = useState<PlansFile | null>(null);
   const docRef = useRef<PlansFile | null>(null);
   const reloadGen = useRef(0);
-  const writeChain = useRef<Promise<void>>(Promise.resolve());
-  const localWrites = useRef(0);
   const pendingSaves = useRef(0);
   const [saveState, setSaveState] = useState<PlanPage["saveState"]>("saved");
   const viewElement = useRef<HTMLDivElement>(null);
@@ -96,7 +95,6 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
     document.addEventListener("selectionchange", captureSelection);
     return () => document.removeEventListener("selectionchange", captureSelection);
   }, []);
-  const pendingExternal = useRef(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const loadFailedRef = useRef(false);
   loadFailedRef.current = loadFailed && !docRef.current;
@@ -172,17 +170,17 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
   // PUTs is suppressed (their responses carry the fresh state already) — but
   // a change arriving while the write chain is busy might be EXTERNAL (CLI),
   // so it is deferred, not dropped: reload once the chain drains.
-  useEffect(
-    () =>
-      onPlanChanged(() => {
-        if (localWrites.current > 0) {
-          pendingExternal.current = true;
-          return;
-        }
-        void reload();
-      }),
-    [reload]
+  // useState, not useMemo: the session holds the chain and the counts, which a discarded cache would reset.
+  // `applyDoc` and `reload` are stable (useCallback with stable deps), so the first render's closures stay right.
+  const [session] = useState(() =>
+    createRevWriteSession<PlansFile, Extract<PutPlansResult, { ok: false }>>({
+      put: putPlans,
+      read: () => docRef.current,
+      replace: applyDoc,
+      resync: reload,
+    })
   );
+  useEffect(() => onPlanChanged(() => session.externalChanged()), [session]);
 
   // Library payload: the sidebar's project head + the drawer's link
   // candidates (live-first; the fixture fallback is fine for both).
@@ -212,10 +210,9 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
       applyDoc(next); // optimistic
       const gen = reloadGen.current;
       let outcome: SaveResult = { ok: false, conflict: false };
-      const done = writeChain.current.then(async () => {
+      const done = session.enqueue(async (put) => {
         const snapshot = docRef.current;
         if (!snapshot) return;
-        localWrites.current++;
         try {
           if (reloadGen.current !== gen) {
             // An earlier failed write (or an external change) reloaded the doc after this optimistic
@@ -224,11 +221,9 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
             outcome = { ok: false, conflict: true };
             return;
           }
-          const res = await putPlans(snapshot);
+          const res = await put(snapshot);
           if (res.ok) {
             outcome = { ok: true };
-            // adopt the bumped rev; keep newer optimistic edits, if any
-            applyDoc(docRef.current === snapshot ? res.doc : { ...(docRef.current as PlansFile), rev: res.doc.rev });
           } else {
             outcome = { ok: false, conflict: res.conflict };
             setSaveState("error");
@@ -236,20 +231,13 @@ export function PlanView({ paneId, onContext, onController }: { paneId?: number;
             flash(res.conflict ? t("plan.notice.conflict") : t("plan.notice.saveFailed"));
           }
         } finally {
-          localWrites.current--;
           pendingSaves.current--;
           setSaveState((previous) => previous === "error" ? "error" : pendingSaves.current ? "pending" : "saved");
-          if (localWrites.current === 0 && pendingExternal.current) {
-            // an external change arrived while we were writing — resync now
-            pendingExternal.current = false;
-            void reload();
-          }
         }
       });
-      writeChain.current = done;
       return done.then(() => outcome);
     },
-    [applyDoc, reload, flash]
+    [applyDoc, reload, flash, session]
   );
 
   // ---- operations (all through mutate) ------------------------------------ //
