@@ -14,7 +14,6 @@ import {
   ConversationSchema,
   type ConversationSnapshot,
   type CopilotCompaction,
-  type CopilotConfirmation,
   type CopilotConfirmationDecision,
   type CopilotContextReference,
   CopilotContextReferenceSchema,
@@ -38,7 +37,6 @@ import {
   IMAGE_BYTES_PER_TOKEN,
   imageTokens,
   mailKey,
-  OPERATION_CONFIRMATION_TYPE,
   OPERATION_JOURNAL_TYPE,
   type OperationConfirmation,
   type OperationJournal,
@@ -95,12 +93,11 @@ import {
   planCompaction,
   withReferences,
 } from "./copilot-compaction.js";
+import { ConfirmationLifecycle } from "./copilot-confirmation-lifecycle.js";
 import {
   type ConfirmationKind,
   type ConfirmationKinds,
   type ConfirmationTrigger,
-  confirmationCard,
-  confirmationRecord,
   createConfirmationKinds,
 } from "./copilot-confirmations/index.js";
 import {
@@ -134,13 +131,7 @@ import {
 } from "./copilot-resources.js";
 import type { ShelfOpDeps } from "./copilot-shelf-tool.js";
 import { TEXT_TOOL_NAME, type TextOpDeps } from "./copilot-text-tool.js";
-import type {
-  ConfirmationOutcome,
-  ConfirmationPort,
-  KnownOperation,
-  OperationJournalPort,
-  ToolHostContext,
-} from "./copilot-tool-kit.js";
+import type { KnownOperation, OperationJournalPort, ToolHostContext } from "./copilot-tool-kit.js";
 import {
   assembleRunTools,
   COPILOT_TOOL_NAMES,
@@ -282,12 +273,6 @@ interface PendingViewAction {
   cancelled?: boolean;
   timer?: NodeJS.Timeout;
   resolve: (result: CopilotViewActionResult | null) => void;
-}
-interface PendingConfirmation {
-  confirmation: CopilotConfirmation;
-  loaded: Loaded;
-  state: RunState;
-  resolve: (outcome: ConfirmationOutcome) => void;
 }
 /** Actions whose view report waits for an ADS exploration request (one seed: similar, then useful). */
 function readingKeysOf(context: PageContext, coverage?: ContextCoverage): string[] {
@@ -508,10 +493,23 @@ export class CopilotHost {
   private kinds: ConfirmationKinds = createConfirmationKinds(undefined);
   private deliverToView?: ViewDelivery;
   private readonly pendingViewActions = new Map<string, PendingViewAction>();
-  /** Deletes waiting for the real user. In memory only: a restart revives none of them. */
-  private readonly confirmations = new Map<string, PendingConfirmation>();
-  /** What each confirmation ended as in this process, so a repeated click gets the same answer. */
-  private readonly settledConfirmations = new Map<string, "approved" | "declined" | "expired">();
+  /**
+   * The human confirmation cards: waiting cards (in memory only) and what became of each. It also writes
+   * `loaded.record.run` for the running <-> waiting-for-user transitions and `loaded.fileAllow` on a remembered click.
+   */
+  private readonly confirmations = new ConfirmationLifecycle<Loaded>({
+    // Every callback goes through this instance on each call: a test (or a later change) may replace a method.
+    durableAppend: (loaded, customType, data) => this.durableAppend(loaded, customType, data),
+    save: (record) => this.save(record),
+    emit: (loaded) => this.emit(loaded),
+    failure: (error) => this.failure(error),
+    refuse: (code) => new CopilotError(code),
+    hasView: (viewId) => this.views.has(viewId),
+    isClosed: () => this.closed,
+    kinds: () => this.kinds,
+    journaled: (loaded, toolCallId) =>
+      this.journalEntries(loaded).some((entry) => entry.toolCallId === toolCallId),
+  });
   /** Task deletes that can still be undone (8-second window): one registry for the tool, the panel and the Plan page. */
   readonly taskUndo = new TaskUndoRegistry();
   private closed = false;
@@ -1019,7 +1017,7 @@ export class CopilotHost {
               (item) => item.toolCallId === part.id && item.phase === "done"
             );
             const confirmation =
-              outcomes.has(part.id) || journaled ? null : this.confirmationState(loaded, part.id);
+              outcomes.has(part.id) || journaled ? null : this.confirmations.state(loaded, part.id);
             const stored = CopilotOperationSchema.safeParse(
               outcomes.has(part.id) ? outcomes.get(part.id) : journaled?.result?.operation
             );
@@ -1196,9 +1194,7 @@ export class CopilotHost {
         !isLive(loaded.record.run?.status) &&
         loaded.record.run?.status !== "stopping" &&
         canCompact(loaded.manager.getBranch(), compactionSettings(Number.POSITIVE_INFINITY)),
-      confirmations: [...this.confirmations.values()]
-        .filter((pending) => pending.loaded === loaded)
-        .map((pending) => pending.confirmation),
+      confirmations: this.confirmations.shown(loaded),
       stream: loaded.stream,
       live: this.liveOf(loaded),
       eventCursor: { instanceId: this.instanceId, seq: this.seq },
@@ -1410,7 +1406,7 @@ export class CopilotHost {
     this.cancelViewActions(state.runId);
     // A delete the user has not confirmed is withdrawn, not executed. One they already clicked is committed (like
     // the page's "Delete permanently") and finishes: Stop does not undo it, the tool call tracks it.
-    this.expireConfirmations((pending) => pending.state === state, "stopped");
+    this.confirmations.expireRun(state);
     void state.session.abort().catch(() => {});
     return this.snapshot(id);
   }
@@ -1423,226 +1419,18 @@ export class CopilotHost {
       }
   }
 
-  // ---- Human confirmation (ticket 11) ------------------------------------------------ //
+  // ---- Human confirmation (ticket 11): the lifecycle lives in copilot-confirmation-lifecycle.ts ---- //
 
-  private confirmationEntries(loaded: Loaded): OperationConfirmation[] {
-    return loaded.manager
-      .getEntries()
-      .filter(
-        (entry) => entry.type === "custom" && entry.customType === OPERATION_CONFIRMATION_TYPE
-      )
-      .map((entry) => (entry as { data: OperationConfirmation }).data);
+  /** A change notification may make a pending card obsolete (see {@link ConfirmationLifecycle.revalidate}). */
+  revalidate(trigger: ConfirmationTrigger): Promise<void> {
+    return this.confirmations.revalidate(trigger);
   }
-  private pendingFor(loaded: Loaded, toolCallId: string) {
-    return [...this.confirmations.values()].find(
-      (pending) => pending.loaded === loaded && pending.confirmation.toolCallId === toolCallId
-    );
-  }
-  /**
-   * What the saved record proves about a tool call that has no result. A confirmation that is not pending in
-   * THIS process and never reached a write is expired: the user can no longer act on it, nothing was deleted.
-   */
-  private confirmationState(
-    loaded: Loaded,
-    toolCallId: string
-  ): "pending" | "declined" | "expired" | null {
-    const entries = this.confirmationEntries(loaded).filter(
-      (entry) => entry.toolCallId === toolCallId
-    );
-    if (!entries.length) return null;
-    if (this.pendingFor(loaded, toolCallId)) return "pending";
-    // What the saved record says the user decided wins over "expired".
-    if (entries.some((entry) => entry.phase === "resolved" && entry.outcome === "declined"))
-      return "declined";
-    const began = this.journalEntries(loaded).some((entry) => entry.toolCallId === toolCallId);
-    return began ? null : "expired";
-  }
-  /** The port the `plan` tool asks. The tool gets only the user's decision back; it holds no id and no way to answer. */
-  private confirmationPort(loaded: Loaded, state: RunState): ConfirmationPort {
-    return {
-      request: (entry) => {
-        if (state.stopRequested || this.closed)
-          return Promise.resolve({ outcome: "expired", reason: "stopped" } as const);
-        const kind = this.kindOf(entry.action);
-        // Made in memory only: the card is registered and shown after its record is saved.
-        const confirmation = confirmationCard(kind, randomUUID(), state.runId, entry);
-        // Saved before the card exists: whatever the user sees can be explained by the record after a restart.
-        this.durableAppend(
-          loaded,
-          OPERATION_CONFIRMATION_TYPE,
-          confirmationRecord(kind, confirmation, "requested")
-        );
-        return new Promise<ConfirmationOutcome>((resolve) => {
-          this.confirmations.set(confirmation.id, {
-            confirmation,
-            loaded,
-            state,
-            resolve,
-          });
-          try {
-            this.setWaiting(loaded, state, true);
-          } catch {
-            /* the waiting state stays in memory; a restart sees an interrupted run either way */
-          }
-          this.emit(loaded);
-        });
-      },
-    };
-  }
-  /** Moves the run to/from waiting-for-user. A Stop that already moved it on is never overwritten. */
-  private setWaiting(loaded: Loaded, state: RunState, waiting: boolean): void {
-    const status = loaded.record.run?.status;
-    const stillPending = [...this.confirmations.values()].some(
-      (pending) => pending.state === state
-    );
-    if (waiting) {
-      if (status !== "running") return;
-    } else if (status !== "waiting-for-user" || stillPending) return;
-    loaded.record = {
-      ...loaded.record,
-      run: { id: state.runId, status: waiting ? "waiting-for-user" : "running", error: null },
-    };
-    this.save(loaded.record);
-  }
-  private settleConfirmation(id: string, result: ConfirmationOutcome): void {
-    const pending = this.confirmations.get(id);
-    if (!pending) return;
-    this.confirmations.delete(id);
-    // Bounded: only a repeated click shortly after the decision needs the answer.
-    if (this.settledConfirmations.size >= 200)
-      this.settledConfirmations.delete(this.settledConfirmations.keys().next().value as string);
-    this.settledConfirmations.set(
-      id,
-      result.outcome === "approved"
-        ? "approved"
-        : result.outcome === "declined"
-          ? "declined"
-          : "expired"
-    );
-    pending.resolve(result);
-    try {
-      this.setWaiting(pending.loaded, pending.state, false);
-    } catch {
-      /* in-memory state is already right; the next save retries */
-    }
-    this.emit(pending.loaded);
-  }
-  private recordResolution(
-    pending: { loaded: Loaded; confirmation: CopilotConfirmation },
-    outcome: "approved" | "declined" | "expired"
-  ): void {
-    const { confirmation } = pending;
-    this.durableAppend(
-      pending.loaded,
-      OPERATION_CONFIRMATION_TYPE,
-      confirmationRecord(this.kindOf(confirmation.action), confirmation, "resolved", outcome)
-    );
-  }
-  private expireConfirmations(
-    match: (pending: PendingConfirmation) => boolean,
-    reason: "stale" | "stopped" | "closed"
-  ): void {
-    for (const [id, pending] of [...this.confirmations])
-      if (match(pending)) {
-        try {
-          this.recordResolution(pending, "expired");
-        } catch {
-          /* the record still shows the request as unresolved, which reads as expired */
-        }
-        this.settleConfirmation(id, { outcome: "expired", reason });
-      }
-  }
-  /** The kind of one action, as the host uses it (each kind is typed by its own action). */
-  private kindOf(action: ConfirmationKind["action"]): ConfirmationKind {
-    return this.kinds[action] as ConfirmationKind;
-  }
-  /**
-   * A change notification (plans, Writer, or a library/Doc/annotation change) may make a pending card obsolete: each
-   * kind it concerns is checked again, and only a value that really changed ends a card. A system error leaves it
-   * pending: it is reported at the click, never as a change. Click time is still the authority.
-   */
-  async revalidate(trigger: ConfirmationTrigger): Promise<void> {
-    for (const pending of [...this.confirmations.values()]) {
-      const kind = this.kindOf(pending.confirmation.action);
-      if (kind.revalidateOn !== trigger) continue;
-      const check = await kind.check(pending.confirmation);
-      if (check === "changed" && this.confirmations.get(pending.confirmation.id) === pending)
-        this.expireConfirmations((item) => item === pending, "stale");
-    }
-  }
-  /**
-   * The real UI's answer. It must come from a published view, repeat the object and version the card
-   * showed, and arrive while that version is still current; anything else is refused without effect.
-   */
-  async decide(
+  /** The real UI's answer to a card (see {@link ConfirmationLifecycle.decide}). */
+  decide(
     id: string,
     body: CopilotConfirmationDecision
   ): Promise<{ status: "approved" | "declined" }> {
-    if (!this.views.has(body.viewId)) throw new CopilotError("stale");
-    const pending = this.confirmations.get(id);
-    const wanted = body.decision === "approve" ? "approved" : "declined";
-    if (!pending) {
-      const settled = this.settledConfirmations.get(id);
-      if (settled === wanted) return { status: wanted };
-      throw new CopilotError(settled ? "stale" : "not_found");
-    }
-    const { confirmation } = pending;
-    const kind = this.kindOf(confirmation.action);
-    // A Doc or manuscript delete can take the open object away from the bound view and the leave guard (unsaved
-    // drafts) is asked by the clicking tab about ITS object: only the view this run is bound to may decide it (the
-    // rule of ticket 12).
-    if (kind.boundToNavView && body.viewId !== pending.state.navViewId)
-      throw new CopilotError("stale");
-    if (
-      confirmation.action !== body.action ||
-      confirmation.object.id !== body.objectId ||
-      confirmation.baseRev !== body.baseRev
-    )
-      throw new CopilotError("stale");
-    // "Allow for this session" exists for the file and command cards only, and only goes with an approval.
-    if (body.remember && (!kind.remembers || wanted !== "approved"))
-      throw new CopilotError("invalid_input");
-    if (wanted === "approved") {
-      const check = await kind.check(confirmation);
-      // The check awaited: another decision, a Stop or a recheck may have settled this card meanwhile. Never append a
-      // second resolution; the approving tab is answered by what the card ended as (same answer as a repeated click).
-      if (this.confirmations.get(id) !== pending) {
-        const settled = this.settledConfirmations.get(id);
-        if (settled === wanted) return { status: wanted };
-        throw new CopilotError("stale");
-      }
-      if (typeof check === "object") {
-        // not a change: the real reason goes to the user (the click) and to the model (the tool result)
-        try {
-          this.recordResolution(pending, "expired");
-        } catch {
-          /* the record still shows the request as unresolved, which reads as expired */
-        }
-        this.settleConfirmation(id, { outcome: "expired", reason: "error", detail: check.error });
-        throw new CopilotError("unreadable");
-      }
-      if (check === "changed") {
-        this.expireConfirmations((item) => item === pending, "stale");
-        throw new CopilotError("stale");
-      }
-    }
-    // The check above may have awaited: another decision, a Stop or a change may have settled it meanwhile.
-    if (this.confirmations.get(id) !== pending) throw new CopilotError("stale");
-    // The decision is saved before the tool hears it; if that fails the request stays pending.
-    try {
-      this.recordResolution(pending, wanted);
-    } catch (error) {
-      throw this.failure(error);
-    }
-    // The standing allowance is set here, by the click, before the tool hears the answer; the tool can only read it.
-    if (body.remember && kind.remembers) pending.loaded.fileAllow[kind.remembers] = true;
-    this.settleConfirmation(
-      id,
-      wanted === "approved" && body.remember
-        ? { outcome: "approved", remember: true }
-        : { outcome: wanted }
-    );
-    return { status: wanted };
+    return this.confirmations.decide(id, body);
   }
   private registerUndo(
     conversationId: string,
@@ -1773,7 +1561,7 @@ export class CopilotHost {
       },
       runId: state.runId,
       journal: this.journalPort(loaded, state.runId),
-      confirm: this.confirmationPort(loaded, state),
+      confirm: this.confirmations.port(loaded, state),
     };
   }
   private journalPort(loaded: Loaded, runId: string): OperationJournalPort {
@@ -1882,7 +1670,8 @@ export class CopilotHost {
           )
       )
       .map((entry) => `- ${label(entry)} (operationId ${entry.operationId})`);
-    const askedToDelete = this.confirmationEntries(loaded)
+    const askedToDelete = this.confirmations
+      .entries(loaded)
       .filter(
         (entry) =>
           entry.runId === runId &&
@@ -1919,7 +1708,7 @@ export class CopilotHost {
         // deleted, and the old authorization is gone with the process.
         const confirmed =
           !done && !journal.some((item) => item.toolCallId === part.id)
-            ? this.confirmationState(loaded, part.id)
+            ? this.confirmations.state(loaded, part.id)
             : null;
         const expired = confirmed === "expired";
         const declined = confirmed === "declined";
@@ -3435,7 +3224,7 @@ export class CopilotHost {
       pending.resolve(null);
     }
     this.pendingViewActions.clear();
-    this.expireConfirmations(() => true, "closed");
+    this.confirmations.expireAll();
     for (const loaded of this.loaded.values()) {
       if (loaded.run) loaded.run.stopRequested = true;
       loaded.compaction?.abort.abort();

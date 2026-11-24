@@ -637,13 +637,16 @@ test("a decline that reached the record before a crash shows as declined, not ex
   const id = await start(view);
   await fx.card(id);
   // The user's decline is saved, then the process dies before the tool result is.
-  const pending = [
-    ...(fx.host as unknown as { confirmations: Map<string, unknown> }).confirmations.values(),
-  ][0];
-  (fx.host as unknown as { recordResolution: (p: unknown, o: string) => void }).recordResolution(
-    pending,
-    "declined"
-  );
+  // No front door lies between the saved decline and the settling: reach into the confirmation lifecycle for it.
+  const lifecycle = (
+    fx.host as unknown as {
+      confirmations: {
+        cards: Map<string, unknown>;
+        recordResolution: (p: unknown, o: string) => void;
+      };
+    }
+  ).confirmations;
+  lifecycle.recordResolution([...lifecycle.cards.values()][0], "declined");
   fx.restart();
   expect((await operations(id)).map((o) => o.status)).toEqual(["declined"]);
   expect((await fx.request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
