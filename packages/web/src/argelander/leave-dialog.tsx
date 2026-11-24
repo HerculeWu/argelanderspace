@@ -4,7 +4,7 @@ import { ActionButton, Dialog } from "../ui";
 import { registerWorkspaceLeaveGuard, type LeaveOrigin } from "./workspace";
 
 /**
- * The one question the leave guards of the Doc views and the Writer manuscript delete ask (the argument graph page asks
+ * The one question the leave guards of the Doc views, the Writer pane and the Writer manuscript delete ask (the argument graph page asks
  * the same, worded alike): "this would lose unsaved work: keep it or discard it?", in the app's own `Dialog` (never
  * `window.confirm`; only the browser's `beforeunload` prompt stays native). Stay is the safe default (initial focus,
  * Esc, backdrop, close button).
@@ -178,12 +178,17 @@ export function DocLeaveScope({ children }: { children: ReactNode }) {
  * declaration also drives the browser's `beforeunload` prompt.
  * Inside a `DocLeaveScope` it joins the Doc's one question; on its own (a view rendered without the Doc around it) it
  * registers its own guard and returns the dialog to render. `describe` is read when the question is asked.
+ * `guardScope` is for a page that is not a Doc view (the Writer): it always registers its own guard, spoken for that
+ * view and pane (`{ view: "write", paneId }`), so only leaving that pane asks, never a Doc switch.
  */
-export function useUnsavedSource(describe: () => string | null): ReactNode {
-  const scope = useContext(SourcesContext);
+export function useUnsavedSource(describe: () => string | null, guardScope?: { view: string; paneId?: number }): ReactNode {
+  const docScope = useContext(SourcesContext);
+  const scope = guardScope ? null : docScope;
   const own = useLeaveDialog();
   const latest = useRef(describe);
   latest.current = describe;
+  const view = guardScope?.view;
+  const paneId = guardScope?.paneId;
   // inside a scope the scope owns the one listener; on its own the hook raises the browser prompt itself
   useBeforeUnloadGuard(() => latest.current() !== null, scope === null);
   useEffect(() => {
@@ -192,10 +197,13 @@ export function useUnsavedSource(describe: () => string | null): ReactNode {
       scope.add(read);
       return () => void scope.delete(read);
     }
-    return registerWorkspaceLeaveGuard((origin) => {
-      const line = read();
-      return line === null ? true : own.ask([line], origin);
-    });
-  }, [scope, own.ask]);
+    return registerWorkspaceLeaveGuard(
+      (origin) => {
+        const line = read();
+        return line === null ? true : own.ask([line], origin);
+      },
+      view === undefined ? {} : { view, ...(paneId === undefined ? {} : { paneId }) }
+    );
+  }, [scope, own.ask, view, paneId]);
   return scope ? null : own.dialog;
 }

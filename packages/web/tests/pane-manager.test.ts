@@ -390,6 +390,27 @@ describe("leave-draft protection on a Library pane (an unsaved argument draft, t
   });
 });
 
+describe("leave-draft protection on a Writer pane (an unsaved manuscript edit, architecture-deepening-2 ticket 07)", () => {
+  it("switching away from, or closing, a Writer pane asks with its view and id; refused, nothing moves", () => {
+    const asked: [string, number | undefined][] = [];
+    let allow = false;
+    const manager = createPaneManager({ panes: [{ id: 1, view: "write", size: 1 }, { id: 2, view: "plan", size: 1 }], activeId: 1, pages: [page("write")], confirmLeave: (view, paneId) => {
+      asked.push([view, paneId]);
+      return allow;
+    } });
+    expect(manager.setActiveView("write")).toBe(true); // not leaving
+    expect(asked).toEqual([]);
+    expect(manager.setActiveView("plan")).toBe(false);
+    expect(manager.setPaneView(1, "library")).toBe(false);
+    expect(manager.close(1)).toBe(false);
+    expect(asked).toEqual([["write", 1], ["write", 1], ["write", 1]]);
+    expect(manager.getState().panes.map((p) => p.view)).toEqual(["write", "plan"]);
+    allow = true;
+    expect(manager.setActiveView("plan")).toBe(true);
+    expect(manager.getState().panes[0]!.view).toBe("plan");
+  });
+});
+
 describe("a leave guard that answers later (the argument graph's dialog, ticket 05 fix round A)", () => {
   const setupLate = () => {
     const asked: { view: string; paneId: number | undefined; answer: (ok: boolean) => void }[] = [];

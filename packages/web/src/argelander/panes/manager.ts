@@ -67,8 +67,8 @@ export function createPaneManager(options: PaneManagerOptions) {
     const adapter = adapters.get(paneId);
     return adapter && adapter.page === page ? adapter : undefined;
   };
-  /** Leaving a pane whose view holds unsaved user work: a Doc, or the Library page with an argument draft. */
-  const guarded = (pane: Pane | undefined) => pane?.view === "doc" || pane?.view === "library";
+  /** Leaving a pane whose view can hold unsaved user work: a Doc, the Library page (an argument draft), the Writer (a manuscript edit). */
+  const guarded = (pane: Pane | undefined) => pane?.view === "doc" || pane?.view === "library" || pane?.view === "write";
   const leaves = (pane: Pane | undefined, view?: string) => guarded(pane) && view !== pane?.view;
   /**
    * Runs `change` once leaving `pane` is allowed: at once (true), never (false), or when a pending decision says yes

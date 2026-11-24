@@ -864,7 +864,7 @@ input, textarea { font-family: inherit; color: inherit; }
 .plan-undo-x { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--text-faint); flex: none; }
 .plan-undo-x:hover { background: var(--hover); color: var(--text); }
 /* The app's short status notices, top centre: a refused leave (a modal dialog is open and work is unsaved;
-   leave-dialog.tsx, rendered by the Shell or by a Doc's DocLeaveScope) and a Doc found deleted on Back/Forward or a deep
+   leave-dialog.tsx, rendered by the Shell, by a Doc's DocLeaveScope or by the Writer editor) and a Doc found deleted on Back/Forward or a deep
    link (Shell.tsx, owner-review-observations ticket 11). Both sit outside the reader's .reader-root, so they take the
    shell's tokens. Fixed under the title bar, above the dialog overlay (z-index 250): the Reader's .ann-toast sits at the
    bottom of its own pane, whose height and wrapping vary, so they never meet. The two notices can be up at once (a Back

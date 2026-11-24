@@ -472,6 +472,21 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     const afterDocAsked = (): boolean => {
       const { panes: current, activeId } = manager.getState();
       const replaced = current.some((p) => p.view === "doc") ? undefined : parkedPane() ?? current.find((p) => p.id === activeId);
+      // a Writer pane with unsaved edits is asked the same way (nothing asked it before: only the Library page's draft is
+      // asked ahead by the caller, `libraryAsked`). A refusal leaves the history alone.
+      if (replaced?.view === "write") {
+        const askedAt = browser.location().href;
+        const verdict = leave.ask("write", replaced.id, opts.origin);
+        if (verdict === true) {
+          apply();
+          return true;
+        }
+        if (verdict === false) return false;
+        // a late yes counts only while the address is still the one asked at (a later navigation decides for itself);
+        // a no changes nothing, history included
+        void verdict.then((yes) => yes && browser.location().href === askedAt && apply());
+        return false;
+      }
       if (replaced?.view === "library" && !opts.libraryAsked) {
         const askedAt = browser.location().href;
         const verdict = leave.ask("library", replaced.id, opts.origin);
@@ -800,10 +815,26 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
       change();
       then?.();
     };
-    if (pane.view !== "doc") return apply();
+    if (pane.view !== "doc" && pane.view !== "write") return apply();
     // the traversal the Doc's own late yes let through (settleDocQuestion): asked already
     if (takeAllowed("doc", href)) return apply();
     if (pendingLeave?.href === href) return;
+    if (pane.view === "write") {
+      // A Writer pane (unsaved edits) is asked too, but a refusal leaves the history alone: the
+      // person stays in the Writer and loses nothing; the address may name the entry the browser moved to.
+      const verdict = leave.ask("write", pane.id, "user");
+      if (verdict === true) return apply();
+      if (verdict === false) return;
+      const mine = { href };
+      pendingLeave = mine;
+      void verdict.then((yes) => {
+        if (pendingLeave !== mine) return;
+        pendingLeave = null;
+        // void when the address moved on while the question was open (a later Back/Forward asks for itself)
+        if (yes && browser.location().href === href) apply();
+      });
+      return;
+    }
     // Until the answer is yes the open Doc's address is pushed back over the entry the browser moved to: that entry, and
     // the record it carries, stay for a later Back.
     const verdict = leave.ask("doc", pane.id, "user");

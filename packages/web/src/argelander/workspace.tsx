@@ -97,7 +97,7 @@ const leaveGuards = new Map<LeaveGuard, GuardScope>();
 
 /**
  * Register a transient user-data leave guard for workspace navigation. A guard with a `view` (the Library page's
- * unsaved argument draft) only speaks when its page is being left or unmounted: a pane of that view is switched or
+ * unsaved argument draft; the Writer's unsaved manuscript edits, `{ view: "write", paneId }`) only speaks when its page is being left or unmounted: a pane of that view is switched or
  * closed (`scope.paneId` narrows it to that one pane), never when a Doc is switched.
  */
 export function registerWorkspaceLeaveGuard(guard: LeaveGuard, scope: string | GuardScope = {}): () => void {

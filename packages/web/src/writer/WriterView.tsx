@@ -121,6 +121,7 @@ export function WriterView({ paneId, onContext, onController }: { paneId?: numbe
     <WriterEditor
       key={`${openId}:${session}`}
       id={openId}
+      paneId={paneId}
       onPage={setEditorPage}
       registerLeave={registerLeave}
       registerControls={registerControls}

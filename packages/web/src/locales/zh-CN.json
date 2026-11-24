@@ -1010,6 +1010,7 @@
       "userLabel": "用户导言区",
       "note": "模板管理的导言区为只读。用户导言区插入到模板定义的扩展点。"
     },
+    "unsavedLeave": "这篇稿件有改动还没保存，现在离开会丢弃这些改动。",
     "toast": {
       "cellRendered": "Cell 已渲染",
       "inserted": "已插入 {{text}}",

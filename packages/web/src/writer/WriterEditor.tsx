@@ -41,6 +41,7 @@ import {
   uploadAsset,
 } from "../api/writer";
 import { onWriterChanged } from "../api/ws";
+import { useUnsavedSource } from "../argelander/leave-dialog";
 import { createRevWriteSession } from "../lib/rev-write-session";
 import {
   fileSlug,
@@ -101,6 +102,7 @@ interface Caret {
 
 export function WriterEditor({
   id,
+  paneId,
   onBack,
   onGone,
   onPage,
@@ -108,6 +110,8 @@ export function WriterEditor({
   registerControls,
 }: {
   id: string;
+  /** The pane the editor sits in: its unsaved edits are asked about when that pane is switched or closed. */
+  paneId?: number;
   /** The editor's own controls a Copilot view action presses (cell clicks, panel folds, tabs, warning close, Export). */
   registerControls?: (controls: WriterEditorControls | null) => void;
   /** What this editor tells the Copilot (saved manuscript, unsaved draft, selection...); null when it unmounts. */
@@ -173,8 +177,9 @@ export function WriterEditor({
    * The serial PUT chain, the rev adoption and the deferral of external changes (lib/rev-write-session). The debounce
    * stays here: it is coupled to `dirtyRef`, the saved base and the 409 rebase, which only the Writer has. The
    * debounce and unsent edits count as unwritten work, so `session.busy()` is true for a debounce not yet fired, a PUT in
-   * flight, and a save that failed (dirtyRef stays set). It is NOT the whole of "unsaved content": the 409 branch with no
-   * saved base sets dirty=false and `writeFailed`=true, so busy() is false there; a leave guard must read `writeFailed` too.
+   * flight, and a save that failed (dirtyRef stays set): that is what the leave guard reads as "unsaved". The 409 branch
+   * with no saved base sets dirty=false and `writeFailed`=true, so busy() is false there on purpose: the server's document
+   * has replaced the local one, so nothing is left to lose.
    */
   const [session] = useState(() =>
     createRevWriteSession<WriterManuscript, Extract<PutManuscriptResult, { ok: false }>>({
@@ -497,6 +502,15 @@ export function WriterEditor({
     return () => registerLeave?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registerLeave]);
+  // Leaving this pane (a view switch or close, the browser's Back) or closing the tab with the manuscript not saved asks
+  // the shared leave question; the Copilot is refused instead. Unsaved = `session.busy()`: a debounce not yet fired, a
+  // save in flight, or still dirty (a failed save keeps `dirtyRef` set). `writeFailed` alone is not unsaved: it is set
+  // without dirty only by the 409 branch with no saved base, where the server's document has already replaced the local
+  // one and there is nothing left to lose (and that branch cannot be reached once the manuscript is loaded).
+  const leaveDialog = useUnsavedSource(
+    () => (session.busy() ? t("writer.unsavedLeave") : null),
+    { view: "write", ...(paneId === undefined ? {} : { paneId }) }
+  );
 
   if (doc === undefined || templates === null) {
     return (
@@ -800,7 +814,10 @@ export function WriterEditor({
   const typeMenuTypes: CellType[] = [...new Set([...template.types, "latex" as const])];
 
   // ---- render -------------------------------------------------------------------
+  // the leave dialog is a sibling of the root, not inside it: a portal still bubbles React events to its parent, and the
+  // root's Shift+Enter handler would otherwise render the manuscript from a key pressed on the dialog's buttons
   return (
+    <>
     <div
       className="writer-root"
       data-ui="manuscript-editor" data-ui-key={doc.id}
@@ -1024,6 +1041,8 @@ export function WriterEditor({
 
       {toast && <div className="w-toast" data-ui="writer-notice">{toast}</div>}
     </div>
+    {leaveDialog}
+    </>
   );
 }
 

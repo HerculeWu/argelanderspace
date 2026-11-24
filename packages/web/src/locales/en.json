@@ -1010,6 +1010,7 @@
       "userLabel": "User preamble",
       "note": "The template-managed preamble is read-only. The user preamble is inserted at the template-defined extension point."
     },
+    "unsavedLeave": "This manuscript has changes that are not saved yet. Leaving now discards them.",
     "toast": {
       "cellRendered": "Cell rendered",
       "inserted": "Inserted {{text}}",
