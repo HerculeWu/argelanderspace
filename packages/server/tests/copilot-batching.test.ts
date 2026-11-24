@@ -4,8 +4,7 @@
  * on the catalog model so that the synthetic documents are several times larger than the room left.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildReaderReading,
@@ -14,50 +13,22 @@ import {
   type PdfPage,
   type ReaderPage,
   type TexDocIr,
-  type WsServerMessage,
 } from "@argelanderspace/contracts";
-import {
-  libraryPaths,
-  plansPath,
-  publishPdfDoc,
-  readDocumentForReading,
-} from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { publishPdfDoc, readDocumentForReading } from "@argelanderspace/core";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
-import { JobRunner } from "../src/jobs.js";
 import { readPdfTextMaterialCached } from "../src/pdf-material.js";
 import { probePdf } from "../src/pdfium-probe.js";
-import { ProviderSettings } from "../src/providers.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import {
+  type CopilotFixture,
+  openCopilotFixture,
+  type ScriptStep,
+} from "./copilot-host-fixture.js";
 import { syntheticPdf } from "./pdf-fixture.js";
 
-type Out = {
-  text?: string;
-  call?: Record<string, unknown>;
-  tool?: string;
-  error?: string;
-  id?: string;
-};
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
+let fx: CopilotFixture;
 let docMutations: DocMutationRegistry;
-let paths: ReturnType<typeof libraryPaths>;
 const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 
 const work = (n: number, extra: object = {}) => ({
@@ -82,18 +53,10 @@ const seedFile = () => ({
     work(3),
   ],
 });
-const writeLibrary = (file: object = seedFile()) =>
-  writeFileSync(paths.libraryJson, JSON.stringify(file, null, 2));
 const W1 = "doi:10.1000/w1";
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 /** The request the scripted model saw at that point; a missing one is a test failure, not an undefined. */
 const seenAt = (index: number): TranscriptContext => {
-  const context = seen[index];
+  const context = fx.seen[index];
   if (!context) throw new Error(`model request ${index} was never made`);
   return context;
 };
@@ -106,94 +69,16 @@ const _lastResult = (context: TranscriptContext) => {
 };
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-library-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  const statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  paths = libraryPaths(join(root, "data"));
-  mkdirSync(paths.libraryDir, { recursive: true });
-  writeLibrary();
-  writeDoc();
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: out.id ?? `call_${index}`,
-                  name: out.tool ?? "reader",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        if (out.error) {
-          const failed: AssistantMessage = {
-            ...message,
-            content: [],
-            stopReason: "error",
-            errorMessage: out.error,
-          };
-          stream.push({ type: "error", reason: "error", error: failed });
-          return;
-        }
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(join(root, "data"), settings, () => {});
   docMutations = new DocMutationRegistry();
-  app = createApp({
-    docMutations,
-    paths,
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
+  fx = await openCopilotFixture({
+    tool: "reader",
+    library: seedFile(),
+    appOptions: () => ({ docMutations }),
   });
+  writeDoc();
 });
-
 afterEach(async () => {
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 // ---- a synthetic Doc on disk ------------------------------------------------------------------------ //
@@ -201,9 +86,9 @@ const DOC = "read-doc";
 const LAST = "UNIQUE-LAST-PARAGRAPH-MARKER-7f3a";
 const TABLE_CELL = "TABLE-LAST-CELL-91bc";
 const REF_RAW = "REFERENCE-LAST-RAW-TEXT-4d2e";
-const docDir = () => join(root, "data", "output", DOC);
+const docDir = () => join(fx.root, "data", "output", DOC);
 const irFile = () => join(docDir(), `${DOC}.json`);
-const _currentFile = () => join(root, "data", "annotations", DOC, "current.json");
+const _currentFile = () => join(fx.root, "data", "annotations", DOC, "current.json");
 function docIr(paragraphs = 3, last = LAST): TexDocIr {
   const body = Array.from({ length: paragraphs }, (_, n) => ({
     id: `p-${n + 1}`,
@@ -260,7 +145,7 @@ function writeDoc(ir: TexDocIr = docIr()) {
 // ---- page + conversation helpers -------------------------------------------------------------------- //
 /** The page exactly as the browser publishes it: the reading of the admitted epoch the Reader shows. */
 function readerPage(over: Partial<ReaderPage> = {}, docId = DOC): ReaderPage {
-  const { ir, file, assets } = readDocumentForReading(join(root, "data"), docId);
+  const { ir, file, assets } = readDocumentForReading(join(fx.root, "data"), docId);
   return {
     docId,
     format: "latex",
@@ -292,11 +177,11 @@ function page(
 }
 async function run(context: PageContext, text = "Look at this paper") {
   const created = (await (
-    await request("/conversations", "POST", { model: choice })
+    await fx.request("/conversations", "POST", { model: choice })
   ).json()) as ConversationSnapshot;
   const id = created.conversation.id;
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+  const sent = await fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text,
     viewId: context.viewId,
@@ -305,11 +190,11 @@ async function run(context: PageContext, text = "Look at this paper") {
   if (sent.status !== 202) throw new Error(`send ${sent.status} ${await sent.text()}`);
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 20000 }
   );
-  return { id, snapshot: await host.snapshot(id) };
+  return { id, snapshot: await fx.host.snapshot(id) };
 }
 const ops = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []);
@@ -317,7 +202,7 @@ const ops = (snapshot: ConversationSnapshot) =>
 // ---- helpers of this suite ----------------------------------------------------------------------------- //
 /** Runs `fn` with the catalog model's window set to `tokens` (the synthetic documents are then several windows long). */
 async function withWindow<T>(tokens: number, fn: () => Promise<T>): Promise<T> {
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
@@ -350,7 +235,7 @@ function progress(context: TranscriptContext) {
   return last ? last : { batch: envelopes(context)[0]?.coverage, ok: true };
 }
 /** A scripted model that keeps reading with `from = batch.to` until the batch says complete. */
-const keepReading: Step = (context) => {
+const keepReading: ScriptStep = (context) => {
   const state = progress(context);
   const batch = state.batch;
   if (!batch || batch.status === "complete" || batch.to >= batch.total)
@@ -359,7 +244,7 @@ const keepReading: Step = (context) => {
   return { call: { action: "read", docId: DOC, from: batch.to, version: batch.version } };
 };
 async function send(id: string, context: PageContext, text: string) {
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
+  const sent = await fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text,
     viewId: context.viewId,
@@ -368,7 +253,7 @@ async function send(id: string, context: PageContext, text: string) {
   if (sent.status !== 202) return { status: sent.status, body: await sent.json() };
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 20000 }
   );
@@ -409,7 +294,7 @@ const WINDOW_BIG_DOC = 68_009;
 test("a Reader document several windows long is delivered in parts with its range; reading on reaches the last unique marker, earlier parts leave the conversation and the record stays", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = Array.from({ length: 20 }, () => keepReading);
+    fx.script = Array.from({ length: 20 }, () => keepReading);
     const { id, snapshot } = await run(page());
     // the first message says exactly what it holds and what it does not
     const first = envelopes(seenAt(0))[0];
@@ -425,7 +310,7 @@ test("a Reader document several windows long is delivered in parts with its rang
     expect(first.context.reader.reading.entries).toHaveLength(first.coverage.to);
     expect(JSON.stringify(seenAt(0).messages)).not.toContain(LAST);
     // every later part comes with batch and the last one says complete
-    const results = seen.flatMap((context) => toolResults(context));
+    const results = fx.seen.flatMap((context) => toolResults(context));
     expect(results.length).toBeGreaterThan(1);
     const batches = ops(snapshot).map((operation) => operation.batch);
     expect(batches.length).toBeGreaterThan(1);
@@ -438,9 +323,9 @@ test("a Reader document several windows long is delivered in parts with its rang
     }
     expect(to).toBe(first.coverage.total);
     // the last unique paragraph really was in a model request
-    expect(seen.some((context) => JSON.stringify(context.messages).includes(LAST))).toBe(true);
+    expect(fx.seen.some((context) => JSON.stringify(context.messages).includes(LAST))).toBe(true);
     // a part that was read and replaced is no longer sent: the last request holds the last part, not the first
-    const lastRequest = JSON.stringify(seen.at(-1)?.messages);
+    const lastRequest = JSON.stringify(fx.seen.at(-1)?.messages);
     expect(lastRequest).toContain(LAST);
     expect(lastRequest).not.toContain("Paragraph 2 of the synthetic paper");
     expect(lastRequest).toMatch(/taken out of the conversation/);
@@ -450,23 +335,19 @@ test("a Reader document several windows long is delivered in parts with its rang
     // the operation records carry the ranges
     expect(ops(snapshot).every((operation) => operation.status === "ok")).toBe(true);
     // a restarted host loads the very same history (the envelopes still satisfy the contract)
-    const again = new CopilotHost(join(root, "data"), settings, () => {});
-    try {
-      const reloaded = await again.snapshot(id);
-      expect(reloaded.messages.find((m) => m.role === "user")?.context?.coverage).toMatchObject({
-        status: "partial",
-        evicted: true,
-      });
-    } finally {
-      await again.close();
-    }
+    fx.restart();
+    const reloaded = await fx.host.snapshot(id);
+    expect(reloaded.messages.find((m) => m.role === "user")?.context?.coverage).toMatchObject({
+      status: "partial",
+      evicted: true,
+    });
   });
 });
 
 test("after a huge document the conversation still takes a message: nothing is repeated and the answer to what is unread is explicit", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "first" }), () => ({ text: "second" })];
+    fx.script = [() => ({ text: "first" }), () => ({ text: "second" })];
     const context = page();
     const { id } = await run(context, "Summarise it");
     const sent = await send(id, context, "thanks, and what is the weather");
@@ -478,7 +359,7 @@ test("after a huge document the conversation still takes a message: nothing is r
     expect(second.coverage.note).toMatch(/NOT in the conversation|NOT in this message/);
     expect(second.context.reader.reading).toBeNull();
     expect(second.context.reader.readingOmitted.coverage.blocks).toBe(903);
-    const snapshot = await host.snapshot(id);
+    const snapshot = await fx.host.snapshot(id);
     const lastUser = snapshot.messages.filter((m) => m.role === "user").at(-1);
     expect(lastUser?.context?.status).toBe("complete");
     expect(lastUser?.context?.coverage?.status).toBe("omitted");
@@ -488,7 +369,7 @@ test("after a huge document the conversation still takes a message: nothing is r
 test("a message whose reading did not fit the window is never refused for it: a document larger than the whole window still gets its message through", async () => {
   writeDoc(docIr(2500));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "ok" })];
+    fx.script = [() => ({ text: "ok" })];
     const { snapshot } = await run(page(), "just hello");
     expect(snapshot.conversation.run?.status).toBe("completed");
     expect(envelopes(seenAt(0))[0].coverage.status).toBe("partial");
@@ -496,7 +377,7 @@ test("a message whose reading did not fit the window is never refused for it: a 
 });
 
 test("a whole reading that fits is delivered whole once; the same version is not repeated, a changed one is", async () => {
-  script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
+  fx.script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
   const context = page();
   const { id } = await run(context, "first");
   expect(envelopes(seenAt(0))[0].coverage).toMatchObject({ status: "complete", from: 0 });
@@ -510,7 +391,7 @@ test("a whole reading that fits is delivered whole once; the same version is not
   // the Doc changes (new fingerprint): the new reading is delivered whole again
   writeDoc(docIr(3, "A-DIFFERENT-LAST-PARAGRAPH-0001"));
   const next = page(readerPage(), 2, context.viewId);
-  expect((await request(`/views/${next.viewId}`, "PUT", next)).status).toBe(200);
+  expect((await fx.request(`/views/${next.viewId}`, "PUT", next)).status).toBe(200);
   expect((await send(id, next, "third")).status).toBe(202);
   const changed = envelopes(seenAt(2)).at(-1);
   expect(changed.coverage).toMatchObject({ status: "complete" });
@@ -528,7 +409,7 @@ test("a single entry larger than any room is reported as the actual gap, with no
   });
   writeDoc(ir);
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [keepReading, keepReading, () => ({ text: "gap reported" })];
+    fx.script = [keepReading, keepReading, () => ({ text: "gap reported" })];
     const { snapshot } = await run(page());
     const first = envelopes(seenAt(0))[0].coverage;
     expect(first.status).toBe("partial");
@@ -545,13 +426,13 @@ test("a single entry larger than any room is reported as the actual gap, with no
       gap: { id: "p-huge", bytes: expect.any(Number) },
     });
     // the model was never told the rest was read
-    expect(JSON.stringify(seen.at(-1)?.messages)).not.toContain("FINISHED-ALL-PARTS");
+    expect(JSON.stringify(fx.seen.at(-1)?.messages)).not.toContain("FINISHED-ALL-PARTS");
   });
 });
 
 test("a continuation names its version: beyond the document is invalid, no version is invalid, another version is a conflict, the right one continues exactly there", async () => {
   let version = "";
-  script = [
+  fx.script = [
     () => ({ call: { action: "read", docId: DOC } }),
     (context) => {
       version = toolResults(context).at(-1)?.batch?.version;
@@ -591,7 +472,7 @@ test("a document that changed between two parts is never stitched: the continuat
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
     let changed = false;
-    script = [
+    fx.script = [
       keepReading,
       (context) => {
         if (!changed) {
@@ -604,7 +485,7 @@ test("a document that changed between two parts is never stitched: the continuat
       () => ({ text: "end" }),
     ];
     await run(page());
-    const results = seen.flatMap((context) => toolResults(context));
+    const results = fx.seen.flatMap((context) => toolResults(context));
     const refused = results.find((r) => r.reason === "version_changed");
     expect(refused).toBeDefined();
     expect(refused.version).not.toBe(envelopes(seenAt(0))[0].coverage.version);
@@ -618,7 +499,7 @@ test("a provider that rejects a request as too large keeps the input and progres
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
     let firstPart = 0;
-    script = [
+    fx.script = [
       keepReading,
       (context) => {
         firstPart =
@@ -644,19 +525,19 @@ test("a provider that rejects a request as too large keeps the input and progres
     // the durable history still holds the part itself, and what the next request shows is the stand-in
     const stored = readFileSync(
       join(
-        root,
+        fx.root,
         "data",
         "copilot",
         "sessions",
-        readdirSync(join(root, "data", "copilot", "sessions"))[0] ?? ""
+        readdirSync(join(fx.root, "data", "copilot", "sessions"))[0] ?? ""
       ),
       "utf8"
     );
     expect(stored).toContain("Paragraph 150 of the synthetic paper");
     // retry (resume): the next part it reads is smaller than the one that was rejected
     // (the stub counts requests across runs)
-    const before = seen.length;
-    script = [
+    const before = fx.seen.length;
+    fx.script = [
       ...Array.from({ length: before }, () => () => ({ text: "earlier" })),
       () => ({
         call: {
@@ -668,7 +549,7 @@ test("a provider that rejects a request as too large keeps the input and progres
       }),
       () => ({ text: "continuing" }),
     ];
-    const resumed = await request(`/conversations/${id}/resume`, "POST", {
+    const resumed = await fx.request(`/conversations/${id}/resume`, "POST", {
       clientMessageId: randomUUID(),
       viewId: context.viewId,
       contextRevision: context.revision,
@@ -676,11 +557,11 @@ test("a provider that rejects a request as too large keeps the input and progres
     expect(resumed.status).toBe(202);
     await vi.waitFor(
       async () => {
-        expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+        expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
       },
       { timeout: 20000 }
     );
-    const retried = seen
+    const retried = fx.seen
       .slice(before)
       .flatMap((c) => toolResults(c))
       .find((r) => r.batch?.status === "partial" || r.batch?.status === "complete");
@@ -693,7 +574,7 @@ test("a provider that rejects a request as too large keeps the input and progres
 test("a PDF several windows long is delivered in page parts, reading on reaches the last page's unique marker and never claims the whole before", async () => {
   const bytes = syntheticPdf({ pageCount: 100, outline: true });
   const probed = await probePdf(bytes);
-  const metadata = publishPdfDoc(paths, {
+  const metadata = publishPdfDoc(fx.paths, {
     workId: W1,
     filename: "long.pdf",
     bytes,
@@ -729,14 +610,14 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
   // Review rounds A and B: bound to the fixed footprint like the others, +1440 tokens (see WINDOW_BIG_DOC for the derivation).
   await withWindow(57_309, async () => {
     // 51_740 + 800 (copilot ticket 58, see WINDOW_BIG_DOC) + 1_710 (shelf ticket 07, see WINDOW_BIG_DOC) + 556 (project intake ticket 01) + 839 (project intake ticket 02) + 236 (ticket 02 repair round) + 63 (ticket 02 second repair round) + 375 (project intake ticket 03) + 317 (ticket 03 fix round); - 3 (ticket 03 closing touch-up); + 44 (ticket 04 repair round); + 120 (ticket 04 repair round 2); + 512 (release-0.2 ticket 09)
-    const reader: Step = (c) => {
+    const reader: ScriptStep = (c) => {
       const state = progress(c);
       const batch = state.batch;
       if (!batch || batch.status === "complete" || batch.to >= batch.total)
         return { text: "FINISHED-ALL-PARTS" };
       return { call: { action: "read", docId, from: batch.to, version: batch.version } };
     };
-    script = Array.from({ length: 30 }, () => reader);
+    fx.script = Array.from({ length: 30 }, () => reader);
     const { snapshot } = await run(context, "read the PDF");
     const first = envelopes(seenAt(0))[0];
     expect(first.coverage).toMatchObject({
@@ -748,7 +629,7 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
     expect(first.pdf.reading.pages).toHaveLength(first.coverage.to);
     expect(first.pdf.reading.pages.at(-1).pageIndex).toBe(first.coverage.to - 1);
     expect(JSON.stringify(seenAt(0).messages)).not.toContain("PAGE 100 UNIQUE");
-    expect(seen.some((c) => JSON.stringify(c.messages).includes("PAGE 100 UNIQUE"))).toBe(true);
+    expect(fx.seen.some((c) => JSON.stringify(c.messages).includes("PAGE 100 UNIQUE"))).toBe(true);
     const batches = ops(snapshot).map((operation) => operation.batch);
     expect(batches.at(-1)?.to).toBe(100);
     expect(batches.at(-1)?.status).toBe("complete");
@@ -761,7 +642,7 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
 test("the whole text of one original is read once, not on every message", async () => {
   const bytes = syntheticPdf({ pageCount: 4 });
   const probed = await probePdf(bytes);
-  const metadata = publishPdfDoc(paths, {
+  const metadata = publishPdfDoc(fx.paths, {
     workId: W1,
     filename: "c.pdf",
     bytes,
@@ -780,11 +661,11 @@ test("the whole text of one original is read once, not on every message", async 
 const historyText = async (id: string) =>
   readFileSync(
     join(
-      root,
+      fx.root,
       "data",
       "copilot",
       "sessions",
-      `${(await host.snapshot(id)).conversation.sessionId}.jsonl`
+      `${(await fx.host.snapshot(id)).conversation.sessionId}.jsonl`
     ),
     "utf8"
   );
@@ -794,7 +675,7 @@ const ledgerLines = (text: string) =>
     .filter((line) => line.includes('"customType":"argelander.delivery.v1"'))
     .map((line) => JSON.parse(line).data);
 const hostInternals = () =>
-  host as unknown as {
+  fx.host as unknown as {
     loaded: Map<string, { run?: { readings: Set<string> } }>;
     shedAll(loaded: unknown): number;
     view(loaded: unknown): { ceiling?: number };
@@ -803,7 +684,7 @@ const hostInternals = () =>
 test("the durable history keeps every message and part as sent; evictions are a separate ledger entry the requests project (spec 8.2)", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = Array.from({ length: 20 }, () => keepReading);
+    fx.script = Array.from({ length: 20 }, () => keepReading);
     const { id, snapshot } = await run(page());
     const stored = await historyText(id);
     // the first part is still on disk in full, byte for byte what the model was first sent
@@ -818,7 +699,7 @@ test("the durable history keeps every message and part as sent; evictions are a 
     ).toBe(true);
     // what the last request showed in its place keeps the document's own total (never the slice's length)
     const first = envelopes(seenAt(0))[0].coverage;
-    const standIn = envelopes(seen.at(-1) as TranscriptContext)[0];
+    const standIn = envelopes(fx.seen.at(-1) as TranscriptContext)[0];
     expect(standIn.coverage).toMatchObject({ status: "omitted", total: first.total });
     expect(standIn.context.reader.readingOmitted.note).toMatch(/taken out of the conversation/);
     // the user's own view keeps the Doc title on the chip, the range and the original status of every read
@@ -841,17 +722,17 @@ test("the durable history keeps every message and part as sent; evictions are a 
 test("a conversation is never wedged by what it read: a message that fits only after shedding sheds, oldest first, and is accepted", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "first" }), () => ({ text: "second" })];
+    fx.script = [() => ({ text: "first" }), () => ({ text: "second" })];
     const context = page();
     const { id } = await run(context, "Summarise it");
     const before = ledgerLines(await historyText(id)).length;
     // a message so long that only a conversation without the first delivery has room for it
-    await host.snapshot(id);
+    await fx.host.snapshot(id);
     const dbg = (
-      host as unknown as {
+      fx.host as unknown as {
         ledgerState(l: unknown): { deliveries: { key: string; coverage: unknown }[] };
       }
-    ).ledgerState((host as unknown as { loaded: Map<string, unknown> }).loaded.get(id));
+    ).ledgerState((fx.host as unknown as { loaded: Map<string, unknown> }).loaded.get(id));
     const sent = await send(id, context, "x".repeat(40_000));
     if (sent.status !== 202)
       throw new Error(
@@ -864,7 +745,7 @@ test("a conversation is never wedged by what it read: a message that fits only a
     expect(JSON.stringify(seenAt(1).messages)).not.toContain(
       "Paragraph 100 of the synthetic paper"
     );
-    expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+    expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
   });
 });
 
@@ -873,7 +754,7 @@ test("a message that cannot be accepted leaves no ledger record behind", async (
   const context = page();
   let id = "";
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "first" })];
+    fx.script = [() => ({ text: "first" })];
     id = (await run(context, "Summarise it")).id;
   });
   const before = await historyText(id);
@@ -888,20 +769,20 @@ test("a message that cannot be accepted leaves no ledger record behind", async (
 test("a provider rejection with no delivery of the run's own sheds the older ones, so the retry is a different request", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "first" })];
+    fx.script = [() => ({ text: "first" })];
     const context = page();
     const { id } = await run(context, "Summarise it");
-    const requestsBefore = seen.length;
-    script = [
+    const requestsBefore = fx.seen.length;
+    fx.script = [
       ...Array.from({ length: requestsBefore }, () => () => ({ text: "earlier" })),
       () => ({ error: "400 maximum context length exceeded" }),
       () => ({ text: "retried" }),
     ];
     // (this message carries no reading of its own: the page has none)
     const plain = page(null, 2, context.viewId);
-    expect((await request(`/views/${plain.viewId}`, "PUT", plain)).status).toBe(200);
+    expect((await fx.request(`/views/${plain.viewId}`, "PUT", plain)).status).toBe(200);
     expect((await send(id, plain, "hello")).status).toBe(202);
-    expect((await host.snapshot(id)).conversation.run).toMatchObject({
+    expect((await fx.host.snapshot(id)).conversation.run).toMatchObject({
       status: "failed",
       error: "provider_capacity",
     });
@@ -910,14 +791,14 @@ test("a provider rejection with no delivery of the run's own sheds the older one
       action: "evict",
       target: { kind: "message", id: expect.any(String) },
     });
-    const resumed = await request(`/conversations/${id}/resume`, "POST", {
+    const resumed = await fx.request(`/conversations/${id}/resume`, "POST", {
       clientMessageId: randomUUID(),
       viewId: plain.viewId,
       contextRevision: plain.revision,
     });
     expect(resumed.status).toBe(202);
     await vi.waitFor(async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
     });
     expect(JSON.stringify(seenAt(requestsBefore + 1).messages)).not.toBe(failedRequest);
     expect(JSON.stringify(seenAt(requestsBefore + 1).messages)).not.toContain(
@@ -929,7 +810,7 @@ test("a provider rejection with no delivery of the run's own sheds the older one
 test("the ceiling a provider rejection teaches is the rejected part's size, halved, persisted and kept after a restart", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [
+    fx.script = [
       keepReading,
       (context) => {
         const part = toolResults(context).at(-1)?.batch;
@@ -948,22 +829,18 @@ test("the ceiling a provider rejection teaches is the rejected part's size, halv
     const size = JSON.stringify(JSON.stringify(rejected)).length;
     expect(entry.ceiling).toBeLessThan(size);
     expect(entry.ceiling).toBeGreaterThanOrEqual(Math.floor(size / 3));
-    const again = new CopilotHost(join(root, "data"), settings, () => {});
-    try {
-      await again.snapshot(id);
-      const internals = again as unknown as {
-        loaded: Map<string, unknown>;
-        view(loaded: unknown): { ceiling?: number };
-      };
-      expect(internals.view(internals.loaded.get(id)).ceiling).toBe(entry.ceiling);
-    } finally {
-      await again.close();
-    }
+    fx.restart();
+    await fx.host.snapshot(id);
+    const internals = fx.host as unknown as {
+      loaded: Map<string, unknown>;
+      view(loaded: unknown): { ceiling?: number };
+    };
+    expect(internals.view(internals.loaded.get(id)).ceiling).toBe(entry.ceiling);
   });
 });
 
 test("an evicted reading is no longer 'in the task's context', and a held message never points at a delivery that left", async () => {
-  script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
+  fx.script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
   const context = page();
   const { id } = await run(context, "first");
   expect((await send(id, context, "second")).status).toBe(202);
@@ -981,7 +858,7 @@ test("an evicted reading is no longer 'in the task's context', and a held messag
   // and the third message delivers the reading again (nothing is present to be held)
   expect(sentMessages.at(-1).coverage.status).toBe("complete");
   // the user's view says the same
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   const held = snapshot.messages.filter((m) => m.role === "user")[1];
   expect(held?.context?.coverage).toMatchObject({ status: "held", evicted: true });
 });
@@ -994,7 +871,7 @@ test("a run's held-reading keys follow the ledger when its reading is shed", asy
     const [conversationId] = [...internals.loaded.keys()];
     return internals.loaded.get(conversationId ?? "");
   };
-  script = [
+  fx.script = [
     () => {
       // the whole reading came with the message: it is "in the task's context"
       keysBefore = keys()?.run?.readings.size ?? -1;
@@ -1015,7 +892,7 @@ test("a run's held-reading keys follow the ledger when its reading is shed", asy
 test("a held PDF still states that the model cannot read the scanned pages", async () => {
   const bytes = syntheticPdf({ pageCount: 6, outline: true });
   const probed = await probePdf(bytes);
-  const metadata = publishPdfDoc(paths, {
+  const metadata = publishPdfDoc(fx.paths, {
     workId: W1,
     filename: "scan.pdf",
     bytes,
@@ -1046,18 +923,20 @@ test("a held PDF still states that the model cannot read the scanned pages", asy
     plan: null,
     pdf,
   };
-  const model = (await settings.getRuntime()).getModels("openai").find((m) => m.id === "gpt-4.1");
+  const model = (await fx.settings.getRuntime())
+    .getModels("openai")
+    .find((m) => m.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = [...model.input];
   model.input = ["text"];
   try {
-    script = [() => ({ text: "one" }), () => ({ text: "two" })];
+    fx.script = [() => ({ text: "one" }), () => ({ text: "two" })];
     const { id } = await run(context, "first");
     expect((await send(id, context, "second")).status).toBe(202);
     const held = envelopes(seenAt(1)).at(-1);
     expect(held.pdf).toMatchObject({ status: "held", modelAcceptsImages: false });
     expect(held.pdf.detail).toMatch(/cannot take images/);
-    const snapshot = await host.snapshot(id);
+    const snapshot = await fx.host.snapshot(id);
     const summary = snapshot.messages.filter((m) => m.role === "user")[1]?.context?.pdf?.material;
     expect(summary).toMatchObject({ status: "held", modelAcceptsImages: false, pages: 0 });
     expect(summary?.totals?.pagesWithoutText).toBeGreaterThan(0);
@@ -1069,7 +948,7 @@ test("a held PDF still states that the model cannot read the scanned pages", asy
 test("a message carrying no reading is not refused for the room a huge one took, and a Plan page is never wedged either", async () => {
   writeDoc(docIr(900));
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = [() => ({ text: "first" }), () => ({ text: "second" })];
+    fx.script = [() => ({ text: "first" }), () => ({ text: "second" })];
     const context = page();
     const { id } = await run(context, "Summarise it");
     const plan: PageContext = {
@@ -1077,20 +956,20 @@ test("a message carrying no reading is not refused for the room a huge one took,
       view: "plan",
       status: "unavailable",
     };
-    expect((await request(`/views/${plan.viewId}`, "PUT", plan)).status).toBe(200);
+    expect((await fx.request(`/views/${plan.viewId}`, "PUT", plan)).status).toBe(200);
     expect((await send(id, plan, "and what now?")).status).toBe(202);
-    expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+    expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
   });
 });
 
 // ---- fix round 2 ---------------------------------------------------------------------------------------- //
 const sessionPath = async (id: string) =>
   join(
-    root,
+    fx.root,
     "data",
     "copilot",
     "sessions",
-    `${(await host.snapshot(id)).conversation.sessionId}.jsonl`
+    `${(await fx.host.snapshot(id)).conversation.sessionId}.jsonl`
   );
 
 test("a history from before coverage was recorded (reads without batch, envelopes without coverage) is never wedged after a restart", async () => {
@@ -1099,7 +978,7 @@ test("a history from before coverage was recorded (reads without batch, envelope
   const context = page();
   // written the way tickets 18-23 did (whole reads, in a window that held them) ...
   await withWindow(400_000, async () => {
-    script = [
+    fx.script = [
       () => ({ call: { action: "read", docId: DOC } }),
       () => ({ call: { action: "read", docId: DOC } }),
       () => ({ text: "read twice" }),
@@ -1146,7 +1025,9 @@ test("a history from before coverage was recorded (reads without batch, envelope
     }
     writeFileSync(path, `${lines.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
     // a restart: the host reloads the stripped history
-    (host as unknown as { loaded: Map<string, unknown> }).loaded.delete(id);
+    fx.restart();
+    // the browser publishes its page to the restarted service again
+    expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
     const sent = await send(id, context, "x".repeat(30_000));
     expect(sent.status).toBe(202);
     const records = ledgerLines(await historyText(id)).flatMap((entry) => entry.records);
@@ -1159,7 +1040,7 @@ test("a history from before coverage was recorded (reads without batch, envelope
 });
 
 test("an old whole `reader read` result with no batch is recognised by its tool and action and can be shed", async () => {
-  script = [
+  fx.script = [
     () => ({ call: { action: "read", docId: DOC } }),
     () => ({ text: "done" }),
     () => ({ text: "again" }),
@@ -1179,9 +1060,9 @@ test("an old whole `reader read` result with no batch is recognised by its tool 
       entry.message.content[0].text = JSON.stringify(payload);
     }
   writeFileSync(path, `${lines.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
-  (host as unknown as { loaded: Map<string, unknown> }).loaded.delete(id);
+  fx.restart();
   const internals = hostInternals();
-  await host.snapshot(id);
+  await fx.host.snapshot(id);
   expect(internals.shedAll(internals.loaded.get(id))).toBeGreaterThanOrEqual(2);
   expect(ledgerLines(await historyText(id)).flatMap((entry) => entry.records)).toContainEqual({
     action: "evict",
@@ -1192,7 +1073,7 @@ test("an old whole `reader read` result with no batch is recognised by its tool 
 test("a tool-call id of 225 characters is mapped to a bounded key: the ledger is written, read back and projected", async () => {
   const long = `call_${"x".repeat(220)}`;
   expect(long.length).toBe(225);
-  script = [
+  fx.script = [
     () => ({ call: { action: "read", docId: DOC }, id: long }),
     () => ({ text: "done" }),
     () => ({ text: "again" }),
@@ -1206,13 +1087,15 @@ test("a tool-call id of 225 characters is mapped to a bounded key: the ledger is
   expect(tool.target.id.length).toBeLessThanOrEqual(200);
   expect(tool.target.id).not.toContain("xxxxxxxx");
   // read back after a restart and projected into the next request
-  (host as unknown as { loaded: Map<string, unknown> }).loaded.delete(id);
+  fx.restart();
+  // the browser publishes its page to the restarted service again
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
   expect((await send(id, context, "once more")).status).toBe(202);
   // the shed copies are gone from the request: the reading is there once (the new message's own)
   expect(
-    JSON.stringify(seen.at(-1)?.messages).split("Paragraph 2 of the synthetic paper").length - 1
+    JSON.stringify(fx.seen.at(-1)?.messages).split("Paragraph 2 of the synthetic paper").length - 1
   ).toBe(1);
-  const reloaded = await host.snapshot(id);
+  const reloaded = await fx.host.snapshot(id);
   expect(reloaded.messages.flatMap((m) => m.operations ?? [])[0]?.status).toBe("ok");
 });
 
@@ -1229,7 +1112,7 @@ test("a tool-call id of 225 characters is mapped to a bounded key: the ledger is
 // passes at each, while the old constant 43_200 failed at -800, +400 and +800.
 const BARELY_ABOVE_MARGIN_BYTES = 3_786;
 const barelyAboveWindow = () => {
-  const measured = host as unknown as {
+  const measured = fx.host as unknown as {
     systemFootprint(): number;
     fileToolsFootprint(): number;
   };
@@ -1241,7 +1124,7 @@ test("a window barely above the instruction: a read that finds no room is an hon
   await withWindow(
     barelyAboveWindow(), // 43_225 tokens at footprint 76520 B; before shelf-followups 05 a measured constant (43_200)
     async () => {
-      script = [() => ({ call: { action: "read", docId: DOC } }), () => ({ text: "gap noted" })];
+      fx.script = [() => ({ call: { action: "read", docId: DOC } }), () => ({ text: "gap noted" })];
       const { snapshot } = await run(page(), "read it");
       expect(snapshot.conversation.run).toMatchObject({ status: "completed", error: null });
       const result = toolResults(seenAt(1)).at(-1);
@@ -1255,7 +1138,7 @@ test("a window barely above the instruction: a read that finds no room is an hon
 // ---- project-intake ticket 11: the model list says which models can hold a conversation at all ---------- //
 test("the model list marks a model whose window cannot hold the instruction, the tools and the reserve for a next round; what it marks fitting accepts a first message, what it marks not fitting is refused for capacity", async () => {
   const listed = async () => {
-    const body = (await (await app.request("/api/copilot/providers")).json()) as {
+    const body = (await (await fx.app.request("/api/copilot/providers")).json()) as {
       providers: { id: string; models: { id: string; contextWindow: number; fits?: boolean }[] }[];
     };
     const models = body.providers.find((item) => item.id === "openai")?.models ?? [];
@@ -1269,9 +1152,9 @@ test("the model list marks a model whose window cannot hold the instruction, the
   const first = async (model: string) => {
     const context = page();
     const created = (await (
-      await request("/conversations", "POST", { model: { ...choice, model } })
+      await fx.request("/conversations", "POST", { model: { ...choice, model } })
     ).json()) as ConversationSnapshot;
-    expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+    expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
     return send(created.conversation.id, context, "Hello");
   };
   // the model it marks not fitting is really refused for capacity ...
@@ -1288,13 +1171,16 @@ test("the model list marks a model whose window cannot hold the instruction, the
 });
 
 test("the mark follows the system footprint, not the window alone: the same window flips when only what the instruction and tools take grows", async () => {
-  const measured = host as unknown as { systemFootprint(): number; fileToolsFootprint(): number };
+  const measured = fx.host as unknown as {
+    systemFootprint(): number;
+    fileToolsFootprint(): number;
+  };
   const base = measured.systemFootprint() + measured.fileToolsFootprint();
   // a window with comfortable room over today's footprint (the output reservation of this helper is 1024 tokens + 2048 of framing)
   const windowBytes = Math.ceil(base * 1.2) + 20_000;
   const tokens = Math.ceil(windowBytes / 2) + 1024 + 2048;
   const large = async () => {
-    const body = (await (await app.request("/api/copilot/providers")).json()) as {
+    const body = (await (await fx.app.request("/api/copilot/providers")).json()) as {
       providers: { id: string; models: { id: string; fits?: boolean }[] }[];
     };
     return body.providers
@@ -1327,7 +1213,7 @@ test("ticket 32 measurement: after eviction every read step leaves a small const
   }[] = [];
   const storedBytes = () => {
     try {
-      const dir = join(root, "data", "copilot", "sessions");
+      const dir = join(fx.root, "data", "copilot", "sessions");
       return readdirSync(dir)
         .map((name) => readFileSync(join(dir, name), "utf8").length)
         .reduce((a, b) => a + b, 0);
@@ -1335,7 +1221,7 @@ test("ticket 32 measurement: after eviction every read step leaves a small const
       return 0;
     }
   };
-  const measure: Step = (context) => {
+  const measure: ScriptStep = (context) => {
     const request = JSON.stringify(context.messages).length;
     // what the request holds besides the part the last read just delivered = the residue the steps leave behind
     const lastResult = context.messages.filter((m) => m.role === "toolResult").at(-1) as
@@ -1352,7 +1238,7 @@ test("ticket 32 measurement: after eviction every read step leaves a small const
   };
   let finalRun: unknown;
   await withWindow(WINDOW_BIG_DOC, async () => {
-    script = Array.from({ length: 60 }, () => measure);
+    fx.script = Array.from({ length: 60 }, () => measure);
     const { snapshot } = await run(page());
     finalRun = snapshot.conversation.run;
   });

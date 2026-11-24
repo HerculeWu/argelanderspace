@@ -4,10 +4,9 @@
  * real /ws sockets as browser tabs. Only the model provider is scripted; no network.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ConversationSnapshot,
@@ -17,44 +16,23 @@ import {
   type PdfPage,
   PdfPageSchema,
   PdfPagesResponseSchema,
-  type WsServerMessage,
 } from "@argelanderspace/contracts";
-import { libraryPaths, plansPath, publishPdfDoc } from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { publishPdfDoc } from "@argelanderspace/core";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
-import { JobRunner } from "../src/jobs.js";
 import { probePdf } from "../src/pdfium-probe.js";
-import { ProviderSettings } from "../src/providers.js";
 import { WsHub } from "../src/ws.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 import { syntheticPdf } from "./pdf-fixture.js";
 
+let fx: CopilotFixture;
 // Whole-package parallel runs (and several worktrees at once) push this file past the 5s default; the cases wait on
 // real servers and timers, so give them room instead of racing the clock (backlog-sweep group 12, copilot ticket 44).
 vi.setConfig({ testTimeout: 45_000 });
 
-type Out = { text?: string; call?: Record<string, unknown>; tool?: string };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
 let docMutations: DocMutationRegistry;
-let paths: ReturnType<typeof libraryPaths>;
 const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 
 const work = (n: number, extra: object = {}) => ({
@@ -80,100 +58,19 @@ const seedFile = () => ({
   ],
 });
 const writeLibrary = (file: object = seedFile()) =>
-  writeFileSync(paths.libraryJson, JSON.stringify(file, null, 2));
+  writeFileSync(fx.paths.libraryJson, JSON.stringify(file, null, 2));
 const W1 = "doi:10.1000/w1";
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 /** The request the scripted model saw at that point; a missing one is a test failure, not an undefined. */
 const seenAt = (index: number): TranscriptContext => {
-  const context = seen[index];
+  const context = fx.seen[index];
   if (!context) throw new Error(`model request ${index} was never made`);
   return context;
 };
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-library-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  const statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  paths = libraryPaths(join(root, "data"));
-  mkdirSync(paths.libraryDir, { recursive: true });
-  writeLibrary();
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "reader",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(join(root, "data"), settings, () => {});
   docMutations = new DocMutationRegistry();
-  app = createApp({
-    docMutations,
-    paths,
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
+  fx = await openCopilotFixture({ tool: "reader", appOptions: () => ({ docMutations }) });
+  writeLibrary();
 });
 
 // ---- fake browser tab over the real /ws hub ------------------------------------------------------- //
@@ -186,10 +83,8 @@ afterEach(async () => {
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
   hub = undefined;
   server = undefined;
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
-  rmSync(root, { recursive: true, force: true });
+  await fx.close();
+  rmSync(fx.root, { recursive: true, force: true });
 });
 async function openTab(
   viewId: string,
@@ -200,9 +95,9 @@ async function openTab(
   })
 ) {
   server = createServer();
-  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => host.viewConnected(id) });
+  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => fx.host.viewConnected(id) });
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-  host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
+  fx.host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
   const port = (server.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   sockets.push(ws);
@@ -210,7 +105,7 @@ async function openTab(
     const message = JSON.parse(data.toString());
     if (message.type !== "copilot.view-action") return;
     actions.push(message.action);
-    void request(`/views/${viewId}/action-results`, "POST", {
+    void fx.request(`/views/${viewId}/action-results`, "POST", {
       actionId: message.actionId,
       ...answer(message.action),
     });
@@ -233,7 +128,7 @@ const LAST_PAGE_MARKER = "PAGE 12 UNIQUE";
 /** A 12-page PDF whose last page carries the unique marker and whose third page is a picture with no text. */
 async function publish(bytes: Buffer = syntheticPdf({ pageCount: 12, outline: true })) {
   const probed = await probePdf(bytes);
-  const metadata = publishPdfDoc(paths, {
+  const metadata = publishPdfDoc(fx.paths, {
     workId: W1,
     filename: "synthetic.pdf",
     bytes,
@@ -241,7 +136,7 @@ async function publish(bytes: Buffer = syntheticPdf({ pageCount: 12, outline: tr
   });
   return { docId: metadata.doc_id, sha: metadata.sha256, bytes };
 }
-const pdfDir = (docId: string) => join(root, "data", "output", docId);
+const pdfDir = (docId: string) => join(fx.root, "data", "output", docId);
 /** Every byte of the PDF Doc (original, metadata, annotations and reading-position sidecars). */
 function pdfFiles(docId: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -286,13 +181,13 @@ async function run(
   answer?: (a: Record<string, unknown>) => { ok: boolean; detail?: string }
 ) {
   const created = (await (
-    await request("/conversations", "POST", { model: choice })
+    await fx.request("/conversations", "POST", { model: choice })
   ).json()) as ConversationSnapshot;
   const id = created.conversation.id;
   const actions: Record<string, unknown>[] = [];
   if (tab) await openTab(context.viewId, id, actions, answer);
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+  const sent = await fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text,
     viewId: context.viewId,
@@ -301,11 +196,11 @@ async function run(
   if (sent.status !== 202) throw new Error(`send ${sent.status} ${await sent.text()}`);
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 20000 }
   );
-  return { id, snapshot: await host.snapshot(id), actions };
+  return { id, snapshot: await fx.host.snapshot(id), actions };
 }
 const ops = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []);
@@ -324,7 +219,7 @@ const imageBlocks = (context: TranscriptContext) =>
   context.messages
     .filter((m) => m.role === "toolResult")
     .flatMap((m) => (m.role === "toolResult" ? m.content.filter((b) => b.type === "image") : []));
-const get = (path: string) => app.request(path);
+const get = (path: string) => fx.app.request(path);
 
 // ---- the routes -------------------------------------------------------------------------------------- //
 test("GET /pdf/pages answers every page's real text zero-based, the outline, and a page without text as such", async () => {
@@ -378,16 +273,16 @@ test("the page routes tell a bad hash, a bad page, a missing text layer, a missi
   );
   expect((await get(`/api/paper/nope/pdf/pages/0/image?hash=${sha}`)).status).toBe(404);
   // a LaTeX Doc is not a PDF Doc
-  mkdirSync(join(root, "data", "output", "tex-doc"), { recursive: true });
+  mkdirSync(join(fx.root, "data", "output", "tex-doc"), { recursive: true });
   writeFileSync(
-    join(root, "data", "output", "tex-doc", "tex-doc.json"),
+    join(fx.root, "data", "output", "tex-doc", "tex-doc.json"),
     JSON.stringify({ version: 1 })
   );
   // unowned: not found; once a Work owns it, a Doc without PDF metadata is a data error (500), as GET /pdf answers
   expect((await get(`/api/paper/tex-doc/pdf/pages`)).status).toBe(404);
-  const library = JSON.parse(readFileSync(paths.libraryJson, "utf8"));
+  const library = JSON.parse(readFileSync(fx.paths.libraryJson, "utf8"));
   library.works[0].doc_ids.push("tex-doc");
-  writeFileSync(paths.libraryJson, JSON.stringify(library));
+  writeFileSync(fx.paths.libraryJson, JSON.stringify(library));
   expect((await get(`/api/paper/tex-doc/pdf/pages`)).status).toBe(500);
   expect((await get(`/api/paper/tex-doc/pdf`)).status).toBe(500);
   expect((await get(`/api/paper/tex-doc/pdf/pages/0/image?hash=${sha}`)).status).toBe(500);
@@ -432,7 +327,7 @@ test("material is not read while a job is replacing or deleting the Doc", async 
 // ---- the page context and the model input ------------------------------------------------------------ //
 test("every page's material reaches the model with the message, however little of it the Reader has rendered", async () => {
   const { docId, sha } = await publish();
-  script = [() => ({ text: "seen" })];
+  fx.script = [() => ({ text: "seen" })];
   const { snapshot } = await run(page(pdfPage(docId, sha, { currentPage: 0 })));
   const envelope = envelopeOf(seenAt(0));
   expect(envelope.context.pdf).toMatchObject({ docId, sha256: sha, currentPage: 0 });
@@ -461,19 +356,19 @@ test("every page's material reaches the model with the message, however little o
 
 test("a PDF page that is not ready carries no material and says why; a missing page never reads as an empty PDF", async () => {
   const { docId, sha } = await publish();
-  script = [() => ({ text: "x" })];
+  fx.script = [() => ({ text: "x" })];
   await run(page(pdfPage(docId, sha, { phase: "error" })));
   const loading = envelopeOf(seenAt(0));
   expect(loading.pdf).toBeUndefined();
   expect(loading.context.status).toBe("unavailable");
   // the original changed between the page and the message: the material says so instead of mixing two originals
-  seen = [];
-  script = [() => ({ text: "x" })];
+  fx.seen = [];
+  fx.script = [() => ({ text: "x" })];
   await run(page(pdfPage(docId, "f".repeat(64))));
   expect(envelopeOf(seenAt(0)).pdf).toMatchObject({ status: "changed" });
   // a Doc that was deleted: not_found, not an empty reading
-  seen = [];
-  script = [() => ({ text: "x" })];
+  fx.seen = [];
+  fx.script = [() => ({ text: "x" })];
   await run(page(pdfPage("gone-doc", sha)));
   expect(envelopeOf(seenAt(0)).pdf).toMatchObject({ status: "not_found" });
 });
@@ -493,16 +388,16 @@ test("PdfPage refuses a selection of another original and a selection or search 
   const context = page(
     pdfPage(docId, sha, { selection: { ...selection, sha256: "b".repeat(64) } })
   );
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(400);
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(400);
 });
 
 // ---- the reader tool ---------------------------------------------------------------------------------- //
 test("read of a PDF Doc returns the whole material in the background: nothing moves, nothing is written", async () => {
   const { docId, sha } = await publish();
   const before = pdfFiles(docId);
-  script = [() => ({ call: { action: "read", docId } }), () => ({ text: "read" })];
+  fx.script = [() => ({ call: { action: "read", docId } }), () => ({ text: "read" })];
   const { snapshot, actions } = await run(page(null), "Read the pdf", true);
-  const result = lastResult(seenAt(1));
+  const result = fx.lastResult(seenAt(1));
   expect(result).toMatchObject({ ok: true, status: "ok" });
   expect(result.reading.format).toBe("pdf");
   expect(result.reading.sha256).toBe(sha);
@@ -516,7 +411,7 @@ test("read of a PDF Doc returns the whole material in the background: nothing mo
 test("read_page_image puts the original page's real bytes into the model's image input, any page", async () => {
   const { docId, sha } = await publish();
   const before = pdfFiles(docId);
-  script = [
+  fx.script = [
     () => ({
       call: { action: "read_page_image", docId, pageIndex: 11, sha256: sha, longEdge: 640 },
     }),
@@ -564,19 +459,19 @@ test("read_page_image puts the original page's real bytes into the model's image
 
 test("a model that cannot take images gets a clear notice and no image, never a guess at a scanned page", async () => {
   const { docId, sha } = await publish();
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = [...model.input];
   model.input = ["text"];
   try {
-    script = [
+    fx.script = [
       () => ({ call: { action: "read_page_image", docId, pageIndex: 2, sha256: sha } }),
       () => ({ text: "cannot" }),
     ];
     const { snapshot } = await run(page(pdfPage(docId, sha)));
-    const result = lastResult(seenAt(1));
+    const result = fx.lastResult(seenAt(1));
     expect(result).toMatchObject({ ok: false, status: "unsupported" });
     expect(result.detail).toMatch(/cannot take images/);
     expect(result.detail).toMatch(/do not guess/);
@@ -595,7 +490,7 @@ test("a model that cannot take images gets a clear notice and no image, never a 
 
 test("a bad hash, a bad page, a bad resolution and a changed original are each refused with their own state", async () => {
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "read_page_image", docId, pageIndex: 12, sha256: sha } }),
     () => ({ call: { action: "read_page_image", docId, pageIndex: 0, sha256: "0".repeat(64) } }),
     () => ({ call: { action: "read_page_image", docId, pageIndex: -1, sha256: sha } }),
@@ -630,7 +525,7 @@ test("a bad hash, a bad page, a bad resolution and a changed original are each r
 
 test("a PDF image larger than the room left in the window is refused whole with a way forward", async () => {
   const { docId, sha } = await publish();
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
@@ -651,7 +546,7 @@ test("a PDF image larger than the room left in the window is refused whole with 
   model.contextWindow = 46_209;
   model.maxTokens = 1024;
   try {
-    script = [
+    fx.script = [
       () => ({
         call: { action: "read_page_image", docId, pageIndex: 0, sha256: sha, longEdge: 4096 },
       }),
@@ -659,7 +554,7 @@ test("a PDF image larger than the room left in the window is refused whole with 
     ];
     // a page that is still loading carries no material, so the message itself fits the small window
     await run(page(pdfPage(docId, sha, { phase: "loading" })));
-    const result = lastResult(seenAt(1));
+    const result = fx.lastResult(seenAt(1));
     expect(result).toMatchObject({ ok: false, status: "rejected" });
     expect(result.detail).toMatch(/smaller longEdge/);
     expect(imageBlocks(seenAt(1))).toHaveLength(0);
@@ -671,7 +566,7 @@ test("a PDF image larger than the room left in the window is refused whole with 
 test("annotation writes stay refused on a PDF Doc (ticket 21) and the reader tool does not write files", async () => {
   const { docId, sha } = await publish();
   const before = pdfFiles(docId);
-  script = [
+  fx.script = [
     () => ({
       call: {
         action: "create_annotation",
@@ -685,14 +580,14 @@ test("annotation writes stay refused on a PDF Doc (ticket 21) and the reader too
     () => ({ text: "x" }),
   ];
   await run(page(pdfPage(docId, sha)));
-  expect(lastResult(seenAt(1))).toMatchObject({ ok: false, status: "unsupported" });
+  expect(fx.lastResult(seenAt(1))).toMatchObject({ ok: false, status: "unsupported" });
   expect(pdfFiles(docId)).toEqual(before);
 });
 
 // ---- the Reader's own controls ----------------------------------------------------------------------- //
 test("every PDF control is a closed, bound-view action with zero-based pages; the Reader's own answer is reported", async () => {
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "goto_page", docId, pageIndex: 11 } }),
     () => ({ call: { action: "next_page", docId } }),
     () => ({ call: { action: "previous_page", docId } }),
@@ -736,7 +631,7 @@ test("search runs the Reader's own search and the reply carries the results the 
   const answer = (a: Record<string, unknown>) => {
     if (a.action !== "search") return { ok: true };
     // the Reader publishes its settled search the way its page does, then reports the action
-    void request(
+    void fx.request(
       `/views/${context.viewId}`,
       "PUT",
       page(
@@ -758,7 +653,7 @@ test("search runs the Reader's own search and the reply carries the results the 
     );
     return { ok: true };
   };
-  script = [
+  fx.script = [
     () => ({ call: { action: "search", docId, query: "UNIQUE" } }),
     () => ({ call: { action: "open_search_result", docId, index: 1 } }),
     () => ({ text: "found" }),
@@ -777,7 +672,7 @@ test("search runs the Reader's own search and the reply carries the results the 
 
 test("copying and the page link are the user's browser gestures, not actions", async () => {
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "download", docId } }),
     () => ({ call: { action: "copy_selection", docId } }),
     () => ({ text: "x" }),
@@ -790,7 +685,7 @@ test("copying and the page link are the user's browser gestures, not actions", a
 
 test("download_original is a view action the page answers honestly: ok, unavailable (not open) and failed (ticket 33)", async () => {
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "download_original", docId } }),
     () => ({ call: { action: "download_original", docId } }),
     () => ({ call: { action: "download_original", docId } }),
@@ -832,24 +727,19 @@ test("download_original is a view action the page answers honestly: ok, unavaila
 
 test("a conversation that carried a PDF page loads back after a service restart", async () => {
   const { docId, sha } = await publish();
-  script = [() => ({ text: "seen" })];
+  fx.script = [() => ({ text: "seen" })];
   const { id } = await run(page(pdfPage(docId, sha)));
-  await host.close();
-  const again = new CopilotHost(join(root, "data"), settings, () => {});
-  try {
-    const snapshot = await again.snapshot(id);
-    expect(snapshot.messages[0]?.context?.objects).toEqual([{ id: docId, rev: 0 }]);
-    expect(snapshot.messages[0]?.context?.pdf).toMatchObject({ docId, material: { status: "ok" } });
-  } finally {
-    await again.close();
-  }
-  host = new CopilotHost(join(root, "data"), settings, () => {});
+  await fx.host.close();
+  fx.restart();
+  const snapshot = await fx.host.snapshot(id);
+  expect(snapshot.messages[0]?.context?.objects).toEqual([{ id: docId, rev: 0 }]);
+  expect(snapshot.messages[0]?.context?.pdf).toMatchObject({ docId, material: { status: "ok" } });
 });
 
 test("the message record keeps what the service attached of the PDF", async () => {
   const { docId, sha } = await publish();
   const context = page(pdfPage(docId, sha));
-  script = [() => ({ call: { action: "read", docId } }), () => ({ text: "x" })];
+  fx.script = [() => ({ call: { action: "read", docId } }), () => ({ text: "x" })];
   const { snapshot } = await run(context);
   expect(snapshot.messages[0]?.context?.pdf?.material?.pages).toBe(12);
 });
@@ -863,26 +753,21 @@ test("H1: an outline nested hundreds of levels deep cannot make a conversation u
   );
   expect(pages.outline).toHaveLength(260);
   expect(Math.max(...pages.outline.map((item) => item.id.length))).toBeLessThan(40);
-  script = [() => ({ call: { action: "read", docId } }), () => ({ text: "seen" })];
+  fx.script = [() => ({ call: { action: "read", docId } }), () => ({ text: "seen" })];
   const { id, snapshot } = await run(page(pdfPage(docId, sha)));
   expect(envelopeOf(seenAt(0)).pdf.status).toBe("ok");
   expect(snapshot.messages[0]?.context?.pdf?.material?.status).toBe("ok");
   // the conversation reads back over HTTP and after a restart
-  expect((await request(`/conversations/${id}`)).status).toBe(200);
-  await host.close();
-  const again = new CopilotHost(join(root, "data"), settings, () => {});
-  try {
-    expect((await again.snapshot(id)).messages[0]?.context?.pdf).toMatchObject({ docId });
-  } finally {
-    await again.close();
-  }
-  host = new CopilotHost(join(root, "data"), settings, () => {});
+  expect((await fx.request(`/conversations/${id}`)).status).toBe(200);
+  await fx.host.close();
+  fx.restart();
+  expect((await fx.host.snapshot(id)).messages[0]?.context?.pdf).toMatchObject({ docId });
 });
 
 test("H1: an envelope the history could not read back is never appended; the PDF material degrades to an error", async () => {
   const { docId, sha } = await publish();
   const workbench = (
-    host as unknown as {
+    fx.host as unknown as {
       workbench: { reader: { pdf: { read: (docId: string) => Promise<unknown> } } };
     }
   ).workbench;
@@ -893,7 +778,7 @@ test("H1: an envelope the history could not read back is never appended; the PDF
     outcome.material.outline = [{ id: "x".repeat(900), title: "t", level: 1, pageIndex: 0 }];
     return outcome;
   };
-  script = [() => ({ text: "seen" }), () => ({ text: "again" })];
+  fx.script = [() => ({ text: "seen" }), () => ({ text: "again" })];
   const { id, snapshot } = await run(page(pdfPage(docId, sha)));
   const sent = envelopeOf(seenAt(0));
   expect(sent.pdf.status).toBe("error");
@@ -901,13 +786,13 @@ test("H1: an envelope the history could not read back is never appended; the PDF
   expect(JSON.stringify(sent)).not.toContain("xxxxxxxxxx");
   expect(snapshot.messages[0]?.context?.pdf?.material).toMatchObject({ status: "error", pages: 0 });
   // history stays readable
-  expect((await request(`/conversations/${id}`)).status).toBe(200);
+  expect((await fx.request(`/conversations/${id}`)).status).toBe(200);
   workbench.reader.pdf.read = read;
 });
 
 test("L2: steering states image capability from the run's frozen model", async () => {
   const { docId, sha } = await publish();
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
@@ -917,7 +802,7 @@ test("L2: steering states image capability from the run's frozen model", async (
   const sendSteer = async () => {
     // the conversation's selected model changes to a text-only one while the run works
     model.input = ["text"];
-    const res = await request(`/conversations/${id}/messages`, "POST", {
+    const res = await fx.request(`/conversations/${id}/messages`, "POST", {
       clientMessageId: randomUUID(),
       text: "and the scan?",
       viewId: context.viewId,
@@ -927,9 +812,9 @@ test("L2: steering states image capability from the run's frozen model", async (
     return { text: "working" };
   };
   try {
-    script = [
+    fx.script = [
       async () => {
-        const { conversations } = (await (await request("/conversations")).json()) as {
+        const { conversations } = (await (await fx.request("/conversations")).json()) as {
           conversations: { id: string }[];
         };
         id = conversations[0]?.id ?? "";
@@ -938,7 +823,7 @@ test("L2: steering states image capability from the run's frozen model", async (
       () => ({ text: "done" }),
     ];
     await run(context);
-    const steered = seen
+    const steered = fx.seen
       .flatMap((c) => c.messages)
       .filter((m) => m.role === "user")
       .map((m) =>
@@ -959,7 +844,7 @@ test("L2: steering states image capability from the run's frozen model", async (
 
 test("M2: default-size page images fit a 200k window one after another; each is counted by its pixels", async () => {
   const { docId, sha } = await publish();
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
@@ -967,7 +852,7 @@ test("M2: default-size page images fit a 200k window one after another; each is 
   model.contextWindow = 200_000;
   model.maxTokens = 4096;
   try {
-    script = [
+    fx.script = [
       () => ({ call: { action: "read_page_image", docId, pageIndex: 2, sha256: sha } }),
       () => ({ call: { action: "read_page_image", docId, pageIndex: 0, sha256: sha } }),
       () => ({ call: { action: "read_page_image", docId, pageIndex: 1, sha256: sha } }),
@@ -978,12 +863,12 @@ test("M2: default-size page images fit a 200k window one after another; each is 
     expect(imageBlocks(seenAt(3))).toHaveLength(3);
     // the history budget counts those images by their pixels, not by the length of their base64 text
     const loaded = (
-      host as unknown as {
+      fx.host as unknown as {
         loaded: Map<string, { manager: { getHeader(): unknown; getEntries(): unknown[] } }>;
       }
     ).loaded.get(snapshot.conversation.id);
     const counted = (
-      host as unknown as { historyStats(l: unknown): { size: number } }
+      fx.host as unknown as { historyStats(l: unknown): { size: number } }
     ).historyStats(loaded).size;
     const asText = Buffer.byteLength(
       JSON.stringify([loaded?.manager.getHeader(), ...(loaded?.manager.getEntries() ?? [])])
@@ -1015,7 +900,7 @@ test("Std6: search while one is running is refused; the reply is this search's, 
     // earlier identical search (same query, done): the reply must not be that one
     setTimeout(
       () =>
-        void request(
+        void fx.request(
           `/views/${context.viewId}`,
           "PUT",
           page(
@@ -1036,16 +921,19 @@ test("Std6: search while one is running is refused; the reply is this search's, 
     );
     return { ok: true };
   };
-  script = [() => ({ call: { action: "search", docId, query: "UNIQUE" } }), () => ({ text: "x" })];
+  fx.script = [
+    () => ({ call: { action: "search", docId, query: "UNIQUE" } }),
+    () => ({ text: "x" }),
+  ];
   await run(context, "Search again", true, answer);
-  const result = lastResult(seenAt(1));
+  const result = fx.lastResult(seenAt(1));
   expect(result.search.results[0].match).toBe("NEW");
   expect(result.search.generation).toBe(6);
 });
 
 test("Std2: an outline entry the Reader refuses to open (an external link) is disabled with its reason", async () => {
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "open_outline_item", docId, outlineId: "pdf-outline-1" } }),
     () => ({ text: "x" }),
   ];
@@ -1053,7 +941,7 @@ test("Std2: an outline entry the Reader refuses to open (an external link) is di
     ok: false,
     detail: "disabled",
   }));
-  const result = lastResult(seenAt(1));
+  const result = fx.lastResult(seenAt(1));
   expect(result).toMatchObject({ ok: false, status: "rejected" });
   expect(result.detail).toMatch(/disabled/);
   expect(result.reason).toMatch(/external link is the user's own click/);
@@ -1061,7 +949,7 @@ test("Std2: an outline entry the Reader refuses to open (an external link) is di
 });
 
 test("B1: the history's image total is enforced: images already there make a further message and a further image refused", async () => {
-  const catalog = (await settings.getRuntime())
+  const catalog = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!catalog) throw new Error("fixture model");
@@ -1070,7 +958,7 @@ test("B1: the history's image total is enforced: images already there make a fur
   catalog.contextWindow = 200_000;
   catalog.maxTokens = 4096;
   const { docId, sha } = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "read_page_image", docId, pageIndex: 0, sha256: sha } }),
     () => ({ text: "looked" }),
   ];
@@ -1078,12 +966,14 @@ test("B1: the history's image total is enforced: images already there make a fur
   const { id, snapshot } = await run(context);
   expect(ops(snapshot)[0]).toMatchObject({ status: "ok" });
   const loaded = (
-    host as unknown as {
+    fx.host as unknown as {
       loaded: Map<string, { manager: { appendMessage(message: unknown): void } }>;
     }
   ).loaded.get(id);
   const stats = () =>
-    (host as unknown as { historyStats(l: unknown): { imageBytes: number } }).historyStats(loaded);
+    (fx.host as unknown as { historyStats(l: unknown): { imageBytes: number } }).historyStats(
+      loaded
+    );
   const before = stats().imageBytes;
   expect(before).toBeGreaterThan(0);
   // images already in the history (a valid PNG header of 10 x 10 px: almost no tokens, all bytes) nearly fill the total
@@ -1107,20 +997,20 @@ test("B1: the history's image total is enforced: images already there make a fur
     });
   append(PDF_IMAGE_HISTORY_MAX_BYTES - before - 20_000);
   const send = async (text: string) =>
-    request(`/conversations/${id}/messages`, "POST", {
+    fx.request(`/conversations/${id}/messages`, "POST", {
       clientMessageId: randomUUID(),
       text,
       viewId: context.viewId,
       contextRevision: 1,
     });
   // a further page image no longer fits the total: refused whole, through the host's own wiring
-  script = [
+  fx.script = [
     () => ({
       call: { action: "read_page_image", docId, pageIndex: 1, sha256: sha, longEdge: 2048 },
     }),
     () => ({ text: "refused" }),
   ];
-  seen = [];
+  fx.seen = [];
   const first = await send("one more page");
   if (first.status !== 202) throw new Error(await first.clone().text());
   expect(first.status).toBe(202);
@@ -1130,11 +1020,11 @@ test("B1: the history's image total is enforced: images already there make a fur
   // load ("expected 'running' not to be 'running'"). It waits as long as `run` does; what it waits for is unchanged.
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 20000 }
   );
-  const refused = lastResult(seenAt(1));
+  const refused = fx.lastResult(seenAt(1));
   expect(refused).toMatchObject({ ok: false, status: "rejected" });
   expect(refused.detail).toMatch(/together/);
   // the two images the history already held (the real page and the stand-in); no new one was appended
@@ -1143,14 +1033,14 @@ test("B1: the history's image total is enforced: images already there make a fur
   // (stand-ins with advice to read them again), is accepted, and the images no longer count
   append(40_000);
   expect(stats().imageBytes).toBeGreaterThan(PDF_IMAGE_HISTORY_MAX_BYTES);
-  script = [() => ({ text: "recovered" })];
-  seen = [];
+  fx.script = [() => ({ text: "recovered" })];
+  fx.seen = [];
   const res = await send("more");
   expect(res.status).toBe(202);
   // 0.6 to 0.8 s alone (measured, shelf-followups 05): the same bound as above, not the default 1 s.
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 20000 }
   );
@@ -1160,11 +1050,11 @@ test("B1: the history's image total is enforced: images already there make a fur
   // the durable history still holds the images themselves
   const stored = readFileSync(
     join(
-      root,
+      fx.root,
       "data",
       "copilot",
       "sessions",
-      readdirSync(join(root, "data", "copilot", "sessions"))[0] ?? ""
+      readdirSync(join(fx.root, "data", "copilot", "sessions"))[0] ?? ""
     ),
     "utf8"
   );

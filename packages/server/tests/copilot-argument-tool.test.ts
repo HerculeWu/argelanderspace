@@ -4,8 +4,7 @@
  * the page's own pure edits and the page's own write function; the replace/clear card is the one human confirmation.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   ARGUMENT_PAGE_WRITE_TOOL,
@@ -15,7 +14,6 @@ import {
   type ArgumentViewAction,
   addEdge,
   buildArgumentPage,
-  type ConversationSnapshot,
   type CopilotConfirmation,
   clearArgumentGraph,
   createArgument,
@@ -28,28 +26,18 @@ import {
   updateArgument,
   type WsServerMessage,
 } from "@argelanderspace/contracts";
-import {
-  argumentGraphPath,
-  libraryPaths,
-  loadArgumentGraph,
-  plansPath,
-} from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { argumentGraphPath, loadArgumentGraph } from "@argelanderspace/core";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { readFieldPayload, readLimits, readPayload } from "../src/copilot-argument-tool.js";
 import { historyCost } from "../src/copilot-batching.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import {
+  type CopilotFixture,
+  openCopilotFixture,
+  type ScriptStep,
+} from "./copilot-host-fixture.js";
 
+let fx: CopilotFixture;
 // The write function the page's route uses, unchanged, but a test may change the library just before it takes the lock.
 const beforeWrite = vi.hoisted(() => ({ hook: null as null | (() => void) }));
 vi.mock("../src/argument-graph-actions.js", async (original) => {
@@ -63,22 +51,10 @@ vi.mock("../src/argument-graph-actions.js", async (original) => {
   };
 });
 
-type Out = { text?: string; call?: Record<string, unknown>; tool?: string };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let dataDir: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
 let onBroadcast: ((message: WsServerMessage) => void) | null = null;
-let paths: ReturnType<typeof libraryPaths>;
 // biome-ignore lint/suspicious/noExplicitAny: tool results are read by shape, field by field, in the assertions
 type Loose = Record<string, any>;
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const WORK = "doi:10.1000/w1";
 const OTHER = "doi:10.1000/w2";
 
@@ -96,7 +72,7 @@ const work = (n: number, extra: object = {}) => ({
 });
 const writeLibrary = () =>
   writeFileSync(
-    paths.libraryJson,
+    fx.paths.libraryJson,
     JSON.stringify(
       {
         version: 1,
@@ -107,100 +83,23 @@ const writeLibrary = () =>
       2
     )
   );
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-const lastResult = (context: TranscriptContext) => {
-  const last = context.messages.filter((m) => m.role === "toolResult").at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-argument-tool-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
+  fx = await openCopilotFixture({
+    tool: "argument",
+    tolerateCloseErrors: true,
+    appOptions: () => ({
+      broadcast: (message) => {
+        fx.broadcasts.push(message);
+        onBroadcast?.(message);
+      },
+    }),
   });
-  const statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  dataDir = join(root, "data");
-  paths = libraryPaths(dataDir);
-  mkdirSync(paths.libraryDir, { recursive: true });
   writeLibrary();
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const index = seen.length;
-      const step = script[index - 1];
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "argument",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(dataDir, settings, () => {});
-  app = createApp({
-    paths,
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => {
-      broadcasts.push(message);
-      onBroadcast?.(message);
-    },
-  });
 });
 afterEach(async () => {
   onBroadcast = null;
-  await host.close().catch(() => {});
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  await fx.close();
 });
 
 // ---- graphs and conversations ------------------------------------------------------------------------------ //
@@ -230,16 +129,19 @@ const graph = (ids: string[], rev = 0, workId = WORK): ArgumentGraph =>
   }) as ArgumentGraph;
 /** What the page does to save: a whole-graph PUT carrying the rev it read. */
 async function userPuts(next: ArgumentGraph) {
-  const res = await app.request(`/api/works/${encodeURIComponent(next.work_id)}/argument-graph`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(next),
-  });
+  const res = await fx.app.request(
+    `/api/works/${encodeURIComponent(next.work_id)}/argument-graph`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next),
+    }
+  );
   expect(res.status).toBe(200);
   return (await res.json()) as ArgumentGraph;
 }
-const disk = (workId = WORK) => loadArgumentGraph(dataDir, workId);
-const fileOf = (workId = WORK) => argumentGraphPath(dataDir, workId);
+const disk = (workId = WORK) => loadArgumentGraph(fx.dataDir, workId);
+const fileOf = (workId = WORK) => argumentGraphPath(fx.dataDir, workId);
 const bytes = (workId = WORK) => {
   try {
     return readFileSync(fileOf(workId), "utf8");
@@ -269,60 +171,26 @@ function viewing(viewId: string = randomUUID(), revision = 1): PageContext {
     argument,
   };
 }
-async function start(view: PageContext, text = "Organize the argument graph of this paper") {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
-  expect((await request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
-    clientMessageId: randomUUID(),
-    text,
-    viewId: view.viewId,
-    contextRevision: view.revision,
-  });
-  expect(sent.status).toBe(202);
-  return id;
-}
-const runStatus = async (id: string) => (await host.snapshot(id)).conversation.run?.status;
-async function until(id: string, wanted: string[]) {
-  await vi.waitFor(async () => expect(wanted).toContain(await runStatus(id)), { timeout: 8000 });
-}
+const start = (view: PageContext, text = "Organize the argument graph of this paper") =>
+  fx.start(view, text);
+const runStatus = async (id: string) => (await fx.host.snapshot(id)).conversation.run?.status;
+const until = (id: string, wanted: string[]) => fx.until(id, wanted);
 /** Runs the scripted steps to the end and returns the results the model saw, in order. */
-async function run(steps: Step[], view: PageContext = viewing()) {
-  script = steps;
+async function run(steps: ScriptStep[], view: PageContext = viewing()) {
+  fx.script = steps;
   const id = await start(view);
   await until(id, ["completed", "failed", "stopped"]);
-  const results = seen.slice(1).map((context) => lastResult(context));
+  const results = fx.seen.slice(1).map((context) => fx.lastResult(context));
   return { id, results, view };
 }
 const operations = async (id: string) =>
-  (await host.snapshot(id)).messages.flatMap((m) => m.operations ?? []);
-async function card(id: string): Promise<CopilotConfirmation> {
-  let found: CopilotConfirmation | undefined;
-  await vi.waitFor(
-    async () => {
-      found = (await host.snapshot(id)).confirmations[0];
-      expect(found).toBeDefined();
-    },
-    { timeout: 8000 }
-  );
-  return found as CopilotConfirmation;
-}
+  (await fx.host.snapshot(id)).messages.flatMap((m) => m.operations ?? []);
 const answer = (
   confirmation: CopilotConfirmation,
   view: PageContext,
   decision: "approve" | "decline",
   over: Record<string, unknown> = {}
-) =>
-  request(`/confirmations/${confirmation.id}`, "POST", {
-    decision,
-    viewId: view.viewId,
-    action: confirmation.action,
-    objectId: confirmation.object.id,
-    baseRev: confirmation.baseRev,
-    ...over,
-  });
+) => fx.answer(confirmation, view.viewId, decision, over);
 const userEnvelopes = (context: TranscriptContext) =>
   context.messages
     .filter((m) => m.role === "user")
@@ -336,7 +204,7 @@ const userEnvelopes = (context: TranscriptContext) =>
 const call = (action: string, over: Record<string, unknown> = {}) => ({
   call: { action, workId: WORK, ...over },
 });
-const changed = () => broadcasts.filter((m) => m.type === "argument-graph.changed");
+const changed = () => fx.broadcasts.filter((m) => m.type === "argument-graph.changed");
 
 // ---- reading -------------------------------------------------------------------------------------------------- //
 describe("read and guide", () => {
@@ -374,7 +242,7 @@ describe("read and guide", () => {
     expect(results[0]).toMatchObject({ ok: true, work: { docs: [{ id: "e1", main: true }] } });
     expect(results[1]).toMatchObject({ ok: false, status: "not_found" });
     expect(results[2]).toMatchObject({ ok: false, status: "error" });
-    expect(JSON.stringify(results[2])).not.toContain(root);
+    expect(JSON.stringify(results[2])).not.toContain(fx.root);
     expect(bytes(OTHER)).toBe(garbage);
     expect((await operations(id)).map((o) => o.status)).toEqual(["ok", "not_found", "error"]);
   });
@@ -387,7 +255,7 @@ describe("read and guide", () => {
     const { results } = await run([
       () => call("read"),
       (ctx) => {
-        first = lastResult(ctx);
+        first = fx.lastResult(ctx);
         return call("read", { offset: first.batch.to });
       },
       () => call("read", { ids: ["a29", "nope"] }),
@@ -436,20 +304,16 @@ describe("read and guide", () => {
 });
 
 /** The journal and confirmation phases of one conversation, in order (what the next reader of the history sees). */
-function phasesOf(id: string): string[] {
-  const loaded = (
-    host as unknown as {
-      loaded: Map<
-        string,
-        {
-          manager: {
-            getEntries(): { type: string; customType?: string; data?: { phase?: string } }[];
-          };
-        }
-      >;
-    }
-  ).loaded.get(id);
-  return (loaded?.manager.getEntries() ?? [])
+async function phasesOf(id: string): Promise<string[]> {
+  const { sessionId } = (await fx.host.snapshot(id)).conversation;
+  const entries: { type: string; customType?: string; data?: { phase?: string } }[] = readFileSync(
+    join(fx.dataDir, "copilot", "sessions", `${sessionId}.jsonl`),
+    "utf8"
+  )
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  return entries
     .filter(
       (e) =>
         e.type === "custom" &&
@@ -476,23 +340,23 @@ describe("every write that began is finished in the journal", () => {
       beforeWrite.hook = () =>
         what.startsWith("a Work")
           ? writeFileSync(
-              paths.libraryJson,
+              fx.paths.libraryJson,
               JSON.stringify({
                 version: 1,
                 project: { name: "S", short: "S", field: "" },
                 works: [],
               })
             )
-          : writeFileSync(paths.libraryJson, "{ broken");
+          : writeFileSync(fx.paths.libraryJson, "{ broken");
       for (const op of [
         call("create", { workId: fresh, expectedRev: 0, argument: { title: "x" } }),
         call("replace", { workId: fresh, expectedRev: 0, graph: { arguments: [], edges: [] } }),
       ]) {
-        seen = [];
+        fx.seen = [];
         const { id, results } = await run([() => op, () => ({ text: "ok" })]);
         expect(results[0]).toMatchObject({ ok: false, status });
         expect((await operations(id)).map((o) => o.status)).toEqual([status]);
-        expect(phasesOf(id)).toEqual(["journal:begin", "journal:done"]);
+        expect(await phasesOf(id)).toEqual(["journal:begin", "journal:done"]);
         writeLibrary();
       }
       expect(bytes(fresh)).toBe("");
@@ -508,12 +372,12 @@ function driver(
 ) {
   const results: Loose[] = [];
   let started = false;
-  const step: Step = (ctx) => {
+  const step: ScriptStep = (ctx) => {
     if (!started) {
       started = true;
       return call("read", first);
     }
-    const result = lastResult(ctx);
+    const result = fx.lastResult(ctx);
     results.push(result);
     const next = follow(result);
     return next ? call("read", next) : { text: "done" };
@@ -550,7 +414,7 @@ describe("read: every form reaches the end, and a result is bounded", () => {
     const { results, script: steps } = driver({ ids: named }, (r) =>
       r.batch.status === "complete" ? null : { ids: named, offset: r.batch.to }
     );
-    script = steps;
+    fx.script = steps;
     const id = await start(viewing());
     await until(id, ["completed"]);
     expect(results.length).toBeGreaterThan(1);
@@ -605,7 +469,7 @@ describe("read: every form reaches the end, and a result is bounded", () => {
       }
       return { offset: r.batch.to };
     });
-    script = steps;
+    fx.script = steps;
     const id = await start(viewing());
     await until(id, ["completed"]);
     const [r0, r1] = results as [Loose, Loose];
@@ -627,7 +491,7 @@ describe("read: every form reaches the end, and a result is bounded", () => {
     const { results, script: steps } = driver({}, (r) =>
       r.batch.status === "complete" ? null : { offset: r.batch.to }
     );
-    script = steps;
+    fx.script = steps;
     const id = await start(viewing());
     await until(id, ["completed"]);
     expect(results.map((r) => [r.batch.from, r.batch.to, r.batch.status])).toEqual([
@@ -646,8 +510,8 @@ describe("read: every form reaches the end, and a result is bounded", () => {
     expect(JSON.stringify(huge).length).toBeLessThanOrEqual(70_000);
     // naming it does not get stuck either
     const named = driver({ ids: ["huge"] }, () => null);
-    script = named.script;
-    seen = [];
+    fx.script = named.script;
+    fx.seen = [];
     const again = await start(viewing());
     await until(again, ["completed"]);
     expect(named.results[0]).toMatchObject({
@@ -1081,7 +945,7 @@ describe("one-by-one edits (no confirmation)", () => {
         });
       },
       (ctx) => {
-        latest = lastResult(ctx);
+        latest = fx.lastResult(ctx);
         return call("update", {
           expectedRev: latest.currentRev,
           id: "a1",
@@ -1102,7 +966,7 @@ describe("one-by-one edits (no confirmation)", () => {
     const { results } = await run([
       () => call("delete", { expectedRev: stored.rev, id: "a2" }),
       (ctx) => {
-        afterDelete = lastResult(ctx).rev;
+        afterDelete = fx.lastResult(ctx).rev;
         return call("undo_delete", { expectedRev: afterDelete, id: "a2" });
       },
       () => call("undo_delete", { expectedRev: afterDelete + 1, id: "a2" }),
@@ -1110,7 +974,7 @@ describe("one-by-one edits (no confirmation)", () => {
       async (ctx) => {
         // someone else writes after the delete: the undo is a conflict, not a blind restore
         await userPuts({ ...disk(), arguments: [...disk().arguments, arg("a9")] } as ArgumentGraph);
-        return call("undo_delete", { expectedRev: lastResult(ctx).rev, id: "a3" });
+        return call("undo_delete", { expectedRev: fx.lastResult(ctx).rev, id: "a3" });
       },
       () => ({ text: "ok" }),
     ]);
@@ -1186,7 +1050,7 @@ describe("replace and clear", () => {
     ]);
     expect(results[0]).toMatchObject({ ok: true, rev: 2, counts: { arguments: 2, edges: 1 } });
     expect(disk().arguments).toHaveLength(2);
-    expect((await host.snapshot(id)).confirmations).toEqual([]);
+    expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
     expect((await operations(id)).map((o) => o.status)).toEqual(["ok"]);
   });
 
@@ -1213,20 +1077,20 @@ describe("replace and clear", () => {
       () => ({ text: "ok" }),
     ]);
     expect(results.map((r) => r.status)).toEqual(["invalid", "invalid"]);
-    expect((await host.snapshot(id)).confirmations).toEqual([]);
+    expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
     expect(disk().rev).toBe(stored.rev);
   });
 
   test("a replacement of a non-empty graph waits for the user: the card names the title and both sizes, the run waits and nothing is written", async () => {
     const stored = await userPuts(graph(["a1", "a2", "a3"]));
     const before = bytes();
-    script = [
+    fx.script = [
       () => call("replace", { expectedRev: stored.rev, graph: newBody(["n1", "n2"]) }),
-      (ctx) => ({ text: `got ${lastResult(ctx).status}` }),
+      (ctx) => ({ text: `got ${fx.lastResult(ctx).status}` }),
     ];
     const view = viewing();
     const id = await start(view);
-    const shown = await card(id);
+    const shown = await fx.card(id);
     expect(shown).toMatchObject({
       action: "replace_argument_graph",
       object: { kind: "work", id: WORK, workId: WORK },
@@ -1242,48 +1106,27 @@ describe("replace and clear", () => {
     ]);
     expect(bytes()).toBe(before);
     // the model's transcript holds no way to approve: the card id never reaches it
-    expect(JSON.stringify(seen)).not.toContain(shown.id);
+    expect(JSON.stringify(fx.seen)).not.toContain(shown.id);
     expect((await answer(shown, view, "decline")).status).toBe(200);
     await until(id, ["completed"]);
   });
 
   test("approving runs in order — requested, resolved, then the write — replaces exactly the proposed graph and the model hears ok", async () => {
     const stored = await userPuts(graph(["a1", "a2", "a3"]));
-    script = [
+    fx.script = [
       () => call("replace", { expectedRev: stored.rev, graph: newBody(["n1", "n2"]) }),
-      (ctx) => ({ text: `rev ${lastResult(ctx).rev}` }),
+      (ctx) => ({ text: `rev ${fx.lastResult(ctx).rev}` }),
     ];
     const view = viewing();
     const id = await start(view);
-    const shown = await card(id);
+    const shown = await fx.card(id);
     const response = await answer(shown, view, "approve");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: "approved" });
     await until(id, ["completed"]);
     expect(disk()).toMatchObject({ rev: stored.rev + 1 });
     expect(disk().arguments.map((a) => a.id)).toEqual(["n1", "n2"]);
-    const loaded = (
-      host as unknown as {
-        loaded: Map<
-          string,
-          {
-            manager: {
-              getEntries(): { type: string; customType?: string; data?: { phase?: string } }[];
-            };
-          }
-        >;
-      }
-    ).loaded.get(id);
-    const trail = (loaded?.manager.getEntries() ?? [])
-      .filter(
-        (e) =>
-          e.type === "custom" &&
-          [OPERATION_CONFIRMATION_TYPE, OPERATION_JOURNAL_TYPE].includes(e.customType ?? "")
-      )
-      .map(
-        (e) =>
-          `${e.customType === OPERATION_CONFIRMATION_TYPE ? "confirmation" : "journal"}:${e.data?.phase}`
-      );
+    const trail = await phasesOf(id);
     expect(trail).toEqual([
       "confirmation:requested",
       "confirmation:resolved",
@@ -1301,13 +1144,13 @@ describe("replace and clear", () => {
     const stored = await userPuts(graph(["a1", "a2"]));
     const before = bytes();
     const events = changed().length;
-    script = [
+    fx.script = [
       () => call("clear", { expectedRev: stored.rev }),
-      (ctx) => ({ text: String(lastResult(ctx).status) }),
+      (ctx) => ({ text: String(fx.lastResult(ctx).status) }),
     ];
     const view = viewing();
     const id = await start(view);
-    const shown = await card(id);
+    const shown = await fx.card(id);
     expect(shown).toMatchObject({
       mode: "clear",
       current: { arguments: 2, edges: 1 },
@@ -1318,44 +1161,44 @@ describe("replace and clear", () => {
     expect(bytes()).toBe(before);
     expect(changed()).toHaveLength(events);
     expect((await operations(id)).map((o) => o.status)).toEqual(["declined"]);
-    expect((await host.snapshot(id)).messages.at(-1)?.text).toBe("declined");
+    expect((await fx.host.snapshot(id)).messages.at(-1)?.text).toBe("declined");
   });
 
   test("approving a clear empties the graph; the file keeps its place with a bumped rev", async () => {
     const stored = await userPuts(graph(["a1", "a2"]));
-    script = [() => call("clear", { expectedRev: stored.rev }), () => ({ text: "ok" })];
+    fx.script = [() => call("clear", { expectedRev: stored.rev }), () => ({ text: "ok" })];
     const view = viewing();
     const id = await start(view);
-    expect((await answer(await card(id), view, "approve")).status).toBe(200);
+    expect((await answer(await fx.card(id), view, "approve")).status).toBe(200);
     await until(id, ["completed"]);
     expect(disk()).toMatchObject({ rev: stored.rev + 1, arguments: [], edges: [] });
   });
 
   test("a graph that changes after the card was shown voids it: the click is refused, nothing is replaced, the model hears expired", async () => {
     const stored = await userPuts(graph(["a1", "a2"]));
-    script = [
+    fx.script = [
       () => call("replace", { expectedRev: stored.rev, graph: newBody(["n1"]) }),
-      (ctx) => ({ text: String(lastResult(ctx).status) }),
+      (ctx) => ({ text: String(fx.lastResult(ctx).status) }),
     ];
     const view = viewing();
     const id = await start(view);
-    const shown = await card(id);
+    const shown = await fx.card(id);
     // the user edits the graph on the page while the card is up: the card ends by itself (a background recheck)
     await userPuts({ ...disk(), arguments: [...disk().arguments, arg("a3")] } as ArgumentGraph);
     await until(id, ["completed"]);
     expect((await operations(id)).map((o) => o.status)).toEqual(["expired"]);
-    expect((await host.snapshot(id)).messages.at(-1)?.text).toBe("expired");
+    expect((await fx.host.snapshot(id)).messages.at(-1)?.text).toBe("expired");
     expect((await answer(shown, view, "approve")).status).toBe(409);
     expect(disk().arguments.map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
-    expect((await host.snapshot(id)).confirmations).toEqual([]);
+    expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
   });
 
   test("a hand edit that leaves the rev alone also voids the card (the content digest), and an unreadable graph at the click is a system error, not a change", async () => {
     const stored = await userPuts(graph(["a1", "a2"]));
-    script = [() => call("clear", { expectedRev: stored.rev }), () => ({ text: "ok" })];
+    fx.script = [() => call("clear", { expectedRev: stored.rev }), () => ({ text: "ok" })];
     const view = viewing();
     const id = await start(view);
-    const shown = await card(id);
+    const shown = await fx.card(id);
     const edited = JSON.parse(bytes());
     edited.arguments[0].claim = "edited by hand";
     writeFileSync(fileOf(), JSON.stringify(edited, null, 2));
@@ -1365,11 +1208,11 @@ describe("replace and clear", () => {
     expect(disk().arguments).toHaveLength(2);
 
     // an unreadable file at the click
-    script = [() => call("clear", { expectedRev: disk().rev }), () => ({ text: "ok" })];
-    seen = [];
+    fx.script = [() => call("clear", { expectedRev: disk().rev }), () => ({ text: "ok" })];
+    fx.seen = [];
     const second = viewing();
     const id2 = await start(second);
-    const shown2 = await card(id2);
+    const shown2 = await fx.card(id2);
     writeFileSync(fileOf(), "{ broken");
     const response = await answer(shown2, second, "approve");
     expect(response.status).toBeGreaterThanOrEqual(400);
@@ -1387,7 +1230,7 @@ describe("replace and clear", () => {
     ]);
     expect(results[0]).toMatchObject({ ok: false, status: "conflict", currentRev: stored.rev + 1 });
     expect(results[0].latest.counts).toEqual({ arguments: 2, edges: 0 });
-    expect((await host.snapshot(id)).confirmations).toEqual([]);
+    expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
   });
 });
 
@@ -1422,14 +1265,14 @@ describe("the published page and the read tool", () => {
   test("which arguments are incomplete is answered from the page the model is sent: the audit names them, whole or partial", async () => {
     const small = incomplete(["a0", "a1", "a2"]);
     const { id } = await run([() => ({ text: "a1 and a2" })], readyPage(small));
-    const page = userEnvelope(seen[0] as TranscriptContext).context.argument;
+    const page = userEnvelope(fx.seen[0] as TranscriptContext).context.argument;
     expect(page).toMatchObject({
       partial: false,
       audit: { incomplete: expect.arrayContaining([{ id: "a2", missing: ["claim"] }]) },
     });
     expect(page?.audit?.incomplete.map((entry) => entry.id)).toEqual(["a1", "a2"]);
     expect(page?.graph?.arguments).toHaveLength(3);
-    expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+    expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
   });
 
   test("a graph past the page budget is sent as an outline whose note names the tool; the omitted text comes back from argument read, exactly", async () => {
@@ -1444,13 +1287,13 @@ describe("the published page and the read tool", () => {
       [
         () => call("read", { ids: ["b7"] }),
         (ctx) => {
-          fetched = lastResult(ctx);
+          fetched = fx.lastResult(ctx);
           return { text: "done" };
         },
       ],
       view
     );
-    const sent = userEnvelope(seen[0] as TranscriptContext).context.argument;
+    const sent = userEnvelope(fx.seen[0] as TranscriptContext).context.argument;
     expect(sent).toMatchObject({ partial: true, graph: null });
     expect(sent?.note).toContain("argument tool");
     expect(sent?.audit?.incomplete).toEqual([{ id: "b7", missing: ["warrant"] }]);
@@ -1465,16 +1308,16 @@ describe("the published page and the read tool", () => {
     g.arguments = g.arguments.map((a) => ({ ...a, claim: `Claim ${a.id} `.padEnd(1500, "z") }));
     const stored = await userPuts(g);
     const first = readyPage(stored);
-    script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
+    fx.script = [() => ({ text: "one" }), () => ({ text: "two" }), () => ({ text: "three" })];
     const id = await start(first);
     await until(id, ["completed"]);
     const send = async (view: PageContext) => {
-      const put = await request(`/views/${view.viewId}`, "PUT", view);
+      const put = await fx.request(`/views/${view.viewId}`, "PUT", view);
       expect({ status: put.status, body: put.status === 200 ? "" : await put.text() }).toEqual({
         status: 200,
         body: "",
       });
-      const sent = await request(`/conversations/${id}/messages`, "POST", {
+      const sent = await fx.request(`/conversations/${id}/messages`, "POST", {
         clientMessageId: randomUUID(),
         text: "and now?",
         viewId: view.viewId,
@@ -1487,22 +1330,22 @@ describe("the published page and the read tool", () => {
     };
     const second = { ...readyPage(stored), viewId: randomUUID() };
     await send(second);
-    const listed = userEnvelopes(seen.at(-1) as TranscriptContext).at(-1)?.context.argument;
+    const listed = userEnvelopes(fx.seen.at(-1) as TranscriptContext).at(-1)?.context.argument;
     expect(listed).toMatchObject({ partial: true, graph: null });
     expect(listed?.note).toContain("its text is not repeated");
     expect(listed?.outline).toHaveLength(8);
     // the record of the messages says what each one really carried
-    const users = (await host.snapshot(id)).messages.filter((m) => m.role === "user");
+    const users = (await fx.host.snapshot(id)).messages.filter((m) => m.role === "user");
     expect(users.map((m) => m.context?.argument?.partial)).toEqual([false, true]);
     // the whole text is still in the conversation, in the first message
-    expect(JSON.stringify(seen.at(-1)?.messages)).toContain("Claim c1 zzzz");
+    expect(JSON.stringify(fx.seen.at(-1)?.messages)).toContain("Claim c1 zzzz");
     // a changed graph is carried whole again
     const changed_ = await userPuts({
       ...disk(),
       arguments: [...disk().arguments, arg("c8")],
     } as ArgumentGraph);
     await send({ ...readyPage(changed_), viewId: randomUUID() });
-    const again = userEnvelopes(seen.at(-1) as TranscriptContext).at(-1)?.context.argument;
+    const again = userEnvelopes(fx.seen.at(-1) as TranscriptContext).at(-1)?.context.argument;
     expect(again).toMatchObject({ partial: false });
     expect(again?.graph?.arguments).toHaveLength(9);
   });
@@ -1516,7 +1359,7 @@ describe("the published page and the read tool", () => {
     // the open page refetches after every write, as the real view does (a new revision of the same view)
     onBroadcast = (message) => {
       if (message.type !== "argument-graph.changed") return;
-      host.publish({
+      fx.host.publish({
         ...view,
         revision: ++revision,
         argument: buildArgumentPage({
@@ -1529,18 +1372,18 @@ describe("the published page and the read tool", () => {
       });
     };
     const create =
-      (n: number): Step =>
+      (n: number): ScriptStep =>
       (ctx) =>
         call("create", {
-          expectedRev: n === 0 ? stored.rev : (lastResult(ctx).rev as number),
+          expectedRev: n === 0 ? stored.rev : (fx.lastResult(ctx).rev as number),
           argument: { title: `Added ${n}`, claim: `Added claim ${n}` },
           id: `n${n}`,
         });
-    script = [create(0), create(1), create(2), () => ({ text: "built" })];
+    fx.script = [create(0), create(1), create(2), () => ({ text: "built" })];
     const id = await start(view);
     await until(id, ["completed"]);
     expect(disk().arguments).toHaveLength(11);
-    const observed = seen.slice(1).map((context) => {
+    const observed = fx.seen.slice(1).map((context) => {
       const last = context.messages.at(-1);
       const text =
         last && typeof last.content !== "string"
@@ -1559,7 +1402,7 @@ describe("the published page and the read tool", () => {
       expect(page.note).toContain("its text is not repeated");
     }
     // and the message record says what was really sent, not "whole"
-    const snapshot = await host.snapshot(id);
+    const snapshot = await fx.host.snapshot(id);
     expect(snapshot.messages.find((m) => m.role === "user")?.context?.argument?.partial).toBe(
       false
     );
@@ -1570,20 +1413,20 @@ describe("the published page and the read tool", () => {
     g.arguments = g.arguments.map((a) => ({ ...a, claim: `Claim ${a.id} `.padEnd(1500, "z") }));
     const stored = await userPuts(g);
     const view = readyPage(stored);
-    script = [
+    fx.script = [
       async () => {
         const edited = await userPuts({
           ...disk(),
           arguments: [...disk().arguments, arg("u1")],
         } as ArgumentGraph);
-        host.publish({ ...view, revision: 2, argument: readyPage(edited).argument });
+        fx.host.publish({ ...view, revision: 2, argument: readyPage(edited).argument });
         return call("read", { ids: ["c0"] });
       },
       () => ({ text: "ok" }),
     ];
     const id = await start(view);
     await until(id, ["completed"]);
-    const last = seen
+    const last = fx.seen
       .at(-1)
       ?.messages.filter((m) => m.role === "user")
       .at(-1);
@@ -1601,10 +1444,10 @@ describe("the published page and the read tool", () => {
 describe("view actions", () => {
   test("open, select and exit are delivered to the bound view as navigation; reading and writing never are", async () => {
     const delivered: ArgumentViewAction[] = [];
-    host.useViewDelivery((viewId, message) => {
+    fx.host.useViewDelivery((viewId, message) => {
       delivered.push(message.action as ArgumentViewAction);
       queueMicrotask(() =>
-        host.resolveViewAction(viewId, { actionId: message.actionId, ok: true })
+        fx.host.resolveViewAction(viewId, { actionId: message.actionId, ok: true })
       );
       return true;
     });
@@ -1649,9 +1492,9 @@ describe("view actions", () => {
   });
 
   test("the page refuses to leave an unsaved draft: leave_blocked is reported as not displayed, with the reason", async () => {
-    host.useViewDelivery((viewId, message) => {
+    fx.host.useViewDelivery((viewId, message) => {
       queueMicrotask(() =>
-        host.resolveViewAction(viewId, {
+        fx.host.resolveViewAction(viewId, {
           actionId: message.actionId,
           ok: false,
           detail: "leave_blocked",
@@ -1787,11 +1630,11 @@ describe("parity with the argument graph page", () => {
       // fresh data dir per case: a Work whose graph the page saves, and a twin whose graph the tool edits
       const expected = await pageResult(base(), item.page);
       await userPuts({ ...base(), work_id: OTHER, rev: 0 });
-      seen = [];
-      script = [() => ({ call: { workId: OTHER, ...item.tool(1) } }), () => ({ text: "ok" })];
+      fx.seen = [];
+      fx.script = [() => ({ call: { workId: OTHER, ...item.tool(1) } }), () => ({ text: "ok" })];
       const view = viewing();
       const id = await start(view);
-      if (item.confirm) expect((await answer(await card(id), view, "approve")).status).toBe(200);
+      if (item.confirm) expect((await answer(await fx.card(id), view, "approve")).status).toBe(200);
       await until(id, ["completed"]);
       expect({
         name: item.name,
@@ -1814,12 +1657,12 @@ describe("parity with the argument graph page", () => {
     if (!restored.ok) throw new Error("unreachable");
     const afterUndo = await userPuts({ ...restored.graph, rev: afterDelete.rev });
     await userPuts({ ...base(), work_id: OTHER, rev: 0 });
-    script = [
+    fx.script = [
       () => ({ call: { action: "delete", workId: OTHER, expectedRev: 1, id: "a2" } }),
       () => ({ call: { action: "undo_delete", workId: OTHER, expectedRev: 2, id: "a2" } }),
       () => ({ text: "ok" }),
     ];
-    seen = [];
+    fx.seen = [];
     const id = await start(viewing());
     await until(id, ["completed"]);
     expect({ arguments: disk(OTHER).arguments, edges: disk(OTHER).edges }).toEqual({

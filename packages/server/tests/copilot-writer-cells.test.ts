@@ -4,62 +4,42 @@
  * latexmk for Render. Only the model provider is scripted.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   ConversationSnapshot,
   PageContext,
   WriterManuscript,
-  WsServerMessage,
 } from "@argelanderspace/contracts";
-import { libraryPaths } from "@argelanderspace/core";
 import {
   __setWriterSandboxForTests,
   createLogger,
   ensureWriterSandboxProbe,
   haveLatexmk,
 } from "@argelanderspace/infra";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
-import { JobRunner } from "../src/jobs.js";
 import { SERVER_LOG_EVENTS } from "../src/log.js";
-import { ProviderSettings } from "../src/providers.js";
 import { __setNumberingComputeForTests, computeWriterNumbering } from "../src/writer-numbering.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import {
+  type CopilotFixture,
+  openCopilotFixture,
+  type ScriptStep,
+} from "./copilot-host-fixture.js";
 
+let fx: CopilotFixture;
 // Whole-package parallel runs (and several worktrees at once) push this file past the 5s default; the cases wait on
 // real servers and timers, so give them room instead of racing the clock (backlog-sweep group 12, copilot ticket 44).
 vi.setConfig({ testTimeout: 45_000 });
 
-type Out = { text?: string; call?: Record<string, unknown> };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let dataDir: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
 let logLines: string[] = [];
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const M = "m_0000000a";
 const _PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   Buffer.from("png-body"),
 ]);
 
-const manuscriptFile = () => join(dataDir, "manuscripts", M, "manuscript.json");
+const manuscriptFile = () => join(fx.dataDir, "manuscripts", M, "manuscript.json");
 const disk = (): WriterManuscript => JSON.parse(readFileSync(manuscriptFile(), "utf8"));
 const seedManuscript = () => ({
   version: 1,
@@ -89,39 +69,15 @@ const seedManuscript = () => ({
   updated_at: "2026-10-01T00:00:00.000Z",
   x_top: { future: true },
 });
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
 const operations = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []).map((o) => `${o.action}:${o.status}`);
 
 beforeEach(async () => {
   await ensureWriterSandboxProbe();
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-writer-cells-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  dataDir = join(root, "data");
-  mkdirSync(join(root, "status"), { recursive: true });
-  mkdirSync(join(dataDir, "manuscripts", M), { recursive: true });
-  writeFileSync(manuscriptFile(), JSON.stringify(seedManuscript(), null, 2));
-  const paths = libraryPaths(dataDir);
-  mkdirSync(paths.libraryDir, { recursive: true });
-  writeFileSync(
-    paths.libraryJson,
-    JSON.stringify({
+  logLines = [];
+  fx = await openCopilotFixture({
+    tool: "writer",
+    library: {
       version: 1,
       project: { name: "S", short: "S", field: "" },
       works: [
@@ -137,76 +93,20 @@ beforeEach(async () => {
           doc_ids: [],
         },
       ],
-    })
-  );
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: "writer",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
     },
-  });
-  logLines = [];
-  host = new CopilotHost(dataDir, settings, () => {});
-  app = createApp({
-    paths,
-    statusDir: join(root, "status"),
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    log: createLogger({
-      events: SERVER_LOG_EVENTS,
-      sink: { write: (line) => logLines.push(line) },
-      level: "debug",
+    appOptions: () => ({
+      log: createLogger({
+        events: SERVER_LOG_EVENTS,
+        sink: { write: (line) => logLines.push(line) },
+        level: "debug",
+      }),
     }),
-    broadcast: (message) => broadcasts.push(message),
   });
+  mkdirSync(join(fx.dataDir, "manuscripts", M), { recursive: true });
+  writeFileSync(manuscriptFile(), JSON.stringify(seedManuscript(), null, 2));
 });
 afterEach(async () => {
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 function editorPage(
@@ -250,41 +150,29 @@ function editorPage(
   };
 }
 async function start(context: PageContext) {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
-    clientMessageId: randomUUID(),
-    text: "Work on the manuscript",
-    viewId: context.viewId,
-    contextRevision: context.revision,
-  });
-  expect(sent.status).toBe(202);
-  return { id };
+  return { id: await fx.start(context, "Work on the manuscript") };
 }
 const settled = async (id: string) => {
   await vi.waitFor(
     async () => {
-      const status = (await host.snapshot(id)).conversation.run?.status;
+      const status = (await fx.host.snapshot(id)).conversation.run?.status;
       expect(["running", "waiting-for-user"]).not.toContain(status);
     },
     { timeout: 30_000 }
   );
-  return host.snapshot(id);
+  return fx.host.snapshot(id);
 };
 const run = async (context: PageContext) => {
   const { id } = await start(context);
   return { id, snapshot: await settled(id) };
 };
 const call =
-  (c: Record<string, unknown>): Step =>
+  (c: Record<string, unknown>): ScriptStep =>
   () => ({ call: c });
 
 test("a chain of cell operations: each uses the rev of the previous result; one rev bump each, unknown keys and the user's comments stay, saving never compiles", async () => {
   const before = disk();
-  script = [
+  fx.script = [
     call({
       action: "insert_cell",
       manuscriptId: M,
@@ -297,7 +185,7 @@ test("a chain of cell operations: each uses the rev of the previous result; one 
       call: {
         action: "update_cell",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         cellId: "c_00000001",
         fields: { source: "\\section{Intro}\nRewritten." },
       },
@@ -306,7 +194,7 @@ test("a chain of cell operations: each uses the rev of the previous result; one 
       call: {
         action: "add_comment",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         cellId: "c_00000002",
         body: "Check the caption",
       },
@@ -315,7 +203,7 @@ test("a chain of cell operations: each uses the rev of the previous result; one 
       call: {
         action: "convert_cell",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         cellId: "c_00000002",
         cellType: "latex",
       },
@@ -324,11 +212,11 @@ test("a chain of cell operations: each uses the rev of the previous result; one 
       call: {
         action: "delete_cell",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         cellId: "c_00000002",
       },
     }),
-    (ctx) => ({ text: `rev ${lastResult(ctx).rev}` }),
+    (ctx) => ({ text: `rev ${fx.lastResult(ctx).rev}` }),
   ];
   const { snapshot } = await run(editorPage());
   expect(operations(snapshot)).toEqual([
@@ -350,20 +238,20 @@ test("a chain of cell operations: each uses the rev of the previous result; one 
   expect(before.comments).toHaveLength(0);
   // one writer.changed per accepted write, no compile (no numbering broadcast, no build dir)
   expect(
-    broadcasts
+    fx.broadcasts
       .filter((m) => m.type === "writer.changed")
       .map((m) => (m as { cause?: string }).cause)
   ).toEqual(["put", "put", "put", "put", "put"]);
-  expect(existsSync(join(dataDir, "manuscripts", M, "build"))).toBe(false);
+  expect(existsSync(join(fx.dataDir, "manuscripts", M, "build"))).toBe(false);
 });
 
 test("A06: a user save between the agent's read and its write makes the agent's cell edit stale; after rereading it lands on top of the user's text", async () => {
-  script = [
+  fx.script = [
     async () => {
       // the user's autosave lands first (whole-document PUT at the rev the page holds)
       const doc = disk();
       (doc.cells[0] as unknown as { data: { source: string } }).data.source = "USER TEXT";
-      const res = await app.request(`/api/writer/manuscripts/${M}`, {
+      const res = await fx.app.request(`/api/writer/manuscripts/${M}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(doc),
@@ -380,7 +268,7 @@ test("A06: a user save between the agent's read and its write makes the agent's 
       };
     },
     (ctx) => {
-      const result = lastResult(ctx);
+      const result = fx.lastResult(ctx);
       expect(result).toMatchObject({ ok: false, status: "conflict", currentRev: 4 });
       return { call: { action: "read", manuscriptId: M } };
     },
@@ -388,7 +276,7 @@ test("A06: a user save between the agent's read and its write makes the agent's 
       call: {
         action: "update_cell",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).manuscript.rev,
+        expectedRev: fx.lastResult(ctx).manuscript.rev,
         cellId: "c_00000002",
         fields: { caption: "Agent caption" },
       },
@@ -404,7 +292,7 @@ test("A06: a user save between the agent's read and its write makes the agent's 
 });
 
 test("insert_reference: a cite key of the real library goes in bare; an unknown key is refused; read lists labels and figure files", async () => {
-  script = [
+  fx.script = [
     call({
       action: "insert_reference",
       manuscriptId: M,
@@ -419,7 +307,7 @@ test("insert_reference: a cite key of the real library goes in bare; an unknown 
       call: {
         action: "insert_reference",
         manuscriptId: M,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         cellId: "c_00000001",
         field: "source",
         offset: 0,
@@ -442,7 +330,10 @@ test("insert_reference: a cite key of the real library goes in bare; an unknown 
     }),
     call({ action: "read", manuscriptId: M }),
     (ctx) => ({
-      text: JSON.stringify({ labels: lastResult(ctx).labels, assets: lastResult(ctx).assets }),
+      text: JSON.stringify({
+        labels: fx.lastResult(ctx).labels,
+        assets: fx.lastResult(ctx).assets,
+      }),
     }),
   ];
   const { snapshot } = await run(editorPage());
@@ -466,7 +357,7 @@ test("insert_reference: a cite key of the real library goes in bare; an unknown 
 
 test("spec 14.1: agent text that reads files, runs programs or hides control words is refused through the tool and writes nothing", async () => {
   const bytes = readFileSync(manuscriptFile(), "utf8");
-  script = [
+  fx.script = [
     call({
       action: "update_cell",
       manuscriptId: M,
@@ -507,7 +398,7 @@ test("spec 14.1: agent text that reads files, runs programs or hides control wor
 
 test("a cell operation on a malformed call, a template-unlisted type and a missing cell is refused without writing", async () => {
   const bytes = readFileSync(manuscriptFile(), "utf8");
-  script = [
+  fx.script = [
     call({ action: "insert_cell", manuscriptId: M, expectedRev: 3, cellType: "poster" }),
     call({ action: "insert_cell", manuscriptId: M, expectedRev: 3, cellType: "recipient" }),
     call({
@@ -542,7 +433,7 @@ test.skipIf(!haveLatexmk())(
       }
     );
     try {
-      script = [
+      fx.script = [
         call({
           action: "update_cell",
           manuscriptId: M,
@@ -557,7 +448,7 @@ test.skipIf(!haveLatexmk())(
       expect(operations(snapshot)).toEqual(["update_cell:ok", "render_manuscript:ok"]);
       expect(compiled).toBe(1);
       const numbering = JSON.parse(
-        readFileSync(join(dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
+        readFileSync(join(fx.dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
       );
       expect(numbering.lastError).toBeNull();
       expect(numbering.preview).not.toBeNull();
@@ -580,7 +471,7 @@ const SANDBOX = haveLatexmk() && (await ensureWriterSandboxProbe());
 test.skipIf(!SANDBOX)(
   "with the OS sandbox the Copilot's render_manuscript runs latexmk inside it (the log says sandboxed: yes)",
   async () => {
-    script = [call({ action: "render_manuscript", manuscriptId: M }), () => ({ text: "done" })];
+    fx.script = [call({ action: "render_manuscript", manuscriptId: M }), () => ({ text: "done" })];
     const { snapshot } = await run(editorPage());
     expect(operations(snapshot)).toEqual(["render_manuscript:ok"]);
     const runs = logLines
@@ -606,10 +497,10 @@ test.skipIf(!haveLatexmk())(
       comments: { added: [], removed: [] },
     };
     let result: Record<string, unknown> = {};
-    script = [
+    fx.script = [
       call({ action: "render_manuscript", manuscriptId: M }),
       (ctx) => {
-        result = lastResult(ctx);
+        result = fx.lastResult(ctx);
         return { text: "done" };
       },
     ];
@@ -617,7 +508,7 @@ test.skipIf(!haveLatexmk())(
     expect(operations(snapshot)).toEqual(["render_manuscript:ok"]);
     expect(result).toMatchObject({ ok: true, rev: 3, compiledRev: 3, stale: false });
     const numbering = readFileSync(
-      join(dataDir, "manuscripts", M, "build", "numbering.json"),
+      join(fx.dataDir, "manuscripts", M, "build", "numbering.json"),
       "utf8"
     );
     expect(numbering).not.toContain("UNSAVED-DRAFT-MARKER-77");
@@ -641,33 +532,33 @@ test.skipIf(!haveLatexmk())(
       return computeWriterNumbering(dir, manuscriptId, signal);
     });
     try {
-      script = [
+      fx.script = [
         call({ action: "render_manuscript", manuscriptId: M }),
         () => ({ text: "should never be asked" }),
       ];
       const { id } = await start(editorPage());
       // the compile is running (held), the model is waiting for its result
       await vi.waitFor(() => expect(entered).toBe(true));
-      expect((await host.snapshot(id)).conversation.run?.status).toBe("running");
-      const stopped = await request(`/conversations/${id}/stop`, "POST");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("running");
+      const stopped = await fx.request(`/conversations/${id}/stop`, "POST");
       expect(stopped.status).toBe(200);
       await new Promise((resolve) => setTimeout(resolve, 150));
       // not terminal while the submitted compile is in flight; the manuscript is untouched
-      expect((await host.snapshot(id)).conversation.run?.status).toBe("stopping");
-      expect(existsSync(join(dataDir, "manuscripts", M, "build", "numbering.json"))).toBe(false);
+      expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("stopping");
+      expect(existsSync(join(fx.dataDir, "manuscripts", M, "build", "numbering.json"))).toBe(false);
       open();
       await vi.waitFor(
-        async () => expect((await host.snapshot(id)).conversation.run?.status).toBe("stopped"),
+        async () => expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("stopped"),
         { timeout: 60_000 }
       );
       // the compile that was already submitted completed and committed a real preview
       const numbering = JSON.parse(
-        readFileSync(join(dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
+        readFileSync(join(fx.dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
       );
       expect(numbering.lastError).toBeNull();
       expect(numbering.preview).not.toBeNull();
-      expect(operations(await host.snapshot(id))).toEqual(["render_manuscript:ok"]);
-      expect(seen).toHaveLength(1); // no further model step after Stop
+      expect(operations(await fx.host.snapshot(id))).toEqual(["render_manuscript:ok"]);
+      expect(fx.seen).toHaveLength(1); // no further model step after Stop
       expect(disk().rev).toBe(3);
     } finally {
       restore();
@@ -679,7 +570,7 @@ test.skipIf(!haveLatexmk())(
 test.skipIf(!haveLatexmk())(
   "render_manuscript is the only thing that compiles: the real compile produces a preview of the saved manuscript, a failing source is reported as a failure and the last good preview stays",
   async () => {
-    script = [
+    fx.script = [
       call({
         action: "update_cell",
         manuscriptId: M,
@@ -709,7 +600,7 @@ test.skipIf(!haveLatexmk())(
       "render_manuscript:error",
     ]);
     const numbering = JSON.parse(
-      readFileSync(join(dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
+      readFileSync(join(fx.dataDir, "manuscripts", M, "build", "numbering.json"), "utf8")
     );
     // the failure keeps the last good preview and records the error
     expect(numbering.lastError).toMatch(/Undefined|undefined/);
@@ -717,7 +608,7 @@ test.skipIf(!haveLatexmk())(
     // the manuscript itself was never touched by a render
     expect(disk().rev).toBe(5);
     expect(
-      broadcasts.some(
+      fx.broadcasts.some(
         (m) => m.type === "writer.changed" && (m as { cause?: string }).cause === "numbering"
       )
     ).toBe(true);

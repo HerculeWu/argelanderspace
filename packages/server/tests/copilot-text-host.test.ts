@@ -5,10 +5,9 @@
  * provider is scripted; no network.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildReaderReading,
@@ -17,39 +16,18 @@ import {
   type PageContext,
   PageContextSchema,
   type ReaderPage,
-  type WsServerMessage,
 } from "@argelanderspace/contracts";
-import { libraryPaths, plansPath, readDocumentForReading } from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { readDocumentForReading } from "@argelanderspace/core";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
 import { WsHub } from "../src/ws.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
-type Out = { text?: string; call?: Record<string, unknown>; tool?: string };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
+let fx: CopilotFixture;
 let docMutations: DocMutationRegistry;
-let paths: ReturnType<typeof libraryPaths>;
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 
 const work = (n: number, extra: object = {}) => ({
   id: `doi:10.1000/w${n}`,
@@ -74,100 +52,19 @@ const seedFile = () => ({
   ],
 });
 const writeLibrary = (file: object = seedFile()) =>
-  writeFileSync(paths.libraryJson, JSON.stringify(file, null, 2));
+  writeFileSync(fx.paths.libraryJson, JSON.stringify(file, null, 2));
 const W1 = "doi:10.1000/w1";
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 /** The request the scripted model saw at that point; a missing one is a test failure, not an undefined. */
 const seenAt = (index: number): TranscriptContext => {
-  const context = seen[index];
+  const context = fx.seen[index];
   if (!context) throw new Error(`model request ${index} was never made`);
   return context;
 };
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-library-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  const statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  paths = libraryPaths(join(root, "data"));
-  mkdirSync(paths.libraryDir, { recursive: true });
-  writeLibrary();
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "reader",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(join(root, "data"), settings, () => {});
   docMutations = new DocMutationRegistry();
-  app = createApp({
-    docMutations,
-    paths,
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
+  fx = await openCopilotFixture({ tool: "reader", appOptions: () => ({ docMutations }) });
+  writeLibrary();
 });
 
 // ---- fake browser tab over the real /ws hub ------------------------------------------------------- //
@@ -180,9 +77,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
   hub = undefined;
   server = undefined;
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 async function _openTab(
   viewId: string,
@@ -193,9 +88,9 @@ async function _openTab(
   })
 ) {
   server = createServer();
-  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => host.viewConnected(id) });
+  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => fx.host.viewConnected(id) });
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-  host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
+  fx.host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
   const port = (server.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   sockets.push(ws);
@@ -203,7 +98,7 @@ async function _openTab(
     const message = JSON.parse(data.toString());
     if (message.type !== "copilot.view-action") return;
     actions.push(message.action);
-    void request(`/views/${viewId}/action-results`, "POST", {
+    void fx.request(`/views/${viewId}/action-results`, "POST", {
       actionId: message.actionId,
       ...answer(message.action),
     });
@@ -222,7 +117,7 @@ async function _openTab(
 }
 
 const textReq = (path: string, method = "GET", body?: unknown) =>
-  app.request(path, {
+  fx.app.request(path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -253,7 +148,7 @@ async function generatedTextDoc(): Promise<string> {
   return docId;
 }
 function textReaderPage(docId: string): ReaderPage {
-  const { ir, file, assets } = readDocumentForReading(join(root, "data"), docId);
+  const { ir, file, assets } = readDocumentForReading(join(fx.root, "data"), docId);
   return {
     docId,
     format: "text",
@@ -278,26 +173,12 @@ function textPage(docId: string, rev = 1): PageContext {
     reader: textReaderPage(docId),
   };
 }
-async function runScript(context: PageContext, text = "Work on this text") {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
-    clientMessageId: randomUUID(),
-    text,
-    viewId: context.viewId,
-    contextRevision: context.revision,
-  });
-  expect(sent.status).toBe(202);
-  return id;
-}
+const runScript = (context: PageContext, text = "Work on this text") => fx.start(context, text);
 const settledRun = (id: string) =>
   vi.waitFor(
     async () =>
       expect(["completed", "stopped", "failed"]).toContain(
-        (await host.snapshot(id)).conversation.run?.status
+        (await fx.host.snapshot(id)).conversation.run?.status
       ),
     { timeout: 10000 }
   );
@@ -306,19 +187,19 @@ const opsOf = (snapshot: ConversationSnapshot) =>
 
 test("reader read returns a text Doc's whole reading (format text) and the page context carries it complete", async () => {
   const docId = await generatedTextDoc();
-  script = [() => ({ call: { action: "read", docId } }), () => ({ text: "read" })];
+  fx.script = [() => ({ call: { action: "read", docId } }), () => ({ text: "read" })];
   const context = textPage(docId);
   expect(PageContextSchema.safeParse(context).success).toBe(true);
   const id = await runScript(context);
   await settledRun(id);
-  const reading = lastResult(seenAt(1)).reading;
+  const reading = fx.lastResult(seenAt(1)).reading;
   expect(reading.format).toBe("text");
   expect(reading.text.publishedSourceRev).toBe(1);
   expect(JSON.stringify(reading)).toContain("UNIQUE-TEXT-LAST");
   expect(JSON.stringify(reading)).not.toContain("main_tex");
   // the message itself carried the whole text reading, tracked like any reading
   expect(JSON.stringify(seenAt(0))).toContain("UNIQUE-TEXT-LAST");
-  expect(opsOf(await host.snapshot(id))[0]).toMatchObject({
+  expect(opsOf(await fx.host.snapshot(id))[0]).toMatchObject({
     tool: "reader",
     action: "read",
     status: "ok",
@@ -347,18 +228,18 @@ test("create_annotation on a text Doc goes through the page's own commit: epoch 
       body: "agent note",
     },
   });
-  script = [
+  fx.script = [
     () => ({ call: { action: "read", docId } }),
-    (context) => created(lastResult(context).reading.epoch, "WRONG"),
-    (_context) => created(lastResult(seenAt(1)).reading.epoch, "First"),
+    (context) => created(fx.lastResult(context).reading.epoch, "WRONG"),
+    (_context) => created(fx.lastResult(seenAt(1)).reading.epoch, "First"),
     () => ({ text: "done" }),
   ];
   const id = await runScript(textPage(docId));
   await settledRun(id);
-  const statuses = opsOf(await host.snapshot(id)).map((o) => o.status);
+  const statuses = opsOf(await fx.host.snapshot(id)).map((o) => o.status);
   expect(statuses).toEqual(["ok", "invalid", "ok"]);
   const file = JSON.parse(
-    readFileSync(join(root, "data", "annotations", docId, "current.json"), "utf8")
+    readFileSync(join(fx.root, "data", "annotations", docId, "current.json"), "utf8")
   );
   expect(file.annotations).toHaveLength(1);
   expect(file.annotations[0]).toMatchObject({ body: "agent note", target: { quote: "First" } });
@@ -382,15 +263,15 @@ test("the text tool: a replacement of annotated text waits for the real user's c
       })
     ).status
   ).toBe(200);
-  const irBefore = readFileSync(join(root, "data", "output", docId, `${docId}.json`));
-  script = [
+  const irBefore = readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`));
+  fx.script = [
     () => ({ tool: "text", call: { action: "read_source", docId } }),
     (context) => ({
       tool: "text",
       call: {
         action: "save_source",
         docId,
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown: "# New\n\nAll rewritten.\n",
       },
     }),
@@ -402,7 +283,7 @@ test("the text tool: a replacement of annotated text waits for the real user's c
   let card: CopilotConfirmation | undefined;
   await vi.waitFor(
     async () => {
-      card = (await host.snapshot(id)).confirmations[0];
+      card = (await fx.host.snapshot(id)).confirmations[0];
       expect(card).toBeDefined();
     },
     { timeout: 8000 }
@@ -414,12 +295,12 @@ test("the text tool: a replacement of annotated text waits for the real user's c
     impact: { annotations: 1, sourceRev: 2, publishedSourceRev: 1 },
   });
   // waiting: nothing published, the run waits for the user
-  expect(readFileSync(join(root, "data", "output", docId, `${docId}.json`)).equals(irBefore)).toBe(
-    true
-  );
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("waiting-for-user");
+  expect(
+    readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`)).equals(irBefore)
+  ).toBe(true);
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("waiting-for-user");
   // a click for another object or version is stale and does not publish
-  const wrong = await request(`/confirmations/${c.id}`, "POST", {
+  const wrong = await fx.request(`/confirmations/${c.id}`, "POST", {
     decision: "approve",
     viewId: context.viewId,
     action: c.action,
@@ -428,7 +309,7 @@ test("the text tool: a replacement of annotated text waits for the real user's c
   });
   expect(wrong.status).toBe(409);
   // the real click publishes exactly what the card showed
-  const ok = await request(`/confirmations/${c.id}`, "POST", {
+  const ok = await fx.request(`/confirmations/${c.id}`, "POST", {
     decision: "approve",
     viewId: context.viewId,
     action: c.action,
@@ -437,12 +318,12 @@ test("the text tool: a replacement of annotated text waits for the real user's c
   });
   expect(ok.status).toBe(200);
   await settledRun(id);
-  const generate = opsOf(await host.snapshot(id)).find((o) => o.action === "generate");
+  const generate = opsOf(await fx.host.snapshot(id)).find((o) => o.action === "generate");
   expect(generate?.status).toBe("ok");
-  expect(readFileSync(join(root, "data", "output", docId, `${docId}.json`)).equals(irBefore)).toBe(
-    false
-  );
-  expect(JSON.stringify(lastResult(seenAt(3)))).toContain("replacedAnnotations");
+  expect(
+    readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`)).equals(irBefore)
+  ).toBe(false);
+  expect(JSON.stringify(fx.lastResult(seenAt(3)))).toContain("replacedAnnotations");
 });
 
 test("a pending card expires when the source is saved meanwhile; the click is refused and nothing is published", async () => {
@@ -463,15 +344,15 @@ test("a pending card expires when the source is saved meanwhile; the click is re
       })
     ).status
   ).toBe(200);
-  const irBefore = readFileSync(join(root, "data", "output", docId, `${docId}.json`));
-  script = [
+  const irBefore = readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`));
+  fx.script = [
     () => ({ tool: "text", call: { action: "read_source", docId } }),
     (context) => ({
       tool: "text",
       call: {
         action: "save_source",
         docId,
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown: "# New\n\nRewritten.\n",
       },
     }),
@@ -483,7 +364,7 @@ test("a pending card expires when the source is saved meanwhile; the click is re
   let card: CopilotConfirmation | undefined;
   await vi.waitFor(
     async () => {
-      card = (await host.snapshot(id)).confirmations[0];
+      card = (await fx.host.snapshot(id)).confirmations[0];
       expect(card).toBeDefined();
     },
     { timeout: 8000 }
@@ -499,8 +380,8 @@ test("a pending card expires when the source is saved meanwhile; the click is re
     ).status
   ).toBe(200);
   await settledRun(id);
-  expect((await host.snapshot(id)).confirmations).toHaveLength(0);
-  const late = await request(`/confirmations/${c.id}`, "POST", {
+  expect((await fx.host.snapshot(id)).confirmations).toHaveLength(0);
+  const late = await fx.request(`/confirmations/${c.id}`, "POST", {
     decision: "approve",
     viewId: context.viewId,
     action: c.action,
@@ -508,10 +389,10 @@ test("a pending card expires when the source is saved meanwhile; the click is re
     baseRev: c.baseRev,
   });
   expect([404, 409]).toContain(late.status);
-  expect(readFileSync(join(root, "data", "output", docId, `${docId}.json`)).equals(irBefore)).toBe(
-    true
-  );
-  expect(opsOf(await host.snapshot(id)).find((o) => o.action === "generate")?.status).toBe(
+  expect(
+    readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`)).equals(irBefore)
+  ).toBe(true);
+  expect(opsOf(await fx.host.snapshot(id)).find((o) => o.action === "generate")?.status).toBe(
     "expired"
   );
 });
@@ -534,15 +415,15 @@ test("N2: an unreadable annotations file at the click is an error with its reaso
       })
     ).status
   ).toBe(200);
-  const irBefore = readFileSync(join(root, "data", "output", docId, `${docId}.json`));
-  script = [
+  const irBefore = readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`));
+  fx.script = [
     () => ({ tool: "text", call: { action: "read_source", docId } }),
     (context) => ({
       tool: "text",
       call: {
         action: "save_source",
         docId,
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown: "# New\n\nRewritten.\n",
       },
     }),
@@ -554,18 +435,18 @@ test("N2: an unreadable annotations file at the click is an error with its reaso
   let card: CopilotConfirmation | undefined;
   await vi.waitFor(
     async () => {
-      card = (await host.snapshot(id)).confirmations[0];
+      card = (await fx.host.snapshot(id)).confirmations[0];
       expect(card).toBeDefined();
     },
     { timeout: 8000 }
   );
   const c = card as CopilotConfirmation;
-  const current = join(root, "data", "annotations", docId, "current.json");
+  const current = join(fx.root, "data", "annotations", docId, "current.json");
   writeFileSync(current, "{ damaged");
   // a background recheck meets the error and leaves the card alone: only a changed value ends a card
-  await host.revalidate("doc");
-  expect((await host.snapshot(id)).confirmations).toHaveLength(1);
-  const click = await request(`/confirmations/${c.id}`, "POST", {
+  await fx.host.revalidate("doc");
+  expect((await fx.host.snapshot(id)).confirmations).toHaveLength(1);
+  const click = await fx.request(`/confirmations/${c.id}`, "POST", {
     decision: "approve",
     viewId: context.viewId,
     action: c.action,
@@ -575,16 +456,16 @@ test("N2: an unreadable annotations file at the click is an error with its reaso
   expect(click.status).toBe(500);
   expect(((await click.json()) as { code: string }).code).toBe("unreadable");
   await settledRun(id);
-  const generate = opsOf(await host.snapshot(id)).find((o) => o.action === "generate");
+  const generate = opsOf(await fx.host.snapshot(id)).find((o) => o.action === "generate");
   expect(generate?.status).toBe("error");
-  const payload = lastResult(seenAt(3));
+  const payload = fx.lastResult(seenAt(3));
   expect(payload).toMatchObject({ ok: false, status: "error" });
   expect(payload.detail).toContain("annotations_unreadable");
   expect(payload.detail).toContain("not a change");
   expect(readFileSync(current, "utf8")).toBe("{ damaged");
-  expect(readFileSync(join(root, "data", "output", docId, `${docId}.json`)).equals(irBefore)).toBe(
-    true
-  );
+  expect(
+    readFileSync(join(fx.root, "data", "output", docId, `${docId}.json`)).equals(irBefore)
+  ).toBe(true);
 });
 
 test("29b: an evicted text source part is replaced by a stand-in naming text read_source; following its own instruction reads that part again", async () => {
@@ -593,7 +474,7 @@ test("29b: an evicted text source part is replaced by a stand-in naming text rea
   expect(
     (await textReq(`/api/paper/${docId}/source`, "PUT", { expectedRev: 1, markdown: lines })).status
   ).toBe(200);
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
@@ -621,10 +502,10 @@ test("29b: an evicted text source part is replaced by a stand-in naming text rea
     let standIn: string | null = null;
     let rereadFrom = -1;
     let reread: Result | null = null;
-    script = Array.from({ length: 60 }, () => (context: TranscriptContext) => {
+    fx.script = Array.from({ length: 60 }, () => (context: TranscriptContext) => {
       let last: Result = {};
       try {
-        last = lastResult(context) as Result;
+        last = fx.lastResult(context) as Result;
       } catch {
         // the first request: nothing was read yet
       }
@@ -651,7 +532,7 @@ test("29b: an evicted text source part is replaced by a stand-in naming text rea
     });
     const id = await runScript(textPage(docId), "read the whole source");
     await settledRun(id);
-    const done = opsOf(await host.snapshot(id)).filter((o) => o.action === "read_source");
+    const done = opsOf(await fx.host.snapshot(id)).filter((o) => o.action === "read_source");
     expect(done.some((o) => o.batch?.status === "complete")).toBe(true);
     expect(standIn).not.toBeNull();
     expect(standIn).toContain("text read_source");
@@ -686,14 +567,14 @@ test("after a restart an expired text-replacement card reads as a replacement: n
       })
     ).status
   ).toBe(200);
-  script = [
+  fx.script = [
     () => ({ tool: "text", call: { action: "read_source", docId } }),
     (context) => ({
       tool: "text",
       call: {
         action: "save_source",
         docId,
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown: "# New\n\nRewritten.\n",
       },
     }),
@@ -702,32 +583,21 @@ test("after a restart an expired text-replacement card reads as a replacement: n
   ];
   const context = textPage(docId);
   const id = await runScript(context);
-  await vi.waitFor(async () => expect((await host.snapshot(id)).confirmations).toHaveLength(1), {
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).confirmations).toHaveLength(1), {
     timeout: 8000,
   });
-  const crashed = host;
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  app = createApp({
-    docMutations,
-    paths,
-    statusDir: join(root, "status"),
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("interrupted");
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const resumed = await request(`/conversations/${id}/resume`, "POST", {
+  const crashed = fx.host;
+  fx.restart();
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("interrupted");
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+  const resumed = await fx.request(`/conversations/${id}/resume`, "POST", {
     clientMessageId: randomUUID(),
     viewId: context.viewId,
     contextRevision: context.revision,
   });
   expect(resumed.status).toBe(202);
   await settledRun(id);
-  const transcript = JSON.stringify(seen.at(-1)?.messages);
+  const transcript = JSON.stringify(fx.seen.at(-1)?.messages);
   expect(transcript).toContain("nothing was published and the request is no longer valid");
   expect(transcript).not.toContain("nothing was deleted and the request is no longer valid");
   await crashed.close();

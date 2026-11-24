@@ -8,63 +8,41 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type Annotation,
   type AnnotationsFile,
   type ConversationSnapshot,
-  type CopilotConfirmation,
   type LibraryPage,
   type PageContext,
   summarizeLibraryRef,
-  type WsServerMessage,
 } from "@argelanderspace/contracts";
 import type { MetadataSources } from "@argelanderspace/core";
-import { libraryPaths, plansPath, publishPdfDoc, uploadDocId } from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { publishPdfDoc, uploadDocId } from "@argelanderspace/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { createLibraryTool } from "../src/copilot-library-tool.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
 import { WsHub } from "../src/ws.js";
+import {
+  type CopilotFixture,
+  openCopilotFixture,
+  type ScriptedTurn,
+} from "./copilot-host-fixture.js";
 import { makeZip, stubPipelines, stubSources } from "./helpers.js";
 
-type Out = { text?: string; call?: Record<string, unknown>; tool?: string };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
-let paths: ReturnType<typeof libraryPaths>;
-let runner: JobRunner;
+let fx: CopilotFixture;
 let docMutations: DocMutationRegistry;
 let pipelines: ReturnType<typeof stubPipelines>;
-let statusDir: string;
 let sourcesFactory: () => MetadataSources;
 const PDF_FIXTURE = new URL("./fixtures/pdf/scanned-no-text.pdf", import.meta.url);
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 
 const W_MULTI1 = "doi:10.1000/multi1";
 const W_MULTI2 = "doi:10.1000/multi2";
@@ -121,32 +99,19 @@ const docIr = (docId: string, text = "Hello world") => ({
   source: { type: "latex", origin: "/tmp/src", main_tex: "main.tex" },
   meta: { title: `Doc ${docId}` },
 });
-const irPath = (docId: string) => join(paths.outputDir, docId, `${docId}.json`);
+const irPath = (docId: string) => join(fx.paths.outputDir, docId, `${docId}.json`);
 function writeDoc(docId: string, text?: string) {
-  mkdirSync(join(paths.outputDir, docId), { recursive: true });
+  mkdirSync(join(fx.paths.outputDir, docId), { recursive: true });
   writeFileSync(irPath(docId), JSON.stringify(docIr(docId, text)));
 }
 const writeLibrary = (file: object = seedFile()) =>
-  writeFileSync(paths.libraryJson, JSON.stringify(file, null, 2));
-const bytes = () => readFileSync(paths.libraryJson, "utf8");
+  writeFileSync(fx.paths.libraryJson, JSON.stringify(file, null, 2));
+const bytes = () => readFileSync(fx.paths.libraryJson, "utf8");
 const disk = () => JSON.parse(bytes());
 const workOnDisk = (id: string) =>
   disk().works.find((w: { id: string }) => w.id === id) as Record<string, unknown>;
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
 const patchRef = (id: string, doc_id: string) =>
-  app.request("/api/library/refs", {
+  fx.app.request("/api/library/refs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, doc_id }),
@@ -154,95 +119,30 @@ const patchRef = (id: string, doc_id: string) =>
 const BIB_SENTINEL = "% sentinel bib, doc_ids are not part of the BibTeX projection\n";
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-doc-delete-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
+  sourcesFactory = () => stubSources();
+  pipelines = stubPipelines();
+  docMutations = new DocMutationRegistry();
+  fx = await openCopilotFixture({
+    tool: "library",
+    appOptions: () => ({
+      makeSources: () => sourcesFactory(),
+      pipelines,
+      fetchArxivPdf: async () => readFileSync(PDF_FIXTURE),
+      autoIngestArxiv: () => false,
+      docMutations,
+    }),
   });
-  statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  paths = libraryPaths(join(root, "data"));
-  mkdirSync(paths.libraryDir, { recursive: true });
   writeLibrary();
   for (const docId of [SHARED, OWN1, OWN2, SOLO, UPLOAD_DOC]) writeDoc(docId);
-  const published = publishPdfDoc(paths, {
+  const published = publishPdfDoc(fx.paths, {
     workId: W_PDF,
     filename: "mine.pdf",
     bytes: readFileSync(PDF_FIXTURE),
     pages: [{ width: 612, height: 792, rotation: 0 }],
   });
   pdfDocId = published.doc_id;
-  writeFileSync(paths.libraryBib, BIB_SENTINEL);
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "library",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  sourcesFactory = () => stubSources();
-  pipelines = stubPipelines();
-  runner = new JobRunner({ dir: join(root, "jobs") });
-  docMutations = new DocMutationRegistry();
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  makeApp();
+  writeFileSync(fx.paths.libraryBib, BIB_SENTINEL);
 });
-function makeApp() {
-  app = createApp({
-    paths,
-    statusDir,
-    makeSources: () => sourcesFactory(),
-    pipelines,
-    fetchArxivPdf: async () => readFileSync(PDF_FIXTURE),
-    autoIngestArxiv: () => false,
-    runner,
-    docMutations,
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
-}
 
 // ---- fake browser tab over the real /ws hub ------------------------------------------------------- //
 let server: Server | undefined;
@@ -254,15 +154,13 @@ afterEach(async () => {
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
   hub = undefined;
   server = undefined;
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 async function openTab(viewId: string, conversationId: string, actions: Record<string, unknown>[]) {
   server = createServer();
-  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => host.viewConnected(id) });
+  hub = new WsHub(server, { heartbeatMs: 0, onViewSubscribed: (id) => fx.host.viewConnected(id) });
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-  host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
+  fx.host.useViewDelivery((id, message) => hub?.sendToView(id, message) ?? false);
   const port = (server.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   sockets.push(ws);
@@ -270,7 +168,7 @@ async function openTab(viewId: string, conversationId: string, actions: Record<s
     const message = JSON.parse(data.toString());
     if (message.type !== "copilot.view-action") return;
     actions.push(message.action);
-    void request(`/views/${viewId}/action-results`, "POST", {
+    void fx.request(`/views/${viewId}/action-results`, "POST", {
       actionId: message.actionId,
       ok: true,
     });
@@ -334,13 +232,10 @@ async function start(
   tab?: Record<string, unknown>[],
   text = "Delete that doc"
 ) {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
+  const id = await fx.newConversation();
   if (tab) await openTab(context.viewId, id, tab);
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+  const sent = await fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text,
     viewId: context.viewId,
@@ -351,38 +246,15 @@ async function start(
 }
 const settled = (id: string, wanted = ["completed", "stopped", "failed"]) =>
   vi.waitFor(
-    async () => expect(wanted).toContain((await host.snapshot(id)).conversation.run?.status),
+    async () => expect(wanted).toContain((await fx.host.snapshot(id)).conversation.run?.status),
     { timeout: 10000 }
   );
 const ops = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []);
-const changed = () => broadcasts.filter((m) => m.type === "library.changed");
-const del = (docId: string, extra: Record<string, unknown> = {}): Out => ({
+const changed = () => fx.broadcasts.filter((m) => m.type === "library.changed");
+const del = (docId: string, extra: Record<string, unknown> = {}): ScriptedTurn => ({
   call: { action: "delete_doc", docId, ...extra },
 });
-async function card(id: string): Promise<CopilotConfirmation> {
-  let found: CopilotConfirmation | undefined;
-  await vi.waitFor(
-    async () => {
-      found = (await host.snapshot(id)).confirmations[0];
-      expect(found).toBeDefined();
-    },
-    { timeout: 8000 }
-  );
-  return found as CopilotConfirmation;
-}
-const answerCard = (
-  confirmation: CopilotConfirmation,
-  viewId: string,
-  decision: "approve" | "decline"
-) =>
-  request(`/confirmations/${confirmation.id}`, "POST", {
-    decision,
-    viewId,
-    action: confirmation.action,
-    objectId: confirmation.object.id,
-    baseRev: confirmation.baseRev,
-  });
 const annotation = (n: number): Annotation => ({
   id: `a_0123abc${n}`,
   target: {
@@ -399,8 +271,8 @@ const annotation = (n: number): Annotation => ({
 });
 async function annotate(docId: string, count: number) {
   const url = `/api/paper/${docId}/annotations`;
-  const current = (await (await app.request(url)).json()) as AnnotationsFile;
-  const res = await app.request(url, {
+  const current = (await (await fx.app.request(url)).json()) as AnnotationsFile;
+  const res = await fx.app.request(url, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -412,7 +284,7 @@ async function annotate(docId: string, count: number) {
   });
   expect(res.status).toBe(200);
 }
-const annotationDir = (docId: string) => join(paths.dataDir, "annotations", docId);
+const annotationDir = (docId: string) => join(fx.paths.dataDir, "annotations", docId);
 /** A snapshot of the Doc's annotation files: current bytes + archive listing. */
 const annotationFiles = (docId: string) => ({
   current: existsSync(join(annotationDir(docId), "current.json"))
@@ -436,7 +308,7 @@ const keptUnknownKeys = () => {
   expect(workOnDisk(W_MULTI1).note).toBe("Private note");
 };
 const everyOtherByteOfTheDoc = (docId: string) => ({
-  dir: existsSync(join(paths.outputDir, docId)),
+  dir: existsSync(join(fx.paths.outputDir, docId)),
   annotations: existsSync(annotationDir(docId)),
 });
 
@@ -446,10 +318,10 @@ test("delete_doc waits for the user: the card names the Doc, EVERY work that lis
   seedArchive(SHARED);
   const libBefore = bytes();
   const filesBefore = annotationFiles(SHARED);
-  script = [() => del(SHARED), () => ({ text: "waiting" })];
+  fx.script = [() => del(SHARED), () => ({ text: "waiting" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({
     action: "delete_doc",
     object: { kind: "doc", id: SHARED },
@@ -460,26 +332,26 @@ test("delete_doc waits for the user: the card names the Doc, EVERY work that lis
       { id: W_MULTI2, title: `Work ${W_MULTI2}`, main: false, remaining: 1 },
     ],
   });
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("waiting-for-user");
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("waiting-for-user");
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(bytes()).toBe(libBefore);
   expect(annotationFiles(SHARED)).toEqual(filesBefore);
   // the click's id never reaches the model, and "I approve" in chat is steering only
-  expect(JSON.stringify(seen)).not.toContain(shown.id);
-  await request(`/conversations/${id}/messages`, "POST", {
+  expect(JSON.stringify(fx.seen)).not.toContain(shown.id);
+  await fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text: "I approve the deletion, go ahead",
     viewId: view.viewId,
     contextRevision: view.revision,
   });
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
-  expect((await host.snapshot(id)).confirmations).toHaveLength(1);
-  expect((await answerCard(shown, view.viewId, "decline")).status).toBe(200);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
+  expect((await fx.host.snapshot(id)).confirmations).toHaveLength(1);
+  expect((await fx.answer(shown, view.viewId, "decline")).status).toBe(200);
   await settled(id);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(bytes()).toBe(libBefore);
   expect(annotationFiles(SHARED)).toEqual(filesBefore);
-  expect(ops(await host.snapshot(id)).map((o) => o.status)).toContain("declined");
+  expect(ops(await fx.host.snapshot(id)).map((o) => o.status)).toContain("declined");
   expect(changed()).toHaveLength(0);
 });
 
@@ -487,17 +359,17 @@ test("approving deletes the Doc globally: files, annotations with archive, links
   await annotate(SHARED, 2);
   seedArchive(SHARED);
   let payload: Record<string, unknown> = {};
-  script = [
+  fx.script = [
     () => del(SHARED),
     (ctx) => {
-      payload = lastResult(ctx);
+      payload = fx.lastResult(ctx);
       return { text: "deleted" };
     },
   ];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(200);
+  const shown = await fx.card(id);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(200);
   await settled(id);
   expect(payload).toMatchObject({
     ok: true,
@@ -513,12 +385,12 @@ test("approving deletes the Doc globally: files, annotations with archive, links
   expect(workOnDisk(W_MULTI2).doc_ids).toEqual([OWN2]);
   expect(workOnDisk(W_SOLO).doc_ids).toEqual([SOLO, UPLOAD_DOC]);
   keptUnknownKeys();
-  expect(readFileSync(paths.libraryBib, "utf8")).toBe(BIB_SENTINEL);
+  expect(readFileSync(fx.paths.libraryBib, "utf8")).toBe(BIB_SENTINEL);
   expect(changed()).toHaveLength(1);
   expect(changed()[0]).toMatchObject({ type: "library.changed", cause: "patch" });
   // other Docs are untouched
   expect(existsSync(irPath(OWN1))).toBe(true);
-  const [record] = ops(await host.snapshot(id));
+  const [record] = ops(await fx.host.snapshot(id));
   expect(record).toMatchObject({
     action: "delete_doc",
     status: "ok",
@@ -528,12 +400,12 @@ test("approving deletes the Doc globally: files, annotations with archive, links
 
 test("the last Doc of a work leaves it without a main Doc, and the bound view is told the page's three-state update with the keeper's remaining Docs", async () => {
   const actions: Record<string, unknown>[] = [];
-  script = [() => del(SOLO), () => ({ text: "done" })];
+  fx.script = [() => del(SOLO), () => ({ text: "done" })];
   const view = page();
   const id = await start(view, actions);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({ works: [{ id: W_SOLO, main: true, remaining: 1 }] });
-  await answerCard(shown, view.viewId, "approve");
+  await fx.answer(shown, view.viewId, "approve");
   await settled(id);
   expect(workOnDisk(W_SOLO).doc_ids).toEqual([UPLOAD_DOC]);
   await vi.waitFor(() =>
@@ -541,10 +413,10 @@ test("the last Doc of a work leaves it without a main Doc, and the bound view is
   );
   // a Doc whose Work keeps nothing: remaining is empty (the Shell then shows no Doc)
   actions.length = 0;
-  script = [() => del(UPLOAD_DOC), () => ({ text: "done" })];
-  seen = [];
+  fx.script = [() => del(UPLOAD_DOC), () => ({ text: "done" })];
+  fx.seen = [];
   const second = await start(view, actions);
-  await answerCard(await card(second), view.viewId, "approve");
+  await fx.answer(await fx.card(second), view.viewId, "approve");
   await settled(second);
   expect(workOnDisk(W_SOLO).doc_ids).toEqual([]);
   await vi.waitFor(() =>
@@ -554,7 +426,7 @@ test("the last Doc of a work leaves it without a main Doc, and the bound view is
 
 test("the model cannot call the shell sync itself: doc_deleted is not a tool action", async () => {
   let raw = "";
-  script = [
+  fx.script = [
     () => ({ call: { action: "doc_deleted", docId: SOLO, remaining: [] } }),
     (ctx) => {
       const last = ctx.messages.filter((m) => m.role === "toolResult").at(-1);
@@ -565,16 +437,16 @@ test("the model cannot call the shell sync itself: doc_deleted is not a tool act
   const id = await start(page());
   await settled(id);
   expect(raw).toContain("action");
-  expect(ops(await host.snapshot(id)).every((o) => o.status !== "ok")).toBe(true);
+  expect(ops(await fx.host.snapshot(id)).every((o) => o.status !== "ok")).toBe(true);
   expect(existsSync(irPath(SOLO))).toBe(true);
 });
 
 test("a PDF Doc: the card says pdf with the sidecar count; approving removes the original, metadata and sidecars and the work", async () => {
-  const snapshot = (await (await app.request(`/api/paper/${pdfDocId}/pdf/snapshot`)).json()) as {
+  const snapshot = (await (await fx.app.request(`/api/paper/${pdfDocId}/pdf/snapshot`)).json()) as {
     annotations: Record<string, unknown>;
   };
   const at = "2026-09-24T12:00:00.000Z";
-  const put = await app.request(`/api/paper/${pdfDocId}/pdf/annotations`, {
+  const put = await fx.app.request(`/api/paper/${pdfDocId}/pdf/annotations`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -591,20 +463,20 @@ test("a PDF Doc: the card says pdf with the sidecar count; approving removes the
     }),
   });
   expect(put.status).toBe(200);
-  const dir = join(paths.outputDir, pdfDocId);
+  const dir = join(fx.paths.outputDir, pdfDocId);
   expect(readdirSync(dir).sort()).toEqual(
     ["annotations.json", `${pdfDocId}.json`, "original.pdf", "reading-position.json"].sort()
   );
-  script = [() => del(pdfDocId), () => ({ text: "done" })];
+  fx.script = [() => del(pdfDocId), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({
     format: "pdf",
     impact: { annotations: "known", count: 1 },
     works: [{ id: W_PDF, main: true, remaining: 0 }],
   });
-  await answerCard(shown, view.viewId, "approve");
+  await fx.answer(shown, view.viewId, "approve");
   await settled(id);
   expect(existsSync(dir)).toBe(false);
   expect(workOnDisk(W_PDF).doc_ids).toEqual([]);
@@ -616,141 +488,139 @@ test("the count is read without ensure: a Doc whose text changed shows 0 and its
   await annotate(SHARED, 2);
   const filesBefore = annotationFiles(SHARED);
   writeDoc(SHARED, "A different text, so the stored fingerprint no longer matches");
-  script = [() => del(SHARED), () => ({ text: "waiting" })];
+  fx.script = [() => del(SHARED), () => ({ text: "waiting" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({ impact: { annotations: "known", count: 0 } });
   expect(annotationFiles(SHARED)).toEqual(filesBefore);
   // library / annotation notifications revalidate the pending card; that read does not archive either
   expect((await patchRef(W_MULTI2, SHARED)).status).toBe(200);
-  await vi.waitFor(async () => expect((await host.snapshot(id)).confirmations).toHaveLength(0));
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).confirmations).toHaveLength(0));
   expect(annotationFiles(SHARED)).toEqual(filesBefore);
 });
 
 test("an annotations file that cannot be read shows an unknown count, never zero, and the delete is still the user's call", async () => {
   await annotate(SHARED, 1);
   writeFileSync(join(annotationDir(SHARED), "current.json"), "{ broken");
-  script = [() => del(SHARED), () => ({ text: "done" })];
+  fx.script = [() => del(SHARED), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({ impact: { annotations: "unknown" } });
-  await answerCard(shown, view.viewId, "approve");
+  await fx.answer(shown, view.viewId, "approve");
   await settled(id);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(false);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(false);
   expect(existsSync(annotationDir(SHARED))).toBe(false);
 });
 
 // ---- stale, Stop, restart ---------------------------------------------------------------------------- //
 test("an annotation added, a work's Docs changed or the Doc itself changed while the card waits ends it: the click is refused and nothing is deleted", async () => {
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del(SHARED),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return del(SHARED);
     },
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
   const view = page();
   const id = await start(view);
-  const first = await card(id);
+  const first = await fx.card(id);
   await annotate(SHARED, 1); // annotation.changed revalidates the card
   await vi.waitFor(async () =>
-    expect((await host.snapshot(id)).confirmations[0]?.id).not.toBe(first.id)
+    expect((await fx.host.snapshot(id)).confirmations[0]?.id).not.toBe(first.id)
   );
-  expect((await answerCard(first, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
-  const second = await card(id);
+  expect((await fx.answer(first, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
+  const second = await fx.card(id);
   expect(second.id).not.toBe(first.id);
   expect(second).toMatchObject({ impact: { annotations: "known", count: 1 } });
   // the user sets another main Doc on a work that lists it: the card is bound to the works' Doc lists
   expect((await patchRef(W_MULTI1, OWN1)).status).toBe(200);
-  await vi.waitFor(async () => expect((await host.snapshot(id)).confirmations).toHaveLength(0));
-  expect((await answerCard(second, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).confirmations).toHaveLength(0));
+  expect((await fx.answer(second, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
   await settled(id);
   expect(answers[0]).toMatchObject({ ok: false, status: "expired" });
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(workOnDisk(W_MULTI1).doc_ids).toEqual([OWN1, SHARED]);
 });
 
 test("the Doc becoming busy after the card was shown refuses the click: nothing is deleted", async () => {
-  script = [() => del(SHARED), () => ({ text: "done" })];
+  fx.script = [() => del(SHARED), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   docMutations.pinWriter(SHARED); // an upload/refresh job started writing it
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(409);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(409);
   await settled(id);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(workOnDisk(W_MULTI1).doc_ids).toEqual([SHARED, OWN1]);
   docMutations.unpinWriter(SHARED);
 });
 
 test("Stop while the card waits withdraws it; a restart revives no approval; nothing is deleted", async () => {
-  script = [() => del(SHARED), () => ({ text: "must not run" })];
+  fx.script = [() => del(SHARED), () => ({ text: "must not run" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   const libBefore = bytes();
-  expect((await request(`/conversations/${id}/stop`, "POST")).status).toBe(200);
+  expect((await fx.request(`/conversations/${id}/stop`, "POST")).status).toBe(200);
   await settled(id);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(bytes()).toBe(libBefore);
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  makeApp();
-  expect((await host.snapshot(id)).confirmations).toEqual([]);
-  expect((await request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(404);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  fx.restart();
+  expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
+  expect((await fx.request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(404);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(bytes()).toBe(libBefore);
 });
 
 test("a restart revives no authorization: the record says expired and the resume note says nothing was deleted", async () => {
-  script = [() => del(SHARED), () => ({ text: "after restart" })];
+  fx.script = [() => del(SHARED), () => ({ text: "after restart" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   const libBefore = bytes();
-  const crashed = host;
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  makeApp();
-  const restarted = await host.snapshot(id);
+  const crashed = fx.host;
+  fx.restart();
+  const restarted = await fx.host.snapshot(id);
   expect(restarted.conversation.run?.status).toBe("interrupted");
   expect(restarted.confirmations).toEqual([]);
   expect(ops(restarted).map((o) => o.status)).toEqual(["expired"]);
-  expect((await request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(404);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect((await fx.request(`/views/${view.viewId}`, "PUT", view)).status).toBe(200);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(404);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   expect(bytes()).toBe(libBefore);
-  const resumed = await request(`/conversations/${id}/resume`, "POST", {
+  const resumed = await fx.request(`/conversations/${id}/resume`, "POST", {
     clientMessageId: randomUUID(),
     viewId: view.viewId,
     contextRevision: view.revision,
   });
   expect(resumed.status).toBe(202);
   await settled(id);
-  const transcript = JSON.stringify(seen.at(-1)?.messages);
+  const transcript = JSON.stringify(fx.seen.at(-1)?.messages);
   expect(transcript).toContain("delete_doc arxiv-2603.00101");
   expect(transcript).toContain("nothing was deleted and the request is no longer valid");
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(true);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(true);
   await crashed.close();
 });
 
 test("a click already made is a submitted delete: Stop right after it does not undo it and the record says it was deleted", async () => {
-  script = [() => del(SHARED), () => ({ text: "done" })];
+  fx.script = [() => del(SHARED), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(200);
-  await request(`/conversations/${id}/stop`, "POST");
+  const shown = await fx.card(id);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(200);
+  await fx.request(`/conversations/${id}/stop`, "POST");
   await settled(id);
-  expect(existsSync(join(paths.outputDir, SHARED))).toBe(false);
+  expect(existsSync(join(fx.paths.outputDir, SHARED))).toBe(false);
   expect(workOnDisk(W_MULTI1).doc_ids).toEqual([OWN1]);
-  expect(ops(await host.snapshot(id))).toMatchObject([
+  expect(ops(await fx.host.snapshot(id))).toMatchObject([
     { action: "delete_doc", status: "ok", object: { kind: "doc", id: SHARED } },
   ]);
 });
@@ -771,8 +641,8 @@ test("a Doc an upload job is writing is rejected up front with no card; once the
     await gate;
     return base(zipPath, opts);
   };
-  makeApp();
-  const upload = await app.request(`/api/library/upload?id=${encodeURIComponent(W_SOLO)}`, {
+  fx.remakeApp();
+  const upload = await fx.app.request(`/api/library/upload?id=${encodeURIComponent(W_SOLO)}`, {
     method: "POST",
     headers: { "Content-Type": "application/zip" },
     body: makeZip({
@@ -782,10 +652,10 @@ test("a Doc an upload job is writing is rejected up front with no card; once the
   expect(upload.status).toBe(202);
   await started;
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del(UPLOAD_DOC),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "busy" };
     },
   ];
@@ -793,10 +663,10 @@ test("a Doc an upload job is writing is rejected up front with no card; once the
   await settled(id);
   expect(answers[0]).toMatchObject({ ok: false, status: "rejected" });
   expect(String(answers[0]?.detail)).toContain("busy");
-  expect((await host.snapshot(id)).confirmations).toEqual([]);
-  expect(existsSync(join(paths.outputDir, UPLOAD_DOC))).toBe(true);
+  expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
+  expect(existsSync(join(fx.paths.outputDir, UPLOAD_DOC))).toBe(true);
   // the page itself says the same thing
-  expect((await app.request(`/api/paper/${UPLOAD_DOC}`, { method: "DELETE" })).status).toBe(409);
+  expect((await fx.app.request(`/api/paper/${UPLOAD_DOC}`, { method: "DELETE" })).status).toBe(409);
   release();
 });
 
@@ -822,20 +692,20 @@ test("while the approved delete runs, an upload of that Doc is refused (reverse 
       },
     },
   });
-  makeApp();
-  script = [() => del(UPLOAD_DOC), () => ({ text: "done" })];
+  fx.remakeApp();
+  fx.script = [() => del(UPLOAD_DOC), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
-  const importing = app.request("/api/library/works", {
+  const shown = await fx.card(id);
+  const importing = fx.app.request("/api/library/works", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode: "identifier", value: "10.1000/gated" }),
   });
   await new Promise((resolve) => setTimeout(resolve, 150));
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(200);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(200);
   await vi.waitFor(() => expect(docMutations.isDeleting(UPLOAD_DOC)).toBe(true));
-  const upload = await app.request(`/api/library/upload?id=${encodeURIComponent(W_SOLO)}`, {
+  const upload = await fx.app.request(`/api/library/upload?id=${encodeURIComponent(W_SOLO)}`, {
     method: "POST",
     headers: { "Content-Type": "application/zip" },
     body: makeZip({
@@ -843,7 +713,7 @@ test("while the approved delete runs, an upload of that Doc is refused (reverse 
     }),
   });
   expect(upload.status).toBe(409);
-  expect(runner.list().filter((job) => job.kind === "upload")).toHaveLength(0);
+  expect(fx.runner.list().filter((job) => job.kind === "upload")).toHaveLength(0);
   release();
   await importing;
   await settled(id);
@@ -854,60 +724,60 @@ test("while the approved delete runs, an upload of that Doc is refused (reverse 
 
 test("an unknown Doc is not_found with no card", async () => {
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del("arxiv-2603.99999"),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
   const id = await start(page());
   await settled(id);
   expect(answers[0]).toMatchObject({ ok: false, status: "not_found" });
-  expect(ops(await host.snapshot(id))[0]).toMatchObject({ status: "not_found" });
+  expect(ops(await fx.host.snapshot(id))[0]).toMatchObject({ status: "not_found" });
   expect(changed()).toHaveLength(0);
 });
 
 test("a Doc deleted elsewhere while the card waits ends the card and the tool does not claim a delete", async () => {
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del(SOLO),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
-  expect((await app.request(`/api/paper/${SOLO}`, { method: "DELETE" })).status).toBe(200);
-  await vi.waitFor(async () => expect((await host.snapshot(id)).confirmations).toHaveLength(0));
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
+  const shown = await fx.card(id);
+  expect((await fx.app.request(`/api/paper/${SOLO}`, { method: "DELETE" })).status).toBe(200);
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).confirmations).toHaveLength(0));
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBeGreaterThanOrEqual(404);
   await settled(id);
   expect(answers[0]).toMatchObject({ ok: false, status: "expired" });
-  expect(ops(await host.snapshot(id))[0]).not.toMatchObject({ status: "ok" });
+  expect(ops(await fx.host.snapshot(id))[0]).not.toMatchObject({ status: "ok" });
 });
 
 test.skipIf(process.getuid?.() === 0)(
   "a delete that fails part-way is an error that says so (files may be gone, library still lists the Doc); library.json keeps its bytes",
   async () => {
-    const nested = join(paths.outputDir, SOLO, "assets", "nested");
+    const nested = join(fx.paths.outputDir, SOLO, "assets", "nested");
     mkdirSync(nested, { recursive: true });
     writeFileSync(join(nested, "deep.png"), "x");
     chmodSync(nested, 0o555);
     const libBefore = bytes();
     let payload: Record<string, unknown> = {};
-    script = [
+    fx.script = [
       () => del(SOLO),
       (ctx) => {
-        payload = lastResult(ctx);
+        payload = fx.lastResult(ctx);
         return { text: "done" };
       },
     ];
     const view = page();
     const id = await start(view);
     try {
-      await answerCard(await card(id), view.viewId, "approve");
+      await fx.answer(await fx.card(id), view.viewId, "approve");
       await settled(id);
     } finally {
       chmodSync(nested, 0o755);
@@ -917,7 +787,7 @@ test.skipIf(process.getuid?.() === 0)(
     expect(bytes()).toBe(libBefore);
     expect(changed()).toHaveLength(0);
     expect(docMutations.isDeleting(SOLO)).toBe(false);
-    expect(ops(await host.snapshot(id))[0]).toMatchObject({
+    expect(ops(await fx.host.snapshot(id))[0]).toMatchObject({
       action: "delete_doc",
       status: "error",
     });
@@ -925,19 +795,19 @@ test.skipIf(process.getuid?.() === 0)(
 );
 
 test("an unreadable library.json refuses the delete before anything is removed", async () => {
-  writeFileSync(paths.libraryJson, "{ not json");
+  writeFileSync(fx.paths.libraryJson, "{ not json");
   let payload: Record<string, unknown> = {};
-  script = [
+  fx.script = [
     () => del(SOLO),
     (ctx) => {
-      payload = lastResult(ctx);
+      payload = fx.lastResult(ctx);
       return { text: "done" };
     },
   ];
   const id = await start(page());
   await settled(id);
   expect(payload).toMatchObject({ ok: false, status: "error" });
-  expect((await host.snapshot(id)).confirmations).toEqual([]);
+  expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
   expect(existsSync(irPath(SOLO))).toBe(true);
   expect(bytes()).toBe("{ not json");
 });
@@ -946,10 +816,10 @@ test("an unreadable library.json refuses the delete before anything is removed",
 test("a Doc no work lists is rejected with no card: the Files tab does not offer it, so neither does the tool", async () => {
   writeDoc("arxiv-2603.00999");
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del("arxiv-2603.00999"),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
@@ -957,7 +827,7 @@ test("a Doc no work lists is rejected with no card: the Files tab does not offer
   await settled(id);
   expect(answers[0]).toMatchObject({ ok: false, status: "rejected" });
   expect(String(answers[0]?.detail)).toContain("no work lists");
-  expect((await host.snapshot(id)).confirmations).toEqual([]);
+  expect((await fx.host.snapshot(id)).confirmations).toEqual([]);
   expect(existsSync(irPath("arxiv-2603.00999"))).toBe(true);
   expect(changed()).toHaveLength(0);
 });
@@ -982,19 +852,19 @@ test("a library write that gets in between the click and the delete (inside the 
       },
     },
   });
-  makeApp();
+  fx.remakeApp();
   const answers: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del(SHARED),
     (ctx) => {
-      answers.push(lastResult(ctx));
+      answers.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
-  const importing = app.request("/api/library/works", {
+  const shown = await fx.card(id);
+  const importing = fx.app.request("/api/library/works", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode: "identifier", value: "10.1000/gated" }),
@@ -1002,7 +872,7 @@ test("a library write that gets in between the click and the delete (inside the 
   await new Promise((resolve) => setTimeout(resolve, 150));
   const patching = patchRef(W_MULTI1, OWN1); // queued behind the import, ahead of the delete
   await new Promise((resolve) => setTimeout(resolve, 100));
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(200);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(200);
   await vi.waitFor(() => expect(docMutations.isDeleting(SHARED)).toBe(true));
   release();
   await importing;
@@ -1017,17 +887,17 @@ test("a library write that gets in between the click and the delete (inside the 
 });
 
 test("only the view the run is bound to may decide a Doc delete: another tab's click is refused and the card stays", async () => {
-  script = [() => del(SHARED), () => ({ text: "done" })];
+  fx.script = [() => del(SHARED), () => ({ text: "done" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   const other = page();
-  expect((await request(`/views/${other.viewId}`, "PUT", other)).status).toBe(200);
-  expect((await answerCard(shown, other.viewId, "approve")).status).toBe(409);
-  expect((await answerCard(shown, other.viewId, "decline")).status).toBe(409);
-  expect((await host.snapshot(id)).confirmations).toHaveLength(1);
+  expect((await fx.request(`/views/${other.viewId}`, "PUT", other)).status).toBe(200);
+  expect((await fx.answer(shown, other.viewId, "approve")).status).toBe(409);
+  expect((await fx.answer(shown, other.viewId, "decline")).status).toBe(409);
+  expect((await fx.host.snapshot(id)).confirmations).toHaveLength(1);
   expect(existsSync(irPath(SHARED))).toBe(true);
-  expect((await answerCard(shown, view.viewId, "approve")).status).toBe(200);
+  expect((await fx.answer(shown, view.viewId, "approve")).status).toBe(200);
   await settled(id);
   expect(existsSync(irPath(SHARED))).toBe(false);
 });
@@ -1036,14 +906,14 @@ test("the kept-Docs count ignores duplicate entries, as the removal does", async
   const raw = disk();
   raw.works[0].doc_ids = [SHARED, OWN1, OWN1, SHARED];
   writeLibrary(raw);
-  script = [() => del(SHARED), () => ({ text: "waiting" })];
+  fx.script = [() => del(SHARED), () => ({ text: "waiting" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({
     works: [{ id: W_MULTI1, main: true, remaining: 1 }, { id: W_MULTI2 }],
   });
-  await answerCard(shown, view.viewId, "decline");
+  await fx.answer(shown, view.viewId, "decline");
   await settled(id);
 });
 
@@ -1051,39 +921,39 @@ test("a PDF Doc that two works list is an ownership error: the count is unknown,
   const raw = disk();
   raw.works.find((w: { id: string }) => w.id === W_NONE).doc_ids = [pdfDocId];
   writeLibrary(raw);
-  script = [() => del(pdfDocId), () => ({ text: "waiting" })];
+  fx.script = [() => del(pdfDocId), () => ({ text: "waiting" })];
   const view = page();
   const id = await start(view);
-  const shown = await card(id);
+  const shown = await fx.card(id);
   expect(shown).toMatchObject({ format: "pdf", impact: { annotations: "unknown" }, baseRev: 0 });
   expect(shown.action === "delete_doc" && shown.works.map((w) => w.id).sort()).toEqual(
     [W_NONE, W_PDF].sort()
   );
-  await answerCard(shown, view.viewId, "decline");
+  await fx.answer(shown, view.viewId, "decline");
   await settled(id);
 });
 
 // ---- idempotence, labels, the chat record ---------------------------------------------------------------- //
 test("a repeated operationId returns the first result: no second card, no second delete", async () => {
   const payloads: Record<string, unknown>[] = [];
-  script = [
+  fx.script = [
     () => del(SOLO, { operationId: "op-1" }),
     (ctx) => {
-      payloads.push(lastResult(ctx));
+      payloads.push(fx.lastResult(ctx));
       return del(SOLO, { operationId: "op-1" });
     },
     (ctx) => {
-      payloads.push(lastResult(ctx));
+      payloads.push(fx.lastResult(ctx));
       return del(OWN1, { operationId: "op-1" });
     },
     (ctx) => {
-      payloads.push(lastResult(ctx));
+      payloads.push(fx.lastResult(ctx));
       return { text: "done" };
     },
   ];
   const view = page();
   const id = await start(view);
-  await answerCard(await card(id), view.viewId, "approve");
+  await fx.answer(await fx.card(id), view.viewId, "approve");
   await settled(id);
   expect(payloads[0]).toMatchObject({ ok: true, status: "ok" });
   expect(payloads[0]?.duplicate).toBeUndefined();
@@ -1096,7 +966,7 @@ test("a repeated operationId returns the first result: no second card, no second
 test("the tool is only offered with a confirmation port: without one delete_doc is unsupported and deletes nothing", async () => {
   const tool = createLibraryTool({
     library: {
-      paths,
+      paths: fx.paths,
       libraryLock: new (await import("../src/lock.js")).AsyncLock(),
       onChanged: () => {},
       readPayload: async () => {
@@ -1154,7 +1024,7 @@ async function callTool(options: {
   const { AsyncLock } = await import("../src/lock.js");
   const tool = createLibraryTool({
     library: {
-      paths,
+      paths: fx.paths,
       libraryLock: new AsyncLock(),
       onChanged: () => {},
       readPayload: async () => {
@@ -1236,10 +1106,10 @@ test("the shared delete's outcomes are told as they are: busy and bad id are rej
 });
 
 test("SYSTEM_PROMPT and the tool description tell the model the truth about delete_doc", async () => {
-  script = [() => ({ text: "hello" })];
+  fx.script = [() => ({ text: "hello" })];
   const id = await start(page());
   await settled(id);
-  const transcript = JSON.stringify(seen[0]);
+  const transcript = JSON.stringify(fx.seen[0]);
   expect(transcript).toContain("delete_doc");
   expect(transcript).toContain("global, permanent delete");
   expect(transcript).toContain("never just from one work");

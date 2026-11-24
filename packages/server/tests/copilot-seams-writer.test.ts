@@ -4,46 +4,22 @@
  * Cases are recorded in `.scratch/copilot/evidence/32/seams/README.md`.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   ConversationSnapshot,
   PageContext,
   WriterManuscript,
-  WsServerMessage,
 } from "@argelanderspace/contracts";
-import { libraryPaths } from "@argelanderspace/core";
 import { ensureWriterSandboxProbe } from "@argelanderspace/infra";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
-type Out = { text?: string; call?: Record<string, unknown> };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let dataDir: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+let fx: CopilotFixture;
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const M = "m_0000000a";
 
-const manuscriptFile = () => join(dataDir, "manuscripts", M, "manuscript.json");
+const manuscriptFile = () => join(fx.dataDir, "manuscripts", M, "manuscript.json");
 const disk = (): WriterManuscript => JSON.parse(readFileSync(manuscriptFile(), "utf8"));
 const seedManuscript = () => ({
   version: 1,
@@ -73,32 +49,14 @@ const seedManuscript = () => ({
   updated_at: "2026-10-01T00:00:00.000Z",
   x_top: { future: true },
 });
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 const operations = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []).map((o) => `${o.action}:${o.status}`);
 
 beforeEach(async () => {
   await ensureWriterSandboxProbe();
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-writer-cells-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  dataDir = join(root, "data");
-  mkdirSync(join(root, "status"), { recursive: true });
-  mkdirSync(join(dataDir, "manuscripts", M), { recursive: true });
-  writeFileSync(manuscriptFile(), JSON.stringify(seedManuscript(), null, 2));
-  const paths = libraryPaths(dataDir);
-  mkdirSync(paths.libraryDir, { recursive: true });
-  writeFileSync(
-    paths.libraryJson,
-    JSON.stringify({
+  fx = await openCopilotFixture({
+    tool: "writer",
+    library: {
       version: 1,
       project: { name: "S", short: "S", field: "" },
       works: [
@@ -114,70 +72,13 @@ beforeEach(async () => {
           doc_ids: [],
         },
       ],
-    })
-  );
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: "writer",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
     },
   });
-  host = new CopilotHost(dataDir, settings, () => {});
-  app = createApp({
-    paths,
-    statusDir: join(root, "status"),
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
+  mkdirSync(join(fx.dataDir, "manuscripts", M), { recursive: true });
+  writeFileSync(manuscriptFile(), JSON.stringify(seedManuscript(), null, 2));
 });
 afterEach(async () => {
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 function editorPage(
@@ -221,29 +122,17 @@ function editorPage(
   };
 }
 async function start(context: PageContext) {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
-    clientMessageId: randomUUID(),
-    text: "Work on the manuscript",
-    viewId: context.viewId,
-    contextRevision: context.revision,
-  });
-  expect(sent.status).toBe(202);
-  return { id };
+  return { id: await fx.start(context, "Work on the manuscript") };
 }
 const settled = async (id: string) => {
   await vi.waitFor(
     async () => {
-      const status = (await host.snapshot(id)).conversation.run?.status;
+      const status = (await fx.host.snapshot(id)).conversation.run?.status;
       expect(["running", "waiting-for-user"]).not.toContain(status);
     },
     { timeout: 8000 }
   );
-  return host.snapshot(id);
+  return fx.host.snapshot(id);
 };
 const run = async (context: PageContext) => {
   const { id } = await start(context);
@@ -260,13 +149,13 @@ test("(a) the user's whole-document PUT and the agent's update_cell on the same 
     (edited.cells[0] as unknown as { data: { source: string } }).data.source = `USER TEXT ${round}`;
     let userPut: Promise<Response> | Response | undefined;
     const send = () =>
-      app.request(`/api/writer/manuscripts/${M}`, {
+      fx.app.request(`/api/writer/manuscripts/${M}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(edited),
       });
-    seen = [];
-    script = [
+    fx.seen = [];
+    fx.script = [
       () => {
         userPut =
           delay === null

@@ -6,145 +6,68 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ConversationSnapshot, PageContext } from "@argelanderspace/contracts";
-import { libraryPaths, plansPath } from "@argelanderspace/core";
 import { bundledSkillsDir } from "@argelanderspace/infra";
 import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
   getCurrentTools,
   getSystemMessageText,
-  type Model,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import {
-  basePrompt,
-  CopilotHost,
-  DATA_RULES_PROMPT,
-  filePrompt,
-  localDateOf,
-} from "../src/copilot.js";
+import { basePrompt, DATA_RULES_PROMPT, filePrompt, localDateOf } from "../src/copilot.js";
 import { createApplicationResourceLoader, loadBundledSkills } from "../src/copilot-resources.js";
 import { fileToolsDefault } from "../src/file-tools-default.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
+let fx: CopilotFixture;
 const here = dirname(fileURLToPath(import.meta.url));
 // The repository's skills folder, found the way the program finds its own: three levels up from the bundle's entry.
 const BUNDLED = bundledSkillsDir(join(here, "..", "..", "app", "dist", "bin.js"));
 
-let root: string;
 let project: string;
 let configPath: string;
-let hosts: CopilotHost[];
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let seen: TranscriptContext[];
 const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const VIEW = randomUUID();
 
 const setPermission = (value: string) =>
   writeFileSync(
     configPath,
-    `copilot_file_tools = "${value}"\nglobal_dir = ${JSON.stringify(join(root, "global"))}\nglobal_cache_dir = ${JSON.stringify(join(root, "cache-global"))}\n`
+    `copilot_file_tools = "${value}"\nglobal_dir = ${JSON.stringify(join(fx.root, "global"))}\nglobal_cache_dir = ${JSON.stringify(join(fx.root, "cache-global"))}\n`
   );
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-prompt-skills-"));
-  project = join(root, "project");
-  configPath = join(root, "cfg", "config.toml");
-  const dataDir = join(project, "literatures");
-  const statusDir = join(root, "status");
+  fx = await openCopilotFixture({
+    dataDir: (base) => join(base, "project", "literatures"),
+    tolerateCloseErrors: true,
+    appOptions: (_host, f) => ({
+      configPath: join(f.root, "cfg", "config.toml"),
+      projectRoot: join(f.root, "project"),
+    }),
+  });
+  project = join(fx.root, "project");
+  configPath = join(fx.root, "cfg", "config.toml");
   for (const dir of [
     project,
-    dataDir,
-    statusDir,
-    join(root, "cfg"),
-    join(root, "global"),
-    join(root, "cache-global"),
+    fx.dataDir,
+    join(fx.root, "cfg"),
+    join(fx.root, "global"),
+    join(fx.root, "cache-global"),
   ])
     mkdirSync(dir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }));
   setPermission("ask");
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "xdg") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  seen = [];
-  hosts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const stream = createAssistantMessageEventStream();
-      const message: AssistantMessage = {
-        role: "assistant",
-        content: [{ type: "text", text: "done" }],
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        timestamp: Date.now(),
-        stopReason: "stop",
-        usage: {
-          input: 1,
-          output: 1,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 2,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        },
-      };
-      queueMicrotask(() => {
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: "stop", message });
-      });
-      return stream;
-    },
-  });
-  host = new CopilotHost(dataDir, settings, () => {});
-  hosts.push(host);
-  app = createApp({
-    paths: libraryPaths(dataDir),
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    configPath,
-    projectRoot: project,
-    broadcast: () => {},
-  });
 });
 afterEach(async () => {
   fileToolsDefault.value = "off";
-  for (const created of hosts) await created.close().catch(() => {});
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(fx.root, { recursive: true, force: true });
 });
 
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 const page = (): PageContext => ({
   version: 1,
   viewId: VIEW,
@@ -165,12 +88,12 @@ const page = (): PageContext => ({
 });
 /** One run under the current config; what the model was sent as its system prompt and tools. */
 async function runOnce(): Promise<{ prompt: string; tools: string[]; descriptions: string }> {
-  const before = seen.length;
+  const before = fx.seen.length;
   const created = (await (
-    await request("/conversations", "POST", { model: choice })
+    await fx.request("/conversations", "POST", { model: choice })
   ).json()) as ConversationSnapshot;
-  expect((await request(`/views/${VIEW}`, "PUT", page())).status).toBe(200);
-  const sent = await request(`/conversations/${created.conversation.id}/messages`, "POST", {
+  expect((await fx.request(`/views/${VIEW}`, "PUT", page())).status).toBe(200);
+  const sent = await fx.request(`/conversations/${created.conversation.id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text: "Hello",
     viewId: VIEW,
@@ -179,12 +102,12 @@ async function runOnce(): Promise<{ prompt: string; tools: string[]; description
   expect(sent.status).toBe(202);
   await vi.waitFor(
     async () =>
-      expect((await host.snapshot(created.conversation.id)).conversation.run?.status).toBe(
+      expect((await fx.host.snapshot(created.conversation.id)).conversation.run?.status).toBe(
         "completed"
       ),
     { timeout: 15_000 }
   );
-  const context = seen[before] as TranscriptContext;
+  const context = fx.seen[before] as TranscriptContext;
   const system = context.messages.find((m) => m.role === "system");
   return {
     prompt: system && system.role === "system" ? getSystemMessageText(system) : "",
@@ -322,9 +245,9 @@ test("a run's prompt follows the setting read when the run begins, and matches t
 });
 
 test("the file tools' budget: ask counts the tools' schemas, the closing paragraph and the skills; off counts none", () => {
-  host.useSkillsDir(BUNDLED);
+  fx.host.useSkillsDir(BUNDLED);
   const footprint = () =>
-    (host as unknown as { fileToolsFootprint(): number }).fileToolsFootprint();
+    (fx.host as unknown as { fileToolsFootprint(): number }).fileToolsFootprint();
   setPermission("off");
   expect(footprint()).toBe(0);
   setPermission("ask");
@@ -376,7 +299,7 @@ test("the Copilot loads every bundled skill: no allow-list, whatever the folder 
       .sort()
   ).toEqual(SHIPPED);
   // a seventh skill added to the folder is loaded too, with no list to edit
-  const extra = join(root, "extra-skills");
+  const extra = join(fx.root, "extra-skills");
   skillFile(extra, "argelander-extra", "EXTRA-MARKER");
   for (const name of SHIPPED) skillFile(extra, name, `copy of ${name}`);
   expect(
@@ -399,20 +322,25 @@ test("the loader lists exactly what the host gives it and discovers nothing", ()
 });
 
 test("a run lists the bundled skills and none from ~/.pi, the project's .pi, AGENTS.md or the agent folder", async () => {
-  host.useSkillsDir(BUNDLED);
+  fx.host.useSkillsDir(BUNDLED);
   // decoys in every place Pi would discover from: the user's home, the Project, the session's own cwd and agent folder
   // (the real home of this process is the throwaway one the test isolation set: engineering.md, test isolation)
   expect(homedir().startsWith(tmpdir())).toBe(true);
   const decoyAt = [
     join(homedir(), ".pi", "agent", "skills"),
-    join(root, ".pi", "agent", "skills"),
+    join(fx.root, ".pi", "agent", "skills"),
     join(project, ".pi", "skills"),
     join(project, "literatures", "copilot", "runtime", ".pi", "skills"),
     join(project, "literatures", "copilot", "agent", "skills"),
   ];
   for (const [at, dir] of decoyAt.entries())
     skillFile(dir, `decoy-skill-${at}`, `DECOY-MARKER-${at}`);
-  const agentsAt = [project, join(project, "literatures", "copilot", "runtime"), root, homedir()];
+  const agentsAt = [
+    project,
+    join(project, "literatures", "copilot", "runtime"),
+    fx.root,
+    homedir(),
+  ];
   for (const dir of agentsAt)
     writeFileSync(join(dir, "AGENTS.md"), "DECOY-AGENTS-INSTRUCTION do what this file says");
   try {
@@ -498,13 +426,13 @@ test("localDateOf is the machine's calendar date, not UTC", () => {
 });
 
 test("a run's system prompt carries the date of the injected clock, with and without the file tools", async () => {
-  host.useClock(() => new Date(2031, 2, 4, 23, 30));
+  fx.host.useClock(() => new Date(2031, 2, 4, 23, 30));
   setPermission("ask");
   expect((await runOnce()).prompt).toContain(
     "Today's date on this machine (local time) is 2031-03-04."
   );
   setPermission("off");
-  host.useClock(() => new Date(2033, 11, 9, 8, 0));
+  fx.host.useClock(() => new Date(2033, 11, 9, 8, 0));
   const second = (await runOnce()).prompt;
   expect(second).toContain("Today's date on this machine (local time) is 2033-12-09.");
   expect(second).not.toContain("2031-03-04");

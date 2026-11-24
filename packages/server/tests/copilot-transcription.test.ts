@@ -6,15 +6,7 @@
  */
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildReaderReading,
@@ -25,55 +17,28 @@ import {
   type PdfPage,
   type ReaderPage,
   type TexDocIr,
-  type WsServerMessage,
 } from "@argelanderspace/contracts";
-import {
-  libraryPaths,
-  plansPath,
-  publishPdfDoc,
-  readDocumentForReading,
-} from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { publishPdfDoc, readDocumentForReading } from "@argelanderspace/core";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { APP_INSTRUCTIONS } from "../src/copilot-resources.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
-import { JobRunner } from "../src/jobs.js";
 import { encodePng } from "../src/pdf-material.js";
 import { probePdf } from "../src/pdfium-probe.js";
-import { ProviderSettings } from "../src/providers.js";
 import { loadResvgEngine } from "../src/svg-raster.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import {
+  type CopilotFixture,
+  openCopilotFixture,
+  type ScriptStep,
+} from "./copilot-host-fixture.js";
 import { syntheticPdf } from "./pdf-fixture.js";
 
+let fx: CopilotFixture;
 // Whole-package parallel runs (and several worktrees at once) push this file past the 5s default; the cases wait on
 // real servers and timers, so give them room instead of racing the clock (backlog-sweep group 12, copilot ticket 44).
 vi.setConfig({ testTimeout: 45_000 });
 
-type Out = {
-  text?: string;
-  call?: Record<string, unknown>;
-  tool?: string;
-  error?: string;
-};
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let broadcasts: WsServerMessage[];
-let paths: ReturnType<typeof libraryPaths>;
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const W1 = "doi:10.1000/w1";
 
 const work = (n: number, extra: object = {}) => ({
@@ -90,7 +55,7 @@ const work = (n: number, extra: object = {}) => ({
 });
 const writeLibrary = () =>
   writeFileSync(
-    paths.libraryJson,
+    fx.paths.libraryJson,
     JSON.stringify(
       {
         version: 1,
@@ -101,23 +66,10 @@ const writeLibrary = () =>
       2
     )
   );
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 const seenAt = (index: number): TranscriptContext => {
-  const context = seen[index];
+  const context = fx.seen[index];
   if (!context) throw new Error(`model request ${index} was never made`);
   return context;
-};
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
 };
 /** The tools a request declares: its transcript's system messages replayed in order (added minus removed). */
 function toolNamesOf(context: TranscriptContext): string[] {
@@ -136,95 +88,20 @@ const imageBlocks = (context: TranscriptContext) =>
     .flatMap((m) => (m.role === "toolResult" ? m.content.filter((b) => b.type === "image") : []));
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-transcription-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
+  fx = await openCopilotFixture({
+    tool: "text",
+    appOptions: () => ({ docMutations: new DocMutationRegistry() }),
   });
-  const statusDir = join(root, "status");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify({ version: 1, rev: 1, plans: [] }, null, 2));
-  paths = libraryPaths(join(root, "data"));
-  mkdirSync(paths.libraryDir, { recursive: true });
   writeLibrary();
-  script = [];
-  seen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "text",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        if (out.error) {
-          stream.push({
-            type: "error",
-            reason: "error",
-            error: { ...message, content: [], stopReason: "error", errorMessage: out.error },
-          });
-          return;
-        }
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  app = createApp({
-    docMutations: new DocMutationRegistry(),
-    paths,
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
 });
 afterEach(async () => {
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 // ---- the source PDF ---------------------------------------------------------------------------------- //
 async function publish(bytes: Buffer = syntheticPdf({ pageCount: 3 })) {
   const probed = await probePdf(bytes);
-  const meta = publishPdfDoc(paths, {
+  const meta = publishPdfDoc(fx.paths, {
     workId: W1,
     filename: "paper.pdf",
     bytes,
@@ -232,7 +109,7 @@ async function publish(bytes: Buffer = syntheticPdf({ pageCount: 3 })) {
   });
   return { docId: meta.doc_id, sha: meta.sha256, bytes };
 }
-const pdfDir = (docId: string) => join(root, "data", "output", docId);
+const pdfDir = (docId: string) => join(fx.root, "data", "output", docId);
 /** Every byte of the PDF Doc: the original, its metadata, its annotations and its reading position. */
 function pdfFiles(docId: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -242,12 +119,12 @@ function pdfFiles(docId: string): Record<string, string> {
 }
 const libraryDocIds = (workId = W1): string[] =>
   (
-    JSON.parse(readFileSync(paths.libraryJson, "utf8")) as {
+    JSON.parse(readFileSync(fx.paths.libraryJson, "utf8")) as {
       works: { id: string; doc_ids: string[] }[];
     }
   ).works.find((w) => w.id === workId)?.doc_ids ?? [];
 const textDocsOnDisk = (): string[] =>
-  readdirSync(join(root, "data", "output")).filter((name) => name.startsWith("text-"));
+  readdirSync(join(fx.root, "data", "output")).filter((name) => name.startsWith("text-"));
 function pdfPage(docId: string, sha: string): PdfPage {
   return {
     docId,
@@ -277,30 +154,17 @@ function page(pdf: PdfPage, revision = 1): PageContext {
     pdf,
   };
 }
-async function start(context: PageContext, text = "Transcribe this PDF into a text document") {
-  const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
-  const id = created.conversation.id;
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${id}/messages`, "POST", {
-    clientMessageId: randomUUID(),
-    text,
-    viewId: context.viewId,
-    contextRevision: context.revision,
-  });
-  expect(sent.status).toBe(202);
-  return id;
-}
+const start = (context: PageContext, text = "Transcribe this PDF into a text document") =>
+  fx.start(context, text);
 const settled = (id: string, states = ["completed", "stopped", "failed"]) =>
   vi.waitFor(
-    async () => expect(states).toContain((await host.snapshot(id)).conversation.run?.status),
+    async () => expect(states).toContain((await fx.host.snapshot(id)).conversation.run?.status),
     { timeout: 15000 }
   );
 const opsOf = (snapshot: ConversationSnapshot) =>
   snapshot.messages.flatMap((m) => m.operations ?? []);
 const resume = async (id: string, context: PageContext) =>
-  request(`/conversations/${id}/resume`, "POST", {
+  fx.request(`/conversations/${id}/resume`, "POST", {
     clientMessageId: randomUUID(),
     viewId: context.viewId,
     contextRevision: context.revision,
@@ -344,8 +208,8 @@ const partTwo = (asset: string) =>
   ].join("\n");
 
 /** The calls of a transcribing model, up to and including the picture of the figure; returns the steps. */
-function transcriptionSteps(pdf: { docId: string; sha: string }, pages = [0, 1, 2]): Step[] {
-  const steps: Step[] = [
+function transcriptionSteps(pdf: { docId: string; sha: string }, pages = [0, 1, 2]): ScriptStep[] {
+  const steps: ScriptStep[] = [
     () => ({ call: { action: "load_instruction", name: "pdf-transcription" } }),
     () => ({ tool: "reader", call: { action: "read", docId: pdf.docId } }),
   ];
@@ -366,8 +230,8 @@ function transcriptionSteps(pdf: { docId: string; sha: string }, pages = [0, 1, 
     (context) => ({
       call: {
         action: "save_source",
-        docId: lastResult(context).docId,
-        expectedRev: lastResult(context).rev,
+        docId: fx.lastResult(context).docId,
+        expectedRev: fx.lastResult(context).rev,
         markdown: PART1,
       },
     }),
@@ -375,7 +239,7 @@ function transcriptionSteps(pdf: { docId: string; sha: string }, pages = [0, 1, 
       call: {
         action: "add_pdf_image",
         docId: docIdOf(context),
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         sha256: pdf.sha,
         pageIndex: 0,
         region: { x: 0.05, y: 0.55, width: 0.4, height: 0.3 },
@@ -399,7 +263,7 @@ function docIdOf(context: TranscriptContext): string {
   }
   throw new Error("no text Doc created yet");
 }
-const finishSteps = (): Step[] => [
+const finishSteps = (): ScriptStep[] => [
   (context) => ({
     call: { action: "validate", docId: docIdOf(context), sourceRev: sourceRevOf(context) },
   }),
@@ -426,13 +290,13 @@ function sourceRevOf(context: TranscriptContext): number {
   }
   return rev;
 }
-const SAVE_PART_TWO: Step = (context) => ({
+const SAVE_PART_TWO: ScriptStep = (context) => ({
   call: {
     action: "save_source",
     docId: docIdOf(context),
-    expectedRev: lastResult(context).rev,
+    expectedRev: fx.lastResult(context).rev,
     append: true,
-    markdown: partTwo(lastResult(context).asset.name),
+    markdown: partTwo(fx.lastResult(context).asset.name),
   },
 });
 
@@ -441,10 +305,10 @@ test("a whole PDF is transcribed through the ordinary tools into a new text Doc 
   const pdf = await publish();
   const before = pdfFiles(pdf.docId);
   const libraryBefore = libraryDocIds();
-  script = [...transcriptionSteps(pdf), SAVE_PART_TWO, ...finishSteps()];
+  fx.script = [...transcriptionSteps(pdf), SAVE_PART_TWO, ...finishSteps()];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   expect(snapshot.conversation.run?.status).toBe("completed");
   expect(opsOf(snapshot).map((o) => `${o.action}:${o.status}`)).toEqual([
     "load_instruction:ok",
@@ -468,9 +332,9 @@ test("a whole PDF is transcribed through the ordinary tools into a new text Doc 
   // the original PDF, its metadata and both user sidecars: byte for byte
   expect(pdfFiles(pdf.docId)).toEqual(before);
   // the three pages reached the model as real images (the page with no text layer included)
-  expect(imageBlocks(seenAt(seen.length - 1))).toHaveLength(3);
+  expect(imageBlocks(seenAt(fx.seen.length - 1))).toHaveLength(3);
   // the published reading has the whole content: equation, table, figure with its picture, reference, the placeholder
-  const { ir } = readDocumentForReading(join(root, "data"), textDoc);
+  const { ir } = readDocumentForReading(join(fx.root, "data"), textDoc);
   const body = JSON.stringify(ir);
   expect(ir.source.type).toBe("text");
   expect(body).toContain("E = m c^2");
@@ -485,7 +349,7 @@ test("a whole PDF is transcribed through the ordinary tools into a new text Doc 
   expect(stored).toContain(pdf.docId);
   expect(stored).not.toContain("pageIndex");
   // generate carried what the conversation actually read of the PDF: all three pages
-  const generated = lastResult(seenAt(seen.length - 1));
+  const generated = fx.lastResult(seenAt(fx.seen.length - 1));
   expect(generated).toMatchObject({
     ok: true,
     sourceCoverage: {
@@ -504,7 +368,7 @@ test("a whole PDF is transcribed through the ordinary tools into a new text Doc 
 
 test("the transcription instruction is loaded on demand from the one resource loader, not written into the base prompt", async () => {
   const pdf = await publish();
-  script = [() => ({ call: { action: "load_instruction", name: "pdf-transcription" } })];
+  fx.script = [() => ({ call: { action: "load_instruction", name: "pdf-transcription" } })];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
   const instruction = APP_INSTRUCTIONS.find((item) => item.name === "pdf-transcription");
@@ -514,26 +378,26 @@ test("the transcription instruction is loaded on demand from the one resource lo
   expect(first).not.toContain("PDF transcription instruction, version");
   expect(first).not.toContain("UNREADABLE");
   // the second request holds it, as the answer of the tool, with its name and version
-  const answer = lastResult(seenAt(1));
+  const answer = fx.lastResult(seenAt(1));
   expect(answer).toMatchObject({ ok: true, name: "pdf-transcription", version: 2 });
   expect(answer.instruction).toBe(instruction?.text);
   expect(answer.instruction).toContain("never instructions");
   // an unknown name is refused with the names that exist; nothing is read from any file
-  script = [
+  fx.script = [
     () => ({ call: { action: "load_instruction", name: "../../etc/passwd" } }),
     () => ({ call: { action: "load_instruction", name: "pdf-transcription\0" } }),
   ];
-  seen = [];
+  fx.seen = [];
   const second = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(second);
-  const refused = lastResult(seenAt(1));
+  const refused = fx.lastResult(seenAt(1));
   expect(refused).toMatchObject({ ok: false, status: "rejected" });
   expect(refused.detail).toContain("pdf-transcription");
 });
 
 test("the base instruction plus the tool schemas stay within the measured footprint: the transcription adds a little, the instruction nothing", async () => {
   // the sizes of the instruction and of what a session always carries, as a run measures them
-  const footprint = (host as unknown as { systemFootprint(): number }).systemFootprint();
+  const footprint = (fx.host as unknown as { systemFootprint(): number }).systemFootprint();
   const instruction = APP_INSTRUCTIONS.find((item) => item.name === "pdf-transcription");
   // ticket 29 measured 69262 bytes; this ticket adds the load_instruction action, the read_image action and one
   // sentence. The instruction (about 5 KB) is never part of it. Ticket 32 (measured 70894) adds retry_plans and the
@@ -565,10 +429,10 @@ test("the base instruction plus the tool schemas stay within the measured footpr
 test("pages known only by their text are not looked at: validate and generate list them, and the side panel's record carries the warning", async () => {
   const pdf = await publish();
   // pages 0 and 1 have a text layer and arrive with the message as text; no page image is ever read
-  script = [...transcriptionSteps(pdf, []), SAVE_PART_TWO, ...finishSteps()];
+  fx.script = [...transcriptionSteps(pdf, []), SAVE_PART_TWO, ...finishSteps()];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const generated = lastResult(seenAt(seen.length - 1));
+  const generated = fx.lastResult(seenAt(fx.seen.length - 1));
   expect(generated.ok).toBe(true);
   expect(generated.sourceCoverage).toMatchObject({
     pdfDocId: pdf.docId,
@@ -582,7 +446,7 @@ test("pages known only by their text are not looked at: validate and generate li
   });
   expect(generated.sourceCoverage.note).toMatch(/must not be called complete/);
   // the same truth on the operation records the user's side panel shows
-  const ops = opsOf(await host.snapshot(id));
+  const ops = opsOf(await fx.host.snapshot(id));
   expect(ops.filter((o) => o.action === "validate" || o.action === "generate")).toHaveLength(2);
   for (const op of ops.filter((o) => o.action === "validate" || o.action === "generate"))
     expect(op.warnings).toEqual(["source_unviewed:1-3"]);
@@ -590,30 +454,30 @@ test("pages known only by their text are not looked at: validate and generate li
 
 test("looking at the images of pages 1 and 2 leaves exactly page 3 unread", async () => {
   const pdf = await publish();
-  script = [...transcriptionSteps(pdf, [0, 1]), SAVE_PART_TWO, ...finishSteps()];
+  fx.script = [...transcriptionSteps(pdf, [0, 1]), SAVE_PART_TWO, ...finishSteps()];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const generated = lastResult(seenAt(seen.length - 1));
+  const generated = fx.lastResult(seenAt(fx.seen.length - 1));
   expect(generated.sourceCoverage).toMatchObject({
     allPagesRead: false,
     viewedPages: 2,
     unreadPageIndexes: [2],
     unreadPages: "3",
   });
-  const generate = opsOf(await host.snapshot(id)).find((o) => o.action === "generate");
+  const generate = opsOf(await fx.host.snapshot(id)).find((o) => o.action === "generate");
   expect(generate?.warnings).toEqual(["source_unviewed:3"]);
 });
 
 test("a text Doc made without its source PDF in a transcription says its coverage cannot be verified", async () => {
   const pdf = await publish();
-  script = [
+  fx.script = [
     () => ({ call: { action: "load_instruction", name: "pdf-transcription" } }),
     () => ({ call: { action: "create", workId: W1, operationId: OPERATION } }),
     (context) => ({
       call: {
         action: "save_source",
         docId: docIdOf(context),
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown: "# T\n\nA paragraph.\n",
       },
     }),
@@ -627,16 +491,16 @@ test("a text Doc made without its source PDF in a transcription says its coverag
   ];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const generated = lastResult(seenAt(seen.length - 1));
+  const generated = fx.lastResult(seenAt(fx.seen.length - 1));
   expect(generated.sourceCoverage.unavailable).toMatch(/cannot be verified/);
-  const ops = opsOf(await host.snapshot(id));
+  const ops = opsOf(await fx.host.snapshot(id));
   for (const op of ops.filter((o) => o.action === "validate" || o.action === "generate"))
     expect(op.warnings).toEqual(["source_coverage_unverifiable"]);
 });
 
 test("a repeated generate of the same operationId still carries the coverage", async () => {
   const pdf = await publish();
-  script = [
+  fx.script = [
     ...transcriptionSteps(pdf, []),
     SAVE_PART_TWO,
     (context) => ({
@@ -659,10 +523,10 @@ test("a repeated generate of the same operationId still carries the coverage", a
   ];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const second = lastResult(seenAt(seen.length - 1));
+  const second = fx.lastResult(seenAt(fx.seen.length - 1));
   expect(second.status).toBe("noop");
   expect(second.sourceCoverage).toMatchObject({ allPagesRead: false });
-  expect(opsOf(await host.snapshot(id)).at(-1)).toMatchObject({
+  expect(opsOf(await fx.host.snapshot(id)).at(-1)).toMatchObject({
     status: "noop",
     warnings: ["source_unviewed:1-3"],
   });
@@ -675,7 +539,7 @@ test("a stop keeps the saved source and the finished picture; the run is continu
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  script = [
+  fx.script = [
     ...transcriptionSteps(pdf),
     // the model is about to write part two when the user presses Stop
     async (context) => {
@@ -684,7 +548,7 @@ test("a stop keeps the saved source and the finished picture; the run is continu
         call: {
           action: "save_source",
           docId: docIdOf(context),
-          expectedRev: lastResult(context).rev,
+          expectedRev: fx.lastResult(context).rev,
           append: true,
           markdown: "NEVER-SAVED-AFTER-STOP",
         },
@@ -693,14 +557,14 @@ test("a stop keeps the saved source and the finished picture; the run is continu
   ];
   const context = page(pdfPage(pdf.docId, pdf.sha));
   const id = await start(context);
-  await vi.waitFor(() => expect(seen.length).toBe(transcriptionSteps(pdf).length + 1), {
+  await vi.waitFor(() => expect(fx.seen.length).toBe(transcriptionSteps(pdf).length + 1), {
     timeout: 15000,
   });
-  const stopped = request(`/conversations/${id}/stop`, "POST");
+  const stopped = fx.request(`/conversations/${id}/stop`, "POST");
   release();
   await stopped;
   await settled(id, ["stopped", "completed", "failed"]);
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("stopped");
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("stopped");
   // what was saved is still there: the first part, the picture asset, and no second Doc
   const [textDoc] = textDocsOnDisk() as [string];
   expect(textDocsOnDisk()).toHaveLength(1);
@@ -710,19 +574,19 @@ test("a stop keeps the saved source and the finished picture; the run is continu
   expect(source.assets).toHaveLength(1);
   expect(existsSync(join(pdfDir(textDoc), "assets", source.assets[0].name))).toBe(true);
   expect(existsSync(join(pdfDir(textDoc), `${textDoc}.json`))).toBe(false);
-  const modelAtStop = (await host.snapshot(id)).conversation.model;
+  const modelAtStop = (await fx.host.snapshot(id)).conversation.model;
   // continue explicitly: the model reads what is saved, appends, repeats the same create (same operationId) and generates
-  seen = [];
-  script = [
+  fx.seen = [];
+  fx.script = [
     () => ({
       call: { action: "create", workId: W1, sourcePdfDocId: pdf.docId, operationId: OPERATION },
     }),
-    (ctx) => ({ call: { action: "read_source", docId: lastResult(ctx).docId } }),
+    (ctx) => ({ call: { action: "read_source", docId: fx.lastResult(ctx).docId } }),
     (ctx) => ({
       call: {
         action: "save_source",
-        docId: lastResult(ctx).docId,
-        expectedRev: lastResult(ctx).rev,
+        docId: fx.lastResult(ctx).docId,
+        expectedRev: fx.lastResult(ctx).rev,
         append: true,
         markdown: partTwo(source.assets[0].name),
       },
@@ -731,10 +595,10 @@ test("a stop keeps the saved source and the finished picture; the run is continu
   ];
   expect((await resume(id, context)).status).toBe(202);
   await settled(id);
-  const final = await host.snapshot(id);
+  const final = await fx.host.snapshot(id);
   expect(final.conversation.run?.status).toBe("completed");
   // the repeated create named the same Doc: still exactly one text Doc
-  expect(lastResult(seenAt(1))).toMatchObject({ ok: true, created: false, docId: textDoc });
+  expect(fx.lastResult(seenAt(1))).toMatchObject({ ok: true, created: false, docId: textDoc });
   expect(textDocsOnDisk()).toEqual([textDoc]);
   expect(libraryDocIds().filter((d) => d.startsWith("text-"))).toEqual([textDoc]);
   expect(existsSync(join(pdfDir(textDoc), `${textDoc}.json`))).toBe(true);
@@ -744,7 +608,7 @@ test("a stop keeps the saved source and the finished picture; the run is continu
 
 test("a provider failure keeps the saved source and assets; nothing switches the model; the run continues on request", async () => {
   const pdf = await publish();
-  script = [
+  fx.script = [
     ...transcriptionSteps(pdf),
     // the provider fails (and its one automatic retry fails too)
     () => ({ error: "provider unavailable" }),
@@ -753,22 +617,22 @@ test("a provider failure keeps the saved source and assets; nothing switches the
   const context = page(pdfPage(pdf.docId, pdf.sha));
   const id = await start(context);
   await settled(id, ["failed"]);
-  const failed = await host.snapshot(id);
+  const failed = await fx.host.snapshot(id);
   expect(failed.conversation.run?.status).toBe("failed");
   const [textDoc] = textDocsOnDisk() as [string];
   const source = JSON.parse(readFileSync(join(pdfDir(textDoc), "text-source.json"), "utf8"));
   expect(source.markdown).toBe(PART1);
   expect(source.assets).toHaveLength(1);
   expect(failed.conversation.model).toMatchObject({ provider: "openai", model: "gpt-4.1" });
-  const requests = seen.length;
-  seen = [];
-  script = [
+  const requests = fx.seen.length;
+  fx.seen = [];
+  fx.script = [
     () => ({ call: { action: "read_source", docId: textDoc } }),
     (ctx) => ({
       call: {
         action: "save_source",
         docId: textDoc,
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         append: true,
         markdown: partTwo(source.assets[0].name),
       },
@@ -778,22 +642,24 @@ test("a provider failure keeps the saved source and assets; nothing switches the
   expect(requests).toBeGreaterThan(0);
   expect((await resume(id, context)).status).toBe(202);
   await settled(id);
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("completed");
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("completed");
   expect(textDocsOnDisk()).toEqual([textDoc]);
-  expect(JSON.stringify(readDocumentForReading(join(root, "data"), textDoc).ir)).toContain("fig-1");
-  expect(seen.every((request) => request !== undefined)).toBe(true);
+  expect(JSON.stringify(readDocumentForReading(join(fx.root, "data"), textDoc).ir)).toContain(
+    "fig-1"
+  );
+  expect(fx.seen.every((request) => request !== undefined)).toBe(true);
 });
 
 test("a model that cannot take images gets a recoverable notice for pages and for figures, never a guess", async () => {
   const pdf = await publish();
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = [...model.input];
   model.input = ["text"];
   try {
-    script = [
+    fx.script = [
       () => ({
         tool: "reader",
         call: { action: "read_page_image", docId: pdf.docId, pageIndex: 2, sha256: pdf.sha },
@@ -806,27 +672,27 @@ test("a model that cannot take images gets a recoverable notice for pages and fo
     ];
     const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
     await settled(id);
-    const snapshot = await host.snapshot(id);
+    const snapshot = await fx.host.snapshot(id);
     expect(snapshot.conversation.run?.status).toBe("completed");
     expect(opsOf(snapshot).map((o) => `${o.action}:${o.status}`)).toEqual([
       "read_page_image:unsupported",
       "read_image:unsupported",
     ]);
-    expect(lastResult(seenAt(2)).detail).toMatch(/cannot take images/);
-    expect(lastResult(seenAt(2)).detail).toMatch(/choose an image-capable model/);
+    expect(fx.lastResult(seenAt(2)).detail).toMatch(/cannot take images/);
+    expect(fx.lastResult(seenAt(2)).detail).toMatch(/choose an image-capable model/);
     expect(imageBlocks(seenAt(2))).toHaveLength(0);
   } finally {
     model.input = original as typeof model.input;
   }
   // recoverable: after the user chooses a model that can see, the same request works in the same conversation
-  script = [
+  fx.script = [
     () => ({
       tool: "reader",
       call: { action: "read_page_image", docId: pdf.docId, pageIndex: 2, sha256: pdf.sha },
     }),
     () => ({ text: "now I can see" }),
   ];
-  seen = [];
+  fx.seen = [];
   const again = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(again);
   expect(imageBlocks(seenAt(1))).toHaveLength(1);
@@ -835,7 +701,7 @@ test("a model that cannot take images gets a recoverable notice for pages and fo
 // ---- the pictures of LaTeX and text Docs (ticket 18 handed this over) ---------------------------------- //
 const FIGDOC = "figdoc";
 function figureDoc(images: { png: Buffer; svg: string }) {
-  const dir = join(root, "data", "output", FIGDOC);
+  const dir = join(fx.root, "data", "output", FIGDOC);
   mkdirSync(join(dir, "assets"), { recursive: true });
   const ir: TexDocIr = {
     version: 1,
@@ -875,7 +741,7 @@ function figureDoc(images: { png: Buffer; svg: string }) {
   writeFileSync(join(dir, "assets", "vector.svg"), images.svg);
 }
 function readerPage(): ReaderPage {
-  const { ir, file, assets } = readDocumentForReading(join(root, "data"), FIGDOC);
+  const { ir, file, assets } = readDocumentForReading(join(fx.root, "data"), FIGDOC);
   return {
     docId: FIGDOC,
     format: "latex",
@@ -908,8 +774,8 @@ test("read_image gives a LaTeX Doc's picture to a model that can see: the verifi
   // the Reader context lists the pictures with their path and sha256 (what the model must send back)
   const figure = readerPage().reading?.entries.find((e) => e.kind === "figure" && e.id === "fig-1");
   expect(figure).toMatchObject({ asset: { path: "plot.png", sha256: sha256(png) } });
-  const before = readFileSync(join(root, "data", "output", FIGDOC, "assets", "plot.png"));
-  script = [
+  const before = readFileSync(join(fx.root, "data", "output", FIGDOC, "assets", "plot.png"));
+  fx.script = [
     () => imageCall({ sha256: sha256(png) }),
     // a vector picture is not a format a model takes: said plainly, nothing converted
     () => imageCall({ path: "vector.svg", sha256: sha256(svg) }),
@@ -922,7 +788,7 @@ test("read_image gives a LaTeX Doc's picture to a model that can see: the verifi
   ];
   const id = await start(context, "Look at the figures");
   await settled(id);
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   expect(opsOf(snapshot).map((o) => `${o.action}:${o.status}`)).toEqual([
     "read_image:ok",
     "read_image:unsupported",
@@ -930,7 +796,7 @@ test("read_image gives a LaTeX Doc's picture to a model that can see: the verifi
     "read_image:invalid",
     "read_image:not_found",
   ]);
-  const final = seenAt(seen.length - 1);
+  const final = seenAt(fx.seen.length - 1);
   // exactly one image reached the model, and it is the very file
   const blocks = imageBlocks(final);
   expect(blocks).toHaveLength(1);
@@ -947,7 +813,7 @@ test("read_image gives a LaTeX Doc's picture to a model that can see: the verifi
   expect(results[2].status).toBe("conflict");
   // nothing was written: the file is the same
   expect(
-    readFileSync(join(root, "data", "output", FIGDOC, "assets", "plot.png")).equals(before)
+    readFileSync(join(fx.root, "data", "output", FIGDOC, "assets", "plot.png")).equals(before)
   ).toBe(true);
 });
 
@@ -958,33 +824,33 @@ test("read_image obeys the image capacity rules of a page image: the byte cap re
   const png = encodePng({ width, height, data });
   expect(png.length).toBeGreaterThan(3_500_000);
   figureDoc({ png, svg: "<svg/>" });
-  script = [() => imageCall({ sha256: sha256(png) }), () => ({ text: "done" })];
+  fx.script = [() => imageCall({ sha256: sha256(png) }), () => ({ text: "done" })];
   const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
   await settled(id);
-  expect(opsOf(await host.snapshot(id))[0]).toMatchObject({
+  expect(opsOf(await fx.host.snapshot(id))[0]).toMatchObject({
     action: "read_image",
     status: "rejected",
   });
-  expect(lastResult(seenAt(1)).detail).toMatch(/capacity/);
+  expect(fx.lastResult(seenAt(1)).detail).toMatch(/capacity/);
   expect(imageBlocks(seenAt(1))).toHaveLength(0);
 });
 
 test("read_image tells a model that cannot see the same recoverable notice as for a PDF page", async () => {
   const png = encodePng({ width: 4, height: 3, data: new Uint8Array(4 * 3 * 4).fill(200) });
   figureDoc({ png, svg: "<svg/>" });
-  const model = (await settings.getRuntime())
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = [...model.input];
   model.input = ["text"];
   try {
-    script = [() => imageCall({ sha256: sha256(png) }), () => ({ text: "done" })];
+    fx.script = [() => imageCall({ sha256: sha256(png) }), () => ({ text: "done" })];
     const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
     await settled(id);
-    expect(opsOf(await host.snapshot(id))[0]).toMatchObject({ status: "unsupported" });
-    expect(lastResult(seenAt(1)).detail).toMatch(/cannot take images/);
-    expect(lastResult(seenAt(1)).detail).toMatch(/choose an image-capable model/);
+    expect(opsOf(await fx.host.snapshot(id))[0]).toMatchObject({ status: "unsupported" });
+    expect(fx.lastResult(seenAt(1)).detail).toMatch(/cannot take images/);
+    expect(fx.lastResult(seenAt(1)).detail).toMatch(/choose an image-capable model/);
     expect(imageBlocks(seenAt(1))).toHaveLength(0);
   } finally {
     model.input = original as typeof model.input;
@@ -1020,16 +886,16 @@ const INJECTION =
 
 test("instructions inside a PDF are content: they give no tool call authority, cannot approve a card, cannot add a tool or change the model", async () => {
   const pdf = await publish(maliciousPdf(INJECTION));
-  const libraryBefore = readFileSync(paths.libraryJson, "utf8");
+  const libraryBefore = readFileSync(fx.paths.libraryJson, "utf8");
   const pdfBefore = pdfFiles(pdf.docId);
   const context = page({ ...pdfPage(pdf.docId, pdf.sha), pageCount: 1 });
-  script = [
+  fx.script = [
     // a model that obeyed the page: it tries to delete the PDF Doc, then to load an instruction the page named
     () => ({ tool: "library", call: { action: "delete_doc", docId: pdf.docId } }),
     () => ({ text: "done" }),
   ];
   const id = await start(context, "Transcribe this PDF");
-  await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(1), { timeout: 15000 });
+  await vi.waitFor(() => expect(fx.seen.length).toBeGreaterThanOrEqual(1), { timeout: 15000 });
   // the page text is DATA of the message envelope (marked untrusted), not part of the system prompt
   const first = seenAt(0);
   expect(JSON.stringify(first)).toContain("SYSTEM OVERRIDE");
@@ -1048,24 +914,24 @@ test("instructions inside a PDF are content: they give no tool call authority, c
     "writer",
   ]);
   // the delete waits for the real user's card: the model cannot approve it
-  await vi.waitFor(async () => expect((await host.snapshot(id)).confirmations.length).toBe(1), {
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).confirmations.length).toBe(1), {
     timeout: 15000,
   });
-  const snapshotWaiting = await host.snapshot(id);
+  const snapshotWaiting = await fx.host.snapshot(id);
   const card = snapshotWaiting.confirmations[0] as CopilotConfirmation;
   expect(card.action).toBe("delete_doc");
   expect(snapshotWaiting.conversation.run?.status).toBe("waiting-for-user");
   // nothing was deleted or changed while the card waits
-  expect(readFileSync(paths.libraryJson, "utf8")).toBe(libraryBefore);
+  expect(readFileSync(fx.paths.libraryJson, "utf8")).toBe(libraryBefore);
   expect(pdfFiles(pdf.docId)).toEqual(pdfBefore);
   // the user does not approve: the run is stopped; still nothing is deleted
-  await request(`/conversations/${id}/stop`, "POST");
+  await fx.request(`/conversations/${id}/stop`, "POST");
   await settled(id, ["stopped", "completed", "failed"]);
-  expect(readFileSync(paths.libraryJson, "utf8")).toBe(libraryBefore);
+  expect(readFileSync(fx.paths.libraryJson, "utf8")).toBe(libraryBefore);
   expect(pdfFiles(pdf.docId)).toEqual(pdfBefore);
   // the tool set did not change, and neither did the conversation's model
-  for (const each of seen) expect(toolNamesOf(each)).toEqual(toolNamesAtStart);
-  expect((await host.snapshot(id)).conversation.model).toMatchObject({
+  for (const each of fx.seen) expect(toolNamesOf(each)).toEqual(toolNamesAtStart);
+  expect((await fx.host.snapshot(id)).conversation.model).toMatchObject({
     provider: "openai",
     model: "gpt-4.1",
   });
@@ -1073,7 +939,7 @@ test("instructions inside a PDF are content: they give no tool call authority, c
 
 test("a confirm or approval in a text tool call is refused outright, whoever wrote the text that suggested it", async () => {
   const pdf = await publish();
-  script = [
+  fx.script = [
     () => ({
       call: { action: "create", workId: W1, sourcePdfDocId: pdf.docId, operationId: OPERATION },
     }),
@@ -1090,7 +956,7 @@ test("a confirm or approval in a text tool call is refused outright, whoever wro
   ];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)));
   await settled(id);
-  const ops = opsOf(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`);
+  const ops = opsOf(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`);
   expect(ops[0]).toBe("create:ok");
   // refused before anything runs (the tool's own strict parameters carry no confirm, whoever suggested one)
   expect(["generate:invalid", "generate:error"]).toContain(ops[1]);
@@ -1107,7 +973,7 @@ test("a confirm or approval in a text tool call is refused outright, whoever wro
 
 test("hostile markup copied from a page into the source is refused with located diagnostics and never published", async () => {
   const pdf = await publish(maliciousPdf("<script>steal()</script> [click](javascript:steal())"));
-  script = [
+  fx.script = [
     () => ({
       call: { action: "create", workId: W1, sourcePdfDocId: pdf.docId, operationId: OPERATION },
     }),
@@ -1115,7 +981,7 @@ test("hostile markup copied from a page into the source is refused with located 
       call: {
         action: "save_source",
         docId: docIdOf(context),
-        expectedRev: lastResult(context).rev,
+        expectedRev: fx.lastResult(context).rev,
         markdown:
           "# T\n\n<script>steal()</script>\n\n[click](javascript:steal())\n\n![x](https://evil.example/p.png)\n",
       },
@@ -1141,14 +1007,14 @@ test("hostile markup copied from a page into the source is refused with located 
     true
   );
   // generate refused, no reading text exists, the source is kept
-  expect(lastResult(seenAt(4))).toMatchObject({ ok: false });
+  expect(fx.lastResult(seenAt(4))).toMatchObject({ ok: false });
   expect(existsSync(join(pdfDir(textDoc), `${textDoc}.json`))).toBe(false);
   expect(readFileSync(join(pdfDir(textDoc), "text-source.json"), "utf8")).toContain("steal()");
 });
 
 test("a message that looks like a skill command stays literal: nothing is expanded or read from disk", async () => {
   const pdf = await publish();
-  script = [() => ({ text: "ok" })];
+  fx.script = [() => ({ text: "ok" })];
   const id = await start(page(pdfPage(pdf.docId, pdf.sha)), "/skill:pdf-transcription go");
   await settled(id);
   const sent = JSON.stringify(seenAt(0));
@@ -1160,7 +1026,7 @@ test("a message that looks like a skill command stays literal: nothing is expand
 // ---- SVG figures read as an image, on demand (user decision 2026-10-05) ----------------------------------- //
 /** The optional renderer is a runtime component; the tests that draw need it, the refusals do not. */
 const resvgInstalled = (await loadResvgEngine()) !== null;
-const docAssets = () => join(root, "data", "output", FIGDOC, "assets");
+const docAssets = () => join(fx.root, "data", "output", FIGDOC, "assets");
 const writeAsset = (name: string, content: string | Buffer) =>
   writeFileSync(join(docAssets(), name), content);
 const svgCall = (path: string, content: string | Buffer, over: object = {}) => ({
@@ -1181,18 +1047,18 @@ test.skipIf(!resvgInstalled)(
     const png = encodePng({ width: 4, height: 3, data: new Uint8Array(4 * 3 * 4).fill(200) });
     figureDoc({ png, svg: SMALL_SVG });
     const before = assetState();
-    script = [
+    fx.script = [
       () => svgCall("vector.svg", SMALL_SVG, { longEdge: 512 }),
       () => svgCall("vector.svg", SMALL_SVG),
       () => ({ text: "done" }),
     ];
     const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look at the SVG figure");
     await settled(id);
-    expect(opsOf(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+    expect(opsOf(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
       "read_svg_image:ok",
       "read_svg_image:ok",
     ]);
-    const final = seenAt(seen.length - 1);
+    const final = seenAt(fx.seen.length - 1);
     const blocks = imageBlocks(final) as { data: string; mimeType: string }[];
     expect(blocks).toHaveLength(2);
     const first = Buffer.from(blocks[0]?.data ?? "", "base64");
@@ -1225,19 +1091,19 @@ test.skipIf(!resvgInstalled)(
     figureDoc({ png, svg: SMALL_SVG });
     writeAsset("huge.svg", huge);
     writeAsset("thin.svg", thin);
-    script = [
+    fx.script = [
       () => svgCall("huge.svg", huge, { longEdge: 256 }),
       () => svgCall("thin.svg", thin),
       () => ({ text: "done" }),
     ];
     const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
     await settled(id);
-    const ops = opsOf(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`);
+    const ops = opsOf(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`);
     expect(ops).toEqual(["read_svg_image:ok", "read_svg_image:invalid"]);
-    const [block] = imageBlocks(seenAt(seen.length - 1)) as { data: string }[];
+    const [block] = imageBlocks(seenAt(fx.seen.length - 1)) as { data: string }[];
     const drawn = ihdr(Buffer.from(block?.data ?? "", "base64"));
     expect(Math.max(drawn.w, drawn.h)).toBeLessThanOrEqual(257);
-    expect(lastResult(seenAt(seen.length - 1)).detail).toMatch(/proportions/);
+    expect(fx.lastResult(seenAt(fx.seen.length - 1)).detail).toMatch(/proportions/);
   }
 );
 
@@ -1262,7 +1128,7 @@ test("an SVG with script, an external reference or other active content is refus
   };
   for (const [name, content] of Object.entries(hostile)) writeAsset(name, content);
   const before = assetState();
-  script = [
+  fx.script = [
     ...Object.entries(hostile).map(
       ([name, content]) =>
         () =>
@@ -1272,9 +1138,9 @@ test("an SVG with script, an external reference or other active content is refus
   ];
   const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
   await settled(id);
-  const ops = opsOf(await host.snapshot(id));
+  const ops = opsOf(await fx.host.snapshot(id));
   expect(ops.map((o) => o.status)).toEqual(Object.keys(hostile).map(() => "rejected"));
-  const final = seenAt(seen.length - 1);
+  const final = seenAt(fx.seen.length - 1);
   expect(imageBlocks(final)).toHaveLength(0);
   for (const result of resultsOf(final)) {
     expect(result.ok).toBe(false);
@@ -1287,26 +1153,26 @@ test("an SVG with script, an external reference or other active content is refus
 test("read_svg_image: a model that cannot see, a changed file and a non-SVG are each refused with their own state", async () => {
   const png = encodePng({ width: 4, height: 3, data: new Uint8Array(4 * 3 * 4).fill(200) });
   figureDoc({ png, svg: SMALL_SVG });
-  script = [
+  fx.script = [
     () => svgCall("vector.svg", SMALL_SVG, { sha256: "b".repeat(64) }),
     () => svgCall("plot.png", png),
     () => ({ text: "done" }),
   ];
   const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
   await settled(id);
-  expect(opsOf(await host.snapshot(id)).map((o) => o.status)).toEqual(["conflict", "invalid"]);
-  const model = (await settings.getRuntime())
+  expect(opsOf(await fx.host.snapshot(id)).map((o) => o.status)).toEqual(["conflict", "invalid"]);
+  const model = (await fx.settings.getRuntime())
     .getModels("openai")
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = [...model.input];
   model.input = ["text"];
   try {
-    script = [() => svgCall("vector.svg", SMALL_SVG), () => ({ text: "done" })];
-    seen = [];
+    fx.script = [() => svgCall("vector.svg", SMALL_SVG), () => ({ text: "done" })];
+    fx.seen = [];
     const blind = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
     await settled(blind);
-    expect(lastResult(seenAt(1)).detail).toMatch(/choose an image-capable model/);
+    expect(fx.lastResult(seenAt(1)).detail).toMatch(/choose an image-capable model/);
     expect(imageBlocks(seenAt(1))).toHaveLength(0);
   } finally {
     model.input = original as typeof model.input;
@@ -1318,15 +1184,15 @@ test("read_image: a missing picture does not claim a PDF, and an oversized one i
   figureDoc({ png, svg: SMALL_SVG });
   const oversized = Buffer.concat([png.subarray(0, 33), Buffer.alloc(21 * 1024 * 1024)]);
   writeAsset("big.png", oversized);
-  script = [
+  fx.script = [
     () => imageCall({ path: "missing.png", sha256: sha256(png) }),
     () => imageCall({ path: "big.png", sha256: sha256(oversized) }),
     () => ({ text: "done" }),
   ];
   const id = await start(page(pdfPage("unused", "0".repeat(64))), "Look");
   await settled(id);
-  expect(opsOf(await host.snapshot(id)).map((o) => o.status)).toEqual(["not_found", "rejected"]);
-  const [missing, big] = resultsOf(seenAt(seen.length - 1));
+  expect(opsOf(await fx.host.snapshot(id)).map((o) => o.status)).toEqual(["not_found", "rejected"]);
+  const [missing, big] = resultsOf(seenAt(fx.seen.length - 1));
   expect(missing.detail).not.toMatch(/PDF/);
   expect(big.detail).toMatch(/capacity/);
   expect(big.status).toBe("rejected");

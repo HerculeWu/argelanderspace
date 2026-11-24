@@ -4,47 +4,18 @@
  * route). Only the model provider is scripted.
  */
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type {
-  ConversationSnapshot,
-  PageContext,
-  PlansFile,
-  WsServerMessage,
-} from "@argelanderspace/contracts";
-import { libraryPaths, plansPath } from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import type { ConversationSnapshot, PageContext, PlansFile } from "@argelanderspace/contracts";
+import { plansPath } from "@argelanderspace/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
 import { viewOutcomeResult } from "../src/copilot-workspace-tool.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
 import { WsHub } from "../src/ws.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
-type Out = { text?: string; call?: Record<string, unknown>; tool?: string };
-type Step = (context: TranscriptContext) => Out | Promise<Out>;
-let root: string;
-let statusDir: string;
-let host: CopilotHost;
-let app: ReturnType<typeof createApp>;
-let settings: ProviderSettings;
-let originalEnv: NodeJS.ProcessEnv;
-let script: Step[];
-let seen: TranscriptContext[];
-let modelsSeen: string[];
-let broadcasts: WsServerMessage[];
+let fx: CopilotFixture;
 const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 
 const task = (n: number, extra: object = {}) => ({
@@ -79,96 +50,13 @@ const seed = () => ({
     plan(B, "Beta", [task(9)]),
   ],
 });
-const disk = () => JSON.parse(readFileSync(plansPath(statusDir), "utf8"));
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-const lastResult = (context: TranscriptContext) => {
-  const results = context.messages.filter((m) => m.role === "toolResult");
-  const last = results.at(-1);
-  if (last?.role !== "toolResult") throw new Error("no tool result yet");
-  const part = last.content[0];
-  return JSON.parse(part && part.type === "text" ? part.text : "{}");
-};
+const disk = () => JSON.parse(readFileSync(plansPath(fx.statusDir), "utf8"));
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-plan-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
-  statusDir = join(root, "status");
-  const { mkdirSync } = await import("node:fs");
-  mkdirSync(statusDir, { recursive: true });
-  writeFileSync(plansPath(statusDir), JSON.stringify(seed(), null, 2));
-  script = [];
-  seen = [];
-  modelsSeen = [];
-  broadcasts = [];
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, context: TranscriptContext) {
-      seen.push(structuredClone(context));
-      modelsSeen.push(model.id);
-      const step = script[seen.length - 1];
-      const index = seen.length;
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const out = step ? await step(context) : { text: "done" };
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: out.call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${index}`,
-                  name: out.tool ?? "plan",
-                  arguments: out.call as never,
-                },
-              ]
-            : [{ type: "text", text: out.text ?? "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: out.call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
-  host = new CopilotHost(join(root, "data"), settings, () => {});
-  app = createApp({
-    paths: libraryPaths(join(root, "data")),
-    statusDir,
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
-    broadcast: (message) => broadcasts.push(message),
-  });
+  fx = await openCopilotFixture({ tool: "plan", plans: seed() });
 });
 afterEach(async () => {
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 function page(selected: string, revision = 1, viewId: string = randomUUID()): PageContext {
@@ -212,14 +100,13 @@ async function startHub(options: { reconnectWaitMs?: number; actionTimeoutMs?: n
   server = createServer();
   hub = new WsHub(server, {
     heartbeatMs: 0,
-    onViewSubscribed: (viewId) => host.viewConnected(viewId),
+    onViewSubscribed: (viewId) => fx.host.viewConnected(viewId),
   });
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-  host.useViewDelivery((viewId, message) => hub?.sendToView(viewId, message) ?? false);
-  host.useWorkbench({
-    plans: (host as unknown as { workbench: { plans: never } }).workbench.plans,
-    viewActionTimeoutMs: options.actionTimeoutMs ?? 2000,
-    viewReconnectWaitMs: options.reconnectWaitMs ?? 3000,
+  fx.host.useViewDelivery((viewId, message) => hub?.sendToView(viewId, message) ?? false);
+  fx.useViewTiming({
+    actionTimeoutMs: options.actionTimeoutMs ?? 2000,
+    reconnectWaitMs: options.reconnectWaitMs ?? 3000,
   });
   return (server.address() as AddressInfo).port;
 }
@@ -239,7 +126,7 @@ async function openTab(
     tab.actions.push({ actionId: message.actionId, action: message.action });
     const result = tab.answer(message.action);
     if (!result) return;
-    void request(`/views/${viewId}/action-results`, "POST", {
+    void fx.request(`/views/${viewId}/action-results`, "POST", {
       actionId: message.actionId,
       ...result,
     });
@@ -283,7 +170,7 @@ const withWorkspace = (context: PageContext, panes = 2): PageContext => ({
 });
 async function create() {
   const created = (await (
-    await request("/conversations", "POST", { model: choice })
+    await fx.request("/conversations", "POST", { model: choice })
   ).json()) as ConversationSnapshot;
   return created.conversation.id;
 }
@@ -293,7 +180,7 @@ async function send(
   text = "Arrange my workspace",
   clientMessageId: string = randomUUID()
 ) {
-  return request(`/conversations/${id}/messages`, "POST", {
+  return fx.request(`/conversations/${id}/messages`, "POST", {
     clientMessageId,
     text,
     viewId: context.viewId,
@@ -303,7 +190,7 @@ async function send(
 const settled = (id: string) =>
   vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).not.toBe("running");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).not.toBe("running");
     },
     { timeout: 8000 }
   );
@@ -326,14 +213,14 @@ test("explicit shell actions reach only the tab the run is bound to, as that tab
     action.action === "resize_pane" ? { ok: false, detail: "disabled" } : { ok: true }
   );
   const tabB = await openTab(port, b.viewId, id);
-  expect((await request(`/views/${a.viewId}`, "PUT", a)).status).toBe(200);
-  expect((await request(`/views/${b.viewId}`, "PUT", b)).status).toBe(200);
-  script = [
+  expect((await fx.request(`/views/${a.viewId}`, "PUT", a)).status).toBe(200);
+  expect((await fx.request(`/views/${b.viewId}`, "PUT", b)).status).toBe(200);
+  fx.script = [
     () => ({ call: { action: "read" } }),
     (ctx) => ({
       call: {
         action: "update_task",
-        expectedRev: lastResult(ctx).rev,
+        expectedRev: fx.lastResult(ctx).rev,
         planId: A,
         taskId: "t_00000001",
         status: "doing",
@@ -350,7 +237,7 @@ test("explicit shell actions reach only the tab the run is bound to, as that tab
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   expect(tabA.actions.map((entry) => entry.action)).toEqual([
     { action: "switch_view", view: "library" },
     { action: "split_pane" },
@@ -368,10 +255,10 @@ test("explicit shell actions reach only the tab the run is bound to, as that tab
     "workspace.set_appearance:ok",
   ]);
   // The refused control is explained to the model, not reported as done.
-  expect(JSON.stringify(seen.at(-1)?.messages)).toContain("disabled");
+  expect(JSON.stringify(fx.seen.at(-1)?.messages)).toContain("disabled");
   expect(disk().plans[0].tasks[0].status).toBe("doing");
   // A secret never travels: the synthetic key is nowhere in what the model saw.
-  expect(JSON.stringify(seen)).not.toContain("SYNTHETIC_COPILOT_KEY");
+  expect(JSON.stringify(fx.seen)).not.toContain("SYNTHETIC_COPILOT_KEY");
 });
 
 test("an action's result is accepted only from the view it was addressed to", async () => {
@@ -382,9 +269,9 @@ test("an action's result is accepted only from the view it was addressed to", as
   const tabA = await openTab(port, a.viewId, id, null as never);
   tabA.answer = () => null; // answers by hand below
   await openTab(port, b.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  await request(`/views/${b.viewId}`, "PUT", b);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${b.viewId}`, "PUT", b);
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "select_pane", paneId: 2 } }),
     () => ({ text: "done" }),
   ];
@@ -392,20 +279,20 @@ test("an action's result is accepted only from the view it was addressed to", as
   await vi.waitFor(() => expect(tabA.actions).toHaveLength(1));
   const actionId = tabA.actions[0]?.actionId ?? "";
   const stolen = (
-    await request(`/views/${b.viewId}/action-results`, "POST", { actionId, ok: true })
+    await fx.request(`/views/${b.viewId}/action-results`, "POST", { actionId, ok: true })
   ).status;
   expect(stolen).toBe(404);
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("running"); // still waiting for the real tab
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("running"); // still waiting for the real tab
   expect(
-    (await request(`/views/${a.viewId}/action-results`, "POST", { actionId, ok: true })).status
+    (await fx.request(`/views/${a.viewId}/action-results`, "POST", { actionId, ok: true })).status
   ).toBe(200);
   await settled(id);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "select_pane:ok",
   ]);
   // A repeated report for the same action has nothing left to settle.
   expect(
-    (await request(`/views/${a.viewId}/action-results`, "POST", { actionId, ok: true })).status
+    (await fx.request(`/views/${a.viewId}/action-results`, "POST", { actionId, ok: true })).status
   ).toBe(404);
 });
 
@@ -416,10 +303,10 @@ test("a message from the second tab becomes the run's navigation target; only th
   const b = withWorkspace(page(B, 1));
   const tabA = await openTab(port, a.viewId, id);
   const tabB = await openTab(port, b.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  await request(`/views/${b.viewId}`, "PUT", b);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${b.viewId}`, "PUT", b);
   const hold = gateOf();
-  script = [
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "switch_view", view: "library" } }),
     async () => {
       await hold.wait;
@@ -428,7 +315,7 @@ test("a message from the second tab becomes the run's navigation target; only th
     () => ({ text: "done" }),
   ];
   expect((await send(id, a)).status).toBe(202);
-  await vi.waitFor(() => expect(seen.length).toBe(2));
+  await vi.waitFor(() => expect(fx.seen.length).toBe(2));
   expect((await send(id, b, "Also from the other tab")).status).toBe(202); // steering from tab B
   hold.open();
   await settled(id);
@@ -441,28 +328,28 @@ test("an offline view waits for its tab to come back and is shown then; the answ
   const id = await create();
   const a = withWorkspace(page(A));
   const first = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
   const hold = gateOf();
-  script = [
+  fx.script = [
     async () => {
       await hold.wait;
       return { tool: "workspace", call: { action: "switch_view", view: "doc" } };
     },
-    (ctx) => ({ text: `result ${JSON.stringify(lastResult(ctx))}` }),
+    (ctx) => ({ text: `result ${JSON.stringify(fx.lastResult(ctx))}` }),
   ];
   expect((await send(id, a)).status).toBe(202);
-  await vi.waitFor(() => expect(seen.length).toBe(1));
+  await vi.waitFor(() => expect(fx.seen.length).toBe(1));
   first.ws.terminate(); // F5 / a dropped connection
   await vi.waitFor(() => expect(hub?.clientCount).toBe(0));
   hold.open();
   await new Promise((resolve) => setTimeout(resolve, 300));
-  expect((await host.snapshot(id)).conversation.run?.status).toBe("running"); // waiting, not failed, not "done"
+  expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("running"); // waiting, not failed, not "done"
   // Nothing is claimed while it waits: a call still in flight in this run shows as pending, never as applied.
-  expect(operations(await host.snapshot(id)).map((o) => o.status)).toEqual(["pending"]);
+  expect(operations(await fx.host.snapshot(id)).map((o) => o.status)).toEqual(["pending"]);
   const again = await openTab(port, a.viewId, id); // same stable view id, new socket
   await settled(id);
   expect(again.actions.map((e) => e.action)).toEqual([{ action: "switch_view", view: "doc" }]);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "switch_view:ok",
   ]);
 });
@@ -472,20 +359,20 @@ test("a view that never comes back is reported as not displayed with the reason,
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
   tab.ws.terminate();
   await vi.waitFor(() => expect(hub?.clientCount).toBe(0));
-  script = [
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "split_pane" } }),
-    (ctx) => ({ text: `saw ${JSON.stringify(lastResult(ctx))}` }),
+    (ctx) => ({ text: `saw ${JSON.stringify(fx.lastResult(ctx))}` }),
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   expect(operations(snapshot).map((o) => `${o.action}:${o.status}`)).toEqual([
     "split_pane:not_displayed",
   ]);
-  expect(JSON.stringify(seen.at(-1)?.messages)).toContain("was not connected in time");
+  expect(JSON.stringify(fx.seen.at(-1)?.messages)).toContain("was not connected in time");
   expect(snapshot.messages.at(-1)?.text).not.toMatch(/"ok":true/);
 });
 
@@ -494,18 +381,18 @@ test("a tab that is connected but never reports leaves the action not displayed"
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id, () => null);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "select_pane", paneId: 1 } }),
     () => ({ text: "tried" }),
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
   expect(tab.actions).toHaveLength(1);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "select_pane:not_displayed",
   ]);
-  expect(JSON.stringify(seen.at(-1)?.messages)).toContain("did not confirm");
+  expect(JSON.stringify(fx.seen.at(-1)?.messages)).toContain("did not confirm");
 });
 
 test("Stop ends the wait for an offline view and nothing is shown afterwards", async () => {
@@ -513,21 +400,21 @@ test("Stop ends the wait for an offline view and nothing is shown afterwards", a
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
   tab.ws.terminate();
   await vi.waitFor(() => expect(hub?.clientCount).toBe(0));
-  script = [
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "close_pane", paneId: 2 } }),
     () => ({ text: "should not be asked" }),
   ];
   expect((await send(id, a)).status).toBe(202);
-  await vi.waitFor(() => expect(seen.length).toBe(1));
+  await vi.waitFor(() => expect(fx.seen.length).toBe(1));
   await new Promise((resolve) => setTimeout(resolve, 100));
-  const stopped = await request(`/conversations/${id}/stop`, "POST");
+  const stopped = await fx.request(`/conversations/${id}/stop`, "POST");
   expect(stopped.status).toBe(200);
   await vi.waitFor(
     async () => {
-      expect((await host.snapshot(id)).conversation.run?.status).toBe("stopped");
+      expect((await fx.host.snapshot(id)).conversation.run?.status).toBe("stopped");
     },
     { timeout: 5000 }
   );
@@ -546,8 +433,8 @@ test("the reasons a tab gives are kept apart: blocked by unsaved work, missing, 
     close_pane: { ok: false, detail: "disabled" },
   };
   await openTab(port, a.viewId, id, (action) => reasons[String(action.action)] ?? { ok: true });
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "switch_view", view: "plan" } }),
     () => ({ tool: "workspace", call: { action: "select_pane", paneId: 9 } }),
     () => ({ tool: "workspace", call: { action: "close_pane", paneId: 1 } }),
@@ -555,12 +442,12 @@ test("the reasons a tab gives are kept apart: blocked by unsaved work, missing, 
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "switch_view:not_displayed",
     "select_pane:not_found",
     "close_pane:rejected",
   ]);
-  const transcript = JSON.stringify(seen.at(-1)?.messages);
+  const transcript = JSON.stringify(fx.seen.at(-1)?.messages);
   expect(transcript).toContain("unsaved work");
 });
 
@@ -569,7 +456,7 @@ test("capabilities tell the model the bound view's layout, why a control is disa
   const id = await create();
   const full = withWorkspace(page(A), 3);
   await openTab(port, full.viewId, id);
-  await request(`/views/${full.viewId}`, "PUT", full);
+  await fx.request(`/views/${full.viewId}`, "PUT", full);
   let payload = {} as {
     ok?: boolean;
     workspace: { panes: unknown[] };
@@ -577,10 +464,10 @@ test("capabilities tell the model the bound view's layout, why a control is disa
     views: { available: string[]; unavailable: unknown[] };
     platform: { capability: string; agent: string }[];
   };
-  script = [
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "capabilities" } }),
     (ctx) => {
-      payload = lastResult(ctx);
+      payload = fx.lastResult(ctx);
       return { text: "read" };
     },
   ];
@@ -608,7 +495,7 @@ test("capabilities tell the model the bound view's layout, why a control is disa
   ]);
   // No credential field of any kind is part of the capability description.
   expect(JSON.stringify(payload)).not.toMatch(/key|token|secret|password/i);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "capabilities:ok",
   ]);
 });
@@ -618,8 +505,8 @@ test("unknown views, local paths, urls, selectors and other platform operations 
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "switch_view", view: "ext" } }),
     () => ({ tool: "workspace", call: { action: "download", path: "/etc/passwd" } }),
     () => ({ tool: "workspace", call: { action: "switch_view", view: "plan", selector: "#nav" } }),
@@ -631,7 +518,7 @@ test("unknown views, local paths, urls, selectors and other platform operations 
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
   expect(tab.actions).toEqual([]);
-  const statuses = operations(await host.snapshot(id)).map((o) => o.status);
+  const statuses = operations(await fx.host.snapshot(id)).map((o) => o.status);
   // The provider schema already refuses what it cannot express (error); the shared zod union refuses the rest.
   expect(statuses).toEqual(["error", "error", "error", "error", "unsupported", "unsupported"]);
 });
@@ -641,13 +528,13 @@ test("task documents and the completed-group fold are agent actions on the Plan 
   const alpha = withLink.plans[0];
   if (!alpha) throw new Error("fixture");
   alpha.tasks[1] = task(2, { status: "doing", links: [{ doc_id: "aa53302-24" }] });
-  writeFileSync(plansPath(statusDir), JSON.stringify(withLink, null, 2));
+  writeFileSync(plansPath(fx.statusDir), JSON.stringify(withLink, null, 2));
   const port = await startHub();
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({ call: { action: "open_task_doc", taskId: "t_00000001", docId: "aa53302-24" } }), // not linked to this task
     () => ({ call: { action: "open_task_doc", taskId: "t_00000002", docId: "aa53302-24" } }),
     () => ({ call: { action: "set_completed", expanded: true } }),
@@ -659,7 +546,7 @@ test("task documents and the completed-group fold are agent actions on the Plan 
     { action: "open_task_doc", taskId: "t_00000002", docId: "aa53302-24" },
     { action: "set_completed", expanded: true },
   ]);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "open_task_doc:not_found",
     "open_task_doc:ok",
     "set_completed:ok",
@@ -671,8 +558,8 @@ test("the Plan page's load-failure Retry (retry_plans, ticket 32) is delivered t
   const id = await create();
   const a = withWorkspace(page(A));
   const tab = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({ call: { action: "retry_plans" } }),
     () => ({ call: { action: "retry_plans", planId: "p_0000000a" } }), // the control has no argument
     () => ({ text: "ok" }),
@@ -680,7 +567,7 @@ test("the Plan page's load-failure Retry (retry_plans, ticket 32) is delivered t
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
   expect(tab.actions.map((e) => e.action)).toEqual([{ action: "retry_plans" }]);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "retry_plans:ok",
     "retry_plans:unsupported",
   ]);
@@ -695,16 +582,16 @@ test("a failed or disabled Plan retry is told honestly, never as an exploration 
     { ok: false, detail: "disabled" },
   ];
   await openTab(port, a.viewId, id, () => answers.shift() ?? { ok: true });
-  await request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
   const seenResults: string[] = [];
-  script = [
+  fx.script = [
     () => ({ call: { action: "retry_plans" } }),
     (ctx) => {
-      seenResults.push(JSON.stringify(lastResult(ctx)));
+      seenResults.push(JSON.stringify(fx.lastResult(ctx)));
       return { call: { action: "retry_plans" } };
     },
     (ctx) => {
-      seenResults.push(JSON.stringify(lastResult(ctx)));
+      seenResults.push(JSON.stringify(fx.lastResult(ctx)));
       return { text: "done" };
     },
   ];
@@ -734,7 +621,7 @@ test("provider status is read-only and redacted: usable providers and model capa
   const id = await create();
   const a = withWorkspace(page(A));
   await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
   let payload = {} as {
     ok?: boolean;
     current?: unknown;
@@ -746,10 +633,10 @@ test("provider status is read-only and redacted: usable providers and model capa
       login?: unknown;
     }[];
   };
-  script = [
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "provider_status" } }),
     (ctx) => {
-      payload = lastResult(ctx);
+      payload = fx.lastResult(ctx);
       return { text: "read" };
     },
   ];
@@ -767,7 +654,7 @@ test("provider status is read-only and redacted: usable providers and model capa
       text
     );
   expect(leak?.[0]).toBeUndefined();
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "provider_status:ok",
   ]);
 });
@@ -777,9 +664,9 @@ test("select_model goes through the conversation model rules: valid choices appl
   const id = await create();
   const a = withWorkspace(page(A));
   await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  const before = (await host.snapshot(id)).conversation.model;
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  const before = (await fx.host.snapshot(id)).conversation.model;
+  fx.script = [
     () => ({
       tool: "workspace",
       call: { action: "select_model", provider: "openai", model: "no-such-model" },
@@ -796,7 +683,7 @@ test("select_model goes through the conversation model rules: valid choices appl
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
-  const snapshot = await host.snapshot(id);
+  const snapshot = await fx.host.snapshot(id);
   expect(operations(snapshot).map((o) => `${o.action}:${o.status}`)).toEqual([
     "select_model:rejected",
     "select_model:rejected",
@@ -809,7 +696,7 @@ test("select_model goes through the conversation model rules: valid choices appl
     thinking: null,
   });
   // The request in flight kept its model; the next one uses the new choice.
-  expect(modelsSeen).toEqual(["gpt-4.1", "gpt-4.1", "gpt-4.1", "gpt-4o"]);
+  expect(fx.modelsSeen).toEqual(["gpt-4.1", "gpt-4.1", "gpt-4.1", "gpt-4o"]);
 });
 
 test("a thinking level is applied only if the model offers it", async () => {
@@ -817,15 +704,15 @@ test("a thinking level is applied only if the model offers it", async () => {
   const id = await create();
   const a = withWorkspace(page(A));
   await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  const models = (await (await app.request("/api/copilot/providers")).json()) as {
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  const models = (await (await fx.app.request("/api/copilot/providers")).json()) as {
     providers: { id: string; models: { id: string; thinkingLevels: string[] }[] }[];
   };
   const reasoning = models.providers
     .find((p) => p.id === "openai")
     ?.models.find((m) => m.thinkingLevels.includes("high"));
   expect(reasoning).toBeDefined();
-  script = [
+  fx.script = [
     () => ({
       tool: "workspace",
       call: { action: "select_model", provider: "openai", model: reasoning?.id, thinking: "high" },
@@ -834,7 +721,7 @@ test("a thinking level is applied only if the model offers it", async () => {
   ];
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
-  expect((await host.snapshot(id)).conversation.model).toEqual({
+  expect((await fx.host.snapshot(id)).conversation.model).toEqual({
     provider: "openai",
     model: reasoning?.id,
     thinking: "high",
@@ -848,9 +735,9 @@ test("the Copilot panel, a library Doc and the settings dialog are opened on the
   const b = withWorkspace(page(B, 1));
   const tabA = await openTab(port, a.viewId, id);
   const tabB = await openTab(port, b.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  await request(`/views/${b.viewId}`, "PUT", b);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  await fx.request(`/views/${b.viewId}`, "PUT", b);
+  fx.script = [
     () => ({ tool: "workspace", call: { action: "close_copilot" } }),
     () => ({ tool: "workspace", call: { action: "open_copilot" } }),
     () => ({ tool: "workspace", call: { action: "open_doc", docId: "demo" } }),
@@ -873,8 +760,8 @@ test("open_copilot takes no conversation id from the model: the schema rejects i
   const id = await create();
   const a = withWorkspace(page(A));
   const tabA = await openTab(port, a.viewId, id);
-  await request(`/views/${a.viewId}`, "PUT", a);
-  script = [
+  await fx.request(`/views/${a.viewId}`, "PUT", a);
+  fx.script = [
     () => ({
       tool: "workspace",
       call: { action: "open_copilot", conversationId: "85b4af77-56d0-4684-8a1c-b8926dec17d0" },
@@ -884,7 +771,7 @@ test("open_copilot takes no conversation id from the model: the schema rejects i
   expect((await send(id, a)).status).toBe(202);
   await settled(id);
   expect(tabA.actions).toEqual([]);
-  expect(operations(await host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
+  expect(operations(await fx.host.snapshot(id)).map((o) => `${o.action}:${o.status}`)).toEqual([
     "open_copilot:error",
   ]);
 });
@@ -892,13 +779,13 @@ test("open_copilot takes no conversation id from the model: the schema rejects i
 test("a withdrawn action says it was stopped, not that the browser was offline", async () => {
   await startHub();
   const a = withWorkspace(page(A));
-  await request(`/views/${a.viewId}`, "PUT", a); // published, but no socket is connected for it
-  const pending = host.dispatchViewAction(a.viewId, { action: "split_pane" }, "run-1");
+  await fx.request(`/views/${a.viewId}`, "PUT", a); // published, but no socket is connected for it
+  const pending = fx.host.dispatchViewAction(a.viewId, { action: "split_pane" }, "run-1");
   await new Promise((resolve) => setTimeout(resolve, 50));
-  (host as unknown as { cancelViewActions: (runId: string) => void }).cancelViewActions("run-1");
+  (fx.host as unknown as { cancelViewActions: (runId: string) => void }).cancelViewActions("run-1");
   expect(await pending).toEqual({ status: "not_displayed", detail: "stopped" });
-  const later = host.dispatchViewAction(a.viewId, { action: "split_pane" }, "run-2");
+  const later = fx.host.dispatchViewAction(a.viewId, { action: "split_pane" }, "run-2");
   await new Promise((resolve) => setTimeout(resolve, 50));
-  await host.close();
+  await fx.host.close();
   expect(await later).toEqual({ status: "not_displayed", detail: "stopped" });
 });

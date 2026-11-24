@@ -4,11 +4,7 @@
  * model provider is scripted; Pi session, routes and the saved history are real.
  */
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { ConversationSnapshot, PageContext, WsCopilotEvent } from "@argelanderspace/contracts";
-import { libraryPaths } from "@argelanderspace/core";
+import type { PageContext, WsCopilotEvent } from "@argelanderspace/contracts";
 import {
   type Api,
   type AssistantMessage,
@@ -17,12 +13,9 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../src/app.js";
-import { CopilotHost } from "../src/copilot.js";
-import { JobRunner } from "../src/jobs.js";
-import { ProviderSettings } from "../src/providers.js";
-import { stubPipelines, stubSources } from "./helpers.js";
+import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
+let fx: CopilotFixture;
 type Part = AssistantMessage["content"][number];
 type Step = (
   model: Model<Api>,
@@ -32,11 +25,6 @@ type Step = (
   message: (content: Part[], stopReason?: "stop" | "toolUse") => AssistantMessage
 ) => Promise<void>;
 
-let root: string,
-  settings: ProviderSettings,
-  host: CopilotHost,
-  app: ReturnType<typeof createApp>,
-  originalEnv: NodeJS.ProcessEnv;
 let events: WsCopilotEvent[];
 /** For each event, the saved assistant texts at the instant the host announced it (read synchronously). */
 let savedAtEvent: string[][];
@@ -45,37 +33,22 @@ let opsAtEvent: string[][];
 let received: TranscriptContext[];
 let script: Step[];
 let gate: (() => void) | undefined;
-const choice = { provider: "openai", model: "gpt-4.1", thinking: null };
-const request = (path: string, method = "GET", body?: unknown) =>
-  app.request(`/api/copilot${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+const _choice = { provider: "openai", model: "gpt-4.1", thinking: null };
 const wait = () =>
   new Promise<void>((resolve) => {
     gate = resolve;
   });
 
 beforeEach(async () => {
-  originalEnv = process.env;
-  root = mkdtempSync(join(tmpdir(), "copilot-live-"));
-  process.env = { PATH: originalEnv.PATH, HOME: root, XDG_CONFIG_HOME: join(root, "config") };
-  vi.stubGlobal("fetch", () => {
-    throw new Error("unexpected external fetch");
-  });
   events = [];
   savedAtEvent = [];
   opsAtEvent = [];
   received = [];
   script = [];
   gate = undefined;
-  settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
   let calls = 0;
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model, context) {
+  fx = await openCopilotFixture({
+    provider(model, context) {
       received.push(structuredClone(context));
       const step = script[calls++];
       const stream = createAssistantMessageEventStream();
@@ -106,45 +79,34 @@ beforeEach(async () => {
       )(model, (event) => stream.push(event), message);
       return stream;
     },
-  });
-  host = new CopilotHost(join(root, "data"), settings, (event) => {
-    events.push(event);
-    const loaded = (
-      host as unknown as {
-        loaded: Map<string, { manager: { getEntries(): { type: string; message?: unknown }[] } }>;
-      }
-    ).loaded.get(event.conversationId);
-    try {
-      const shown = (
-        host as unknown as {
-          messages(loaded: unknown): { operations?: { status: string }[] }[];
+    onHostEvent: (event, f) => {
+      events.push(event);
+      const loaded = (
+        f.host as unknown as {
+          loaded: Map<string, { manager: { getEntries(): { type: string; message?: unknown }[] } }>;
         }
-      ).messages(loaded);
-      opsAtEvent.push(shown.flatMap((m) => m.operations ?? []).map((o) => o.status));
-    } catch {
-      opsAtEvent.push([]);
-    }
-    savedAtEvent.push(
-      (loaded?.manager.getEntries() ?? [])
-        .filter((entry) => entry.type === "message")
-        .map((entry) => JSON.stringify(entry.message))
-    );
-  });
-  app = createApp({
-    paths: libraryPaths(join(root, "data")),
-    statusDir: join(root, "status"),
-    makeSources: () => stubSources(),
-    pipelines: stubPipelines(),
-    runner: new JobRunner({ dir: join(root, "jobs") }),
-    providerSettings: settings,
-    copilot: host,
+      ).loaded.get(event.conversationId);
+      try {
+        const shown = (
+          f.host as unknown as {
+            messages(loaded: unknown): { operations?: { status: string }[] }[];
+          }
+        ).messages(loaded);
+        opsAtEvent.push(shown.flatMap((m) => m.operations ?? []).map((o) => o.status));
+      } catch {
+        opsAtEvent.push([]);
+      }
+      savedAtEvent.push(
+        (loaded?.manager.getEntries() ?? [])
+          .filter((entry) => entry.type === "message")
+          .map((entry) => JSON.stringify(entry.message))
+      );
+    },
   });
 });
 afterEach(async () => {
   gate?.();
-  await host.close();
-  process.env = originalEnv;
-  vi.unstubAllGlobals();
+  await fx.close();
 });
 
 function page(): PageContext {
@@ -169,11 +131,11 @@ function page(): PageContext {
 }
 async function start() {
   const created = (await (
-    await request("/conversations", "POST", { model: choice })
-  ).json()) as ConversationSnapshot;
+    await fx.request("/conversations", "POST", { model: _choice })
+  ).json()) as { conversation: { id: string } };
   const context = page();
-  expect((await request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
-  const sent = await request(`/conversations/${created.conversation.id}/messages`, "POST", {
+  expect((await fx.request(`/views/${context.viewId}`, "PUT", context)).status).toBe(200);
+  const sent = await fx.request(`/conversations/${created.conversation.id}/messages`, "POST", {
     clientMessageId: randomUUID(),
     text: "Think about it",
     viewId: context.viewId,
@@ -185,10 +147,10 @@ async function start() {
 const settled = async (id: string) => {
   await vi.waitFor(async () =>
     expect(["running", "stopping"]).not.toContain(
-      (await host.snapshot(id)).conversation.run?.status
+      (await fx.host.snapshot(id)).conversation.run?.status
     )
   );
-  return host.snapshot(id);
+  return fx.host.snapshot(id);
 };
 const streamed = () => events.filter((event) => event.kind === "stream");
 
@@ -243,7 +205,7 @@ test("reasoning summary streams as it arrives, a reconnecting client gets it, an
   // Incremental: the earlier event carried the shorter text.
   expect(streamed().map((event) => event.live?.thinking)).toContain("Weighing");
   // Reconnect: the snapshot a new client fetches carries the current status, not an empty run.
-  const reconnected = await host.snapshot(id);
+  const reconnected = await fx.host.snapshot(id);
   expect(reconnected.live).toMatchObject({ phase: "thinking", thinking: "Weighing options" });
   expect(reconnected.live?.elapsedMs).toBeGreaterThanOrEqual(0);
   gate?.();
@@ -254,7 +216,7 @@ test("reasoning summary streams as it arrives, a reconnecting client gets it, an
   const reply = done.messages.find((message) => message.role === "assistant");
   expect(reply).toMatchObject({ text: "Answer", thinking: "Weighing options" });
   // Reasoning is display only: no user message of the saved history has it.
-  const again = await host.snapshot(id);
+  const again = await fx.host.snapshot(id);
   expect(
     again.messages.filter((message) => message.role === "user").every((m) => !("thinking" in m))
   ).toBe(true);
@@ -276,7 +238,7 @@ test("a provider that gives no reasoning text shows status only, never an invent
   ];
   const id = await start();
   await vi.waitFor(() => expect(streamed().at(-1)?.live?.phase).toBe("writing"));
-  expect((await host.snapshot(id)).live?.thinking).toBe("");
+  expect((await fx.host.snapshot(id)).live?.thinking).toBe("");
   gate?.();
   const done = await settled(id);
   expect(streamed().every((event) => !event.live?.thinking)).toBe(true);
@@ -325,7 +287,7 @@ test("an operation shows as the current status while its call is written and whi
       )
     ).toBe(true)
   );
-  await vi.waitFor(async () => expect((await host.snapshot(id)).live?.phase).toBe("working"));
+  await vi.waitFor(async () => expect((await fx.host.snapshot(id)).live?.phase).toBe("working"));
   const operations = streamed().filter((event) => event.live?.phase === "operation");
   expect(operations.length).toBeGreaterThan(0);
   expect(operations.every((event) => event.live?.operation?.tool === "plan")).toBe(true);
@@ -377,7 +339,7 @@ test("a finished step's reasoning stays visible while the next step runs, and th
   await vi.waitFor(() => expect(streamed().at(-1)?.live?.thinking).toBe("Step two"));
   expect(second).toBe(true);
   // Step 1 is in the record the client reads, with its operation, while step 2 is still running.
-  const mid = await host.snapshot(id);
+  const mid = await fx.host.snapshot(id);
   expect(mid.conversation.run?.status).toBe("running");
   expect(mid.messages.find((m) => m.role === "assistant")).toMatchObject({
     thinking: "Step one",
@@ -429,7 +391,7 @@ test("redacted reasoning is skipped, live reasoning is capped, a very long saved
   const id = await start();
   await vi.waitFor(() => expect(streamed().at(-1)?.live?.thinking?.length).toBeGreaterThan(0));
   expect(streamed().every((event) => !event.live?.thinking.includes("HIDDEN"))).toBe(true);
-  const live = (await host.snapshot(id)).live;
+  const live = (await fx.host.snapshot(id)).live;
   expect(live?.thinking.length).toBeLessThanOrEqual(6001);
   expect(live?.thinking.startsWith("…")).toBe(true);
   gate?.();
@@ -455,7 +417,7 @@ test("the live status is gone after Stop and after a provider error", async () =
   ];
   const id = await start();
   await vi.waitFor(() => expect(streamed().at(-1)?.live?.phase).toBe("thinking"));
-  await host.stop(id);
+  await fx.host.stop(id);
   const stopped = await settled(id);
   expect(stopped.conversation.run?.status).toBe("stopped");
   expect(stopped.live).toBeNull();
@@ -538,7 +500,7 @@ test("after a step ends the saved reply is the only copy of its text, and the re
   ];
   const id = await start();
   await vi.waitFor(async () => {
-    const shown = await host.snapshot(id);
+    const shown = await fx.host.snapshot(id);
     expect(shown.messages.filter((m) => m.text === "Step one text")).toHaveLength(1);
     expect(shown.stream).toBe("");
   });
@@ -564,7 +526,7 @@ test("a call still being written when Stop aborts the reply is never shown as in
   const id = await start();
   await vi.waitFor(() => expect(streamed().at(-1)?.live?.operation?.action).toBe("read"));
   const before = events.length;
-  await host.stop(id);
+  await fx.host.stop(id);
   await settled(id);
   // The aborted reply keeps the half-written call; at every moment after Stop it shows as unknown, never pending.
   const after = opsAtEvent.slice(before).filter((ops) => ops.length > 0);

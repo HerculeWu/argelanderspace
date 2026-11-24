@@ -20,16 +20,10 @@ import {
   libraryPaths,
   replaceArgumentGraph,
 } from "@argelanderspace/core";
-import {
-  type Api,
-  type AssistantMessage,
-  createAssistantMessageEventStream,
-  type Model,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ProviderSettings } from "../src/providers.js";
 import { createServer, type RunningServer } from "../src/server.js";
+import { installScriptedModel, type ScriptedModel } from "./copilot-host-fixture.js";
 import { isolatedGlobalDirs, makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 
 const A = "doi:10.1/a";
@@ -41,7 +35,7 @@ let dataDir: string;
 let server: RunningServer;
 let base: string;
 let originalEnv: NodeJS.ProcessEnv;
-let calls: Record<string, unknown>[];
+let model: ScriptedModel;
 
 const argument = (id: string) => ({
   id,
@@ -83,47 +77,8 @@ beforeEach(async () => {
     { ...emptyWork(C), title: "Gamma", doi: "10.1/c", cite_key: "c2001", year: 2001 },
   ];
   store.save(paths);
-  calls = [];
   const settings = new ProviderSettings();
-  await settings.credential("openai", "SYNTHETIC_COPILOT_KEY");
-  (await settings.getRuntime()).registerProvider("openai", {
-    api: "openai-responses",
-    streamSimple(model: Model<Api>, _context: TranscriptContext) {
-      const call = calls.shift();
-      const stream = createAssistantMessageEventStream();
-      void (async () => {
-        const message: AssistantMessage = {
-          role: "assistant",
-          content: call
-            ? [
-                {
-                  type: "toolCall",
-                  id: `call_${randomUUID()}`,
-                  name: "argument",
-                  arguments: call as never,
-                },
-              ]
-            : [{ type: "text", text: "done" }],
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          timestamp: Date.now(),
-          stopReason: call ? "toolUse" : "stop",
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-        };
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
-      })();
-      return stream;
-    },
-  });
+  model = await installScriptedModel(settings, "argument");
   server = createServer({
     globalDirs: isolatedGlobalDirs(),
     dataDir,
@@ -152,7 +107,7 @@ const copilot = (path: string, method = "GET", body?: unknown) =>
 
 /** A conversation whose model asks to clear the Work's graph; resolves when the card is shown. */
 async function cardOn(workId: string, rev: number) {
-  calls.push({ action: "clear", workId, expectedRev: rev });
+  model.script.push(() => ({ call: { action: "clear", workId, expectedRev: rev } }));
   const view: PageContext = {
     version: 1,
     viewId: randomUUID(),
