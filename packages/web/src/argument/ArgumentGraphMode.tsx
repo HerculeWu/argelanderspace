@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
 import type { ViewActionOutcome } from "../argelander/panes";
 import { Icon } from "../lib/icons";
+import { useResetOnChange } from "../lib/use-reset-on-change";
 import { useElementWidth } from "../doc/auto-fold";
 import { ActionButton, Dialog, InlineMessage } from "../ui";
 import type { LibraryRef } from "../library/types";
@@ -193,19 +194,17 @@ export function ArgumentGraphMode({
   const width = useElementWidth(rootRef);
   const [outlineOpen, setOutlineOpen] = useState<OutlineOpenState>(new Map());
   const [userFolded, setUserFolded] = useState(false);
-  const [userUnfolded, setUserUnfolded] = useState(false);
   const graphHasArguments = !!graph && graph.arguments.length > 0;
   const panelOpen = panelArgument !== null;
   const autoFold = outlineAutoFold(width, panelOpen);
-  const autoFoldRef = useRef(autoFold);
-  autoFoldRef.current = autoFold;
-  // a manual unfold wins while the panel stays open at this width class; closing the panel gives the fold back
-  useEffect(() => setUserUnfolded(false), [autoFold]);
+  // a manual unfold wins while the panel stays open at this width class; closing the panel gives the fold back (reset
+  // during render when the automatic choice changes, not in an effect)
+  const [userUnfolded, setUserUnfolded] = useResetOnChange(autoFold, false);
   const layout = argumentLayout({ width, panelOpen, userFolded, userUnfolded });
   const setOutlineFolded = useCallback((folded: boolean) => {
     setUserFolded(folded);
-    setUserUnfolded(!folded && autoFoldRef.current);
-  }, []);
+    setUserUnfolded((_, auto) => !folded && auto);
+  }, [setUserUnfolded]);
   const overlay = layout.panel === "overlay";
   // what the floating panel covers of the canvas: its width, kept 60 px short of the canvas so the zoom stack stays on it
   const canvasWidth = width === null ? null : width - (graphHasArguments ? (layout.outlineFolded ? OUTLINE_RAIL : OUTLINE_WIDTH) : 0);

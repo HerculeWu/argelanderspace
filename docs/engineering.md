@@ -68,6 +68,7 @@
 - jumpTo：平滑滚动途中的 instant 校正会被吞，scrollend 监听取消面曾元素错配造成 undo 后拽回。最终用 scrollTop 停稳检测，≤2 校正/≤8 re-arm；取消覆盖 wheel/touchstart/keydown/undo/新 jump。不退回固定定时器/scrollend 旧中间态。
 - WS union 新增消息必须给 web dispatcher 显式分支；else 假定全为 job 事件曾在 Stage 4/8 打断编译。
 - deeplink flake：先区分 effect flush（waitFor）与真正循环；Stage 8 openView 幂等 + mock 真正清 pendingAnchor 根治了无限 effect，不只加 timeout。
+- 随输入（窗格宽度类、面板开合）改变而交还自动的手动覆盖，在渲染期调整 state（`lib/use-reset-on-change.ts` 的 `useResetOnChange`），不放在 passive effect 里：提交与 effect 之间落下的点击或 Copilot 动作会被 effect 的重置抹掉，动作答 ok、界面不变（曾使 reader-copilot-parity 在负载下偶发失败）。回归测试在 layout effect 里做手动操作以确定性命中这个窗口；「交还自动」的用例里手动值不能恰好等于新的自动值。
 - 注入文件权限失败时 root 可绕过 chmod；file-where-dir 才可稳定模拟失败。
 - 暂停 JS 导航不等于禁浏览器原生 hash 滚动：reader sync/error 保旧正文时撤原生 id、保 data-block-id/DOM 节点，避免 pending hash 提前滚动；不通过改 URL 协议或 scroll 锁掩盖。延迟 ref focus/timer 必须检查当前 generation，discard 草稿同时清局部编辑态。
 - best-effort 滚动验收要看真实 wheel 接管、视口相对位置与无回拉；DOM 直接赋 scrollTop 或苛求布局变化后精确旧 px 不是相同行为。

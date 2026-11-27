@@ -43,6 +43,8 @@ import {
 import { onWriterChanged } from "../api/ws";
 import { useUnsavedSource } from "../argelander/leave-dialog";
 import { createRevWriteSession } from "../lib/rev-write-session";
+import { useResetOnChange } from "../lib/use-reset-on-change";
+import { useElementWidth } from "../doc/auto-fold";
 import {
   fileSlug,
   newCellId,
@@ -93,6 +95,13 @@ type Menu =
   | { kind: "add"; index: number; x: number; y: number }
   | { kind: "type"; cellId: string; x: number; y: number };
 
+/** The side panels' hand-made folds (null: not set by hand), with the automatic folds they were made against. */
+interface ManualPanels {
+  left: boolean | null;
+  right: boolean | null;
+  auto: { left: boolean; right: boolean };
+}
+
 interface Caret {
   cellId: string;
   field: string;
@@ -136,11 +145,8 @@ export function WriterEditor({
   // user sets by hand wins until the pane's width class changes (the Reader's rule, ticket 18).
   const width = useElementWidth(rootRef, doc !== undefined && templates !== null);
   const auto = writerAutoFold(width);
-  const [manual, setManual] = useState<{ left: boolean | null; right: boolean | null; auto: { left: boolean; right: boolean } }>({ left: null, right: null, auto });
-  const sameAuto = manual.auto.left === auto.left && manual.auto.right === auto.right;
-  useEffect(() => {
-    if (!sameAuto) setManual({ left: null, right: null, auto });
-  }, [sameAuto, auto.left, auto.right]); // eslint-disable-line react-hooks/exhaustive-deps
+  const initialManual: ManualPanels = { left: null, right: null, auto };
+  const [manual, setManual] = useResetOnChange(`${auto.left}/${auto.right}`, initialManual);
   const leftCollapsed = manual.left ?? auto.left;
   const rightCollapsed = manual.right ?? auto.right;
   const setLeftCollapsed = (value: boolean | ((previous: boolean) => boolean)) => setManual((m) => ({ ...m, left: typeof value === "function" ? value(m.left ?? m.auto.left) : value }));
@@ -1044,19 +1050,4 @@ export function WriterEditor({
     {leaveDialog}
     </>
   );
-}
-
-/** The element's width, once it is mounted (`ready`); null before that or without ResizeObserver. */
-function useElementWidth(ref: React.RefObject<HTMLElement | null>, ready: boolean): number | null {
-  const [width, setWidth] = useState<number | null>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!ready || !el || typeof ResizeObserver === "undefined") return;
-    const update = () => setWidth(Math.round(el.getBoundingClientRect().width) || null);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref, ready]);
-  return width;
 }

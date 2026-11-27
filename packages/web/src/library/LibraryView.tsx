@@ -20,6 +20,7 @@ import { type ExploreControl, ExploreMode } from "./ExploreMode";
 import { exploreReport, useExploreStack } from "./explore-state";
 import { exploreBus } from "../lib/explore-route";
 import { argumentBus, clearArgumentUrl, pushArgumentUrl } from "../lib/argument-route";
+import { useResetOnChange } from "../lib/use-reset-on-change";
 import { ArgumentGraphMode, type ArgumentModeControl } from "../argument/ArgumentGraphMode";
 import type { ArgumentPage } from "../argument/page";
 import type { LibraryData, LibraryRef } from "./types";
@@ -329,15 +330,13 @@ function LibraryBody({
   const rootRef = useRef<HTMLDivElement>(null);
   const paneWidth = useElementWidth(rootRef, !explore.active);
   const autoSide = libraryAutoFold(paneWidth, curRef !== null);
-  const autoSideRef = useRef(autoSide);
-  autoSideRef.current = autoSide;
-  const [sideForcedOpen, setSideForcedOpen] = useState(false);
-  useEffect(() => setSideForcedOpen(false), [autoSide]);
+  // the manual unfold is handed back (reset during render, not in an effect) when the class changes
+  const [sideForcedOpen, setSideForcedOpen] = useResetOnChange(autoSide, false);
   const sideFolded = sideCollapsed || (autoSide && !sideForcedOpen);
   const setSide = useCallback((collapsed: boolean) => {
     setSideCollapsed(collapsed);
-    setSideForcedOpen(!collapsed && autoSideRef.current);
-  }, []);
+    setSideForcedOpen((_, auto) => !collapsed && auto);
+  }, [setSideForcedOpen]);
   const menuRef = labelMenu ? (refs.find((r) => r.id === labelMenu.refId) ?? null) : null;
 
   // ---- Copilot: the page it sees and the bound-view actions it can ask for ------------------------------ //
