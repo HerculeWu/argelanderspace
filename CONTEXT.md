@@ -24,7 +24,7 @@ _Avoid_: 将所有探索结果称作已收藏文献。
 **Cite key（引用键）**：引用某个 Work 时使用的书目键，与 Work 的身份和 Doc 的正文寻址标识分别承担不同职责。
 _Avoid_: Doc id。
 
-**摄入（Ingest）**：把论文源材料处理为可读 Doc 的过程，不等同于只创建 Work 的书目条目。
+**摄入（Ingest）**：把文献源材料处理为可读 Doc 的过程，不等同于只创建 Work 的书目条目。
 _Avoid_: 将创建条目、下载源文件、摄入、挂载混称为同一操作。
 
 **挂载（Attach）**：将具体 Doc 关联到已有 Work 的操作，不依靠标题相似来猜测用户选择的目标条目。
@@ -58,36 +58,76 @@ _Avoid_: 将 Useful 一律称作 Foundation。
 
 ### 论证
 
-**论证图（Argument graph）**：属于一个 Work、由用户或 agent 整理出的该文献的论证结构，由论证和论证边构成；每个 Work 至多一张。它不是 Doc，也可以带环。
-_Avoid_: Argument DAG（无环是审计通过后的性质，不是对象名）、Doc、文档标注。
+论证与研究流程的方法词汇以上游 sci-skills 的 [GLOSSARY](https://github.com/HerculeWu/sci-skills/blob/main/GLOSSARY.md) 为准；这里每个词只写它在工作台里是什么（[ADR 0016](docs/adr/0016-sci-skills-upstream-method.md)）。
 
-**论证（Argument）**：论证图的节点，按 Toulmin 模型记录一个主张及其依据：Claim、Grounds、Warrant，以及可选的 Backing、Qualifier、Rebuttal，另带一个短标题。
+**论证图（Argument graph）**：一篇文献或一篇 Paper 的论证结构，由卡片和论证边构成；每个 Work、每篇 Paper 至多一张。它不是 Doc，可以带环。
+_Avoid_: Doc、文档标注。Argument DAG 是 sci-skills 对同一对象的称呼，工作台的界面与文档只说论证图（无环是检查通过后的性质，不是对象名）。
+
+**卡片（Card）**：论证图、论证库与提案上的任何一个节点；论证是其中一种，另有图表、Verification、Conjecture、展望。
+_Avoid_: 把卡片一律称作论证。
+
+**论证（Argument）**：按 Toulmin 模型记录一个主张及其依据的卡片：Claim、Grounds、Warrant，以及可选的 Backing、Qualifier、Rebuttal，另带一个短标题和一个种类。
 _Avoid_: 用 A1、E1 这类编号指称论证。
 
 **论证边（Argument edge）**：从论证 A 指向论证 B 的有向关系，表示 A 的 Claim 在 B 中充当 Grounds、Warrant、Backing 或 Rebuttal 之一。
 _Avoid_: 引用边；把 Qualifier 画成边。
 
-**Native 论证**：依据完全来自本文之外（引文、既有数据、物理定律、领域常识）的论证，由整理者显式标记。
+**Native 论证**：依据完全来自本文之外（引文、既有数据、物理定律、领域常识）的论证；这一点记在卡片的种类上。
 _Avoid_: 把没有入边的论证自动当作 Native。
 
-**End 论证**：代表本文最终贡献或结论的论证，由整理者显式标记；不应再被其他论证使用。
-_Avoid_: 把没有出边的论证自动当作 End。
+**End 论证**：本文中不再被其他论证使用的论证，是一条推理链闭合之处；由图决定，记在卡片的种类上，种类与图不一致是检查发现。
+_Avoid_: 从摘要或结论里读出 End；把种类当作可以不顾图的标记。
 
-**出处（Source）**：论证在原文中的位置说明，可带跳转目标；只作参考，不保证正文变化后仍然有效。
-_Avoid_: 标注目标（Target）、有效性受保护的寻址。
+**出处（Source）**：一条依据所在的位置，写成文字（如 `Sect. 3.2`、`Fig. 4`，或一张卡片、一个判定、一个文件）；工作台尽力把它解析成跳转，不保证。
+_Avoid_: 标注目标（Target）、有效性受保护的寻址、保存下来的跳转目标。
 
-**论证审计（Audit）**：从论证图现算出的问题清单，如环、无法到达 End 论证的论证；不是保存的数据。
-_Avoid_: 可手动编辑的审计标记。
+**论证检查（Check）**：从论证图现算出的问题清单，如不合格式、环、到不了 End 论证的卡片、带数字却没有出处的依据；不是保存的数据。
+_Avoid_: 论证审计（旧称）；Audit Note；可手动编辑的检查标记。
+
+**Audit Note（审计记录）**：读文献的人写下并保存的发现，指出文本自相矛盾之处，或论证库里引用方与被引方不符之处；点名所涉及的每张卡片。
+_Avoid_: 论证检查；对证据强弱的评价。
+
+**Argument Library（论证库）**：一个 Project 里用户选定的一组 Work 的论证图，沿它们之间的引用连成的一张图；每个 Project 至多一个。跨文献的连接与由引用得出的 Audit Note 属于论证库，不属于其中任何一篇文献。
+_Avoid_: Library（文献库）、Library Graph（库图）；把有论证图的全部 Work 自动当作成员。
+
+**Short**：论证库里一篇文献的摘要卡，与任何研究想法无关，用来决定要不要打开这篇文献细读。
+_Avoid_: 摘要（abstract）、Work 笔记。
+
+### 研究流程
+
+**Proposal（提案）**：针对一个研究目标、分轮推进的研究方案，从论证库出发；一个 Project 可以有多个。
+_Avoid_: Plan（科研计划）、本仓库的实施规格。
+
+**Round（轮）**：提案的一轮：一份提案文件加一份进度记录。下一轮从上一轮的判定出发，已有的轮不再改动。
+_Avoid_: Plan 的阶段、Copilot 的一次运行。
+
+**Conjecture（猜想）**：提案里依据尚不存在、等待 Verification 产出依据来判定的论证；它事先写明什么结果会否定它。
+_Avoid_: 假设、Task。
+
+**Verification（验证）**：提案里为一个或多个 Conjecture 产出依据的一项工作，如一次模拟、一次测量。
+_Avoid_: Task（科研任务）、论证检查、本仓库的验收。
+
+**判定（Judgement）**：用户对一个 Conjecture 说的 held、failed 或 not done，连同用户的原话；只有用户能作出。
+_Avoid_: agent 对结果的读数（结果是否触及事先写下的否定条件）、论证检查。
+
+**进度记录（Progress record）**：一轮的现状：每个 Verification 进行到哪、在等什么，每个 Conjecture 的结果与判定，以及用户作过的决定。
+_Avoid_: Plan、Copilot 会话记录、用户日志。
+
+**Paper（论文）**：用户要写的、报告若干轮判定的论文，有自己的论证图。「论文」专指它；文献库里的一律称文献或 Work。
+_Avoid_: Manuscript（稿件）、Work、文献。
+
+**Version（版本）**：Paper 的一次完整写出，每次都从论证图重新写成，在工作台里只读。
+_Avoid_: Manuscript、主 Doc、在上一版上修改的草稿。
 
 ### 计划与写作
 
 **Plan（科研计划）**：用户在工作台中管理的一组科研任务及其计划期限。
-_Avoid_: 仓库实施规格、开发票据集合。
+_Avoid_: 仓库实施规格、开发票据集合、Proposal（提案）。
 
 **Task（科研任务）**：属于某个 Plan、具有自身期限和状态的用户任务，不等同于本仓库的开发票据。
 
 **Manuscript（稿件）**：用户在 Writer 中创作的独立稿件，不属于 Library 中的 Work 或已摄入的 Doc。
-_Avoid_: 摄入论文、文献条目。
+_Avoid_: 摄入的文献、文献条目、Paper（论文）及其 Version。
 
 **Cell（稿件单元）**：构成 Manuscript 的可编辑内容单元，其类型表达该单元的写作用途。
 
@@ -157,7 +197,13 @@ _Avoid_: 只读查询者；把它经 CLI 做的写入当作绕过工作台的直
 _Avoid_: 把 Copilot 工具或 CLI 命令当作操作本身（它们只是操作的入口）；业务工具。
 
 **操作说明（Skill）**：随包发布、教 agent 用操作完成一类任务的说明；Copilot 与外部 agent 读同一份。
-_Avoid_: 只写给某一方的提示词；把它当作用户手册。
+_Avoid_: 只写给某一方的提示词；把它当作用户手册；研究技能。
+
+**研究技能（Sci-skill）**：来自上游 sci-skills、定义研究方法（怎么读文献、怎么提案、怎么判定、怎么写）的说明；工作台随包带一份但不改写。标明只能由用户启动的，agent 不会自行挑选。
+_Avoid_: 操作说明（Skill）；在工作台里另写一份方法。
+
+**子会话（Sub-session）**：Copilot 会话把一份简报交给一个全新上下文去完成、只拿回文字报告的一段工作；不是另一个 Copilot 会话，用户不能直接与它对话。
+_Avoid_: Copilot 会话、外部 agent。
 
 **Agent 插件（Agent plugin）**：随 npm 包发布、把操作说明装进外部 agent（如 Claude Code）的包；不带 CLI 本体，使用本机已装的同版本 CLI。
 _Avoid_: MCP server；把它当作工作台的另一种交付形态。
@@ -195,4 +241,4 @@ _Avoid_: 项目数据、设置。
 _Avoid_: 教程示例本身；用户自己的 Project。
 
 **教程示例（Tutorial sample）**：随应用打包的只读示例目录，复制出教程 Project 的来源。
-_Avoid_: 教程 Project；示例课题的论文集。
+_Avoid_: 教程 Project；示例课题的文献集。

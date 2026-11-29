@@ -12,6 +12,7 @@
 - 项目迁入：[agent 访谈加迁入清单，而非导入器](../adr/0014-project-intake-by-interview.md)（局部修订 0011 的随包 skill 白名单）；数据保护见 [contracts](../contracts.md)「项目迁入」。尚未实施。
 - 操作目录与外部 agent：[Copilot 与 CLI 共用一份操作目录](../adr/0015-one-operation-catalog-for-copilot-and-cli.md)（局部修订 0011 的 skill 白名单与 CLI 只读、0014 的外部 agent 只读）；数据保护见 [contracts](../contracts.md)「操作目录与外部 agent」。实施中（release-0.2）：代码形状与 CLI 派生规则见 [operation-catalog](../operation-catalog.md)。
 - 论证图：[属于 Work，出处只作参考](../adr/0009-argument-graph-work-owned.md)。数据与读写接口、画布、视图（发布页面上下文）、手动编辑、Work 合并跟随、CLI、Copilot 工具与确认卡、整理 skill 均已实施并经工程核查；用户终验是独立的一步，CLI 新命令的冻结面（[contracts](../contracts.md)「CLI 论证图命令冻结契约」）在其通过后生效。
+- 与 sci-skills 对齐（2026-11-28 设计访谈，尚未实施）：[研究方法以上游 sci-skills 为准，工作台是它的界面与看板](../adr/0016-sci-skills-upstream-method.md)（局部修订 0011 的随包 skill 白名单、0015 的操作说明范围）；[论证图改用共享 schema，按论证库目录的形状存放](../adr/0017-argument-graph-shared-schema.md)（局部修订 0009 的出处与格式、0015 的「冻结面不动」）。数据保护见 [contracts](../contracts.md)「与 sci-skills 对齐」（2026-11-28 获批，各款自实施落地之日起生效，落地前旧条文照旧有效）。
 - 桌面应用：[Tauri 壳加 Node sidecar，页面经本地 HTTP 加载](../adr/0010-desktop-app-tauri-node-sidecar.md)。尚未实施。
 - 应用内教程：[在独立的教程 Project 里运行](../adr/0012-in-app-tutorial-in-its-own-project.md)（含示例冻结与回归守护、示例数据的许可边界、撤回的随包离线探索缓存）。2026-10-21 由 in-app-tutorial 票 15–27 实施；用户终验另行记录。
 - 输出、票据、测试命名使用 glossary 中的规范术语；定义冲突立即指出，不漂移到被排除的同义词。
