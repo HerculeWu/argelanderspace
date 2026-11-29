@@ -265,15 +265,30 @@ export function isArgumentViewAction(action: { action: string }): action is Argu
  * argument-library data layer (ticket 08); until it answers, `unknown` is what the card says. `member.broken` counts the
  * citations of cards the graph will no longer have (all of them for a clear; for a replace, the cards the new graph keeps
  * stay resolvable), and a file that cannot be read is told as `unreadable`, never counted as zero.
+ *
+ * A Work that is not in the link list can still be cited (an agent's own list, a member just removed, a reference written
+ * ahead of the membership), so `not_member` carries the same optional count: absent means nothing was found and nothing
+ * could not be read. A member also tells how many **links** (cross-paper connections, either end) and **Audit Notes** of the
+ * link list point at cards that will be gone (absent: none): they would dangle in the link list, and a `rebuild` refuses it.
  */
 export const CitationImpactSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("not_member") }),
+  z.strictObject({
+    state: z.literal("not_member"),
+    /** The places of proposals and Papers found to cite a card that will no longer exist (absent: none). */
+    broken: z.number().int().positive().optional(),
+    /** How many proposal and Paper files could not be read (absent: none). */
+    unreadable: z.number().int().positive().optional(),
+  }),
   z.strictObject({
     state: z.literal("member"),
     /** The places of proposals and Papers known to cite a card that will no longer exist. */
     broken: z.number().int().nonnegative(),
     /** How many proposal and Paper files could not be read (absent: none): the real number is at least `broken`. */
     unreadable: z.number().int().positive().optional(),
+    /** Links of the link list with an end on a card that will be gone (absent: none); a link counts once. */
+    links: z.number().int().positive().optional(),
+    /** Audit Notes of the link list on a card that will be gone (absent: none). */
+    notes: z.number().int().positive().optional(),
   }),
   z.strictObject({ state: z.literal("unknown") }),
 ]);

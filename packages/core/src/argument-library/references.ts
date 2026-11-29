@@ -24,6 +24,13 @@ import { join } from "node:path";
 import type { ReferenceCount, ReferenceFile } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 
+/**
+ * The most a proposal round or a Paper's argument file may weigh to be counted: 32 MB, far above any real `round-N.json`
+ * or `argument.json`. A bigger file is not read; it is `unknown` (problem `too_large`), never zero. Counting runs
+ * synchronously on every card and click, so one huge file must not be read whole into memory.
+ */
+export const REFERENCE_FILE_MAX_BYTES = 32 * 1024 * 1024;
+
 export interface ReferenceTarget {
   key: string;
   /** The card id inside the member (without the key); absent: every card of the member. */
@@ -159,11 +166,14 @@ function loadFile(
     if (stat.isSymbolicLink()) return { ok: false, problem: "symbolic_link" };
     if (!stat.isFile()) return { ok: false, problem: "not_regular_file" };
     // regular files only, also against a swap for a pipe after the check (a read would block the process)
-    const bytes = readRegularFile(absolute);
+    const bytes = readRegularFile(absolute, REFERENCE_FILE_MAX_BYTES);
     if (bytes === null) return { ok: false, problem: "unreadable" };
     text = bytes.toString("utf8");
-  } catch {
-    return { ok: false, problem: "unreadable" };
+  } catch (err) {
+    return {
+      ok: false,
+      problem: (err as NodeJS.ErrnoException).code === "ETOOBIG" ? "too_large" : "unreadable",
+    };
   }
   let parsed: unknown;
   try {

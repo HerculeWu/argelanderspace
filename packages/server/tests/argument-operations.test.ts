@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -557,6 +558,8 @@ test("a citation count the library data layer provides reaches the card", async 
       citations: () => ({
         state: "member" as const,
         profile: { key: KEY, cards: { "r-a": 3, "r-zzz": 1 }, unknown: 0 },
+        links: [["r-a"], ["r-b", "r-zzz"]],
+        notes: ["r-a"],
       }),
     },
   };
@@ -566,7 +569,9 @@ test("a citation count the library data layer provides reaches the card", async 
   });
   const request = await cardShown();
   // a clear takes every card of the key with it
-  expect(request.card).toMatchObject({ citations: { state: "member", broken: 4 } });
+  expect(request.card).toMatchObject({
+    citations: { state: "member", broken: 4, links: 2, notes: 1 },
+  });
   await queue.decide(request.id, "deny");
   expect(await waiting).toMatchObject({ ok: false, status: "denied" });
 });
@@ -1091,6 +1096,58 @@ test.each([
         (f: Answer) => f.source === "library_check" && f.message.includes(blocker)
       )
     ).toBe(true);
+  }
+);
+
+/**
+ * A Project folder entered through a symbolic link: the runner hands the script the real path of the Work's folder, so the
+ * script's lines carry that, not the path the host built. The finding names files inside the folder, the shape test
+ * reads the same lines, and no path of this machine is left in either.
+ */
+test.each([
+  { name: "no reading.json", reading: undefined },
+  { name: "an empty title", reading: { paper: { title: "" } } },
+  { name: "a reading.json that is not JSON", reading: "{ not json" },
+])(
+  "check through a symbolic link to the Project folder, with $name: partial like the direct path, findings and note without any absolute path",
+  async ({ reading }) => {
+    const answers: Answer[] = [];
+    for (const via of ["direct", "link"] as const) {
+      const dir = fixtureDataDir();
+      const real = rootOf(dir);
+      const entry = via === "link" ? `${real}-link` : real;
+      if (via === "link") symlinkSync(real, entry);
+      const data = join(entry, "data");
+      const runtime = createLocalOperationRuntime(
+        libraryPaths(data),
+        {},
+        { sciScripts: { researchSkillsDir: REPO_SCI_SKILLS, projectRoot: entry } }
+      );
+      try {
+        await run(
+          data,
+          "argument.replace",
+          { workId: WORK, expectedFingerprint: null, graph: cycleBody() },
+          runtime
+        );
+        if (reading !== undefined)
+          writeFileSync(
+            join(real, "data", "argument-library", KEY, "reading.json"),
+            typeof reading === "string" ? reading : JSON.stringify(reading)
+          );
+        const answer = await run(data, "argument.check", { workId: WORK }, runtime);
+        expect(answer.graphRules, via).toBe("partial");
+        const shown = JSON.stringify([answer.findings, answer.note]);
+        for (const path of [real, entry, join(real, "data")])
+          expect(shown, via).not.toContain(path);
+        answers.push(answer);
+      } finally {
+        if (via === "link") rmSync(entry, { force: true });
+      }
+    }
+    // the same graph in the same state says the same thing, however the Project folder was reached
+    expect(answers[1]?.findings).toEqual(answers[0]?.findings);
+    expect(answers[1]?.note).toEqual(answers[0]?.note);
   }
 );
 

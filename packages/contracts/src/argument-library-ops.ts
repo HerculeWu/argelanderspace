@@ -172,6 +172,8 @@ export const ReferenceFileSchema = z.object({
       "unknown_version",
       "symbolic_link",
       "not_regular_file",
+      /** Over the size a reference file is read at (32 MB): not read, so not counted. */
+      "too_large",
     ])
     .optional(),
 });

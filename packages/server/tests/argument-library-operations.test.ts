@@ -437,6 +437,70 @@ describe("rebuild", () => {
   });
 });
 
+describe("the Project folder entered through a symbolic link", () => {
+  /** The same Project, reached by a link: the runner hands scripts real paths, so their lines carry those. */
+  function throughLink(): { linked: ArgumentLibraryDeps; entry: string } {
+    const entry = `${root}-link`;
+    symlinkSync(root, entry);
+    const linkedData = join(entry, "data");
+    const lock = new AsyncLock();
+    return {
+      entry,
+      linked: {
+        paths: libraryPaths(linkedData),
+        projectRoot: entry,
+        lock,
+        sci: createSciScriptRunner({
+          researchSkillsDir: REPO_SCI_SKILLS,
+          projectRoot: entry,
+          dataDir: linkedData,
+          libraryLock: lock,
+        }),
+      },
+    };
+  }
+  afterEach(() => rmSync(`${root}-link`, { force: true }));
+
+  test("a member's failed check says what the script found without any path of this machine, as the direct path does", async () => {
+    paper(A);
+    paper(B);
+    await add(KNOWN_WORK_ID);
+    await add(B_WORK);
+    writeFileSync(join(libraryDir, B, "reading.json"), "{}");
+    const direct = await rebuild();
+    const { linked, entry } = throughLink();
+    const via = await rebuildLibrary(linked);
+    if (!via.ok) throw new Error(via.detail);
+    expect(via.excluded).toEqual(direct.excluded);
+    expect(via.excluded[0]?.leftOut).toMatchObject({ reason: "check_failed" });
+    for (const path of [root, entry]) expect(JSON.stringify(via.excluded)).not.toContain(path);
+  });
+
+  test("a failed merge says the script's problem without any path of this machine", async () => {
+    paper(A);
+    paper(B);
+    await add(KNOWN_WORK_ID);
+    await add(B_WORK);
+    await writeLinks(deps, {
+      links: [
+        { from: { paper: A, card: "e-nope" }, to: { paper: B, card: "e-main" }, role: "grounds" },
+      ],
+      expectedFingerprint: fingerprint(),
+    });
+    const { linked, entry } = throughLink();
+    const via = await rebuildLibrary(linked);
+    const direct = await rebuildLibrary(deps);
+    expect(via.ok).toBe(false);
+    expect(direct.ok).toBe(false);
+    const shown = JSON.stringify(via);
+    expect(shown).toContain("e-nope");
+    for (const path of [root, entry]) expect(shown).not.toContain(path);
+    expect(JSON.stringify(direct)).not.toContain(root);
+    // the same words either way
+    expect(shown).toEqual(JSON.stringify(direct));
+  });
+});
+
 describe("staleness (content, not modification time)", () => {
   async function built() {
     paper(A);

@@ -12,7 +12,11 @@ import {
   addReference,
   type CitationScenario,
   EXPECTED,
+  HAS_UNREADABLE,
+  linksOf,
+  notesOf,
   setCitationScenario,
+  writeLinkList,
 } from "./argument-citations-fixture.js";
 import {
   answer,
@@ -68,7 +72,7 @@ describe("the Copilot card's citations", () => {
           mode: action,
           citations: action === "replace" ? replaced : cleared,
         });
-        if (scenario !== "file_unreadable")
+        if (!HAS_UNREADABLE.includes(scenario))
           expect(shown).not.toHaveProperty("citations.unreadable");
         const before = bytes();
         await answer(shown, view, "decline");
@@ -140,6 +144,53 @@ describe("the Copilot card's citations", () => {
     rmSync(join(H.dataDir, "argument-library", "links.json"));
     expect((await answer(shown, view, "approve")).status).toBeGreaterThanOrEqual(400);
     await until(id, ["completed"]);
+    expect((await operations(id)).map((o) => o.status)).toEqual(["expired"]);
+  });
+
+  for (const change of ["a link", "an Audit Note"] as const) {
+    test(`${change} added to the link list after the card was shown ends it: expired, nothing written`, async () => {
+      const fp = await seeded();
+      setCitationScenario(H.root, H.dataDir, KEY, "member_no_refs");
+      H.script = [
+        () => call("replace", { expectedFingerprint: fp, graph: replacement }),
+        () => ({ text: "done" }),
+      ];
+      const view = viewing();
+      const id = await start(view);
+      const shown = await card(id);
+      expect(shown).toMatchObject({ citations: { state: "member", broken: 0 } });
+      const before = bytes();
+      writeLinkList(
+        H.dataDir,
+        KEY,
+        change === "a link"
+          ? { links: linksOf(KEY).slice(0, 1) }
+          : { notes: notesOf(KEY).slice(0, 1) }
+      );
+      expect((await answer(shown, view, "approve")).status).toBeGreaterThanOrEqual(400);
+      await until(id, ["completed"]);
+      expect(bytes()).toBe(before);
+      expect((await operations(id)).map((o) => o.status)).toEqual(["expired"]);
+    });
+  }
+
+  test("a reference that appears for a Work outside the link list after the card was shown ends it too", async () => {
+    const fp = await seeded();
+    setCitationScenario(H.root, H.dataDir, KEY, "not_member_no_refs");
+    H.script = [
+      () => call("replace", { expectedFingerprint: fp, graph: replacement }),
+      () => ({ text: "done" }),
+    ];
+    const view = viewing();
+    const id = await start(view);
+    const shown = await card(id);
+    expect(shown).toMatchObject({ citations: { state: "not_member" } });
+    expect(shown).not.toHaveProperty("citations.broken");
+    const before = bytes();
+    addReference(H.root, KEY);
+    expect((await answer(shown, view, "approve")).status).toBeGreaterThanOrEqual(400);
+    await until(id, ["completed"]);
+    expect(bytes()).toBe(before);
     expect((await operations(id)).map((o) => o.status)).toEqual(["expired"]);
   });
 });

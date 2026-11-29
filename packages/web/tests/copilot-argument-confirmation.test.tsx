@@ -97,6 +97,49 @@ test("the member's references line is worded in Chinese too", async () => {
   expect(ui("copilot-confirmation-citations")?.textContent).toBe("提案和论文中至少有 3 处对新图里不再有的卡片的引用将不再能解析；另有 1 个文件读不了，实际数目可能更多。");
 });
 
+test.each([
+  ["replace", { state: "member", broken: 0, links: 2, notes: 1 }, "2 links and 1 Audit Note in the argument library's link list point to cards the new graph no longer has. They stay in the list and make the next library rebuild fail until they are removed."],
+  ["clear", { state: "member", broken: 4, links: 1 }, "1 link and 0 Audit Notes in the argument library's link list point to the cards of this graph. They stay in the list and make the next library rebuild fail until they are removed."],
+  ["clear", { state: "member", broken: 0, notes: 2 }, "0 links and 2 Audit Notes in the argument library's link list point to the cards of this graph. They stay in the list and make the next library rebuild fail until they are removed."],
+] as const)("the card of a %s tells the link list's links and Audit Notes that would dangle as %j, in the words of the member's removal card", async (mode, citations, text) => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ mode, citations })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-link-list")).not.toBeNull());
+  expect(ui("copilot-confirmation-link-list")?.textContent).toBe(text);
+});
+
+test("a member whose links and Audit Notes all survive says nothing about the link list; the zero counts are not shown alone", async () => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 2 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-link-list")).toBeNull();
+});
+
+test.each([
+  ["replace", { state: "not_member", broken: 3 }, "This Work is not in the argument library's link list, yet 3 references in proposals and Papers to cards the new graph no longer has will stop resolving."],
+  ["clear", { state: "not_member", broken: 1 }, "This Work is not in the argument library's link list, yet 1 reference in proposals and Papers to the cards of this graph will stop resolving."],
+  ["clear", { state: "not_member", unreadable: 2 }, "This Work is not in the argument library's link list, yet 2 files among the proposals and Papers could not be read, so how many references to the cards of this graph will stop resolving is not known."],
+  ["replace", { state: "not_member", broken: 2, unreadable: 1 }, "This Work is not in the argument library's link list, yet at least 2 references in proposals and Papers to cards the new graph no longer has will stop resolving; 1 file could not be read, so the real number may be higher."],
+] as const)("a Work outside the link list that is still cited: the %s card says so, as %j", async (mode, citations, text) => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ mode, citations })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe(text);
+});
+
+test("the link-list line and the non-member line are worded in Chinese too", async () => {
+  await i18n.changeLanguage("zh-CN");
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 0, links: 2, notes: 1 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-link-list")).not.toBeNull());
+  expect(ui("copilot-confirmation-link-list")?.textContent).toBe("论证库的链接清单里有 2 条连接、1 条 Audit Note 指向新图里不再有的卡片。它们会留在清单里，在被移除之前，下次重建论证库会失败。");
+  cleanup();
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "not_member", broken: 3 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("这篇文献不在论证库的链接清单里，但提案和论文中仍有 3 处对新图里不再有的卡片的引用将不再能解析。");
+});
+
 test("a clear says what is deleted and that it cannot be undone, and confirms with the page's own Clear label", async () => {
   current = snap("waiting-for-user", { confirmations: [argCard({ mode: "clear", next: { arguments: 0, figures: 0, edges: 0 } })] });
   await open();

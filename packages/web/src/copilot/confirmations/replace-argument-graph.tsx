@@ -5,31 +5,55 @@ import type { ConfirmationCardKind } from "./kind";
 
 type ReplaceArgumentGraphConfirmation = Extract<CopilotConfirmation, { action: "replace_argument_graph" }>;
 
+type Citations = ReplaceArgumentGraphConfirmation["citations"];
+
 /**
- * The argument graph's replace/clear the model asked for (argument graph ticket 09, prototype C's card): the work, what the
- * graph holds now (it is lost) and what it will hold. The Clear dialog of the page, widened to a whole-graph write.
+ * What the references of proposals and Papers to this graph's cards come to. A replace breaks only the references to cards
+ * the new graph no longer has, a clear all of them. A file that could not be read is said as "at least", never as zero. A Work
+ * outside the link list is said so (its references are counted all the same).
  */
-/**
- * What the references of the argument library to this graph's cards come to. A replace breaks only the references to cards
- * the new graph no longer has, a clear all of them. A file that could not be read is said as "at least", never as zero.
- */
-function citationsLine(t: TFunction, citations: Extract<ReplaceArgumentGraphConfirmation["citations"], { state: "member" }>, clearing: boolean): string {
+function citationsLine(t: TFunction, citations: Exclude<Citations, { state: "unknown" }>, clearing: boolean): string | null {
   const cards = t(clearing ? "copilot.confirmation.argumentCitationsCardsAll" : "copilot.confirmation.argumentCitationsCardsGone");
-  const { broken, unreadable = 0 } = citations;
-  if (unreadable === 0) return broken === 0 ? t("copilot.confirmation.argumentCitationsMemberNone", { cards }) : t("copilot.confirmation.argumentCitationsMember", { count: broken, cards });
+  const { broken = 0, unreadable = 0 } = citations;
   const files = t("copilot.confirmation.libraryMemberFiles", { count: unreadable });
+  if (citations.state === "not_member") {
+    if (broken === 0 && unreadable === 0) return null;
+    if (unreadable === 0) return t("copilot.confirmation.argumentCitationsNotMember", { count: broken, cards });
+    return broken === 0 ? t("copilot.confirmation.argumentCitationsNotMemberUnknownOnly", { files, cards }) : t("copilot.confirmation.argumentCitationsNotMemberUnknown", { count: broken, files, cards });
+  }
+  if (unreadable === 0) return broken === 0 ? t("copilot.confirmation.argumentCitationsMemberNone", { cards }) : t("copilot.confirmation.argumentCitationsMember", { count: broken, cards });
   return broken === 0 ? t("copilot.confirmation.argumentCitationsMemberUnknownOnly", { files, cards }) : t("copilot.confirmation.argumentCitationsMemberUnknown", { count: broken, files, cards });
 }
 
+/**
+ * The links and Audit Notes of the link list that point at cards which will be gone, in the member-removal card's words
+ * (the same count fragments); nothing when none does.
+ */
+function linkListLine(t: TFunction, citations: Extract<Citations, { state: "member" }>, clearing: boolean): string | null {
+  const { links = 0, notes = 0 } = citations;
+  if (links === 0 && notes === 0) return null;
+  const cards = t(clearing ? "copilot.confirmation.argumentCitationsCardsAll" : "copilot.confirmation.argumentCitationsCardsGone");
+  return t("copilot.confirmation.argumentCitationsLinkList", { links: t("copilot.confirmation.libraryMemberLinks", { count: links }), notes: t("copilot.confirmation.libraryMemberNotes", { count: notes }), cards });
+}
+
+/**
+ * The argument graph's replace/clear the model asked for (argument graph ticket 09, prototype C's card): the work, what the
+ * graph holds now (it is lost) and what it will hold, and what of the argument library would dangle. The Clear dialog of
+ * the page, widened to a whole-graph write.
+ */
 function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirmation }) {
   const { t } = useTranslation();
   const clearing = card.mode === "clear";
+  const citations = card.citations;
+  const references = citations.state === "unknown" ? null : citationsLine(t, citations, clearing);
+  const linkList = citations.state === "member" ? linkListLine(t, citations, clearing) : null;
   return <>
     <h3 data-ui="copilot-confirmation-title">{t(clearing ? "copilot.confirmation.clearArgument" : "copilot.confirmation.replaceArgument")}</h3>
     <p data-ui="copilot-confirmation-work">{card.label}</p>
     <p data-ui="copilot-confirmation-scope">{t(clearing ? "copilot.confirmation.clearArgumentScope" : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
-    {card.citations.state === "member" && <p data-ui="copilot-confirmation-citations">{citationsLine(t, card.citations, clearing)}</p>}
-    {card.citations.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
+    {references !== null && <p data-ui="copilot-confirmation-citations">{references}</p>}
+    {linkList !== null && <p data-ui="copilot-confirmation-link-list">{linkList}</p>}
+    {citations.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
   </>;
 }
 

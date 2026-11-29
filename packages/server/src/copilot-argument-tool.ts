@@ -55,8 +55,6 @@ import {
   type ArgumentFolderState,
   ArgumentLibraryFileError,
   argumentFolderPath,
-  brokenBy,
-  type ReferenceProfile,
   readArgumentFolder,
   readLegacyArgumentGraph,
   removeArgumentFile,
@@ -69,6 +67,7 @@ import {
   type WriteArgumentActionOutcome,
   writeArgumentForWork,
 } from "./argument-library-actions.js";
+import { type CitationStanding, citationImpactOf } from "./argument-library-operations.js";
 import {
   type CardCommit,
   type CardContent,
@@ -91,7 +90,7 @@ import {
 } from "./copilot-tool-kit.js";
 import { type ViewActionOutcome, viewOutcomeResult } from "./copilot-workspace-tool.js";
 import type { AsyncLock } from "./lock.js";
-import { runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
+import { canonicalScriptPath, runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
 
 export const ARGUMENT_TOOL_NAME = "argument";
 
@@ -137,36 +136,13 @@ export interface ArgumentOpDeps {
   work: (workId: string) => ArgumentWork | null | "error";
   undo: ArgumentUndoRegistry;
   /**
-   * Where the references of the argument library to this Work's cards stand (Q32): not a member, a member with the
-   * citations of each card, or not known. The argument-library data layer provides it (`citationStanding`); absent: the
+   * Where the references of the argument library to this Work's cards stand (Q32): the citations of each card (member or
+   * not), for a member also the links and Audit Notes on its cards, or not known. The argument-library data layer provides it (`citationStanding`); absent: the
    * card says `unknown`.
    */
   citations?: (workId: string, key: string) => CitationStanding;
   /** Runs the bundled `library check` for the `check` action; absent: only the workbench's own findings. */
   sci?: SciScriptRunner | undefined;
-}
-
-/**
- * What a Work's cite key stands for in the argument library. `member` carries the citations by card (not a count), so
- * the card can count what a replacement breaks (only the cards the new graph no longer has) and a digest of it binds
- * every one of them. `unknown`: the link list could not be read or is not usable, so even membership is not known.
- */
-export type CitationStanding =
-  | { state: "not_member" }
-  | { state: "member"; profile: ReferenceProfile }
-  | { state: "unknown" };
-
-/** The impact the card shows for a standing: a clear breaks every citation of the cards, a replace those of cards the new graph lacks. */
-export function citationImpactOf(
-  standing: CitationStanding,
-  surviving: ReadonlySet<string> = new Set()
-): CitationImpact {
-  if (standing.state !== "member") return standing;
-  return {
-    state: "member",
-    broken: brokenBy(standing.profile, surviving),
-    ...(standing.profile.unknown > 0 ? { unreadable: standing.profile.unknown } : {}),
-  };
 }
 
 export interface ArgumentToolContext extends ToolHostContext {
@@ -282,7 +258,9 @@ export function describeArgumentTarget(
     objectDigest: digest({
       fingerprint: loaded.fingerprint,
       key: loaded.key,
-      citations: standing.state === "member" ? standing.profile : standing.state,
+      // everything the card shows, not only the number it shows: the references by card, the links and notes by card
+      // (a state with nothing under it is just the state)
+      citations: standing.state === "unknown" ? standing.state : standing,
     }),
     citations: citationImpactOf(standing, surviving),
   };
@@ -1506,9 +1484,12 @@ export async function checkAnswer(
             signal
           )
         : null;
+      // The script names the folder by the path the runner gave it (links resolved), not by the one passed in: every
+      // reading of its lines below uses that one.
+      const named = canonicalScriptPath(folder);
       if (ran && (ran.status === "ok" || ran.status === "failed")) {
-        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, folder, file));
-        const verdict = graphRulesVerdict({ status: ran.status, stderr: ran.stderr }, folder);
+        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, named, file));
+        const verdict = graphRulesVerdict({ status: ran.status, stderr: ran.stderr }, named);
         graphRules = verdict.graphRules;
         if (verdict.graphRules === "ran")
           note =
@@ -1520,7 +1501,7 @@ export async function checkAnswer(
             "library check failed without an error line it could be read from, so it is not known whether the graph rules ran: the list is not a result. Run it with the sci tool to see its output.";
       } else if (ran && (ran.status === "timeout" || ran.status === "interrupted")) {
         // What the script printed before it was stopped is kept; none of it proves the graph rules ran.
-        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, folder, file));
+        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, named, file));
         note = `The graph rules did not run to the end: library check ${ran.status === "timeout" ? "timed out" : "was interrupted"}; the findings listed are what it printed before that (they may be incomplete).`;
       } else {
         note = `library check did not run (${ran ? ran.status : "no script runner here"}); only the workbench's own findings are listed. The graph rules did not run.`;
@@ -2260,8 +2241,9 @@ export function argumentReplaceOperation(
         return { ok: false, answer: { kind: "recheck_failed", cause, label: state.label } };
       }
       if (!again || again.objectDigest !== state.objectDigest) {
-        // the link list or a reference file that could be read when the card was shown cannot be now: a system error,
-        // never a change (as for every other kind)
+        // Only the link list is a system error here: it could be read when the card was shown and cannot be now (never a
+        // change, as for every other kind). A proposal or Paper file that could be read and cannot be now (or the other
+        // way round) is told by the card as the number of files that could not be read, so it is a change: expired.
         if (again?.citations.state === "unknown" && state.citations !== "unknown")
           return {
             ok: false,

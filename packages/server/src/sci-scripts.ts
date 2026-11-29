@@ -325,6 +325,16 @@ function resolvedPath(path: string): string {
   }
 }
 
+/**
+ * The path the runner hands a script for an absolute path argument: the one a script's own lines name it by. A caller
+ * that reads those lines (the argument check strips the folder from them, and recognizes which lines are about it) must
+ * use this and not the path it passed in, which differs as soon as a link lies on the way (a Project folder entered
+ * through a symbolic link).
+ */
+export function canonicalScriptPath(path: string): string {
+  return resolvedPath(path);
+}
+
 function within(parent: string, child: string): boolean {
   const rel = relative(parent, child);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -462,7 +472,7 @@ class Areas {
       return {
         problem: `${JSON.stringify(argument)} has a ".." segment: name the path without one (a link followed by ".." leads elsewhere than the text says)`,
       };
-    return { path: resolvedPath(resolve(this.cwd, argument)) };
+    return { path: canonicalScriptPath(resolve(this.cwd, argument)) };
   }
 
   /**

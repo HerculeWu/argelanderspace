@@ -17,6 +17,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
   type ArgumentLibraryReadResult,
+  type CitationImpact,
   keyAcceptedUpstream,
   LINK_LIST_FILE,
   type LibraryMember,
@@ -31,6 +32,7 @@ import {
   ArgumentLibraryFileError,
   argumentFolderName,
   argumentLibraryDir,
+  brokenBy,
   compareLibrary,
   hasProtoKey,
   LIBRARY_FILE,
@@ -45,6 +47,7 @@ import {
   type MemberInputs,
   memberFolderProblem,
   parseReferenceTarget,
+  type ReferenceProfile,
   readLibraryJson,
   readLinkList,
   readMemberInputs,
@@ -54,9 +57,8 @@ import {
   WRITING_DIR,
   writeLinkList,
 } from "@argelanderspace/core";
-import type { CitationStanding } from "./copilot-argument-tool.js";
 import type { AsyncLock } from "./lock.js";
-import type { SciScriptRunner } from "./sci-scripts.js";
+import { canonicalScriptPath, type SciScriptRunner } from "./sci-scripts.js";
 
 /** What the operations need of the workbench or of a CLI command's own process. */
 export interface ArgumentLibraryDeps {
@@ -139,33 +141,100 @@ function loadWorks(deps: ArgumentLibraryDeps): WorkRow[] | "error" {
 }
 
 /**
- * Where the references of proposals and Papers to a Work's cards stand, for the confirmation card of a replaced or
- * cleared argument graph (contracts "与 sci-skills 对齐" first clause: told before the action, never repaired). A key that
- * is not in the link list (or there is no list) is not a member: nothing of the library cites it. A link list that cannot
- * be read or used leaves even that unknown, never "not a member". For a member the citations are read by card, with the
- * files that could not be read counted apart (a file that cannot be read is never taken for no citations).
+ * What of the link list points at a member's cards: every cross-paper link with an end on the key (the key's end cards of
+ * it, one or two) and every Audit Note on one of its cards. The one place that counts them, so the card of a removed
+ * member and the card of a replaced or cleared graph say the same numbers in the same words.
+ */
+export interface LinkTouch {
+  links: string[][];
+  notes: string[];
+}
+
+export function linkTouch(
+  list: { links: readonly Link[]; notes: readonly Note[] },
+  key: string
+): LinkTouch {
+  return {
+    links: list.links
+      .filter((l) => l.from.paper === key || l.to.paper === key)
+      .map((l) => [
+        ...(l.from.paper === key ? [l.from.card] : []),
+        ...(l.to.paper === key ? [l.to.card] : []),
+      ]),
+    notes: list.notes.filter((n) => n.paper === key).map((n) => n.card),
+  };
+}
+
+/**
+ * What a Work's cite key stands for in the argument library, for the card of a replaced or cleared graph: the places
+ * of proposals and Papers that cite its cards (counted by card) whether or not it is a member (the link list may not list
+ * it while a reference still names it), and for a member the links and Audit Notes of the link list on its cards. A
+ * digest of the whole of it binds the card, so any change of what the user was told expires it. `unknown`: the link list
+ * could not be read or is not usable, so even membership is not known.
+ */
+export type CitationStanding =
+  | { state: "not_member"; profile: ReferenceProfile }
+  | ({ state: "member"; profile: ReferenceProfile } & LinkTouch)
+  | { state: "unknown" };
+
+/**
+ * The impact the card shows for a standing: a clear breaks every citation, link and Audit Note of the cards, a replace
+ * those of cards the new graph no longer has (`surviving`). A link counts once even when both ends are of this key, and
+ * is broken when either end is gone. Counts of zero are left out, as is `unreadable` when every file could be read.
+ */
+export function citationImpactOf(
+  standing: CitationStanding,
+  surviving: ReadonlySet<string> = new Set()
+): CitationImpact {
+  if (standing.state === "unknown") return standing;
+  const broken = brokenBy(standing.profile, surviving);
+  const unreadable = standing.profile.unknown > 0 ? { unreadable: standing.profile.unknown } : {};
+  if (standing.state === "not_member")
+    return { state: "not_member", ...(broken > 0 ? { broken } : {}), ...unreadable };
+  const links = standing.links.filter((ends) => ends.some((card) => !surviving.has(card))).length;
+  const notes = standing.notes.filter((card) => !surviving.has(card)).length;
+  return {
+    state: "member",
+    broken,
+    ...unreadable,
+    ...(links > 0 ? { links } : {}),
+    ...(notes > 0 ? { notes } : {}),
+  };
+}
+
+/**
+ * Where the references to a Work's cards stand (contracts "与 sci-skills 对齐" first clause: told before the action, never
+ * repaired). The proposals and Papers are always counted, member or not: a reference names a key, not a membership. A link
+ * list that cannot be read or used leaves everything unknown, never "not a member". A file that cannot be read is counted
+ * apart, never taken for no citations.
  */
 export function citationStanding(deps: ArgumentLibraryDeps, key: string): CitationStanding {
   const list = readLinkList(deps.paths.dataDir);
   if (list.state === "invalid") return { state: "unknown" };
+  const profile = readReferenceProfile(deps.projectRoot, key);
   if (list.state === "absent" || !list.list.papers.some((p) => p.key === key))
-    return { state: "not_member" };
-  return { state: "member", profile: readReferenceProfile(deps.projectRoot, key) };
+    return { state: "not_member", profile };
+  return { state: "member", profile, ...linkTouch(list.list, key) };
 }
 
 // ---- running the bundled scripts --------------------------------------------------------------------- //
 
-/** `error: …` lines of a script's stderr, without the data directory's absolute path in front of every one. */
+/**
+ * `error: …` lines of a script's stderr, without the library folder's absolute path in front of every one. The script
+ * names paths as the runner gave them (links resolved), so that spelling is stripped as well as the one passed in: a
+ * Project folder entered through a symbolic link must not leak this machine's path.
+ */
 function scriptProblems(stderr: string, dir: string): string[] {
+  const spellings = [...new Set([dir, canonicalScriptPath(dir)])];
   return stderr
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .map((line) =>
-      line
-        .replace(/^error: /, "")
-        .split(`${dir}${sep}`)
-        .join("")
+      spellings.reduce(
+        (text, spelling) => text.split(`${spelling}${sep}`).join(""),
+        line.replace(/^error: /, "")
+      )
     );
 }
 
@@ -524,8 +593,9 @@ export function describeRemoval(
   const work = works === "error" ? undefined : works.find((w) => w.citeKey === key);
   const references = readReferenceCount(deps.projectRoot, { key });
   const shownWork = work ? { id: work.id, title: work.title } : null;
-  const links = list.list.links.filter((l) => l.from.paper === key || l.to.paper === key).length;
-  const notes = list.list.notes.filter((n) => n.paper === key).length;
+  const touched = linkTouch(list.list, key);
+  const links = touched.links.length;
+  const notes = touched.notes.length;
   return {
     ok: true,
     impact: {

@@ -195,4 +195,20 @@ describe("the citation impact a replace card shows", () => {
     expect(CitationImpactSchema.safeParse({ state: "member" }).success).toBe(false);
     expect(CitationImpactSchema.safeParse({ state: "member", broken: -1 }).success).toBe(false);
   });
+
+  test("a member may say how many links and Audit Notes of the link list point at cards that will be gone", () => {
+    const ok = (v: unknown) => CitationImpactSchema.safeParse(v).success;
+    expect(ok({ state: "member", broken: 0, links: 2, notes: 1 })).toBe(true);
+    expect(ok({ state: "member", broken: 0, links: 0 })).toBe(false);
+    expect(ok({ state: "member", broken: 0, notes: -1 })).toBe(false);
+  });
+
+  test("a Work outside the link list may still be cited: the count is optional, and an old record without it still parses", () => {
+    const ok = (v: unknown) => CitationImpactSchema.safeParse(v).success;
+    expect(ok({ state: "not_member" })).toBe(true);
+    expect(ok({ state: "not_member", broken: 3 })).toBe(true);
+    expect(ok({ state: "not_member", unreadable: 1 })).toBe(true);
+    expect(ok({ state: "not_member", broken: 0 })).toBe(false);
+    expect(ok({ state: "not_member", links: 1 })).toBe(false);
+  });
 });

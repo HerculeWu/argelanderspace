@@ -4,7 +4,7 @@
  * cannot be read counted as unknown, never as zero.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +13,9 @@ import {
   countInProposal,
   namesTarget,
   parseReferenceTarget,
+  REFERENCE_FILE_MAX_BYTES,
   readReferenceCount,
+  readReferenceProfile,
 } from "../src/argument-library/references.js";
 
 const roots: string[] = [];
@@ -233,5 +235,29 @@ describe("the Project's files", () => {
       unknown: 0,
       files: [],
     });
+  });
+});
+
+describe("a reference file over the size limit is read by no one", () => {
+  it("is unknown with the reason too_large (never zero, never read into memory), in the count and in the profile", () => {
+    const root = project();
+    put(root, "proposals/p/round-1.json", { version: 1, cards: [{ kind: "library", id: "K:e" }] });
+    // a sparse file: the size is real, the disk and the memory it would take are not
+    put(root, "papers/x/argument.json", "");
+    truncateSync(join(root, "papers", "x", "argument.json"), REFERENCE_FILE_MAX_BYTES + 1);
+    const count = readReferenceCount(root, { key: "K" });
+    expect(count.known).toBe(1);
+    expect(count.unknown).toBe(1);
+    expect(count.files.find((f) => f.kind === "paper")).toEqual({
+      kind: "paper",
+      path: "papers/x/argument.json",
+      count: null,
+      problem: "too_large",
+    });
+    expect(readReferenceProfile(root, "K")).toMatchObject({ cards: { e: 1 }, unknown: 1 });
+  });
+
+  it("the limit is generous: 32 MB, so a real round or argument file is far below it", () => {
+    expect(REFERENCE_FILE_MAX_BYTES).toBe(32 * 1024 * 1024);
   });
 });

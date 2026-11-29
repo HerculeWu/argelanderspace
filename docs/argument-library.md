@@ -58,7 +58,7 @@
 
 ## 重建 `library.json`
 
-`rebuild` 的步骤（`rebuildLibrary`）：读清单 → 对每个成员逐个运行 `library check <成员文件夹>`（经 `sci run-script` 的运行器，随包脚本，读检查的护栏同 `sci`）→ 通过的成员进入合并；**不通过的不进 `library.json`，逐条列出原因**（脚本自己的 `error:` 行，去掉数据目录的绝对路径前缀）→ 只涉及留下的成员的连接与 Audit Note 照常合并，涉及被排除成员的不合并，数目如实报告（`droppedLinks`、`droppedNotes`）→ 经 `sci run-script-write` 运行 `library merge`。脚本对输入是「全部合格才写」，所以有被排除的成员时，合并的输入是同目录里的一个**点开头的临时清单**（`.links.json.rebuild.<pid>.<时间>.json`，保证 `dir` 的相对含义不变，用完删除，不会被监视当作文献文件夹）；**没有任何要排除的就直接把真正的 `links.json` 交给脚本**，所以输出与直接运行随包脚本逐字节相同（测试以两种方式钉住：无排除时与脚本对同一清单的输出比对，有排除时与脚本对一份手工过滤的清单的输出比对）。写入在运行器里原子（临时输出改名，运行器自己加论证库锁），不自动重建，也不因读而重建。
+`rebuild` 的步骤（`rebuildLibrary`）：读清单 → 对每个成员逐个运行 `library check <成员文件夹>`（经 `sci run-script` 的运行器，随包脚本，读检查的护栏同 `sci`）→ 通过的成员进入合并；**不通过的不进 `library.json`，逐条列出原因**（脚本自己的 `error:` 行，去掉论证库文件夹的绝对路径前缀；脚本打印的是运行器交给它的真实路径〔符号链接已解析〕，所以前缀按这个拼写剥，Project 文件夹经符号链接进入时也不漏本机路径）→ 只涉及留下的成员的连接与 Audit Note 照常合并，涉及被排除成员的不合并，数目如实报告（`droppedLinks`、`droppedNotes`）→ 经 `sci run-script-write` 运行 `library merge`。脚本对输入是「全部合格才写」，所以有被排除的成员时，合并的输入是同目录里的一个**点开头的临时清单**（`.links.json.rebuild.<16 位十六进制随机数>.json`，以独占方式创建、权限 0600，保证 `dir` 的相对含义不变，用完删除，不会被监视当作文献文件夹）；**没有任何要排除的就直接把真正的 `links.json` 交给脚本**，所以输出与直接运行随包脚本逐字节相同（测试以两种方式钉住：无排除时与脚本对同一清单的输出比对，有排除时与脚本对一份手工过滤的清单的输出比对）。写入在运行器里原子（临时输出改名，运行器自己加论证库锁），不自动重建，也不因读而重建。
 
 **成员校验的五种「没进来」**（`read` 的 `members[].leftOut.reason`；`read` 与 `rebuild` 的判断是同一个，一个成员不会在 `read` 里「只差重建」而在 `rebuild` 里被排除，反之亦然）：
 
@@ -90,7 +90,10 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - 提案：`kind: "library"` 的卡片，其 `id` 点名目标，每张一处；以及任何文本里**反引号**中的 `<键>:<卡片 id>`，每次出现一处（库卡片自己的 `id` 字段不重复数）。反引号里的形状对齐上游脚本：提案是 `proposal.mjs` 的 `CARD_REF`，Paper 是 `paper-argument.mjs` 的 `LIBRARY_REF`——反引号内不含空白，`<卡片 id>` 以 `//` 开头的（网址）不算，Paper 一侧还排除以 `/` 开头的；与上游不同只在键的部分：上游是 `[A-Za-z0-9._-]+`，这里是除空白、反引号与 `:` 外的任意字符，所以含 `&`、`+`、非 ASCII 字母的键也能数到。
 - Paper 论证图：每个 `grounds[].source` 点名目标算一处，每个 `sources` 条目点名目标算一处，文本里反引号中的 `<键>:<卡片 id>` 每次一处。同一张卡片在两处被点名就是两处。
 - 目标是键时数该成员的所有卡片（名字以 `<键>:` 开头）；是卡片时要求整个名字相等。名字按**字符串**比较，不由键构造正则，所以含 `&`、`+`、非 ASCII 字母的键与别的键一样可靠；`Smith2021b:x` 不算 `Smith2021` 的引用。
-- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随；包括顶层的 `proposals/`、`papers/` 本身是链接）、名字像 `round-N.json` / `argument.json` 却不是普通文件（文件夹、FIFO；不打开），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`/`not_regular_file`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
+- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随；包括顶层的 `proposals/`、`papers/` 本身是链接）、名字像 `round-N.json` / `argument.json` 却不是普通文件（文件夹、FIFO；不打开），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`/`not_regular_file`/`too_large`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
+- **读取上限**：一个提案或 Paper 文件超过 **32 MB**（core `REFERENCE_FILE_MAX_BYTES`；真实的 `round-N.json`、`argument.json` 远小于它）不读入内存：`readRegularFile` 在读之前用打开的句柄的 `fstat` 大小判断，超限抛 `ETOOBIG`，计为未知、原因 `too_large`，从不当 0；读的过程中涨过上限同样算。只有**引用计数**的读取设了上限；`argument.json`、`reading.json`、`links.json`、`library.json` 的读取没加（它们是工作台自己写、有 schema 的文件，各读取处对「读不了」的处置不同，统一加上限要逐处改并另议）。
+- **成本（现状，不是承诺）**：计数是同步的全量扫描——出确认卡时一次，卡上每次点击时一次，`argument_library.references` 每次调用一次——要遍历 `proposals/`、`papers/` 并把每个文件整份读入、解析、遍历所有字符串；没有缓存，也不是异步的，大 Project 上会阻塞事件循环。改为异步或缓存是另一件事，需单独立项。
+- **不论是否成员都数**：引用名字里的是键，不是成员身份；不在链接清单里的键同样被数（确认卡据此如实告知）。**ghost**：名字里的卡 id 本来就不在该成员的图里的引用，也被计为「会失效」（偏多的方向，保持）。
 
 这是供票 05（重读文献前的告知）、票 07（合并 Work、文献仓取入时的告知）与本票 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
 
