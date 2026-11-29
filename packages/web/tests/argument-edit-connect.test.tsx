@@ -10,6 +10,8 @@ import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { byKey, installServer, mount, q, ready, srv } from "./fixtures/argument-harness";
 
+const last = <T,>(list: T[]): T => list[list.length - 1] as T;
+
 vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());
 
 let drop: ((from: string, to: string, at: { x: number; y: number }) => void) | undefined;
@@ -69,7 +71,7 @@ describe("drag to connect", () => {
     await act(async () => fireEvent.click(role("backing")));
     await waitFor(() => expect(srv.puts).toHaveLength(1));
     expect(srv.puts[0]!.expected_fingerprint).toBe(fingerprint);
-    expect(srv.puts[0]!.argument.edges.at(-1)).toEqual({ from: "n-prior", to: "m-sim", role: "backing" });
+    expect(last(srv.puts[0]!.argument.edges)).toEqual({ from: "n-prior", to: "m-sim", role: "backing" });
     expect(chooser()).toBeNull();
     await waitFor(() => expect(q(container, '[data-ui="argument-graph-counts"]')!.textContent).toContain(`${count + 1} edges`));
     act(() => drop!("n-prior", "m-sim", { x: 300, y: 260 }));
@@ -143,6 +145,6 @@ describe("linking from the panel", () => {
     fireEvent.click(option!);
     await act(async () => fireEvent.click(q(container, '[data-ui="add-picked-argument"]')!));
     await waitFor(() => expect(srv.puts).toHaveLength(1));
-    expect(srv.puts[0]!.argument.edges.at(-1)).toEqual({ from: "r-width", to: "e-main", role: "grounds" });
+    expect(last(srv.puts[0]!.argument.edges)).toEqual({ from: "r-width", to: "e-main", role: "grounds" });
   });
 });

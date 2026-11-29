@@ -92,7 +92,7 @@ export const q = (root: ParentNode, selector: string) => root.querySelector<HTML
 export const ui = (root: ParentNode, id: string) => [...root.querySelectorAll<HTMLElement>(`[data-ui="${id}"]`)];
 export const byKey = (root: ParentNode, id: string, key: string) => ui(root, id).find((e) => e.getAttribute("data-ui-key") === key);
 
-export function mount(extra: { onOpenDoc?: (d: string, a?: string) => void } = {}) {
+export function mount(extra: { onOpenDoc?: (docId: string, anchor: string | null) => void } = {}) {
   const pages: (ArgumentPage | null)[] = [];
   const exits: number[] = [];
   const view = render(<ArgumentGraphMode workId={WORK_ID} work={WORK} onExit={() => exits.push(1)} onOpenDoc={extra.onOpenDoc ?? (() => {})} onPage={(p) => pages.push(p)} />);

@@ -6,7 +6,6 @@
  */
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sharedFile } from "./fixtures/argument-files";
 import { byKey, installServer, mount, q, ready, srv, titleOf } from "./fixtures/argument-harness";
 
 vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());

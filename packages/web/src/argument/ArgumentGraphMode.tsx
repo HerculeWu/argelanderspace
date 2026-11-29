@@ -275,11 +275,13 @@ export function ArgumentGraphMode({
     refocus.current = null;
     [...(rootRef.current?.querySelectorAll<HTMLElement>('[data-ui="argument-node"]') ?? [])].find((node) => node.getAttribute("data-ui-key") === id)?.focus();
   }, [selectedId]);
-  // Esc closes a floating panel. An open check popover takes the first Esc, and so does any layer above the panel.
+  // Esc closes a floating panel. An open check popover takes the first Esc, and so does any layer above the panel; a text field keeps its own.
   useEffect(() => {
     if (!overlay) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Esc in a text field belongs to the field (a draft being typed is not lost to a stray key)
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
       if (document.querySelector('[data-ui="argument-check-popover"], [data-ui="argument-role-chooser"], [data-ui="command-palette"], [role="dialog"][aria-modal="true"]')) return;
       closePanel();
     };
