@@ -256,7 +256,9 @@ function readReading(file: string): {
 /** The exact bytes of a Work's `reading.json`, `null` when there is none or it cannot be read. */
 export function readReadingBytes(dataDir: string, key: string): Buffer | null {
   try {
-    return readRegularFile(join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE));
+    return readRegularFile(
+      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE)
+    );
   } catch {
     return null;
   }

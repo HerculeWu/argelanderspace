@@ -17,22 +17,22 @@
 import {
   type ArgumentImpact,
   CARD_ID_PREFIX,
-  renameInReadingText,
-  type SharedArgumentFile,
   type CitationImpact,
   isSharedArgumentFile,
   type ReadingFile,
   readingMentions,
   renameInReading,
+  renameInReadingText,
+  type SharedArgumentFile,
   type SharedArgumentProblem,
 } from "@argelanderspace/contracts";
 import {
   type ArgumentFolderState,
-  type TwoFileWriteHooks,
   argumentFingerprint,
   argumentFolderName,
   readArgumentFolder,
   readReadingBytes,
+  type TwoFileWriteHooks,
   writeArgumentAndReading,
 } from "@argelanderspace/core";
 import type { WorkKey } from "./argument-library-actions.js";
@@ -176,7 +176,8 @@ export function verifiedRenames(
   claimed: ReadonlyMap<string, string>
 ): { ok: true } | { ok: false; problem: string } {
   if (claimed.size === 0) return { ok: true };
-  if (stored === null) return { ok: false, problem: "there is no stored file whose cards could be renamed" };
+  if (stored === null)
+    return { ok: false, problem: "there is no stored file whose cards could be renamed" };
   if (!isSharedArgumentFile(next)) return { ok: true }; // the write refuses it as a file anyway
   const before = new Map(stored.arguments.map((a) => [a.id, a]));
   const after = new Map(next.arguments.map((a) => [a.id, a]));
@@ -190,8 +191,10 @@ export function verifiedRenames(
     const newCard = after.get(to);
     if (!oldCard || afterIds.has(from))
       return { ok: false, problem: `${from} is not a card this file renames` };
-    if (!newCard || beforeIds.has(to)) return { ok: false, problem: `${to} is not a new card of this file` };
-    if (seen.has(from) || seen.has(to)) return { ok: false, problem: `${from} / ${to} are named twice` };
+    if (!newCard || beforeIds.has(to))
+      return { ok: false, problem: `${to} is not a new card of this file` };
+    if (seen.has(from) || seen.has(to))
+      return { ok: false, problem: `${from} / ${to} are named twice` };
     seen.add(from);
     seen.add(to);
     if (

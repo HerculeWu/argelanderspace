@@ -308,7 +308,10 @@ describe("PUT with renames: the server judges the renames itself", () => {
     });
   };
   const untouched = async (run: () => Promise<Response>) => {
-    const before = [readFileSync(join(folder(), "argument.json")), readFileSync(join(folder(), "reading.json"))];
+    const before = [
+      readFileSync(join(folder(), "argument.json")),
+      readFileSync(join(folder(), "reading.json")),
+    ];
     const res = await run();
     expect(res.status).toBe(400);
     expect(((await res.json()) as { renames_mismatch?: boolean }).renames_mismatch).toBe(true);
@@ -358,7 +361,11 @@ describe("PUT with renames: the server judges the renames itself", () => {
     seed();
     const before = readFileSync(join(folder(), "reading.json"));
     const read = await get();
-    const res = await put({ argument: graph(), expected_fingerprint: read.fingerprint, renames: [] });
+    const res = await put({
+      argument: graph(),
+      expected_fingerprint: read.fingerprint,
+      renames: [],
+    });
     expect(((await res.json()) as { changed: boolean }).changed).toBe(false);
     expect(readFileSync(join(folder(), "reading.json")).equals(before)).toBe(true);
   });
@@ -368,7 +375,9 @@ describe("PUT with renames: the server judges the renames itself", () => {
     seedFiles(text);
     const res = await request(graph(["m-a", "r-b", "r-c"]), [{ from: "r-a", to: "m-a" }]);
     expect(res.status).toBe(200);
-    expect(readFileSync(join(folder(), "reading.json"), "utf8")).toBe(text.replaceAll("r-a", "m-a"));
+    expect(readFileSync(join(folder(), "reading.json"), "utf8")).toBe(
+      text.replaceAll("r-a", "m-a")
+    );
   });
 });
 
