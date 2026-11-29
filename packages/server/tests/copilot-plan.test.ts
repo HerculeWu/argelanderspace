@@ -134,6 +134,7 @@ test("the plan tool is the only active tool and an agent edit goes to the named 
     "writer",
     "text",
     "argument",
+    "argument_library",
     "shelf",
     "subsession",
   ]);
@@ -316,6 +317,7 @@ test("unknown actions, extra fields, cross-plan moves and delete write nothing a
     "writer",
     "text",
     "argument",
+    "argument_library",
     "shelf",
     "subsession",
   ]);

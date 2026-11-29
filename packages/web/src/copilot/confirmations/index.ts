@@ -1,4 +1,5 @@
 import type { CopilotConfirmation } from "@argelanderspace/contracts";
+import { argumentLibraryRemoveMember } from "./argument-library-remove";
 import { editFile, runCommand, writeFile } from "./file-tools";
 import { deleteDoc } from "./delete-doc";
 import { deleteManuscript } from "./delete-manuscript";
@@ -23,6 +24,7 @@ export const CONFIRMATION_KINDS: ConfirmationCardKinds = {
   delete_doc: deleteDoc,
   refresh_arxiv_source: refreshArxivSource,
   replace_argument_graph: replaceArgumentGraph,
+  argument_library_remove_member: argumentLibraryRemoveMember,
   shelf_add: shelfAdd,
   shelf_take: shelfTake,
   shelf_delete: shelfDelete,

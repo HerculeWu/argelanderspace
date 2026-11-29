@@ -62,6 +62,7 @@ const FRAMES: Record<WsServerMessage["type"], WsServerMessage> = {
   "annotation.changed": { type: "annotation.changed", doc_id: "d1" } as unknown as WsServerMessage,
   "argument-graph.changed": { type: "argument-graph.changed", work_id: "w1" } as unknown as WsServerMessage,
   "argument.changed": { type: "argument.changed", cause: "external", work_id: "w1", key: "k1", at: "2026-11-28T00:00:00Z" },
+  "argument-library.changed": { type: "argument-library.changed", parts: ["library", "links"], at: "2026-11-29T00:00:00Z" },
   "writer.changed": { type: "writer.changed" } as unknown as WsServerMessage,
   "pdf-reading-position.changed": { type: "pdf-reading-position.changed", doc_id: "d1" } as unknown as WsServerMessage,
   "text-source.changed": { type: "text-source.changed", doc_id: "d1" } as unknown as WsServerMessage,

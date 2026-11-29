@@ -544,7 +544,8 @@ test("a PDF image larger than the room left in the window is refused whole with 
   // + 120 for the ticket 04 repair round 2 (bib refusal reasons in the import_works description: footprint +210 B)
   // + 512 for search_ads (release-0.2 ticket 09: footprint +896 B)
   // + 777 for the subsession tool (sci-skills-alignment ticket 10: footprint +1359 B) and + 65 for its repair round (the description says the unfinished report lists the writes: footprint +114 B, final footprint 83422 B): +842 in all
-  model.contextWindow = 47_051;
+  // + 1_715 for the argument_library tool (sci-skills-alignment ticket 08: footprint +3002 B, final footprint 86424 B)
+  model.contextWindow = 48_766;
   model.maxTokens = 1024;
   try {
     fx.script = [

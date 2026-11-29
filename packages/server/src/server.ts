@@ -459,6 +459,11 @@ export function createServer(opts: ServerOptions): RunningServer {
         }
       }
     },
+    // Sci-skills alignment ticket 08: `library.json`, the link list, `shorts/` or `writing/` of the argument library
+    // changed (the server's own write re-arrives here too: the page's reread is idempotent).
+    onArgumentLibraryFilesChange: (parts) => {
+      hub.broadcast({ type: "argument-library.changed", parts, at: new Date().toISOString() });
+    },
     // Stage 10: writer manuscripts/templates re-broadcast as writer.changed;
     // a templates-dir change carries cause:"template" without an id. The
     // server's own writes re-arrive here too — idempotent refetch precedent.

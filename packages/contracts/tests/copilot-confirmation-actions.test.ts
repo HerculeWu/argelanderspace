@@ -10,10 +10,11 @@ test("a decision names exactly the actions the cards have", () => {
   const decisions = CopilotConfirmationDecisionSchema.shape.action.options;
   expect(new Set(decisions)).toEqual(new Set(cards));
   expect(decisions).toHaveLength(cards.length);
-  expect(cards).toHaveLength(15);
-  // the fifteen of this version, by name (twelve business kinds — three of them the Shelf's, shelf ticket 07 — and the
-  // three file and command tool kinds)
+  expect(cards).toHaveLength(16);
+  // the sixteen of this version, by name (thirteen business kinds — three of them the Shelf's, shelf ticket 07, and the
+  // argument library's member removal, sci-skills-alignment ticket 08 — and the three file and command tool kinds)
   expect([...cards].sort()).toEqual([
+    "argument_library_remove_member",
     "delete_doc",
     "delete_mail",
     "delete_manuscript",

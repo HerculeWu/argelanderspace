@@ -237,6 +237,8 @@ export const CopilotOperationSchema = z
           "mail",
           /** A Shelf (文献仓) entry (shelf ticket 07): `id` is the entry id. */
           "shelf_entry",
+          /** A member of the Project's argument library (sci-skills-alignment ticket 08): `id` is its key. */
+          "library_member",
         ]),
         id: z.string(),
         planId: z.string().optional(),

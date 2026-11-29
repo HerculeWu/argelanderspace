@@ -1645,6 +1645,17 @@
         "delete": "删除文献仓条目",
         "take": "从文献仓取入"
       },
+      "argument_library": {
+        "read": "读取论证库",
+        "add_member": "向论证库加入成员",
+        "remove_member": "把成员移出论证库",
+        "write_links": "写入论证库的连接",
+        "write_notes": "写入论证库的 Audit Note",
+        "rebuild": "重建 library.json",
+        "card": "读取论证库的一张卡片",
+        "uses": "列出谁在用一张卡片",
+        "references": "统计对一个成员的引用"
+      },
       "sci": {
         "run_script": "运行研究技能的脚本",
         "run_script_write": "运行会写文件的研究技能脚本"
@@ -1727,7 +1738,17 @@
       "failedFile": "未能保存你的决定，没有运行或改动任何内容；请重试。",
       "expiredShelf": "你做决定前条目、项目或文献仓已变化，没有写入任何内容。",
       "failedShelf": "未能保存你的决定，没有改动任何内容；请重试。",
-      "unreadableShelf": "确认时的检查无法读取该条目或文献仓。这不是你的改动，没有写入任何内容。请重试。"
+      "unreadableShelf": "确认时的检查无法读取该条目或文献仓。这不是你的改动，没有写入任何内容。请重试。",
+      "removeLibraryMember": "把「{{label}}」移出论证库",
+      "libraryMemberScope": "该成员连同它的 {{links}} 条连接和 {{notes}} 条 Audit Note 一起从连接清单里移除。不会重建 library.json，这篇文献自己的文件夹也不动。",
+      "libraryMemberReferences": "提案和论文中有 {{count}} 处对它的卡片的引用将不再能解析。",
+      "libraryMemberReferencesUnknown": "提案和论文中至少有 {{count}} 处对它的卡片的引用将不再能解析；另有 {{unknown}} 个文件读不了，实际数目可能更多。",
+      "libraryMemberReferencesUnknownOnly": "有 {{unknown}} 个提案或论文文件读不了，所以不知道有多少处对它的卡片的引用将不再能解析。",
+      "libraryMemberWork": "文献：{{title}}",
+      "removeLibraryMemberConfirm": "移出",
+      "expiredArgumentLibrary": "你做决定前连接清单或引用该成员的文件已变化，未移出任何内容。",
+      "failedArgumentLibrary": "你的决定没有保存成功，未改动任何内容，请重试。",
+      "unreadableArgumentLibrary": "你确认时的检查没能读取连接清单或提案与论文。这不是你做的改动，未移出任何内容。请重试。"
     },
     "thinkingLevels": {
       "off": "关闭",
@@ -3013,7 +3034,13 @@
     "doneBodyArgument": "结果已返回命令行。",
     "deniedBodyArgument": "命令行收到错误码 denied；论证图没有改变。",
     "withdrawnBodyArgument": "论证图没有改变。",
-    "notDoneTitleArgument": "论证图没有改变"
+    "notDoneTitleArgument": "论证图没有改变",
+    "summaryRemoveLibraryMember": "把「{{label}}」移出论证库",
+    "doneTitleLibraryMember": "成员已移出",
+    "doneBodyLibraryMember": "结果已返回命令行。library.json 没有重建。",
+    "deniedBodyLibraryMember": "命令收到错误码 denied；成员没有移出。",
+    "withdrawnBodyLibraryMember": "成员没有移出。",
+    "notDoneTitleLibraryMember": "未移出任何内容"
   },
   "tutorial": {
     "ui": {

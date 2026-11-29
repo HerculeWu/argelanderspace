@@ -1,0 +1,94 @@
+# 论证库：成员、链接清单、`library.json` 与引用计数
+
+状态：已实施（2026-11-29，sci-skills 对齐票 08）。词汇见 [CONTEXT](../CONTEXT.md)「论证」（Argument Library、Audit Note、Short），取舍见 [ADR 0016](adr/0016-sci-skills-upstream-method.md)、[ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三、七款（含 2026-11-29 局部修订）。论文文件夹里的 `argument.json` / `reading.json` 的存取见 [argument-graph](argument-graph.md)「共享 schema 的新机制」；本页只写**库级**的东西：谁是成员、成员之间怎么连、`library.json` 怎么来、它旧了怎么看出来、有多少地方引用了某个成员的卡片。页面（票 09）、Short 与校准的专门操作不在本票：它们只被监视与列出文件名。
+
+## 一个 Project 一个论证库
+
+论证库就是 `<dataDir>/argument-library/` 这一个目录，不另设「库」对象，所以每个 Project 至多一个。目录里：
+
+| 条目 | 谁写 | 工作台怎么对待 |
+|---|---|---|
+| `<文件夹名>/`（`argument.json`、`reading.json`、`figures/`） | `read-a-paper`、页面、`argument` 操作 | 票 04 的存取；文件夹名由引用键得出（[argument-graph](argument-graph.md) 的「文件夹命名」） |
+| **`links.json`**（链接清单） | 用户或 agent，经下列操作或直接写文件 | 本票读写，见下 |
+| `library.json` | `library.mjs merge`（`rebuild` 或 agent 直接运行脚本） | 只读；`rebuild` 经运行器重建 |
+| `shorts/`、`writing/` | 研究技能 | 只监视、列出文件名，不读不写 |
+
+**链接清单的位置与名字：`argument-library/links.json`。** 理由：随包脚本运行器要求链接清单是论证库目录里的普通文件、其 `papers[].dir` 解析后也落在该目录内（票 03 的规则）；`links.json` 以 `.json` 结尾，而 `encodeCiteKeyForFolder` 拒绝一切以 `.json` 结尾的名字作文件夹名，所以它不会与任何文献文件夹重名，也不与 `library.json`、`shorts`、`writing` 冲突；票 04 的监视认文献文件夹靠「名字能解码成引用键」，`links.json` 解不出，所以不会被当成文献文件夹，它自己的变化走 `argument-library.changed` 的 `links` 部分。上游文档没有规定这个文件的名字（`merging.md` 只说「一个你写的 JSON 文件」），`skills/argelander-run-research-scripts` 的示例用的也是 `links.json`。
+
+**格式就是上游的链接清单**（`sci-skills/skills/build-argument-library/merging.md`）：
+
+```json
+{
+  "papers": [ { "key": "lee2024", "dir": "lee2024", "label": "Lee et al. 2024", "year": 2024 } ],
+  "links":  [ { "from": { "paper": "smith2021", "card": "e-width" }, "to": { "paper": "lee2024", "card": "n-width" }, "role": "grounds" } ],
+  "notes":  [ { "paper": "lee2024", "card": "n-width", "note": "Cites Smith et al. 2021 for ..." } ]
+}
+```
+
+- **成员** = `papers` 的一项：`key` 是 Work 的引用键（与 Work 的对应靠 `cite_key === key`；Work 被合并掉或删除后，成员仍在清单里，读时标出「没有 Work 带这个键」）；`dir` 是 `argumentFolderName(key)`（相对清单所在目录）；`label`、`year` 可省，省了就是上游的默认（键；`reading.json` 里的年份）。
+- 成员是**用户显式选定**的：`add_member` 一次一个 Work；不会把「有论证图的全部 Work」自动当作成员（CONTEXT）。
+- 工作台读写时**原样保留**清单里的未知键（顶层、成员、连接、记录都是）。写入是上游同样的文本（`JSON.stringify(v, null, 2)` 加换行），先写同目录的点开头临时文件再改名；写出的字节与原文件相同则不写。
+- 清单读不出、不是 JSON、没有可用的 `papers`/`links`/`notes` 时，读如实报告（`linkList.state: "invalid"`，原因类别 `unreadable` / `not_json` / `shape` 与问题清单）；**任何写都拒绝**（`error`），不重置、不修复、不覆盖。
+- 成员的 `key` 原样存储，哪怕上游脚本的 `KEY` 规则（`^[A-Za-z0-9._-]+$`）暂不接受它（含 `&`、`+`、非 ASCII 字母的引用键）：这样的键让上游的 `check` 与 `merge` 拒绝整份清单里的该项，所以见下文「重建」。
+
+## 操作（`argument_library` 领域）
+
+目录条目在 `packages/contracts/src/argument-library-catalog.ts`，参数与答案在 `argument-library-ops.ts`；Copilot 工具 `argument_library`、CLI `argelanderspace argument_library <名>` 与 `POST /api/operations/run` 都是它们的派生，共用 `packages/server/src/argument-library-operations.ts`。CLI 无工作台时在本进程里运行（同一套函数、自己的锁），有工作台时交给它；两条路径的 stdout 与退出码一致（测试逐字节比对）。
+
+| 操作 | effect | 确认 | 做什么 |
+|---|---|---|---|
+| `read` | read | none | 成员（Work、是否在 `library.json`、没进去的原因）、连接、Audit Note、`library.json` 的状态、统计、`shorts/` 与 `writing/` 的文件名、`links.json` 的指纹 |
+| `add_member` `{workId, label?, year?, expectedFingerprint}` | write | none | Work 的引用键加入 `papers`；已是成员则 `noop` |
+| `remove_member` `{key, expectedFingerprint}` | write | **card** | 成员连同它的连接与 Audit Note 移出清单；卡上写明会有几处引用失效 |
+| `write_links` `{links, expectedFingerprint}` | write | none | 整体替换 `links`；两端必须是成员且不在同一篇 |
+| `write_notes` `{notes, expectedFingerprint}` | write | none | 整体替换 `notes`；`paper` 必须是成员 |
+| `rebuild` | write | none | 调随包 `library merge` 重建 `library.json` |
+| `card` `{id}` / `uses` `{id}` | read | none | 随包 `library card` / `library uses` 的输出，`id` 是 `<key>:<card id>` |
+| `references` `{id}` | read | none | 引用计数，`id` 是键或 `<key>:<card id>` |
+
+**并发检查**：清单的四个写操作都要带 `expectedFingerprint`——`read` 给出的 `links.json` 字节的 SHA-256（没有文件时 `null`）；与现在的内容不符返回 `conflict`（带当前指纹）、零写入。同进程的写在论证库锁里串行（与 `library merge`、页面的 `argument.json` 写入同一把锁）；跨进程同时写同一个清单不支持（I013），外部 agent 直接改文件等同用户手改磁盘（契约第三款）。
+
+**哪些要确认卡，以及为什么**：只有 `remove_member`。它让清单丢掉成员的连接与 Audit Note（那是用户的判断，重建不回来），并使提案与 Paper 里对它的卡片的引用悬空，而这两样都不能由输入重建。`write_links` / `write_notes` 虽然整体替换，但调用方必须带着刚读到的指纹，它改的只是清单里的判断，不涉及清单之外的任何文件，所以不设卡；如果用户希望「覆盖非空清单」也要卡，加一个条件确认即可（`conditional` 的先例是 `argument.replace`），本票没有这样定。`rebuild` 只是用输入重写 `library.json`，与票 03 对 `library merge` 的补定（e）一致，不设卡。
+
+**确认卡的内容与绑定**：卡片种类 `argument_library_remove_member`（contracts `copilot.ts`；服务端 `copilot-confirmations/argument-library-remove.ts`；页面 `copilot/confirmations/argument-library-remove.tsx`）。卡上有成员的标签与 Work、将随之移出的连接数与 Audit Note 数、**引用计数**（`known` 与 `unknown`：有文件读不了时写「至少 N 处，另有 M 个文件读不了」，从不写成 0）。`objectDigest` 绑定 `links.json` 的指纹与引用计数（含各文件的计数），所以批准前清单有变、有提案或 Paper 文件的引用数变了，卡作废（`expired`，什么都没移除）；点击时的检查读不了数据是系统错误，不当作「已变化」。经 CLI 时卡片出现在运行中的工作台里（退出码 3 拒绝、4 中断、130 Ctrl-C，工作台未运行 `workbench_required`，见 [operation-catalog](operation-catalog.md)「确认卡」）。
+
+## 重建 `library.json`
+
+`rebuild` 的步骤（`rebuildLibrary`）：读清单 → 对每个成员逐个运行 `library check <成员文件夹>`（经 `sci run-script` 的运行器，随包脚本，读检查的护栏同 `sci`）→ 通过的成员进入合并；**不通过的不进 `library.json`，逐条列出原因**（脚本自己的 `error:` 行，去掉数据目录的绝对路径前缀）→ 只涉及留下的成员的连接与 Audit Note 照常合并，涉及被排除成员的不合并，数目如实报告（`droppedLinks`、`droppedNotes`）→ 经 `sci run-script-write` 运行 `library merge`。脚本对输入是「全部合格才写」，所以有被排除的成员时，合并的输入是同目录里的一个**点开头的临时清单**（`.links.json.rebuild.<pid>.<时间>.json`，保证 `dir` 的相对含义不变，用完删除，不会被监视当作文献文件夹）；**没有任何要排除的就直接把真正的 `links.json` 交给脚本**，所以输出与直接运行随包脚本逐字节相同（测试以两种方式钉住：无排除时与脚本对同一清单的输出比对，有排除时与脚本对一份手工过滤的清单的输出比对）。写入在运行器里原子（临时输出改名，运行器自己加论证库锁），不自动重建，也不因读而重建。
+
+**成员校验的四种「没进来」**（`read` 的 `members[].leftOut.reason`）：
+
+- `check_failed`：`library check` 不通过，`problems` 是脚本的逐条原因（缺 `reading.json`、不合 schema、有环而没有 Audit Note 点名……）。
+- `upstream_key_rule`：成员的引用键不满足上游 `KEY` 规则（含 `&`、`+`、非 ASCII 字母），说明为「上游 key 规则暂不接受」。**不绕过、不改随包脚本**（契约第七款；Q7 的代价就是上游要放宽字符集）：这样的成员留在清单里、读时如实报告、重建时被排除；上游放宽后（随包副本换成新提交）无需改动数据，重建即可。
+- `not_rebuilt`：通过检查，只是 `library.json` 是在它加入之前做的（或还没有 `library.json`）。
+- `check_unavailable`：没有随包脚本，或检查的调用被运行器拒绝（`detail` 说明），不能判断。
+
+## `library.json` 是否过期
+
+`read` 的 `library` 字段：`absent`（还没有）、`current`、`stale`（带 `reasons`）、`unknown`（有输入读不了，不能下结论，`unreadable` 列出）、`unreadable`（`library.json` 自己读不了）。**不重建、不写任何东西。**
+
+**做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（论文自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
+
+不比较的：`merge` 追加在卡片 Audit Note 末尾的跨文献环说明，以及指向已不存在的卡片的连接或记录（`merge` 运行时会报告）。**这个比较与脚本的输出形状绑在一起**：上游改了形状会让所有库变成「过期」（假阳性，安全方向）；测试用真脚本的输出钉住它（刚重建 → `current`；改论证、改身份、改 Audit Note、改连接、增删成员 → 各自 `stale` 并点名），并验证只改 mtime 不改内容仍是 `current`。
+
+## 引用计数
+
+给定一个键或 `<键>:<卡片 id>`，数出 Project 根下引用它的处数（core `argument-library/references.ts`：纯函数 `countInProposal`、`countInPaperArgument` 加读取层 `readReferenceCount`）。**口径**：
+
+- 范围：`proposals/<名>/round-N.json`（逐个，只认这个文件名形式）与 `papers/<paper>/argument.json`。进度记录（`round-N.progress.md`）、`table.md`、各 Version 不计。
+- 提案：`kind: "library"` 的卡片，其 `id` 点名目标，每张一处；以及任何文本里**反引号**中的 `<键>:<卡片 id>`，每次出现一处（库卡片自己的 `id` 字段不重复数）。
+- Paper 论证图：每个 `grounds[].source` 点名目标算一处，每个 `sources` 条目点名目标算一处，文本里反引号中的 `<键>:<卡片 id>` 每次一处。同一张卡片在两处被点名就是两处。
+- 目标是键时数该成员的所有卡片（名字以 `<键>:` 开头）；是卡片时要求整个名字相等。名字按**字符串**比较，不由键构造正则，所以含 `&`、`+`、非 ASCII 字母的键与别的键一样可靠；`Smith2021b:x` 不算 `Smith2021` 的引用。
+- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
+
+这是供票 05（重读文献前的告知）、票 07（合并 Work、文献仓取入时的告知）与本票 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
+
+## 监视、HTTP 与 WS
+
+- **磁盘监视**（`watch.ts`）：新增一个子指纹 `argumentLibraryFilesFingerprint`，按部分给出 `library.json`、`links.json` 的 `mtimeNs:size`，以及 `shorts/`、`writing/` 里文件名加戳的列表（`writing/` 到三层、至多 500 项；点开头的临时文件忽略）。回调 `onArgumentLibraryFilesChange(parts)` 一次轮询至多一次，`parts` 排序。论文文件夹仍是票 04 的 `onArgumentLibraryChange`，两者互不重复。
+- **WS**：`argument-library.changed {parts: ("library"|"links"|"shorts"|"writing")[], at}`。服务器自己的清单写入、重建立即广播（`parts` 单项），磁盘监视看到变化再广播一次（含外部 agent 或手改；页面的重读是幂等的）。web 的 `ws-bus.ts` 表与 `ws-bus.test.ts` 的穷尽表已登记。
+- **HTTP**（供票 09 的页面）：`GET /api/argument-library`（= `read` 的答案，`no-store`，不写、不重建）、`GET /api/argument-library/references?id=<键或键:卡片>`（`id` 不合格式 400）。写操作经 `POST /api/operations/run`（CLI 用）与 Copilot 工具，页面自己的写路由属于票 09。
+
+## 文件
+
+contracts：`argument-library-ops.ts`（链接清单与操作的参数、答案、WS）、`argument-library-catalog.ts`、`copilot.ts`（卡与记录）、`plan-ops.ts`（操作记录的 `library_member` 对象）。core：`argument-library/{link-list,references,library-state}.ts`。server：`argument-library-operations.ts`（读、写、重建、查询、引用计数的服务）、`argument-library-catalog-handlers.ts`（目录处理器与确认序列）、`copilot-argument-library-tool.ts`、`copilot-confirmations/argument-library-remove.ts`、`app.ts`（HTTP、运行时）、`local-operations.ts`（CLI 本进程）、`watch.ts`、`server.ts`。web：`copilot/confirmations/argument-library-remove.tsx`、`api/ws-bus.ts`、locales。测试与端到端：见各包 `argument-library-*` 测试与 `packages/app/scripts/cli-e2e-lib.mjs` 的 `argument_library` 一节。

@@ -34,17 +34,21 @@
  * accepted: the frontend reload is idempotent.
  */
 
-import { readdirSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { LINK_LIST_FILE } from "@argelanderspace/contracts";
 import {
   ARGUMENT_FILE,
   argumentGraphPath,
   argumentLibraryDir,
   decodeFolderName,
   FIGURES_DIR,
+  LIBRARY_FILE,
   listArgumentGraphWorkIds,
   plansPath,
   READING_FILE,
+  SHORTS_DIR,
+  WRITING_DIR,
 } from "@argelanderspace/core";
 import { intakeChecklistState } from "./intake-state.js";
 
@@ -75,6 +79,10 @@ export interface WatcherOptions {
    *  `argument.json`, `reading.json` or `figures/`) changed (created/rewritten/deleted — by the server's own PUT, a
    *  research skill or a hand edit), with those cite keys (decoded, sorted). Optional like the other domains. */
   onArgumentLibraryChange?: (keys: string[]) => void;
+  /** Called once per poll in which a file of the argument library beside the paper folders changed: `library.json`,
+   *  the link list (`links.json`), `shorts/` or `writing/` (a file created, rewritten or deleted in it, by the server, a
+   *  research skill or a hand edit), with the parts that changed. Optional like the other domains. */
+  onArgumentLibraryFilesChange?: (parts: ArgumentLibraryPart[]) => void;
   /** The Project root whose intake checklist (`argelanderspace-intake.md`) is watched for appearing, disappearing or
    *  becoming unreadable (project-intake ticket 06): existence only, never the content. Needs `onIntakeChange`. */
   projectRoot?: string;
@@ -94,6 +102,7 @@ export function startWatcher(opts: WatcherOptions): Watcher {
   let lastWriter = writerFingerprint(opts.dataDir);
   let lastGraphs = argumentGraphFingerprint(opts.dataDir);
   let lastLibraryFolders = argumentLibraryFingerprint(opts.dataDir);
+  let lastLibraryFiles = argumentLibraryFilesFingerprint(opts.dataDir);
   const intakeRoot = opts.onIntakeChange ? opts.projectRoot : undefined;
   let lastIntake = intakeRoot === undefined ? "" : intakeChecklistState(intakeRoot);
   const timer = setInterval(() => {
@@ -130,6 +139,12 @@ export function startWatcher(opts: WatcherOptions): Watcher {
     if (changedFolders.length > 0) {
       lastLibraryFolders = nextFolders;
       opts.onArgumentLibraryChange?.(changedFolders);
+    }
+    const nextFiles = argumentLibraryFilesFingerprint(opts.dataDir);
+    const changedFiles = changedKeys(lastLibraryFiles, nextFiles) as ArgumentLibraryPart[];
+    if (changedFiles.length > 0) {
+      lastLibraryFiles = nextFiles;
+      opts.onArgumentLibraryFilesChange?.(changedFiles);
     }
     if (intakeRoot !== undefined) {
       const nextIntake = intakeChecklistState(intakeRoot);
@@ -317,6 +332,42 @@ function argumentLibraryFingerprint(dataDir: string): Map<string, string> {
     }
     out.set(key, [argument, reading, figures].join("|"));
   }
+  return out;
+}
+
+/** The files of the argument library beside the paper folders: `library.json`, `links.json`, `shorts/`, `writing/`. */
+export type ArgumentLibraryPart = "library" | "links" | "shorts" | "writing";
+
+/**
+ * The fingerprint of the argument library's own files (sci-skills-alignment ticket 08), keyed by part: `library.json`, the
+ * link list, and the name+stamp lists of `shorts/` and (to three levels, at most 500 entries) `writing/`. Dot names
+ * (temporary files) are ignored; a part that does not exist has one fixed value, so its appearing is a change.
+ */
+function argumentLibraryFilesFingerprint(dataDir: string): Map<string, string> {
+  const library = argumentLibraryDir(dataDir);
+  const out = new Map<string, string>();
+  out.set("library", stamp(join(library, LIBRARY_FILE)));
+  out.set("links", stamp(join(library, LINK_LIST_FILE)));
+  const listing = (dir: string, depth: number, budget: { left: number }): string => {
+    let names: Dirent[];
+    try {
+      names = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return "-";
+    }
+    const parts: string[] = [];
+    for (const entry of names) {
+      if (entry.name.startsWith(".")) continue;
+      if (budget.left-- <= 0) break;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory())
+        parts.push(`${entry.name}/{${depth > 1 ? listing(path, depth - 1, budget) : ""}}`);
+      else parts.push(`${entry.name}=${stamp(path)}`);
+    }
+    return parts.sort().join(",");
+  };
+  out.set("shorts", listing(join(library, SHORTS_DIR), 1, { left: 500 }));
+  out.set("writing", listing(join(library, WRITING_DIR), 3, { left: 500 }));
   return out;
 }
 

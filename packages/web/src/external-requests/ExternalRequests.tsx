@@ -79,12 +79,14 @@ function summaryOf(t: TFunction, card: CopilotConfirmation): string {
   if (card.action === "delete_doc") return t("copilot.confirmation.deleteDoc", { id: card.object.id });
   if (card.action === "refresh_arxiv_source") return t("copilot.confirmation.refreshArxiv", { name: card.label });
   if (card.action === "replace_argument_graph") return t(card.mode === "clear" ? "externalRequests.summaryClearArgument" : "externalRequests.summaryReplaceArgument", { title: card.label });
+  if (card.action === "argument_library_remove_member") return t("externalRequests.summaryRemoveLibraryMember", { label: card.label });
   return card.action;
 }
 
 /** The words of an outcome for this card: the Doc delete's own, the arXiv source replacement's (ticket 06) or the argument graph's (ticket 08). */
 function outcomeText(t: TFunction, card: CopilotConfirmation, key: "doneTitle" | "doneBody" | "deniedBody" | "withdrawnBody" | "notDoneTitle"): string {
   if (card.action === "refresh_arxiv_source") return t(`externalRequests.${key}Refresh`);
+  if (card.action === "argument_library_remove_member") return t(`externalRequests.${key}LibraryMember`);
   if (card.action !== "replace_argument_graph") return t(`externalRequests.${key}`);
   switch (key) {
     case "doneTitle": return card.mode === "clear" ? t("externalRequests.doneTitleClearArgument") : t("externalRequests.doneTitleReplaceArgument");

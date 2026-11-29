@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ArgumentGraphSizeSchema, ArgumentViewActionSchema } from "./argument-copilot.js";
+import { ReferenceCountSchema } from "./argument-library-ops.js";
 import {
   type ArgumentContextSummary,
   ArgumentContextSummarySchema,
@@ -502,6 +503,31 @@ export type CopilotArgumentReplaceConfirmation = z.infer<
   typeof CopilotArgumentReplaceConfirmationSchema
 >;
 /**
+ * Removing a member from the Project's argument library (sci-skills-alignment ticket 08): the member leaves the link list
+ * together with its links and Audit Notes, and every proposal and Paper reference to its cards dangles. Bound by
+ * `objectDigest` to the link list's fingerprint and the reference count shown, so a change to either expires the card
+ * (`baseRev` is 0: the link list has no revision number). `references.unknown` counts the files that could not be read;
+ * the real number is at least `references.known`.
+ */
+export const CopilotArgumentLibraryRemoveConfirmationSchema = z
+  .object({
+    ...ConfirmationBase,
+    action: z.literal("argument_library_remove_member"),
+    object: z.object({ kind: z.literal("library_member"), id: z.string().min(1) }).strict(),
+    /** The member's label (its key when it has none). */
+    label: z.string(),
+    /** The Work that carries the key now, when one does. */
+    work: z.object({ id: z.string(), title: z.string() }).strict().nullable(),
+    links: z.number().int().nonnegative(),
+    notes: z.number().int().nonnegative(),
+    references: ReferenceCountSchema,
+    objectDigest: z.string().min(1),
+  })
+  .strict();
+export type CopilotArgumentLibraryRemoveConfirmation = z.infer<
+  typeof CopilotArgumentLibraryRemoveConfirmationSchema
+>;
+/**
  * Adding a Work to the Shelf, or replacing the Shelf's entries of the same paper (shelf ticket 07): the Add dialog the
  * model asked for. `request` is exactly what is sent when the user approves (the chosen Docs, the chosen annotation ids
  * of each, the argument graph and note switches): the service makes it from the model's request before the card exists,
@@ -588,6 +614,7 @@ const CONFIRMATION_CARD_SCHEMAS = [
   CopilotDocDeleteConfirmationSchema,
   CopilotManuscriptDeleteConfirmationSchema,
   CopilotArgumentReplaceConfirmationSchema,
+  CopilotArgumentLibraryRemoveConfirmationSchema,
   CopilotShelfAddConfirmationSchema,
   CopilotShelfTakeConfirmationSchema,
   CopilotShelfDeleteConfirmationSchema,
@@ -697,6 +724,13 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
       ...OperationConfirmationBase,
       action: z.literal("replace_argument_graph"),
       workId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      ...OperationConfirmationBase,
+      action: z.literal("argument_library_remove_member"),
+      key: z.string().min(1),
     })
     .strict(),
   z

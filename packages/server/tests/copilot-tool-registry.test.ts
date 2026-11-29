@@ -34,7 +34,17 @@ type Registry = typeof import("../src/copilot-tool-registry.js");
 type Gates = Parameters<Registry["promptSwitches"]>[0];
 type Deps = Parameters<Registry["assembleRunTools"]>[0]["deps"];
 
-const CAPS = ["library", "reader", "writer", "text", "mail", "argument", "shelf", "sci"] as const;
+const CAPS = [
+  "library",
+  "reader",
+  "writer",
+  "text",
+  "mail",
+  "argument",
+  "argumentLibrary",
+  "shelf",
+  "sci",
+] as const;
 type Cap = (typeof CAPS)[number];
 type Permission = "off" | "ask" | "auto";
 const SHARED = ["admitting", "track", "runId", "journal", "confirm"] as const;
@@ -47,6 +57,7 @@ const BUSINESS = [
   "text",
   "mail",
   "argument",
+  "argument_library",
   "shelf",
   "sci",
   "subsession",
@@ -131,6 +142,7 @@ function expectedNames(
     ...(has("text") ? ["text"] : []),
     ...(mail === "on" && has("mail") ? ["mail"] : []),
     ...(has("argument") ? ["argument"] : []),
+    ...(has("argumentLibrary") ? ["argument_library"] : []),
     ...(has("shelf") ? ["shelf"] : []),
     // the sci tool follows the file tools' permission: no file tools, or `off`, and it is not offered either
     ...(has("sci") && files && files.permission !== "off" ? ["sci"] : []),
@@ -432,6 +444,7 @@ describe("what each tool is given", () => {
     text: SHARED,
     mail: SHARED,
     argument: SHARED,
+    argument_library: SHARED,
     shelf: SHARED,
     sci: SHARED,
     subsession: SHARED,
@@ -468,6 +481,7 @@ describe("what each tool is given", () => {
       "text",
       "mail",
       "argument",
+      "argument_library",
       "shelf",
       "sci",
       "subsession",
@@ -561,6 +575,10 @@ describe("what each tool is given", () => {
     expect(argument.wrote).toBe(deps.wrote);
     await argument.viewAction({ action: "open_argument" });
     expect(viewAction).toHaveBeenLastCalledWith({ action: "open_argument" });
+
+    const argumentLibrary = of("argument_library");
+    expect(argumentLibrary.argumentLibrary).toBe(wb.argumentLibrary);
+    expect("viewAction" in argumentLibrary).toBe(false);
 
     const shelf = of("shelf");
     expect(shelf.shelf).toBe(wb.shelf);

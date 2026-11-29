@@ -238,7 +238,7 @@ describe("a Chinese graph in a real window", () => {
     mkdirSync(dirname(fileOf()), { recursive: true });
     writeFileSync(fileOf(), JSON.stringify(graph, null, 2));
     // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7): the instruction and tool schemas take almost all of it
-    await withWindow(Number(process.env.GAP_WINDOW ?? 46_354), async () => {
+    await withWindow(Number(process.env.GAP_WINDOW ?? 48_069), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

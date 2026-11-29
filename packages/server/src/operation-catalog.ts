@@ -12,6 +12,8 @@ import {
   type OperationId,
 } from "@argelanderspace/contracts";
 import { acquireContext, runAttachArxivOperation } from "./acquisition-operations.js";
+import { ARGUMENT_LIBRARY_HANDLERS } from "./argument-library-catalog-handlers.js";
+import type { ArgumentLibraryDeps } from "./argument-library-operations.js";
 import { runArgumentEdit, runArgumentRead, runArgumentReplace } from "./argument-operations.js";
 import type { ArgumentOpDeps } from "./copilot-argument-tool.js";
 import type { ReaderOpDeps } from "./copilot-reader-tool.js";
@@ -80,6 +82,8 @@ export interface OperationRuntime {
    * makes for itself. A runtime without one answers `unavailable`.
    */
   sci?: SciScriptRunner;
+  /** The Project's argument library (sci-skills-alignment ticket 08): link list, rebuild, lookups. Absent: those operations answer `unavailable`. */
+  argumentLibrary?: ArgumentLibraryDeps;
   /** Cancels a read that is waiting on ADS (the Copilot's Stop); a CLI request's abort comes as `OperationCall.signal`. */
   signal?: AbortSignal | undefined;
   /**
@@ -166,6 +170,7 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     if (!runtime.text) throw new Error("this runtime has no text Doc service");
     return runTextReadSource(runtime.text, params);
   },
+  ...ARGUMENT_LIBRARY_HANDLERS,
   "sci.run_script": (runtime, params, call) =>
     runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),
   "sci.run_script_write": (runtime, params, call) =>

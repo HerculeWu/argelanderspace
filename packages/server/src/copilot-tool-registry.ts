@@ -19,6 +19,10 @@ import {
 } from "@argelanderspace/contracts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { FilePromptContext, Workbench } from "./copilot.js";
+import {
+  ARGUMENT_LIBRARY_TOOL_NAME,
+  createArgumentLibraryTool,
+} from "./copilot-argument-library-tool.js";
 import { ARGUMENT_TOOL_NAME, createArgumentTool } from "./copilot-argument-tool.js";
 import { createFileTools, type FileToolsContext } from "./copilot-file-tools.js";
 import { createLibraryTool, LIBRARY_TOOL_NAME } from "./copilot-library-tool.js";
@@ -281,6 +285,20 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     }),
     create: (context) => one(ARGUMENT_TOOL_NAME, createArgumentTool(context)),
   } satisfies ToolEntry<Parameters<typeof createArgumentTool>[0]>,
+  {
+    id: ARGUMENT_LIBRARY_TOOL_NAME,
+    names: [ARGUMENT_LIBRARY_TOOL_NAME],
+    // The Project's argument library (sci-skills-alignment ticket 08): wherever the workbench gives it (its rebuild and
+    // lookups run the bundled scripts and answer `unavailable` where the program has none).
+    gate: (g) => !!g.workbench?.argumentLibrary,
+    requires: [PLAN_TOOL_NAME],
+    host: "full",
+    context: (host, _deps, { workbench }) => ({
+      ...host,
+      argumentLibrary: workbench.argumentLibrary as NonNullable<Workbench["argumentLibrary"]>,
+    }),
+    create: (context) => one(ARGUMENT_LIBRARY_TOOL_NAME, createArgumentLibraryTool(context)),
+  } satisfies ToolEntry<Parameters<typeof createArgumentLibraryTool>[0]>,
   {
     id: SHELF_TOOL_NAME,
     names: [SHELF_TOOL_NAME],

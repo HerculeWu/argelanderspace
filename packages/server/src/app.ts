@@ -135,6 +135,11 @@ import {
   type WorkKey,
   writeArgumentForWork,
 } from "./argument-library-actions.js";
+import {
+  type ArgumentLibraryDeps,
+  countReferences,
+  readArgumentLibrary,
+} from "./argument-library-operations.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
 import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
@@ -909,6 +914,20 @@ export function createApp(deps: AppDeps): Hono {
         observer,
       })
     : undefined;
+  // The Project's argument library (sci-skills-alignment ticket 08): link list, rebuild, lookups. The Copilot tool, the CLI
+  // route and the HTTP reads below share it, and so does the lock `library merge` runs in.
+  const argumentLibraryOps: ArgumentLibraryDeps = {
+    paths,
+    projectRoot,
+    lock: argumentLibraryLock,
+    sci: sciRunner,
+    onChanged: (part) =>
+      broadcast({
+        type: "argument-library.changed",
+        parts: [part],
+        at: new Date().toISOString(),
+      }),
+  };
   if (deps.operations) {
     mountOperationRoutes(app, {
       token: deps.operations.token,
@@ -919,6 +938,7 @@ export function createApp(deps: AppDeps): Hono {
         text: textDocs,
         confirm: externalRequests,
         ...(sciRunner ? { sci: sciRunner } : {}),
+        argumentLibrary: argumentLibraryOps,
         // A CLI request outlives Node's default HTTP header timeout (five minutes) if it waits longer than this for a
         // job; past it the command gets `pending` and the job goes on in this workbench.
         jobWaitMs: deps.operations.jobWaitMs ?? CLI_JOB_WAIT_MS,
@@ -963,6 +983,7 @@ export function createApp(deps: AppDeps): Hono {
     argument: argumentOps,
     // The sci tool (sci-skills-alignment ticket 03): the bundled research skills' scripts, as the CLI route runs them.
     ...(sciRunner ? { sci: sciRunner } : {}),
+    argumentLibrary: argumentLibraryOps,
     // The Shelf tool (shelf ticket 07): the routes' own writer, take and list.
     shelf: {
       writer: shelfWriter,
@@ -1881,6 +1902,23 @@ export function createApp(deps: AppDeps): Hono {
       const e = argumentFolderFailure(err);
       return c.json(e.body, e.status);
     }
+  });
+
+  // ---- GET /api/argument-library, /api/argument-library/references (the Project's library, ticket 08) ---------- //
+
+  // The same answer as the `argument_library.read` operation: members (and why one is not in library.json), links, Audit
+  // Notes, whether library.json is stale, counts, the fingerprint of links.json a write names. Nothing is written or
+  // rebuilt by a read. The writes are the operations (`POST /api/operations/run` for the CLI, the Copilot tool); a page's
+  // own write routes belong to the page (ticket 09).
+  app.get("/api/argument-library", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(await readArgumentLibrary(argumentLibraryOps));
+  });
+  app.get("/api/argument-library/references", (c) => {
+    c.header("Cache-Control", "no-store");
+    const id = c.req.query("id") ?? "";
+    const counted = countReferences(argumentLibraryOps, id);
+    return c.json(counted, counted.ok ? 200 : 400);
   });
 
   app.get("/api/works/:workId/argument/legacy", (c) => {

@@ -18,7 +18,7 @@
 - **磁盘监视**（`watch.ts`）：新增一个子指纹，按引用键给出每个论文文件夹的 `argument.json`、`reading.json` 的 `mtimeNs:size` 与 `figures/` 里各文件的名字加戳；回调带解码后的引用键（排序）。库自己的条目（`library.json`、`shorts/`、`writing/`）、临时文件与写法不规范的文件夹名不触发；旧的 `argument-graphs/` 子指纹照旧。`proposals/`、`papers/` 的监视是后续票。
 - **出处解析**（contracts `argument-source.ts`，纯函数）：`resolveArgumentSource(text, ir)` 把 `Sect. 3.2`、`Section 3`、`§3.2`、`Appendix A`、`Fig. 4`、`Figs. 4 and 5`、`Fig. 4a`、`Table 2`、`Table II`、`Eq. (7)`、`Eq. (A3)` 一类字符串对着主 Doc 的 IR 解析成 `{kind, anchor, number}`（`anchor` 是 IR 的节/块 id，即 `Workspace.openDoc(docId, anchor)` 要的）；字符串里有多处只解析第一处；面板字母（`4a`、`4(b)`）在 Doc 没有按该字母编号时忽略；解析不出（不是位置、Doc 没有这个编号、没有编号的 PDF Doc）返回 `null`，页面只显示文字、不报错。按阅读顺序第一个同种同号的位置生效。卡片 id、判定、文件路径一类的出处不是文献里的位置，同样返回 `null`，由调用方另行处理。结果不保存。
 - **代码**：contracts `argument-library.ts`、`argument-source.ts`、`sci-skills/`；core `argument-library/{folder-name,store}.ts`；server `argument-library-actions.ts`、`app.ts` 的 `/argument` 路由、`watch.ts`、`server.ts` 的外部写入广播。
-- **本票不做**：操作、Copilot 工具与 CLI（票 05）；页面与手动编辑、论证检查、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07）；论证库成员与 `library.json`（票 08）。
+- **本票不做**：操作、Copilot 工具与 CLI（票 05）；页面与手动编辑、论证检查、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07）；论证库成员、链接清单与 `library.json`（票 08，已落地，见 [argument-library](argument-library.md)）。
 
 ## 存储
 

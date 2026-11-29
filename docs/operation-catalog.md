@@ -153,6 +153,9 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `reader.create_pdf_annotation` / `update_pdf_annotation` / `delete_pdf_annotation` | write | none | PDF 工作台标注增改删，CLI 在 `annotation create-pdf|update-pdf|delete-pdf`（票 07） |
 | `sci.run_script` | read | none | 用运行工作台的 Node 运行随包研究技能里一个只读脚本命令（sci-skills 对齐票 03），见「Sci 领域」 |
 | `sci.run_script_write` | write | none | 同上，写文件的三个命令（`library merge`、`progress init`、`proposal convert`） |
+| `argument_library.read` / `references` / `card` / `uses` | read | none | 论证库的读取、引用计数与卡片查询（sci-skills 对齐票 08），见「论证库领域」 |
+| `argument_library.add_member` / `write_links` / `write_notes` / `rebuild` | write | none | 链接清单的成员、连接、Audit Note 与 `library.json` 的重建（票 08） |
+| `argument_library.remove_member` | write | card | 移出成员，卡上写明会有几处引用失效（票 08） |
 
 ## 探索领域与 ADS 只读搜索（票 09）
 
@@ -285,6 +288,15 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 **测试**（第二轮增补，`sci-scripts.test.ts` 的 `what is checked is what the script gets`：审查的三个 B1 复现〔`data/../library.json`、`data/../secret.progress.md`、`papers/aalink/../../library.json` 与 `…/annotations/x.jsonl`〕及 `--library`、`--root`、merge 链接清单里的 `..` 都是被拒用例，并断言输出里没有外部内容；指向 Project 内允许位置、不含 `..` 的链接仍可用，指向根外或 dataDir 受限位置的被拒；用一个只打印 `argv` 的脚本副本证明交给脚本的是解析后的绝对路径、名字类参数原样；绝对路径与 Project 根经链接到达时写命令的推导位置；B2〔`pp -> rp`、`rp/x -> 根外`，`judgements ["pp"]`、`status ["pp/"]`〕、B3〔`papers/evil/argument.json -> 根外`，`library check ["papers/evil"]`〕与 `paper` 各命令的目录、`proposals/<name>/` 旁的链接；遍历的 5000 条目与 3 层上限、`proposals` 不看更深；`--root` 只检查 `proposals/`；FIFO 与目录作链接清单被拒且调用及时返回（用例带超时）；merge 保留权限位、新建按 umask；每条都做过变异核查，见票据）。修复轮增补：三个写位置的拒绝〔审查的三个 B1 复现：覆盖 `argument-library/<key>/argument.json`、`proposals/demo/round-1.json`、`notes.md`〕、已有任何目录项的拒绝〔审查的三个 B2 复现：悬空链接指到根外、指进 `<dataDir>/annotations/`、convert 输出位置是悬空链接，并断言链接目标处没有文件被创建；另有硬链接、目录、普通文件、`proposals/<name>` 是链接〕、dataDir 在 Project 根外的论证库可写、读范围、merge 原子性与锁、链接清单的 `dir`、`proposals` 下的链接、stdin 字节、多字节截断、Copilot 许可与预算、用户日志观察器；cli 的 SIGTERM 测试用命名管道让脚本挂起，再给命令发 TERM）：server `sci-scripts.test.ts`（五个脚本各一个只读命令真跑、三个写命令各一次、脚本自己的失败、白名单外脚本与命令、读写操作互拒、路径越界〔读、选项、符号链接、写目标、dataDir 自己的文件、符号链接叶子〕、选项与个数、运行前核对〔改脚本、改它 import 的 `json-schema.mjs`、改 schema、缺文件、缺记录项、记录坏〕、超时、输出截断、cwd/Node/无 shell/最小环境/stdin、Stop、三个入口答案相同：本进程运行时、工作台路由、Copilot 工具）；参数规则表与各脚本自己的 usage 行的对照也在其中；contracts `sci-scripts.test.ts`（表与脚本）；cli `sci-operations.test.ts`（真实 `bin.js`：帮助、退出码 2、无工作台、经工作台、从别的目录运行）；`copilot-tool-registry.test.ts` 与 `copilot-prompt-skills.test.ts`（工具集、提示词两句话、窗口预算）。e2e（`cli-e2e-lib.mjs`，不进 `-r test`）：两条路径各跑 `sci run-script` / `run-script-write` 的读、写、越界、脚本失败、写 dataDir 自己的文件，无工作台一路另用不含 `node` 的 `PATH` 再跑一遍（npm 安装形态下的「不依赖用户机器上的 Node」证据）；桌面包冒烟脚本加了同样的检查，**未在真实桌面包里跑过**（本机无法打 Tauri 包，只做了语法检查）。
 
+## 论证库领域（sci-skills 对齐票 08）
+
+九个条目，域名 `argument_library`（Copilot 工具同名，CLI 组 `argument_library`，名字不另设覆盖）：`read`、`add_member`、`remove_member`、`write_links`、`write_notes`、`rebuild`、`card`、`uses`、`references`。条目在 `contracts/src/argument-library-catalog.ts`，处理器与确认序列在 `server/src/argument-library-catalog-handlers.ts`，服务在 `argument-library-operations.ts`；数据格式、过期判断、引用计数的口径、监视与 HTTP 见 [argument-library](argument-library.md)。
+
+- **确认**：只有 `remove_member` 是 `card`（卡种 `argument_library_remove_member`）：成员连同它的连接与 Audit Note 离开清单，并使提案与 Paper 对它的卡片的引用悬空，这些不能由输入重建；卡上是连接数、Audit Note 数与引用计数（读不了的文件写作「至少 N 处」，不当作 0），`objectDigest` 绑定 `links.json` 的指纹与引用计数。无工作台时 CLI 答 `workbench_required`（退出 1，零写入）；其余写不设卡（理由见 argument-library）。
+- **并发**：清单的四个写操作都必须带 `expectedFingerprint`（`read` 给出的 `links.json` 字节的 SHA-256，没有文件时 `null`），不符返回 `conflict` 与当前指纹，零写入；清单读不出、不合格式时如实报告，写一律拒绝，不重置不覆盖。
+- **运行器**：`rebuild`、`card`、`uses` 与成员校验（`library check`）经同一个 `SciScriptRunner`（`sci run-script` / `run-script-write` 的运行器，随包脚本，护栏相同）；没有随包脚本的运行时答 `unavailable`。`rebuild` 在运行器里加论证库锁、原子，输出与直接运行随包脚本逐字节相同。CLI 本进程路径需要 Project 根（工作目录）与随包目录，`createLocalOperationRuntime` 的 `sciScripts` 接缝给出，缺它时这九个操作答 `unavailable`。
+- **Copilot 工具** `argument_library`：九个动作；工具 schema 是手写的（`copilot-argument-library-tool.ts`），参数与目录的 zod 一致；无工作台提供它（headless）时不提供该工具。操作记录的对象种类多了 `library_member`。
+
 ## 操作说明（票 12）
 
 七份随包说明（`skills/argelander-*`；第七份是 sci-skills 对齐票 03 的 `argelander-run-research-scripts`）和 `skills/README.md` 用操作名写步骤：每步给出 Copilot 的工具动作与外部 agent 的 CLI 命令，一份服务两个入口。Copilot 载入全部七份（`COPILOT_SKILL_NAMES` 白名单已删，`loadBundledSkills` 载入目录里的全部）。Plan、Writer、Mail、文献仓不写说明。没有操作可用的事，说明里明说：Copilot 不能写 note/tags/标记、不能 `ingest` 本机 LaTeX 源（把命令交给用户），外部 agent 不能创建 Plan 与 Task（迁入里只写计划草案，由 Copilot 创建）。说明里仍有几处不经目录的旧命令（`search`、`list`、`read`、`show`、`ref`、`annot`、`pdf-path`、`ingest`、`library build`、`note`、`label`），都是冻结面或没有对应操作的命令。
@@ -297,7 +309,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## CLI 命令一览与 Copilot 对照（票 15）
 
-目录现有 37 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`argument get`、`argument put`、`pdf-path`（共 16 个，行为与冻结面不变），以及不属于目录的 `agent-plugin`（票 14）。
+目录现有 46 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`argument get`、`argument put`、`pdf-path`（共 16 个，行为与冻结面不变），以及不属于目录的 `agent-plugin`（票 14）。
 
 | 操作 | CLI 命令 | Copilot（工具 · 动作） | effect | 确认 |
 |---|---|---|---|---|
@@ -338,6 +350,15 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `reader.delete_pdf_annotation` | `annotation delete-pdf` | `reader` · `delete_pdf_annotation` | write | — |
 | `sci.run_script` | `sci run-script` | `sci` · `run_script` | read | — |
 | `sci.run_script_write` | `sci run-script-write` | `sci` · `run_script_write` | write | — |
+| `argument_library.read` | `argument_library read` | `argument_library` · `read` | read | — |
+| `argument_library.add_member` | `argument_library add-member` | `argument_library` · `add_member` | write | — |
+| `argument_library.remove_member` | `argument_library remove-member` | `argument_library` · `remove_member` | write | 卡 |
+| `argument_library.write_links` | `argument_library write-links` | `argument_library` · `write_links` | write | — |
+| `argument_library.write_notes` | `argument_library write-notes` | `argument_library` · `write_notes` | write | — |
+| `argument_library.rebuild` | `argument_library rebuild` | `argument_library` · `rebuild` | write | — |
+| `argument_library.card` | `argument_library card` | `argument_library` · `card` | read | — |
+| `argument_library.uses` | `argument_library uses` | `argument_library` · `uses` | read | — |
+| `argument_library.references` | `argument_library references` | `argument_library` · `references` | read | — |
 
 **`ingest --figure-dpi`**（2026-10-29 用户裁决）：该选项保留接收、说明忽略。`ingest --help` 写「accepted for compatibility and ignored (figures are kept as vector)」，不再带默认值 200；传入不报错、行为不变（[tex-pipeline](tex-pipeline.md) 里已有同一说明）。旧定位：help 写「DPI for rasterising vector figures (default 200)」，与图已改为矢量 SVG 的事实不符；原因：用户选择不接线、不移除，只改说明。
 
@@ -345,7 +366,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 `packages/app/scripts/cli-e2e-lib.mjs`（入口：`smoke-pack.mjs` 第 7 节，在刚打包、干净安装出的 `bin.js` 上跑；`smoke-cli.mjs` 在仓库自己的 `packages/app/dist` 上跑同一组检查，不打包，开发时用）。**不进 `pnpm -r test`**，与 `smoke-pack.mjs` 同一定位（需要先 `corepack pnpm -r build`，起真实子进程与工作台）。隔离：临时 HOME/XDG、无会话总线（凭据库找不到钥匙串）、教程示例的临时拷贝作数据目录、合成 PDF 与 .bib；**不联网**：每个子进程预载 `--import netblock.mjs`，把非回环的 `fetch` 换成记录主机名的拒绝，所以 ADS（没有保存的 token，答 `no_token`，根本不发请求）与 arXiv/Crossref/OpenAlex 的操作只测到「要出门为止」，其成功答案由 server 测试以桩 HTTP 覆盖。
 
-- **目录命令**（37 个）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear` 都走卡。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
+- **目录命令**（46 个）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear` 都走卡。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
 - **既有 16 个命令**各跑一次（`ingest` 需要 TeX Live，缺则明说跳过），加 `agent-plugin`；`ingest --figure-dpi 300` 被接收。
 - **操作说明里的每条命令**：用 `extractSkillCommands`（票 12 的模块）从安装包里的 `dist/skills`（README 与七份 SKILL.md）取出，把 `<占位符>` 按选项与位置填成固定夹具的值（有状态的值，如标注的 `--rev`、论证图的 `--expected-rev`，在每条命令前现读），在另一份数据拷贝、无工作台下真实执行。通过条件：到了处理器——无 commander 用法错误、无堆栈、退出码为 0 或 1（`--help` 要有 Usage；只写了命令名而无选项的提及，答退出 2 的参数清单即可）；`not_found`、`conflict`、`workbench_required` 这类操作自己的答案算答案，逐条列在 `cli-e2e-commands.txt`。填不出占位符是失败（说明引入了新的占位符，要补夹具）。
 - 输出：每条检查一行 PASS/FAIL，每条命令的退出码与 status 写进证据目录的 `cli-e2e-commands.txt`，末尾报告被拦截的网络请求数与主机。

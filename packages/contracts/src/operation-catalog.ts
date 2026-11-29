@@ -15,6 +15,7 @@ import {
   ARGUMENT_UNDO_DELETE_OPERATION,
   ARGUMENT_UPDATE_OPERATION,
 } from "./argument-catalog.js";
+import { ARGUMENT_LIBRARY_OPERATIONS } from "./argument-library-catalog.js";
 import {
   DISCOVERY_EXPLORE_OPERATION,
   DISCOVERY_SEARCH_ADS_OPERATION,
@@ -90,6 +91,7 @@ export const OPERATION_CATALOG = [
   READER_DELETE_PDF_ANNOTATION_OPERATION,
   SCI_RUN_SCRIPT_OPERATION,
   SCI_RUN_SCRIPT_WRITE_OPERATION,
+  ...ARGUMENT_LIBRARY_OPERATIONS,
 ] as const;
 export type CatalogOperation = (typeof OPERATION_CATALOG)[number];
 export type OperationId = CatalogOperation["id"];

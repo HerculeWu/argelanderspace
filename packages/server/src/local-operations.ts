@@ -185,16 +185,29 @@ export function createLocalOperationRuntime(
     },
     undo: new ArgumentUndoRegistry(),
   };
+  // The research skills (ticket 03) and the argument library built on them (ticket 08): one lock for the command, so the
+  // runner's `library merge` and the link-list writes exclude each other. The Project folder is the working directory.
+  const argumentLibraryLock = new AsyncLock();
+  const sci = seams.sciScripts
+    ? createSciScriptRunner({
+        researchSkillsDir: seams.sciScripts.researchSkillsDir,
+        projectRoot: seams.sciScripts.projectRoot,
+        dataDir: paths.dataDir,
+        libraryLock: argumentLibraryLock,
+      })
+    : undefined;
   return {
     library,
     argument,
+    ...(sci ? { sci } : {}),
     ...(seams.sciScripts
       ? {
-          sci: createSciScriptRunner({
-            researchSkillsDir: seams.sciScripts.researchSkillsDir,
+          argumentLibrary: {
+            paths,
             projectRoot: seams.sciScripts.projectRoot,
-            dataDir: paths.dataDir,
-          }),
+            lock: argumentLibraryLock,
+            sci,
+          },
         }
       : {}),
     reader: createReaderOps({ paths, annotationAccess, pdfAccess, docMutations }),

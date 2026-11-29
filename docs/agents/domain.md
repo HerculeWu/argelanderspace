@@ -32,6 +32,7 @@
 | Reader、标注 target/canonical text、共同 epoch、资产与草稿 | [annotations](../annotations.md)；数据保护和冻结 CLI 全文在 [contracts](../contracts.md) |
 | 科研计划页面、plans 存储、未来 agent 计划接口 | [plans](../plans.md) |
 | 论证图的存储、schema、审计、HTTP 与 WS、画布、视图与编辑、CLI、Copilot 工具、Work 合并跟随 | [argument-graph](../argument-graph.md)；数据保护边界在 [contracts](../contracts.md) |
+| 论证库：成员与链接清单（`links.json`）、`library.json` 的重建与过期判断、成员校验、引用计数、`argument_library` 操作、监视 | [argument-library](../argument-library.md)；数据保护在 [contracts](../contracts.md)「与 sci-skills 对齐」 |
 | ADS 探索、saved-only 库图与缓存自愈 | [discovery](../discovery.md) |
 | Writer 工作流、共享预览、陈旧保护与兼容性 | [writer](../writer.md)；文件协议用既有 [writer-data-model](../writer-data-model.md)；共享管线另读 tex-pipeline |
 | 构建、测试、打包、依赖与迁移教训 | [engineering](../engineering.md) |

@@ -5,7 +5,7 @@
 //
 // What it proves, on isolated data only (a temp HOME/XDG, a copy of the packaged tutorial sample as the data
 // directory, a synthetic PDF and a synthetic .bib; nothing of the real HOME, credential store or library is read):
-//   1. Every catalog command (the 35 of OPERATION_CATALOG, derived by the same `operationCliPath` the CLI uses) is run
+//   1. Every catalog command (the 46 of OPERATION_CATALOG, derived by the same `operationCliPath` the CLI uses) is run
 //      on the two paths: no workbench running (the operation runs in the command's own process) and a workbench
 //      running for the data directory (the command is handed to it). A confirmation card is decided over the page
 //      interface (`POST /api/external-requests/:id/decision`, with the Origin a page sends): approve, deny, Ctrl-C
@@ -804,6 +804,175 @@ export async function runCliE2E(o) {
             status: "ok",
           });
         }
+      }
+
+      // argument_library: the Project's argument library (sci-skills-alignment ticket 08): the Work imported above is the
+      // member (its cite key names the folder), its paper folder is the synthetic one; members, links, Audit Notes, the
+      // rebuild of library.json by the bundled script, the lookups, the references and the removal (a card)
+      const libraryRows = parseJson(readFileSync(join(dataDir, "library", "library.json"), "utf8"));
+      const memberKey = libraryRows?.works?.find((w) => w.id === bibWork)?.cite_key;
+      check(
+        typeof memberKey === "string" && memberKey !== "",
+        tag("the imported Work has a cite key"),
+        String(memberKey)
+      );
+      const memberDir = join(dataDir, "argument-library", memberKey);
+      mkdirSync(memberDir, { recursive: true });
+      {
+        const graph = parseJson(readFileSync(sciPaperFiles.argument, "utf8"));
+        graph.paper.id = memberKey;
+        writeFileSync(join(memberDir, "argument.json"), JSON.stringify(graph));
+        cpSync(sciPaperFiles.reading, join(memberDir, "reading.json"));
+      }
+      const LIB = "argument_library";
+      const libRead = await c([LIB, "read"], "argument_library read: no link list yet", {
+        code: 0,
+        status: "ok",
+      });
+      check(libRead.json?.linkList?.state === "absent", tag("the library has no link list yet"));
+      const libAdd = await c(
+        [LIB, "add-member", "--work-id", bibWork, "--expected-fingerprint", "null"],
+        "argument_library add-member: the Work joins the library",
+        { code: 0, status: "ok" }
+      );
+      let libFingerprint = libAdd.json?.fingerprint;
+      check(
+        typeof libFingerprint === "string",
+        tag("add-member gave the fingerprint of the link list")
+      );
+      await c(
+        [LIB, "write-links", "--links", "[]", "--expected-fingerprint", "0".repeat(64)],
+        "argument_library write-links on a stale fingerprint: conflict, nothing written",
+        { code: 1, status: "conflict" }
+      );
+      const libNotes = await c(
+        [
+          LIB,
+          "write-notes",
+          "--notes",
+          JSON.stringify([
+            { paper: memberKey, card: "e-main", note: "Synthetic note of the e2e run." },
+          ]),
+          "--expected-fingerprint",
+          libFingerprint,
+        ],
+        "argument_library write-notes",
+        { code: 0, status: "ok" }
+      );
+      libFingerprint = libNotes.json?.fingerprint ?? libFingerprint;
+      const libLinks = await c(
+        [LIB, "write-links", "--links", "[]", "--expected-fingerprint", libFingerprint],
+        "argument_library write-links",
+        { code: 0, status: ["ok", "noop"] }
+      );
+      libFingerprint = libLinks.json?.fingerprint ?? libFingerprint;
+      const libRebuild = await c(
+        [LIB, "rebuild"],
+        "argument_library rebuild: library.json is written by the script",
+        {
+          code: 0,
+          status: "ok",
+        }
+      );
+      check(
+        libRebuild.json?.included?.[0] === memberKey,
+        tag("the rebuild merged the member"),
+        JSON.stringify(libRebuild.json?.included)
+      );
+      const libAfter = await c([LIB, "read"], "argument_library read after the rebuild", {
+        code: 0,
+        status: "ok",
+      });
+      check(
+        libAfter.json?.library?.state === "current" && libAfter.json?.stats?.inLibrary === 1,
+        tag("library.json is current and holds the member"),
+        JSON.stringify(libAfter.json?.library)
+      );
+      const libCard = await c(
+        [LIB, "card", "--id", `${memberKey}:e-main`],
+        "argument_library card",
+        {
+          code: 0,
+          status: "ok",
+        }
+      );
+      check(
+        /# .*:e-main/.test(libCard.json?.text ?? ""),
+        tag("the card is printed by the script"),
+        String(libCard.json?.text).slice(0, 60)
+      );
+      await c([LIB, "uses", "--id", `${memberKey}:e-main`], "argument_library uses", {
+        code: 0,
+        status: "ok",
+      });
+      await c(
+        [LIB, "references", "--id", memberKey],
+        "argument_library references: counted, none yet",
+        {
+          code: 0,
+          status: "ok",
+        }
+      );
+      await c(
+        [LIB, "card", "--id", `${memberKey}:nothing`],
+        "argument_library card of a card that is not there",
+        {
+          code: 1,
+          status: "not_found",
+        }
+      );
+      const REMOVE = [
+        LIB,
+        "remove-member",
+        "--key",
+        memberKey,
+        "--expected-fingerprint",
+        libFingerprint,
+      ];
+      if (!running) {
+        await c(
+          REMOVE,
+          "argument_library remove-member without a workbench: workbench_required",
+          wbRequired
+        );
+        check(
+          existsSync(join(dataDir, "argument-library", "links.json")) &&
+            parseJson(readFileSync(join(dataDir, "argument-library", "links.json"), "utf8"))?.papers
+              ?.length === 1,
+          tag("nothing was removed from the link list")
+        );
+      } else {
+        let libPending = start(REMOVE, { dataDir });
+        let libCard2 = await wb.waitCard();
+        check(
+          libCard2.card?.action === "argument_library_remove_member" &&
+            libCard2.card?.label === memberKey,
+          tag("the removal card names the member"),
+          JSON.stringify(libCard2.card).slice(0, 120)
+        );
+        await wb.decide(libCard2.id, "deny");
+        let lr = await libPending.done;
+        lr.json = parseJson(lr.stdout);
+        mark(mode, REMOVE, lr);
+        expect(tag("argument_library remove-member denied: exit 3"), lr, {
+          code: 3,
+          status: "denied",
+        });
+        libPending = start(REMOVE, { dataDir });
+        libCard2 = await wb.waitCard();
+        await wb.decide(libCard2.id, "approve");
+        lr = await libPending.done;
+        lr.json = parseJson(lr.stdout);
+        mark(mode, REMOVE, lr);
+        expect(tag("argument_library remove-member approved: exit 0"), lr, {
+          code: 0,
+          status: "ok",
+        });
+        check(
+          parseJson(readFileSync(join(dataDir, "argument-library", "links.json"), "utf8"))?.papers
+            ?.length === 0,
+          tag("the approved removal took the member out of the link list")
+        );
       }
 
       // argument graph on the new Work (empty graph: no card), then the Work with a graph (cards)

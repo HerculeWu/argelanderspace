@@ -28,6 +28,10 @@ export const needsCard = (what: string): string =>
 /** How each `confirm: "card"` operation names itself; an operation not listed is named by its id. */
 const CARD_OPERATIONS: Readonly<Record<string, { what: string; nothing: string }>> = {
   "library.delete_doc": { what: "deleting a Doc", nothing: "deleted" },
+  "argument_library.remove_member": {
+    what: "removing a member of the argument library",
+    nothing: "removed",
+  },
 };
 
 /** The refusal of a `confirm: "card"` operation when no workbench runs (the CLI's, and the handler's own). */

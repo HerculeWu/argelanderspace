@@ -4,6 +4,7 @@ import {
   type OperationConfirmation,
 } from "@argelanderspace/contracts";
 import type { Workbench } from "../copilot.js";
+import { argumentLibraryRemoveKind } from "./argument-library-remove.js";
 import { deleteDocKind } from "./delete-doc.js";
 import { deleteManuscriptKind } from "./delete-manuscript.js";
 import { deletePlanKind } from "./delete-plan.js";
@@ -44,6 +45,7 @@ export function createConfirmationKinds(workbench: Workbench | undefined) {
     delete_doc: deleteDocKind(workbench),
     refresh_arxiv_source: refreshArxivSourceKind(workbench),
     replace_argument_graph: replaceArgumentGraphKind(workbench),
+    argument_library_remove_member: argumentLibraryRemoveKind(workbench),
     shelf_add: shelfAddKind(workbench),
     shelf_take: shelfTakeKind(workbench),
     shelf_delete: shelfDeleteKind(workbench),

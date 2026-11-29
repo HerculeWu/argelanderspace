@@ -74,6 +74,7 @@ import {
   formatSkillsForPrompt,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import type { ArgumentLibraryDeps } from "./argument-library-operations.js";
 import {
   ARGUMENT_PROMPT,
   ARGUMENT_TOOL_NAME,
@@ -536,6 +537,8 @@ export interface Workbench {
   mail?: MailOpDeps;
   /** The argument graph store, its lock and the library lookup of the page's PUT (argument graph ticket 09); absent in headless hosts. */
   argument?: ArgumentOpDeps;
+  /** The Argument Library of the Project (sci-skills-alignment ticket 08): link list, rebuild, lookups; absent in headless hosts. */
+  argumentLibrary?: ArgumentLibraryDeps;
   /**
    * The Shelf (文献仓, shelf ticket 07): the app's own writer, take and list; absent in headless hosts.
    */

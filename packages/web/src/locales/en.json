@@ -1645,6 +1645,17 @@
         "delete": "Delete a Shelf entry",
         "take": "Take from the Shelf"
       },
+      "argument_library": {
+        "read": "Read the argument library",
+        "add_member": "Add a member to the argument library",
+        "remove_member": "Remove a member from the argument library",
+        "write_links": "Write the library's links",
+        "write_notes": "Write the library's Audit Notes",
+        "rebuild": "Rebuild library.json",
+        "card": "Read a library card",
+        "uses": "List what uses a card",
+        "references": "Count references to a member"
+      },
       "sci": {
         "run_script": "Run a research script",
         "run_script_write": "Run a research script that writes a file"
@@ -1727,7 +1738,17 @@
       "failedFile": "Your decision could not be saved. Nothing ran or changed; please try again.",
       "expiredShelf": "The work, the project or the Shelf changed before your decision. Nothing was written.",
       "failedShelf": "Your decision could not be saved. Nothing was changed; try again.",
-      "unreadableShelf": "The check made when you confirmed could not read the work or the Shelf. This is not a change you made, and nothing was written. Try again."
+      "unreadableShelf": "The check made when you confirmed could not read the work or the Shelf. This is not a change you made, and nothing was written. Try again.",
+      "removeLibraryMember": "Remove “{{label}}” from the argument library",
+      "libraryMemberScope": "The member leaves the link list together with its {{links}} links and {{notes}} Audit Notes. library.json is not rebuilt, and the paper's own folder is not touched.",
+      "libraryMemberReferences": "{{count}} references in proposals and Papers to its cards will stop resolving.",
+      "libraryMemberReferencesUnknown": "At least {{count}} references in proposals and Papers to its cards will stop resolving; {{unknown}} files could not be read, so the real number may be higher.",
+      "libraryMemberReferencesUnknownOnly": "{{unknown}} proposal or Paper files could not be read, so how many references to its cards will stop resolving is not known.",
+      "libraryMemberWork": "Work: {{title}}",
+      "removeLibraryMemberConfirm": "Remove",
+      "expiredArgumentLibrary": "The link list or the files that cite this member changed before your decision. Nothing was removed.",
+      "failedArgumentLibrary": "Your decision could not be saved. Nothing was changed; try again.",
+      "unreadableArgumentLibrary": "The check made when you confirmed could not read the link list or the proposals and Papers. This is not a change you made, and nothing was removed. Try again."
     },
     "thinkingLevels": {
       "off": "Off",
@@ -3013,7 +3034,13 @@
     "doneBodyArgument": "The result went back to the command line.",
     "deniedBodyArgument": "The command received error code denied; the argument graph was not changed.",
     "withdrawnBodyArgument": "The argument graph was not changed.",
-    "notDoneTitleArgument": "The argument graph was not changed"
+    "notDoneTitleArgument": "The argument graph was not changed",
+    "summaryRemoveLibraryMember": "Remove “{{label}}” from the argument library",
+    "doneTitleLibraryMember": "Member removed",
+    "doneBodyLibraryMember": "The result went back to the command line. library.json was not rebuilt.",
+    "deniedBodyLibraryMember": "The command received error code denied; the member was not removed.",
+    "withdrawnBodyLibraryMember": "The member was not removed.",
+    "notDoneTitleLibraryMember": "Nothing was removed"
   },
   "tutorial": {
     "ui": {
