@@ -245,11 +245,21 @@ test.skipIf(process.platform === "win32")(
     );
     let stdout = "";
     child.stdout.on("data", (d) => (stdout += d));
-    await new Promise((r) => setTimeout(r, 1500));
-    // the script is a child of the command: find it by its working directory and its pipe
-    const kids = execFileSync("pgrep", ["-P", String(child.pid)], { encoding: "utf8" })
-      .trim()
-      .split("\n");
+    // the script is a child of the command. The command's cold start takes seconds under load, so
+    // wait for the child to appear instead of a fixed delay (pgrep exits 1 while there is none)
+    let kids: string[] = [];
+    for (let i = 0; i < 250 && kids.length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      try {
+        kids = execFileSync("pgrep", ["-P", String(child.pid)], { encoding: "utf8" })
+          .trim()
+          .split("\n");
+      } catch {
+        kids = [];
+      }
+    }
+    // let the script reach its blocking read of the pipe
+    await new Promise((r) => setTimeout(r, 300));
     expect(kids.length).toBe(1);
     child.kill("SIGTERM");
     const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
