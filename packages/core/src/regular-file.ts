@@ -20,7 +20,7 @@ import {
  * a link at all. There is no pre-`stat`; the open is `O_NOFOLLOW` (a link in the last place fails with `ELOOP`; on a
  * platform without the flag, `after` and the caller's own checks stand alone), everything is asked of the HANDLE (regular
  * file, size, link count), a file with more than one hard link is refused (`EMULTILINK`: another name of it may lead into a
- * folder that is never opened from here), and `after(handle)` runs before any byte is read, so the caller can check that the
+ * folder that is never opened from here), and `after(handle, fd)` runs before any byte is read, so the caller can check that the
  * path still names the very file that was opened (same device and inode) and may throw to refuse.
  *
  * With `maxBytes`, a file larger than that is refused with `ETOOBIG` before any byte is read (the size comes from the
@@ -28,7 +28,7 @@ import {
  */
 export interface RegularFileOptions {
   /** Open without following a link in the last place, refuse hard-linked files, and run `after` on the handle (see above). */
-  noFollow?: { after?: (handle: Stats) => void };
+  noFollow?: { after?: (handle: Stats, fd: number) => void };
 }
 
 export function readRegularFile(
@@ -52,7 +52,7 @@ export function readRegularFile(
     if (!handle.isFile()) throw notRegular(handle.isDirectory());
     if (options.noFollow) {
       if (handle.nlink > 1) throw multiLinked(handle.nlink);
-      options.noFollow.after?.(handle);
+      options.noFollow.after?.(handle, fd);
     }
     if (maxBytes !== undefined && handle.size > maxBytes) throw tooBig(handle.size, maxBytes);
     const bytes = readFileSync(fd);

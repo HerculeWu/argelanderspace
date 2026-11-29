@@ -15,7 +15,7 @@
  * and the written path count), so `Literatures/…` on a case-insensitive disk or a data directory entered through an alias is
  * the same refusal.
  */
-import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   normalizePointerPath,
@@ -91,7 +91,22 @@ function readFileNoFollow(
   | { state: "absent" }
   | { state: "refused"; detail: string }
   | { state: "problem"; problem: ReturnType<typeof problemOf> } {
-  const after = (handle: Stats) => {
+  const after = (handle: Stats, fd: number) => {
+    // Linux: the kernel says where the opened file really is (`/proc/self/fd/<n>`), whatever was swapped meanwhile; it must be
+    // exactly the written path under the real Project root, so no link was followed anywhere on the way. (The walk below
+    // follows a link in a middle part at the moment of its own `lstat`, so it cannot be the only guard.) Where `/proc` is
+    // not there (macOS, Windows, a container without it) the walk and the identity check stand alone, which narrows the
+    // window but cannot close it; a swap needs write rights to the Project folder.
+    if (process.platform === "linux") {
+      let where: string | null = null;
+      try {
+        where = readlinkSync(`/proc/self/fd/${fd}`);
+      } catch {
+        where = null;
+      }
+      if (where !== null && where !== join(realpathSync(root), ...parts))
+        throw errno("ELOOP", "the opened file is not at the written path");
+    }
     let here = root;
     for (const [index, part] of parts.entries()) {
       here = join(here, part);
