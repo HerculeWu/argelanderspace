@@ -74,6 +74,18 @@ export function onArgumentChanged(cb: (msg: WsArgumentChanged) => void, onResync
 }
 
 /**
+ * A Work's old-format argument graph file changed (`argument-graphs/<id>.json`: the Shelf takes cards along, the Work merge
+ * writes it; ADR 0009). The argument view shows that graph read only while the Work has no file of the new format, and reads
+ * it again on this.
+ */
+export function onLegacyArgumentGraphChanged(cb: (workId: string | null) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("argument-graph.changed", (msg) => cb((msg as { work_id?: string | null }).work_id ?? null)), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
  * config.toml changed (a key changed through the settings endpoint, or the file changed on disk). `onResync` fires on
  * every (re)connect, when a change may have been missed.
  */

@@ -2574,6 +2574,7 @@
       "reapplyTooltip": "Read the file again and put your text on the card as it is now",
       "conflictBody": "The file changed elsewhere while you were editing (an agent or a hand edit). Your text is kept below; reload, then save again.",
       "conflictStale": "This card was changed elsewhere. Your text is kept below; reload, then save again.",
+      "conflictMoved": "This card was changed to another kind elsewhere; it now has the id {{id}}. Your text is kept below; reload, and your edits continue on the card with the new id (nothing is added twice).",
       "conflictGone": "This card was deleted elsewhere. Your text is kept below; after reloading, saving adds it again with the same id. The links it had are not restored.",
       "duplicateId": "The id {{id}} is already used.",
       "unavailableCorrupt": "The argument file is unreadable right now, so nothing can be saved. Your draft is kept.",
@@ -2645,7 +2646,8 @@
         "native_fed": "“{{title}}” is Native, but other cards of this paper feed it."
       },
       "notesGroup": "Audit Notes (saved by the author, not the check’s)",
-      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
+      "englishNote": "The findings below come from the bundled check script and are worded in English.",
+        "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
       "problemsN_one": "{{count}} problem",
       "problemsN_other": "{{count}} problems",
       "notesN_one": "{{count}} note",

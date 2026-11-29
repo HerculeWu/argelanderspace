@@ -12,7 +12,7 @@ import i18n from "../src/i18n";
 import { ArgumentGraphMode } from "../src/argument/ArgumentGraphMode";
 import type { ArgumentPage } from "../src/argument/page";
 import type { LibraryRef } from "../src/library/types";
-import { argumentChanged } from "./fake-ws";
+import { argumentChanged, legacyArgumentGraphChanged } from "./fake-ws";
 import { FP, legacyGraph, readOf, sharedFile } from "./fixtures/argument-files";
 
 vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());
@@ -378,6 +378,37 @@ describe("drafts", () => {
     expect(srv.puts[0]!.argument.arguments.some((a) => a.id === "e-side" && a.claim === "Still wanted.")).toBe(true);
   });
 
+  it("a card whose kind was changed elsewhere (new id) is not 'deleted': the draft follows it to the new id and saving adds no duplicate", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(container, "argument-field-input", "claim")).not.toBeUndefined());
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "My claim." } });
+    const moved = sharedFile();
+    const old = moved.arguments.find((a) => a.id === "r-width")!;
+    moved.arguments = moved.arguments.map((a) => (a.id === "r-width" ? { ...old, id: "d-moved1", kind: "discussion" } : a)) as typeof moved.arguments;
+    moved.edges = moved.edges.map((e) => ({ ...e, from: e.from === "r-width" ? "d-moved1" : e.from, to: e.to === "r-width" ? "d-moved1" : e.to }));
+    srv.read = () => ({ status: 200, body: readOf(moved, { fingerprint: FP2 }) });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    const text = q(container, '[data-ui="argument-save-conflict"]')!.textContent!;
+    expect(text).toContain("another kind");
+    expect(text).toContain("d-moved1");
+    expect(text).not.toContain("deleted");
+    fireEvent.click(q(container, '[data-ui="reload-argument-graph"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).toBeNull());
+    expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("My claim.");
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    const written = srv.puts[0]!.argument;
+    expect(written.arguments.filter((a) => a.claim === "My claim.")).toHaveLength(1);
+    expect(written.arguments.some((a) => a.id === "r-width")).toBe(false);
+    expect(written.arguments.find((a) => a.id === "d-moved1")!.claim).toBe("My claim.");
+    expect(written.arguments.length).toBe(moved.arguments.length);
+  });
+
   it("the file going away under a draft while the Work has an old graph keeps the draft's panel and chip", async () => {
     const { container } = mount();
     await ready(container);
@@ -548,5 +579,74 @@ describe("fix round 4: the two-file write fails, reading.json unreadable, the nu
       expect(String(u)).not.toContain("?");
       expect(init?.method).toBe("POST");
     }
+  });
+});
+
+describe("fix round 4: what the check and the old-format view follow", () => {
+  it("the check is asked again when a referenced image appears or goes (figures/ is part of what it reads), and the chip follows", async () => {
+    let figures: string[] = [];
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { figures }) });
+    srv.check = () => ({ status: 200, body: { findings: figures.includes("fig.png") ? [] : [{ severity: "warning", source: "library_check", cards: ["r-width"], message: "figure image fig.png is missing" }], graphRules: "ran", fingerprint: FP } });
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(srv.checks).toBe(1), { timeout: 3000 });
+    await waitFor(() => expect(chip(container).textContent).toMatch(/1 note/), { timeout: 3000 });
+    figures = ["fig.png"];
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(srv.checks).toBe(2), { timeout: 4000 });
+    await waitFor(() => expect(chip(container).textContent).not.toMatch(/1 note/), { timeout: 3000 });
+    figures = [];
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(srv.checks).toBe(3), { timeout: 4000 });
+  });
+
+  it("the read-only old-format view reads the file again when the old file is written (the Shelf takes cards along, the Work merge)", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    let graph = legacyGraph();
+    let reads = 0;
+    srv.legacy = () => {
+      reads++;
+      return { status: 200, body: { work_id: WORK_ID, legacy: graph } };
+    };
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy"], [data-ui="argument-legacy-banner"]')).not.toBeNull());
+    const first = reads;
+    graph = { ...legacyGraph(), arguments: legacyGraph().arguments.slice(0, 1), edges: [] };
+    legacyArgumentGraphChanged(WORK_ID);
+    await waitFor(() => expect(reads).toBeGreaterThan(first));
+    legacyArgumentGraphChanged("another-work");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reads).toBe(first + 1);
+  });
+});
+
+describe("fix round 4: the check script's findings are English", () => {
+  const withFinding = () => {
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "warning", source: "library_check", cards: ["r-width"], message: "card r-width has no sentence" }], graphRules: "ran", fingerprint: FP, at: "2026-11-29T00:00:00.000Z" } });
+  };
+  it("the Chinese interface says above the findings of the popover and the panel that they come from the bundled script and are in English", async () => {
+    await i18n.changeLanguage("zh-CN");
+    try {
+      withFinding();
+      const { container } = mount();
+      await ready(container);
+      await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("done"), { timeout: 3000 });
+      fireEvent.click(chip(container));
+      await waitFor(() => expect(q(container, '[data-ui="argument-check-popover"] [data-ui="argument-findings-english"]')).not.toBeNull());
+      expect(q(container, '[data-ui="argument-findings-english"]')!.textContent).toContain("原文为英文");
+      fireEvent.click(ui(container, "argument-audit-finding")[0]!);
+      await waitFor(() => expect(q(container, '[data-ui="argument-detail"] [data-ui="argument-findings-english"]')).not.toBeNull());
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+  it("the English interface shows no such note", async () => {
+    withFinding();
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("done"), { timeout: 3000 });
+    fireEvent.click(chip(container));
+    await waitFor(() => expect(ui(container, "argument-audit-finding").length).toBe(1));
+    expect(q(container, '[data-ui="argument-findings-english"]')).toBeNull();
   });
 });

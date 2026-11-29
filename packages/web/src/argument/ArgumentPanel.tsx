@@ -50,6 +50,8 @@ export const Md = ({ text }: { text: string }) => <div className="plan-md-body a
 export interface CardHint {
   severity: "error" | "warning" | "info";
   text: string;
+  /** From the bundled check script (its sentence is in English whatever the interface language). */
+  fromCheck?: boolean;
 }
 
 const IMAGE_FILE = /^figures\/[^/]+\.(png|jpe?g|gif|webp|svg)$/i;
@@ -83,6 +85,7 @@ export function ArgumentPanel({
   references,
   resolveSource,
   stale,
+  movedTo,
   onOpenSource,
   onSelect,
   onClose,
@@ -113,7 +116,9 @@ export function ArgumentPanel({
   references: readonly string[];
   resolveSource: SourceResolver;
   /** What the stored card has become since the draft started: the draft stays, saving waits for a re-apply. */
-  stale: "changed" | "gone" | null;
+  stale: "changed" | "gone" | "moved" | null;
+  /** With `stale: "moved"`: the id the card has now (its kind was changed elsewhere). */
+  movedTo?: string | null;
   onOpenSource: (docId: string, anchor: string) => void;
   onSelect: (id: string) => void;
   onClose: () => void;
@@ -134,7 +139,7 @@ export function ArgumentPanel({
   /** Reads the file again and re-bases the draft on the card as it is now (the text stays). */
   onReapply: () => Promise<void>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const titleId = useId();
   const [adding, setAdding] = useState<SharedEdgeRole | "use" | null>(null);
   const [saving, setSaving] = useState(false);
@@ -345,6 +350,9 @@ export function ArgumentPanel({
           <div className="ag-findings" data-ui="argument-findings">
             {hints.length > 0 && (
               <InlineMessage tone="warning" title={t("argument.view.panel.findings")}>
+                {!i18n.language.startsWith("en") && hints.some((h) => h.fromCheck) && (
+                  <p className="ag-hint tiny" data-ui="argument-findings-english">{t("argument.check.englishNote")}</p>
+                )}
                 <ul>
                   {hints.map((h, i) => (
                     <li key={i} data-ui="argument-finding" data-severity={h.severity}>
@@ -566,7 +574,7 @@ export function ArgumentPanel({
           )}
           {conflicted && (
             <InlineMessage tone="danger" title={t("argument.edit.conflictTitle")} uiId="argument-save-conflict">
-              {stale === "gone" ? t("argument.edit.conflictGone") : stale === "changed" ? t("argument.edit.conflictStale") : t("argument.edit.conflictBody")}
+              {stale === "moved" ? t("argument.edit.conflictMoved", { id: movedTo ?? "" }) : stale === "gone" ? t("argument.edit.conflictGone") : stale === "changed" ? t("argument.edit.conflictStale") : t("argument.edit.conflictBody")}
               <div style={{ marginTop: 6 }}>
                 <ActionButton mode="text" label={t("argument.edit.reapply")} tooltip={t("argument.edit.reapplyTooltip")} data-ui="reload-argument-graph" busy={reapplying} busyLabel={t("argument.edit.reloading")} onClick={reapply}>
                   {t("argument.edit.reapply")}

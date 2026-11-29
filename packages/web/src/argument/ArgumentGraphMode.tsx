@@ -17,6 +17,7 @@ import { type ArgumentImpact, type CardEditResult, type SharedArgument, emptyArg
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type LegacyGraphLoad, fetchArgumentImpact, fetchLegacyGraph } from "../api/argument";
+import { onLegacyArgumentGraphChanged } from "../api/ws";
 import type { ViewActionOutcome } from "../argelander/panes";
 import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
 import { useElementWidth } from "../doc/auto-fold";
@@ -56,6 +57,17 @@ export interface ArgumentModeControl {
 
 const NEW = "__new";
 const sameCard = (a: SharedArgument, b: SharedArgument) => JSON.stringify(a) === JSON.stringify(b);
+/** The fields every kind of card has: what makes a card with another id and kind still the same card when someone changed its kind elsewhere. */
+const commonFields = (a: SharedArgument) => JSON.stringify([a.title, a.claim, a.grounds, a.warrant, a.backing, a.qualifier, a.rebuttal]);
+/**
+ * The card a gone card became when its kind was changed elsewhere (the id carries the kind, so a kind change is a new id): the
+ * one card of another kind whose text fields are the gone card's. None, or more than one, is no answer (the card is then deleted).
+ */
+const movedCard = (file: SharedArgumentFile | null, base: SharedArgument | null): SharedArgument | null => {
+  if (!file || !base || file.arguments.some((a) => a.id === base.id)) return null;
+  const same = file.arguments.filter((a) => a.kind !== base.kind && commonFields(a) === commonFields(base));
+  return same.length === 1 ? (same[0] as SharedArgument) : null;
+};
 
 export function ArgumentGraphMode({
   workId,
@@ -115,6 +127,14 @@ export function ArgumentGraphMode({
     );
     return () => controller.abort();
   }, [noFile, workId, legacyTry]);
+  // the old file is written by the Shelf (cards taken along) and the Work merge: the read-only view follows it
+  useEffect(() => {
+    if (!noFile) return;
+    return onLegacyArgumentGraphChanged(
+      (id) => (id === workId || id === null) && setLegacyTry((n) => n + 1),
+      () => setLegacyTry((n) => n + 1)
+    );
+  }, [noFile, workId]);
   const legacyGraph = legacy?.kind === "ok" ? legacy.graph : null;
   /** An old-format file with no card in it has nothing to protect or to show: the Work is treated as having no graph. */
   const legacyEmpty = legacyGraph !== null && legacyGraph.arguments.length === 0;
@@ -123,7 +143,8 @@ export function ArgumentGraphMode({
 
   // ---- the check, kind against graph, Audit Notes -------------------------------------------------------------------- //
   const reading = read?.reading;
-  const checkKey = read && file ? `${read.fingerprint}|${JSON.stringify(read.reading)}` : null;
+  // what the check reads: the file, reading.json and which image files are in figures/ (a referenced image that is missing is a finding)
+  const checkKey = read && file ? `${read.fingerprint}|${JSON.stringify(read.reading)}|${read.figures.join("\n")}` : null;
   const { state: checkState, rerun } = useArgumentCheck(workId, checkKey, read?.fingerprint ?? null);
   // only the result for the file on screen (never the last run's, never one of another file)
   const check = checkState.phase === "done" ? checkState.check : null;
@@ -176,7 +197,8 @@ export function ArgumentGraphMode({
       ? t(state.phase === "corrupt" ? "argument.edit.unavailableCorrupt" : state.phase === "not-found" ? "argument.edit.unavailableNotFound" : state.phase === "unusable" ? "argument.edit.unavailableUnusable" : "argument.edit.unavailableOther")
       : null;
   const panelFile = file ?? (panelEntry ? (lastRead.current?.argument ?? null) : null);
-  const stale: "changed" | "gone" | null = !panelEntry || !panelEntry.base || creating ? null : !selected ? "gone" : sameCard(selected, panelEntry.base) ? null : "changed";
+  const moved = !panelEntry?.base || creating || selected ? null : movedCard(file, panelEntry.base);
+  const stale: "changed" | "gone" | "moved" | null = !panelEntry || !panelEntry.base || creating ? null : !selected ? (moved ? "moved" : "gone") : sameCard(selected, panelEntry.base) ? null : "changed";
 
   /** The question "discard the unsaved drafts?" being asked; `resolve` is what the waiting navigation is told. */
   const [leaveAsk, setLeaveAsk] = useState<{ count: number; resolve: (discard: boolean) => void } | null>(null);
@@ -429,11 +451,18 @@ export function ArgumentGraphMode({
     const fresh = await writes.reload();
     if (!fresh) return;
     const before = draftsRef.current[key]?.base ?? null;
-    const now = before ? (fresh.argument?.arguments.find((a) => a.id === before.id) ?? null) : null;
-    setEntry(key, (e) => {
+    // a card whose kind was changed elsewhere has another id now: the draft follows it, it is not a deleted card
+    const now = before ? (fresh.argument?.arguments.find((a) => a.id === before.id) ?? movedCard(fresh.argument, before)) : null;
+    const newKey = now ? now.id : key;
+    setDrafts((all) => {
+      const e = all[key];
+      if (!e) return all;
       const rebased = rebaseForm(e.form, e.base, now);
-      return { ...e, form: rebased.form, initial: now ? formOf(now) : e.initial, base: now, conflict: false, messages: [], clashes: rebased.clashes, reserved: now || !before ? e.reserved : { kind: before.kind, id: before.id } };
+      const next = { ...e, form: rebased.form, initial: now ? formOf(now) : e.initial, base: now, conflict: false, messages: [], clashes: rebased.clashes, reserved: now || !before ? e.reserved : { kind: before.kind, id: before.id } };
+      const { [key]: _old, ...rest } = all;
+      return { ...rest, [newKey]: next };
     });
+    if (newKey !== key) setSelectedId(newKey);
   };
   const linkEdge = async (edge: SharedEdge) => {
     const outcome = await writes.perform((f) => (f ? addCardEdge(f, edge) : STALE));
@@ -564,7 +593,7 @@ export function ArgumentGraphMode({
 
   // ---- what the panel and the canvas are told ------------------------------------------------------------------------------ //
   const hintsOf = (id: string) => [
-    ...(check?.findings.filter((f) => f.cards.includes(id)).map((f) => ({ severity: f.severity, text: f.message })) ?? []),
+    ...(check?.findings.filter((f) => f.cards.includes(id)).map((f) => ({ severity: f.severity, text: f.message, fromCheck: true })) ?? []),
     ...mismatches.filter((m) => m.id === id).map((m) => ({ severity: "warning" as const, text: t(`argument.check.mismatch.${m.code}`, { title: titleOf(id) }) })),
   ];
   const marks = useMemo(() => {
@@ -763,6 +792,7 @@ export function ArgumentGraphMode({
               references={panelCardId ? (readNotes?.references ?? []).filter((r) => r.card === panelCardId).map((r) => r.entry) : []}
               resolveSource={resolveSource}
               stale={stale}
+              movedTo={moved?.id ?? null}
               onOpenSource={onOpenDoc}
               onSelect={choose}
               onClose={closePanel}

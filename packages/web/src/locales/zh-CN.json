@@ -2574,6 +2574,7 @@
       "reapplyTooltip": "重读文件，把你的文字放到这张卡现在的样子上",
       "conflictBody": "你编辑期间文件在别处被改过（agent 或手改）。你的文字保留在下面；重新读取后再保存。",
       "conflictStale": "这张卡在别处被改过。你的文字保留在下面；重新读取后再保存。",
+      "conflictMoved": "这张卡在别处被改成了另一个种类，现在的 id 是 {{id}}。你的文字保留在下面；重新读取后，你的修改会接到新 id 的那张卡上（不会多出一张重复的卡）。",
       "conflictGone": "这张卡在别处被删除了。你的文字保留在下面；重新读取后保存会用原来的 id 把它加回来，它原有的边不会恢复。",
       "duplicateId": "id {{id}} 已被使用。",
       "unavailableCorrupt": "论证文件此刻读不了，所以什么都保存不了。你的草稿保留着。",
@@ -2645,7 +2646,8 @@
         "native_fed": "「{{title}}」的种类是 Native，但本文的其他卡片在为它提供依据。"
       },
       "notesGroup": "Audit Note（作者保存的发现，不是检查的结果）",
-      "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。",
+      "englishNote": "以下发现由随包的检查脚本给出，原文为英文。",
+        "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。",
       "problemsN_one": "{{count}} 个问题",
       "problemsN_other": "{{count}} 个问题",
       "notesN_one": "{{count}} 个提示",

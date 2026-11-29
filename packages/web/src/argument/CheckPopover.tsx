@@ -42,7 +42,7 @@ export function CheckPopover({
   onSelect: (id: string) => void;
   onRerun: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const popId = useId();
@@ -115,6 +115,9 @@ export function CheckPopover({
                 <Icon name="check" cls="ico-sm" />
                 {t("argument.check.none")}
               </div>
+            )}
+            {check && check.findings.length > 0 && !i18n.language.startsWith("en") && (
+              <p className="ag-hint tiny" data-ui="argument-findings-english">{t("argument.check.englishNote")}</p>
             )}
             {check?.findings.map((f, i) => (
               <button key={i} type="button" className={`ag-audit-row sev-${f.severity}`} data-ui="argument-audit-finding" data-source={f.source} disabled={f.cards.length === 0} onClick={() => { if (f.cards[0]) onSelect(f.cards[0]); setOpen(false); }}>

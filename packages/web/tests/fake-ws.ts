@@ -19,6 +19,10 @@ export function wsModule() {
       const offs = [fakeBus.on("argument.changed", cb), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
       return () => offs.forEach((off) => off());
     },
+    onLegacyArgumentGraphChanged: (cb: (workId: string | null) => void, onResync?: () => void) => {
+      const offs = [fakeBus.on("argument-graph.changed", (msg) => cb((msg as { work_id?: string | null }).work_id ?? null)), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
+      return () => offs.forEach((off) => off());
+    },
     onLibraryChanged: (cb: () => void) => fakeBus.on("library.changed", () => cb()),
     onJobEvent: (cb: Parameters<typeof fakeBus.onJob>[0]) => fakeBus.onJob(cb),
     onPlanChanged: (cb: () => void) => fakeBus.on("plan.changed", () => cb()),
@@ -37,3 +41,7 @@ export function wsModule() {
 /** A change of one Work's argument folder, as the server broadcasts it (`workId` null: no Work carries the key). */
 export const argumentChanged = (workId: string | null, cause: "put" | "external" = "external", key = "2024Zhang.....1X") =>
   fakeBus.emit("argument.changed", { work_id: workId, key, cause, at: "2026-11-29T00:00:00.000Z" });
+
+/** A change of one Work's old-format argument graph file (`argument-graphs/<id>.json`), as the server broadcasts it. */
+export const legacyArgumentGraphChanged = (workId: string | null) =>
+  fakeBus.emit("argument-graph.changed", { work_id: workId, cause: "external", at: "2026-11-29T00:00:00.000Z" } as never);
