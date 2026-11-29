@@ -17,11 +17,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { RESEARCH_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
 import { proposalsFingerprint } from "../src/research/fingerprint.js";
 import { listProposals, readProjectText, readRound } from "../src/research/proposals.js";
 import { parseProgressRecord } from "../src/research/record.js";
 import { waitingItems } from "../src/research/waiting.js";
+import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
 
 const roots: string[] = [];
 const project = () => {
@@ -148,11 +148,17 @@ describe("the progress record's structure", () => {
     for (const [text, expected] of [
       ["no title\n## Verifications\n## Conjectures\n## Log\n", /first line is not/],
       ["# Progress · p · round 1\n## Verifications\n## Log\n", /no "## Conjectures" section/],
-      ["# Progress · p · round 1\n## Verifications\n## Conjectures\n## Log\n## Extra\n", /unknown section/],
+      [
+        "# Progress · p · round 1\n## Verifications\n## Conjectures\n## Log\n## Extra\n",
+        /unknown section/,
+      ],
       [RECORD.replace("### V2 · not started", "### V2 · started"), /V2 has status "started"/],
       [RECORD.replace("### V2 · not started", "### V1 · not started"), /V1 appears twice/],
       [RECORD.replace("### C3 · open", "### Whatever"), /is not "### <V<n>\|C<n>> · <status>"/],
-      [RECORD.replace("### C1 · held", "### V9 · done"), /V9 is outside "## Verifications"|outside/],
+      [
+        RECORD.replace("### C1 · held", "### V9 · done"),
+        /V9 is outside "## Verifications"|outside/,
+      ],
     ] as const) {
       const parsed = parseProgressRecord(text);
       expect(parsed.ok).toBe(false);
@@ -273,7 +279,10 @@ describe("the list", () => {
       "proposals/a/round-1.progress.md",
       "# Progress · a · round 1\n## Verifications\n### V1 · done\n## Conjectures\n### C1 · failed\n## Log\n"
     );
-    expect(listProposals(root, ok).proposals[0]?.standing).toEqual({ state: "handed_over", total: 1 });
+    expect(listProposals(root, ok).proposals[0]?.standing).toEqual({
+      state: "handed_over",
+      total: 1,
+    });
   });
 
   it("reports each way a round file can fail by its own category and never as absent", () => {
@@ -282,15 +291,21 @@ describe("the list", () => {
     put(root, "proposals/notjson/round-1.json", "{ nope");
     put(root, "proposals/invalid/round-1.json", round());
     put(root, "proposals/bad/round-1.json", round());
-    put(root, "proposals/bad/round-1.progress.md", "# Progress · bad · round 1\n## Verifications\n");
+    put(
+      root,
+      "proposals/bad/round-1.progress.md",
+      "# Progress · bad · round 1\n## Verifications\n"
+    );
     put(root, "proposals/canvas/round-1.canvas", "{}");
     put(root, "proposals/binary/round-1.json", "");
-    writeFileSync(join(root, "proposals/binary/round-1.json"), Buffer.from([0xff, 0xfe, 0x00, 0x80]));
-    const validate = (value: unknown) =>
-      (value as { name: string }).name === "p" && false ? [] : ["/cards must be an array"];
+    writeFileSync(
+      join(root, "proposals/binary/round-1.json"),
+      Buffer.from([0xff, 0xfe, 0x00, 0x80])
+    );
+    const validate = () => ["/cards must be an array"];
     const entry = (name: string) =>
       listProposals(root, {
-        validate: (v) => (name === "invalid" ? validate(v) : []),
+        validate: () => (name === "invalid" ? validate() : []),
       }).proposals.find((p) => p.name === name);
     expect(entry("future")?.rounds[0]?.proposal).toBe("unknown_version");
     expect(entry("notjson")?.rounds[0]?.proposal).toBe("not_json");
@@ -316,7 +331,10 @@ describe("the list", () => {
     mkdirSync(join(root, "proposals"), { recursive: true });
     symlinkSync(join(root, "outside"), join(root, "proposals", "linked"));
     put(root, "proposals/p/real.txt", "x");
-    symlinkSync(join(root, "outside", "round-1.json"), join(root, "proposals", "p", "round-1.json"));
+    symlinkSync(
+      join(root, "outside", "round-1.json"),
+      join(root, "proposals", "p", "round-1.json")
+    );
     plantFifo(join(root, "proposals", "p", "round-2.progress.md"), "# fake\n");
     put(root, "proposals/p/round-2.json", round([V("V1"), C("C1")]));
     const list = listProposals(root, ok);
@@ -332,22 +350,25 @@ describe("the list", () => {
     expect(p?.standing).toEqual({ state: "unknown" });
   });
 
-  it.skipIf(process.getuid?.() === 0)("an unreadable file is unreadable with the system's code, not absent", () => {
-    const root = project();
-    put(root, "proposals/a/round-1.json", round([V("V1"), C("C1")]));
-    chmodSync(join(root, "proposals/a/round-1.json"), 0o000);
-    try {
-      const entry = listProposals(root, ok).proposals[0];
-      expect(entry?.rounds[0]?.proposal).toBe("unreadable");
-      const read = readRound(root, "a", 1, ok);
-      expect(read).toMatchObject({
-        ok: true,
-        proposal: { state: "problem", problem: { kind: "unreadable", code: "EACCES" } },
-      });
-    } finally {
-      chmodSync(join(root, "proposals/a/round-1.json"), 0o600);
+  it.skipIf(process.getuid?.() === 0)(
+    "an unreadable file is unreadable with the system's code, not absent",
+    () => {
+      const root = project();
+      put(root, "proposals/a/round-1.json", round([V("V1"), C("C1")]));
+      chmodSync(join(root, "proposals/a/round-1.json"), 0o000);
+      try {
+        const entry = listProposals(root, ok).proposals[0];
+        expect(entry?.rounds[0]?.proposal).toBe("unreadable");
+        const read = readRound(root, "a", 1, ok);
+        expect(read).toMatchObject({
+          ok: true,
+          proposal: { state: "problem", problem: { kind: "unreadable", code: "EACCES" } },
+        });
+      } finally {
+        chmodSync(join(root, "proposals/a/round-1.json"), 0o600);
+      }
     }
-  });
+  );
 
   it("a file over the size limit is too_large and not read", () => {
     const root = project();
@@ -364,7 +385,8 @@ describe("the list", () => {
     expect(list.proposals).toHaveLength(RESEARCH_LIMITS.maxProposals);
     expect(list.truncated).toBe(true);
     const big = project();
-    for (let i = 0; i < RESEARCH_LIMITS.maxEntries + 5; i++) put(big, `proposals/a/n${String(i).padStart(4, "0")}.txt`, "");
+    for (let i = 0; i < RESEARCH_LIMITS.maxEntries + 5; i++)
+      put(big, `proposals/a/n${String(i).padStart(4, "0")}.txt`, "");
     put(big, "proposals/a/zz-round-1.json", "");
     expect(listProposals(big, ok).proposals[0]).toMatchObject({ truncated: true, latest: null });
   });
@@ -408,8 +430,13 @@ describe("one round", () => {
     put(root, "proposals/a/round-1.canvas", "{}");
     put(root, "proposals/a/round-2.json", round());
     const canvas = readRound(root, "a", 1, ok);
-    expect(canvas).toMatchObject({ ok: true, proposal: { state: "problem", problem: { kind: "canvas_only" } } });
-    const invalid = readRound(root, "a", 2, { validate: () => ["/cards is required", "/goal is required"] });
+    expect(canvas).toMatchObject({
+      ok: true,
+      proposal: { state: "problem", problem: { kind: "canvas_only" } },
+    });
+    const invalid = readRound(root, "a", 2, {
+      validate: () => ["/cards is required", "/goal is required"],
+    });
     expect(invalid).toMatchObject({
       ok: true,
       proposal: {
@@ -491,13 +518,32 @@ describe("opening a file a pointer names", () => {
     expect(read("/etc/passwd")).toMatchObject({ ok: false, status: "outside_project" });
     expect(read("C:/x")).toMatchObject({ ok: false, status: "outside_project" });
     expect(read("../x")).toMatchObject({ ok: false, status: "outside_project" });
-    expect(read("real/../data/library.json")).toMatchObject({ ok: false, status: "outside_project" });
+    expect(read("real/../data/library.json")).toMatchObject({
+      ok: false,
+      status: "outside_project",
+    });
     expect(read("data/library.json")).toMatchObject({ ok: false, status: "outside_project" });
-    expect(read("linkdir/a.txt")).toMatchObject({ ok: false, status: "problem", problem: { kind: "symbolic_link" } });
-    expect(read("linkfile")).toMatchObject({ ok: false, status: "problem", problem: { kind: "symbolic_link" } });
+    expect(read("linkdir/a.txt")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "symbolic_link" },
+    });
+    expect(read("linkfile")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "symbolic_link" },
+    });
     expect(read("bin.dat")).toMatchObject({ ok: false, status: "binary" });
-    expect(read("big.txt")).toMatchObject({ ok: false, status: "problem", problem: { kind: "too_large" } });
-    expect(read("real")).toMatchObject({ ok: false, status: "problem", problem: { kind: "not_regular_file" } });
+    expect(read("big.txt")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "too_large" },
+    });
+    expect(read("real")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "not_regular_file" },
+    });
     expect(read("nothing.txt")).toMatchObject({ ok: false, status: "not_found" });
     expect(read("")).toMatchObject({ ok: false, status: "bad_path" });
   });

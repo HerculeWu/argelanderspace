@@ -29,9 +29,9 @@ import {
   type ProposalEntry,
   type ProposalListResult,
   type ProposalRound,
+  RESEARCH_LIMITS,
   type ReadOutcome,
   type ReadProblem,
-  RESEARCH_LIMITS,
   type ResearchFileResult,
   ROUND_FILE_PATTERN,
   type RoundEntry,
@@ -40,6 +40,7 @@ import {
   TABLE_FILE,
 } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
+import { resolveLibraryCards } from "./library.js";
 import { parseProgressRecord } from "./record.js";
 import { waitingItems } from "./waiting.js";
 
@@ -51,6 +52,8 @@ export type RoundValidator = (value: unknown) => string[] | null;
 
 export interface ResearchReadOptions {
   validate: RoundValidator;
+  /** The argument library's `library.json`, to resolve a round's library cards against (none: left unresolved). */
+  libraryJson?: string;
 }
 
 const code = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
@@ -69,10 +72,7 @@ function problemOf(err: unknown): ReadProblem {
 }
 
 /** The bytes of one file of the Project: absent only for ENOENT; never follows a link, never opens a non-regular file. */
-export function readProjectFileBytes(
-  absolute: string,
-  maxBytes: number
-): ReadOutcome<Buffer> {
+export function readProjectFileBytes(absolute: string, maxBytes: number): ReadOutcome<Buffer> {
   try {
     const stat = lstatSync(absolute);
     if (stat.isSymbolicLink()) return { state: "problem", problem: { kind: "symbolic_link" } };
@@ -125,7 +125,10 @@ export function readRoundFile(
   if (version !== undefined && version !== 1)
     return {
       state: "problem",
-      problem: { kind: "unknown_version", ...capped([`version is ${JSON.stringify(version)}, this build reads 1`]) },
+      problem: {
+        kind: "unknown_version",
+        ...capped([`version is ${JSON.stringify(version)}, this build reads 1`]),
+      },
     };
   const messages = options.validate(value);
   if (messages === null) return { state: "problem", problem: { kind: "unchecked" } };
@@ -139,7 +142,8 @@ export function readRecordFile(absolute: string): ReadOutcome<ProgressRecord> {
   const text = readText(absolute);
   if (text.state !== "ok") return text;
   const parsed = parseProgressRecord(text.value);
-  if (!parsed.ok) return { state: "problem", problem: { kind: "bad_format", ...capped(parsed.messages) } };
+  if (!parsed.ok)
+    return { state: "problem", problem: { kind: "bad_format", ...capped(parsed.messages) } };
   return { state: "ok", value: parsed.record };
 }
 
@@ -211,10 +215,7 @@ function roundEntries(found: Found): RoundEntry[] {
     }));
 }
 
-function tableOf(
-  dir: string,
-  found: Found
-): ProposalEntry["table"] {
+function tableOf(dir: string, found: Found): ProposalEntry["table"] {
   if (!found.table) return { state: "absent" };
   const state = entryState(found.table);
   if (state !== "present") return { state: "problem", problem: { kind: state } };
@@ -247,7 +248,8 @@ function highest(found: Found): number | null {
 
 function countOf(record: ProgressRecord): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const c of record.conjectures as ConjectureProgress[]) out[c.status] = (out[c.status] ?? 0) + 1;
+  for (const c of record.conjectures as ConjectureProgress[])
+    out[c.status] = (out[c.status] ?? 0) + 1;
   return out;
 }
 
@@ -256,7 +258,8 @@ function standingOf(
   record: ReadOutcome<ProgressRecord>,
   roundCanvasOnly: boolean
 ): { standing: RoundStanding; waiting: number; conjectures?: Record<string, number> } {
-  if (round.state === "absent" && !roundCanvasOnly) return { standing: { state: "no_round" }, waiting: 0 };
+  if (round.state === "absent" && !roundCanvasOnly)
+    return { standing: { state: "no_round" }, waiting: 0 };
   if (round.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
   if (record.state === "absent") return { standing: { state: "no_record" }, waiting: 0 };
   if (record.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
@@ -282,7 +285,12 @@ export function listProposals(
   if (top.state === "absent")
     return { ok: true, folder: { state: "absent" }, proposals: [], truncated: false };
   if (top.state === "problem")
-    return { ok: true, folder: { state: "problem", problem: top.problem }, proposals: [], truncated: false };
+    return {
+      ok: true,
+      folder: { state: "problem", problem: top.problem },
+      proposals: [],
+      truncated: false,
+    };
   const proposals: ProposalEntry[] = [];
   const folders = top.entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink());
   for (const folder of folders.slice(0, RESEARCH_LIMITS.maxProposals)) {
@@ -413,6 +421,9 @@ export function readRound(
       round === latest && proposal.state === "ok" && record.state === "ok"
         ? waitingItems(proposal.value, record.value)
         : [],
+    library: options.libraryJson
+      ? resolveLibraryCards(options.libraryJson, proposal.state === "ok" ? proposal.value : null)
+      : { state: "absent", cards: {} },
     table: tableOf(dir, found),
   };
 }
@@ -434,7 +445,11 @@ export function readProjectText(
     return { ok: false, status: "bad_path", detail: "not a path" };
   const slashed = relative.replaceAll("\\", "/");
   if (slashed.startsWith("/") || /^[A-Za-z]:/.test(slashed))
-    return { ok: false, status: "outside_project", detail: "an absolute path is not in the Project" };
+    return {
+      ok: false,
+      status: "outside_project",
+      detail: "an absolute path is not in the Project",
+    };
   const parts = slashed.split("/").filter((part) => part !== "" && part !== ".");
   if (parts.length === 0 || parts.includes(".."))
     return { ok: false, status: "outside_project", detail: "a path with .. is not taken" };
@@ -443,7 +458,11 @@ export function readProjectText(
   for (const folder of forbidden) {
     const guarded = resolve(folder);
     if (absolute === guarded || absolute.startsWith(guarded + sep))
-      return { ok: false, status: "outside_project", detail: "the data directory is not opened from here" };
+      return {
+        ok: false,
+        status: "outside_project",
+        detail: "the data directory is not opened from here",
+      };
   }
   let here = root;
   for (const [index, part] of parts.entries()) {

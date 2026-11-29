@@ -18,8 +18,8 @@ import {
   JUDGED_STATUSES,
   type ProgressRecord,
   REFUTING_CONDITIONS,
-  type VerificationProgress,
   VERIFICATION_STATUSES,
+  type VerificationProgress,
   type VerificationStatus,
 } from "@argelanderspace/contracts";
 

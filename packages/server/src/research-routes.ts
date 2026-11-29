@@ -31,7 +31,12 @@ import {
   validProposalName,
 } from "@argelanderspace/core";
 import type { ProtectedRoutes } from "./protected-app.js";
-import { pinnedProblems, runSciOperation, type SciRunResult, type SciScriptRunner } from "./sci-scripts.js";
+import {
+  pinnedProblems,
+  runSciOperation,
+  type SciRunResult,
+  type SciScriptRunner,
+} from "./sci-scripts.js";
 
 const SCHEMA_FILE = "skills/research-proposal/schema/proposal.schema.json";
 
@@ -115,15 +120,22 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     return c.json(listProposals(deps.projectRoot, { validate: validator() }));
   });
 
-  const roundNumber = (text: string): number | null => (/^\d{1,9}$/.test(text) ? Number(text) : null);
+  const roundNumber = (text: string): number | null =>
+    /^\d{1,9}$/.test(text) ? Number(text) : null;
 
   app.get("/api/research/proposals/:name/rounds/:n", (c) => {
     c.header("Cache-Control", "no-store");
     const n = roundNumber(c.req.param("n"));
     const name = c.req.param("name");
     if (n === null || !validProposalName(name))
-      return c.json({ ok: false, status: "bad_name", detail: "not a proposal name or a round number" }, 400);
-    const read = readRound(deps.projectRoot, name, n, { validate: validator() });
+      return c.json(
+        { ok: false, status: "bad_name", detail: "not a proposal name or a round number" },
+        400
+      );
+    const read = readRound(deps.projectRoot, name, n, {
+      validate: validator(),
+      libraryJson: join(argumentLibraryDir(deps.dataDir), LIBRARY_FILE),
+    });
     if (read.ok) return c.json(read);
     return c.json(read, read.status === "not_found" ? 404 : read.status === "bad_name" ? 400 : 500);
   });
@@ -133,7 +145,10 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     const n = roundNumber(c.req.param("n"));
     const name = c.req.param("name");
     if (n === null || !validProposalName(name))
-      return c.json({ ok: false, status: "bad_name", detail: "not a proposal name or a round number" }, 400);
+      return c.json(
+        { ok: false, status: "bad_name", detail: "not a proposal name or a round number" },
+        400
+      );
     const folder = join(deps.projectRoot, PROPOSALS_DIR, name);
     const round = join(folder, `round-${n}.json`);
     const record = join(folder, `round-${n}.progress.md`);
@@ -146,7 +161,9 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     const haveLibrary = present(library);
     const proposal: CheckRun =
       haveRound !== "yes"
-        ? notRun(haveRound === "no" ? "there is no round file" : "the round file is not a regular file")
+        ? notRun(
+            haveRound === "no" ? "there is no round file" : "the round file is not a regular file"
+          )
         : haveLibrary !== "yes"
           ? notRun(
               "there is no library.json in the argument library: build the argument library first (proposal check reads the library's cards)"
@@ -154,13 +171,22 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
           : toCheckRun(await run("proposal", "check", [round, library]), strip);
     const recordRun: CheckRun =
       haveRecord !== "yes"
-        ? notRun(haveRecord === "no" ? "there is no progress record" : "the record is not a regular file")
+        ? notRun(
+            haveRecord === "no" ? "there is no progress record" : "the record is not a regular file"
+          )
         : toCheckRun(await run("progress", "check", [record]), strip);
     const align: CheckRun =
       haveRound !== "yes" || haveRecord !== "yes"
         ? notRun("it needs both the round file and its progress record")
         : toCheckRun(await run("progress", "align", [round, record]), strip, true);
-    const body: RoundChecksResult = { ok: true, name, round: n, proposal, record: recordRun, align };
+    const body: RoundChecksResult = {
+      ok: true,
+      name,
+      round: n,
+      proposal,
+      record: recordRun,
+      align,
+    };
     return c.json(body);
   });
 
@@ -168,9 +194,6 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     c.header("Cache-Control", "no-store");
     const read = readProjectText(deps.projectRoot, c.req.query("path") ?? "", [deps.dataDir]);
     if (read.ok) return c.json(read);
-    return c.json(
-      read,
-      read.status === "not_found" ? 404 : read.status === "problem" ? 422 : 400
-    );
+    return c.json(read, read.status === "not_found" ? 404 : read.status === "problem" ? 422 : 400);
   });
 }

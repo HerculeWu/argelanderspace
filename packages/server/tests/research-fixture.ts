@@ -20,11 +20,41 @@ const LIBRARY = {
   version: 1,
   papers: [{ key: "Alpha2020" }, { key: "Beta2022" }, { key: "Gamma2023" }],
   arguments: [
-    { id: "Alpha2020:A_setup", paper: "Alpha2020", kind: "method", title: "Synthetic setup", claim: "A synthetic setup reproduces the profile." },
-    { id: "Alpha2020:e-main", paper: "Alpha2020", kind: "end", title: "Profile law", claim: "The profile follows a synthetic power law." },
-    { id: "Beta2022:n-law", paper: "Beta2022", kind: "native", title: "Established scaling", claim: "A scaling law is established for the synthetic quantity." },
-    { id: "Beta2022:e-main", paper: "Beta2022", kind: "end", title: "Width law", claim: "The width grows with the synthetic parameter." },
-    { id: "Gamma2023:e-bench", paper: "Gamma2023", kind: "end", title: "Benchmark width", claim: "A reference width is reported for the synthetic setup." },
+    {
+      id: "Alpha2020:A_setup",
+      paper: "Alpha2020",
+      kind: "method",
+      title: "Synthetic setup",
+      claim: "A synthetic setup reproduces the profile.",
+    },
+    {
+      id: "Alpha2020:e-main",
+      paper: "Alpha2020",
+      kind: "end",
+      title: "Profile law",
+      claim: "The profile follows a synthetic power law.",
+    },
+    {
+      id: "Beta2022:n-law",
+      paper: "Beta2022",
+      kind: "native",
+      title: "Established scaling",
+      claim: "A scaling law is established for the synthetic quantity.",
+    },
+    {
+      id: "Beta2022:e-main",
+      paper: "Beta2022",
+      kind: "end",
+      title: "Width law",
+      claim: "The width grows with the synthetic parameter.",
+    },
+    {
+      id: "Gamma2023:e-bench",
+      paper: "Gamma2023",
+      kind: "end",
+      title: "Benchmark width",
+      claim: "A reference width is reported for the synthetic setup.",
+    },
   ],
   figures: [],
   edges: [{ from: "Alpha2020:A_setup", to: "Beta2022:e-main", role: "backing", cross: true }],
@@ -35,10 +65,16 @@ const GOAL = {
   object: "the synthetic structure — *said by the user*",
   levers: "- treatments T1 / T2 / T3 — *said by the user*",
   quantities: "- width (`Beta2022:e-main`) — *drawn from the library*",
-  notes: "**Novelty is judged against the library only; no literature outside it was searched.**\n\nAligned on 2026-11-02 · opened 3 of 3 papers (see table.md)",
+  notes:
+    "**Novelty is judged against the library only; no literature outside it was searched.**\n\nAligned on 2026-11-02 · opened 3 of 3 papers (see table.md)",
 };
 
-const lib = (id: string, category: "native" | "end" | "intermediate", summary: string) => ({ id, kind: "library", category, summary });
+const lib = (id: string, category: "native" | "end" | "intermediate", summary: string) => ({
+  id,
+  kind: "library",
+  category,
+  summary,
+});
 
 const ROUND_1 = {
   version: 1,
@@ -66,7 +102,8 @@ const ROUND_1 = {
       id: "C1",
       kind: "conjecture",
       tags: ["shallow", "benchmark"],
-      claim: "In V1, the width under T1 equals the width of `Alpha2020:A_setup` within the scatter.",
+      claim:
+        "In V1, the width under T1 equals the width of `Alpha2020:A_setup` within the scatter.",
       warrant: "The same setup gives the same width.",
       criterion: "a deviation above 2 sigma in any bin refutes it.",
       holds: "the setup is sound",
@@ -81,8 +118,10 @@ const ROUND_1 = {
   ],
 };
 
-const DESIGN_V1 = ROUND_1.cards[2]?.design as string;
-const CLAIM_C1 = [ROUND_1.cards[3]?.claim as string, ROUND_1.cards[3]?.criterion as string] as const;
+const round1Card = (id: string) =>
+  ROUND_1.cards.find((c) => c.id === id) as unknown as Record<string, string>;
+const DESIGN_V1 = round1Card("V1")?.design as string;
+const CLAIM_C1 = [round1Card("C1")?.claim as string, round1Card("C1")?.criterion as string] as const;
 
 const RECORD_1 = `# Progress · tail-widths · round 1
 
@@ -132,9 +171,11 @@ const ROUND_2 = {
       id: "D1",
       kind: "discussion",
       title: "two widths disagree",
-      claim: "`Gamma2023:e-bench` and `Alpha2020:e-main` report widths that differ by a factor and do not cite each other.",
+      claim:
+        "`Gamma2023:e-bench` and `Alpha2020:e-main` report widths that differ by a factor and do not cite each other.",
       grounds: [{ text: "The two Claims put the width at different values." }],
-      warrant: "Two reports that disagree and do not cite each other leave the difference unexplained.",
+      warrant:
+        "Two reports that disagree and do not cite each other leave the difference unexplained.",
     },
     {
       id: "B1",
@@ -156,7 +197,8 @@ const ROUND_2 = {
       id: "V1",
       kind: "verification",
       cost: "costly",
-      design: "Run T1, T2 and T3 for 400 time units with 10 seeds each, and measure the width after 200 units.",
+      design:
+        "Run T1, T2 and T3 for 400 time units with 10 seeds each, and measure the width after 200 units.",
       needs: [
         { met: true, text: "the synthetic code (`sims/code`)" },
         { met: false, text: "a storage allocation for 30 runs" },
@@ -164,13 +206,17 @@ const ROUND_2 = {
       yields: "the width of each treatment at 200 and 400 units",
       scale: "30 runs of about 4 hours on 16 cores; the project states 2000 core hours: fits.",
       yardstick: "the seed-to-seed scatter, from the 10 seeds of each treatment",
-      for_user: ["whether to keep the shift after removal or drop it", "which treatment is the control"],
+      for_user: [
+        "whether to keep the shift after removal or drop it",
+        "which treatment is the control",
+      ],
     },
     {
       id: "V2",
       kind: "verification",
       cost: "cheap",
-      design: "Re-analyse the round-1 snapshots with the new bin width and compare with `Gamma2023:e-bench`.",
+      design:
+        "Re-analyse the round-1 snapshots with the new bin width and compare with `Gamma2023:e-bench`.",
       needs: [{ met: true, text: "the round-1 snapshots (`sims/r1`)" }],
       yields: "the width profile per bin",
     },
@@ -206,7 +252,8 @@ const ROUND_2 = {
       id: "C3",
       kind: "conjecture",
       tags: ["shallow"],
-      claim: "In V1, the width under T2 differs from the width under T1 by more than the seed scatter.",
+      claim:
+        "In V1, the width under T2 differs from the width under T1 by more than the seed scatter.",
       warrant: "A treatment that matters moves the width beyond noise.",
       criterion: "a difference below 1 sigma refutes it.",
       holds: "T2 changes the width",
@@ -230,7 +277,13 @@ const ROUND_2 = {
       warrant: "A law that held for one treatment holds for the reference treatment.",
       criterion: "a deviation above 2 errors refutes it.",
     },
-    { id: "O1", kind: "outlook", costly: true, text: "Repeat with a second synthetic parameter.", lacks: "the allocation for 30 more runs" },
+    {
+      id: "O1",
+      kind: "outlook",
+      costly: true,
+      text: "Repeat with a second synthetic parameter.",
+      lacks: "the allocation for 30 more runs",
+    },
   ],
   edges: [
     { from: "Alpha2020:A_setup", to: "V1", role: "backing" },
@@ -321,11 +374,24 @@ const ROUND_DEFECTS = {
   version: 1,
   name: "defects",
   round: 1,
-  goal: { question: "Is the dangling card marked?", object: "a synthetic object", levers: "none", quantities: "", notes: "" },
+  goal: {
+    question: "Is the dangling card marked?",
+    object: "a synthetic object",
+    levers: "none",
+    quantities: "",
+    notes: "",
+  },
   cards: [
     lib("Delta2024:gone", "end", "A card of a paper that left the library."),
     lib("Alpha2020:A_setup", "intermediate", "A synthetic setup reproduces the profile."),
-    { id: "V1", kind: "verification", cost: "cheap", design: "Do something cheap.", needs: [], yields: "a number" },
+    {
+      id: "V1",
+      kind: "verification",
+      cost: "cheap",
+      design: "Do something cheap.",
+      needs: [],
+      yields: "a number",
+    },
     {
       id: "C1",
       kind: "conjecture",
@@ -338,6 +404,8 @@ const ROUND_DEFECTS = {
 };
 
 export interface SampleOptions {
+  /** The data directory's folder name inside the Project (default `literatures`, the real Project's). */
+  dataDirName?: string;
   /** Also write the files that are broken in each way the read reports. */
   broken?: boolean;
 }
@@ -348,7 +416,7 @@ export function writeSampleProject(root: string, options: SampleOptions = {}): v
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   };
-  put("literatures/argument-library/library.json", json(LIBRARY));
+  put(`${options.dataDirName ?? "literatures"}/argument-library/library.json`, json(LIBRARY));
   put("proposals/tail-widths/round-1.json", json(ROUND_1));
   put("proposals/tail-widths/round-1.progress.md", RECORD_1);
   put("proposals/tail-widths/round-2.json", json(ROUND_2));
@@ -359,10 +427,16 @@ export function writeSampleProject(root: string, options: SampleOptions = {}): v
   put("analysis/out/v2_profile_t1.csv", "bin_kpc,width_kpc\n2,0.31\n4,0.42\n6,0.55\n");
   if (options.broken) {
     put("proposals/future/round-1.json", json({ ...ROUND_1, name: "future", version: 2 }));
-    put("proposals/schema-bad/round-1.json", json({ ...ROUND_1, name: "schema-bad", cards: [{ id: "V1", kind: "verification" }] }));
+    put(
+      "proposals/schema-bad/round-1.json",
+      json({ ...ROUND_1, name: "schema-bad", cards: [{ id: "V1", kind: "verification" }] })
+    );
     put("proposals/not-json/round-1.json", "{ this is not json");
     put("proposals/bad-record/round-1.json", json({ ...ROUND_1, name: "bad-record" }));
-    put("proposals/bad-record/round-1.progress.md", "# Progress · bad-record · round 1\n\n## Verifications\n\n### V1 · started\n\n## Conjectures\n\n## Log\n");
+    put(
+      "proposals/bad-record/round-1.progress.md",
+      "# Progress · bad-record · round 1\n\n## Verifications\n\n### V1 · started\n\n## Conjectures\n\n## Log\n"
+    );
     put("proposals/canvas/round-1.canvas", json({ nodes: [], edges: [] }));
   }
 }

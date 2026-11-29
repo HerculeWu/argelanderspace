@@ -312,6 +312,21 @@ export type ProposalListResult = z.infer<typeof ProposalListResultSchema>;
 
 // ---- HTTP: one round ----------------------------------------------------------------------------------------- //
 
+/**
+ * Where each `library` card of a round stands against the Project's `library.json` (resolved at read time, never stored):
+ * `found`, `missing_card` (the paper is a member and has no such card), `missing_paper` (no such paper in the library).
+ * `state` says whether `library.json` could be used at all: `absent` and `problem` leave every card unresolved, which is not
+ * the same as dangling.
+ */
+export const LibraryResolutionSchema = z
+  .object({
+    state: z.enum(["ok", "absent", "problem"]),
+    problem: ReadProblemSchema.optional(),
+    cards: z.record(z.string(), z.enum(["found", "missing_card", "missing_paper"])),
+  })
+  .strict();
+export type LibraryResolution = z.infer<typeof LibraryResolutionSchema>;
+
 export const RoundResultSchema = z
   .object({
     ok: z.literal(true),
@@ -324,6 +339,8 @@ export const RoundResultSchema = z
     record: outcome(ProgressRecordSchema),
     /** Empty unless this is the highest round and both files were taken. */
     waiting: z.array(WaitingItemSchema),
+    /** The round's library cards looked up in the argument library (empty `cards` when the proposal was not taken). */
+    library: LibraryResolutionSchema,
     table: z.union([
       z.object({ state: z.literal("present"), bytes: z.number().int() }).strict(),
       z.object({ state: z.literal("absent") }).strict(),
@@ -334,7 +351,11 @@ export const RoundResultSchema = z
 export type RoundResult = z.infer<typeof RoundResultSchema>;
 
 export const ResearchFailureSchema = z
-  .object({ ok: z.literal(false), status: z.enum(["bad_name", "not_found", "error"]), detail: z.string() })
+  .object({
+    ok: z.literal(false),
+    status: z.enum(["bad_name", "not_found", "error"]),
+    detail: z.string(),
+  })
   .strict();
 export type ResearchFailure = z.infer<typeof ResearchFailureSchema>;
 export const RoundReadResultSchema = z.union([RoundResultSchema, ResearchFailureSchema]);
@@ -380,7 +401,9 @@ export type RoundChecksResult = z.infer<typeof RoundChecksResultSchema>;
 
 /** `GET /api/research/file?path=…`: the text of a file of the Project, for a pointer or `table.md`. */
 export const ResearchFileResultSchema = z.union([
-  z.object({ ok: z.literal(true), path: z.string(), text: z.string(), bytes: z.number().int() }).strict(),
+  z
+    .object({ ok: z.literal(true), path: z.string(), text: z.string(), bytes: z.number().int() })
+    .strict(),
   z
     .object({
       ok: z.literal(false),

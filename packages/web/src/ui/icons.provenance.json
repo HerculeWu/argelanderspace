@@ -172,6 +172,15 @@
           "root stroke-linecap round",
           "root stroke-linejoin round"
         ]
+      },
+      "research": {
+        "set": "lucide",
+        "file": "FlaskConical",
+        "originalHash": "f328f565c87a1da562123b6fbad050d7ef19c6d9d52111ac1697186d7d3b852d",
+        "normalizedHash": "f328f565c87a1da562123b6fbad050d7ef19c6d9d52111ac1697186d7d3b852d",
+        "modifications": [
+          "serialized installed lucide-react 0.460.0 icon nodes as restricted inline SVG; React keys omitted"
+        ]
       }
     },
     "split-pane": {

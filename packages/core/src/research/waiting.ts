@@ -38,7 +38,7 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
         decisions.push({ type: "go", group: 1, verification: card.id });
     } else if (card.kind === "conjecture") {
       const progress = conjectures.get(card.id);
-      if (!progress || progress.status !== "result in") continue;
+      if (progress?.status !== "result in") continue;
       const feeds = round.edges.some((edge) => {
         if (edge.from !== card.id) return false;
         const target = kindOf.get(edge.to);

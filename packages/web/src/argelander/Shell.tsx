@@ -34,6 +34,8 @@ import type { ConfirmationGuards } from "../copilot/confirmations";
 import { MailNavItem } from "../mail/MailNavItem";
 import { MailView } from "../mail/MailView";
 import { createMailPane } from "../mail/mail-pane";
+import { ResearchView } from "../research/ResearchView";
+import { createResearchPane } from "../research/research-pane";
 import { ConfigProblemsBanner } from "../settings/ConfigProblemsBanner";
 import { PortFallbackBanner } from "../settings/PortFallbackBanner";
 import { ProjectSwitchPrompt } from "../welcome/ProjectSwitch";
@@ -44,7 +46,7 @@ import { TutorialLayer } from "../tutorial";
 interface NavItem {
   k: string;
   ic: string;
-  labelKey: "shell.nav.plan" | "shell.nav.library" | "shell.nav.doc" | "shell.nav.write" | "shell.nav.mail" | "shell.nav.settings";
+  labelKey: "shell.nav.plan" | "shell.nav.library" | "shell.nav.doc" | "shell.nav.research" | "shell.nav.write" | "shell.nav.mail" | "shell.nav.settings";
   /** `core`: the workbench views at the head of the rail; `foot`: the settings page, at its foot. */
   grp: "core" | "foot";
 }
@@ -53,6 +55,7 @@ const NAV: NavItem[] = [
   { k: "plan", ic: "telescope", labelKey: "shell.nav.plan", grp: "core" },
   { k: "library", ic: "library", labelKey: "shell.nav.library", grp: "core" },
   { k: "doc", ic: "file-text", labelKey: "shell.nav.doc", grp: "core" },
+  { k: "research", ic: "flask-conical", labelKey: "shell.nav.research", grp: "core" },
   { k: "write", ic: "pen-line", labelKey: "shell.nav.write", grp: "core" },
   { k: "mail", ic: "mail", labelKey: "shell.nav.mail", grp: "core" },
   { k: SETTINGS_VIEW, ic: "settings", labelKey: "shell.nav.settings", grp: "foot" },
@@ -95,7 +98,7 @@ export function Shell() {
   const [store] = useState(() =>
     createWorkspaceState({
       initial: { panes: [{ id: INITIAL_PANE_ID, view: "plan", size: 1 }], activeId: INITIAL_PANE_ID },
-      pages: (docHost) => [createPlanPane(noChange).adapter, createLibraryPane(noChange).adapter, createDocPane(noChange, docHost).adapter, createWriterPane(noChange).adapter, createMailPane(noChange).adapter, createSettingsPane().adapter],
+      pages: (docHost) => [createPlanPane(noChange).adapter, createLibraryPane(noChange).adapter, createDocPane(noChange, docHost).adapter, createResearchPane().adapter, createWriterPane(noChange).adapter, createMailPane(noChange).adapter, createSettingsPane().adapter],
       browser: windowBrowser(),
       timers: windowTimers(),
       leave: workspaceLeave,
@@ -360,7 +363,7 @@ export function Shell() {
               const className = "nav-icon-action" + (activePane.view === n.k ? " on" : "");
               // Mail (ticket 05) keeps the approved prototype's lucide icon: a Dazzle icons.json entry for it awaits the user's icon choice.
               if (n.k === "mail") return <MailNavItem key={n.k} label={label} className={className} active={activePane.view === n.k} onClick={() => setActiveView(n.k)} />;
-              return <ActionButton key={n.k} unstyled iconSize={n.k === "plan" ? undefined : "navigation"} mode="icon" iconName={n.k === "plan" ? "telescope" : n.k === "library" ? "library" : n.k === "doc" ? "file-text" : "pen-line"} label={label} tooltip={label} data-ui="navigate-view" data-ui-key={n.k} className={className} aria-current={activePane.view === n.k ? "page" : undefined} onClick={() => setActiveView(n.k)} />;
+              return <ActionButton key={n.k} unstyled iconSize={n.k === "plan" ? undefined : "navigation"} mode="icon" iconName={n.k === "plan" ? "telescope" : n.k === "library" ? "library" : n.k === "doc" ? "file-text" : n.k === "research" ? "research" : "pen-line"} label={label} tooltip={label} data-ui="navigate-view" data-ui-key={n.k} className={className} aria-current={activePane.view === n.k ? "page" : undefined} onClick={() => setActiveView(n.k)} />;
             })}
           </div>
 
@@ -423,6 +426,8 @@ function mountPage(view: string, changed: () => void, docHost: DocPaneHost): Mou
       const { adapter, props } = createMailPane(changed);
       return { adapter, render: (paneId) => <MailView paneId={paneId} {...props} /> };
     }
+    case "research":
+      return { adapter: createResearchPane().adapter, render: (paneId) => <ResearchView paneId={paneId} /> };
     case "write": {
       const { adapter, props } = createWriterPane(changed);
       return { adapter, render: (paneId) => <WriterView paneId={paneId} {...props} /> };

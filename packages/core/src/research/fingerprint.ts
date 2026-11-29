@@ -45,7 +45,9 @@ export function proposalsFingerprint(projectRoot: string): Map<string, string> {
   if (!rootStamp.startsWith("d")) return out;
   let names: string[];
   try {
-    names = readdirSync(root).filter((name) => !name.startsWith(".")).sort();
+    names = readdirSync(root)
+      .filter((name) => !name.startsWith("."))
+      .sort();
   } catch {
     out.set("", "!");
     return out;
@@ -59,7 +61,9 @@ export function proposalsFingerprint(projectRoot: string): Map<string, string> {
     }
     let files: string[];
     try {
-      files = readdirSync(folder).filter((file) => !file.startsWith(".")).sort();
+      files = readdirSync(folder)
+        .filter((file) => !file.startsWith("."))
+        .sort();
     } catch {
       out.set(name, "!");
       continue;
