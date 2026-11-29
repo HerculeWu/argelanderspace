@@ -268,6 +268,8 @@ export function readReadingBytes(dataDir: string, key: string): Buffer | null {
 
 function listFigures(dir: string): string[] {
   try {
+    // A `figures/` that is a link (or not a directory) is not read through: it counts as unreadable, i.e. no figures.
+    if (!lstatSync(dir).isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isFile())
       .map((e) => e.name)

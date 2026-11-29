@@ -36,6 +36,7 @@ import {
   followWorkFolds,
 } from "../argument-library/merge.js";
 import { pyOr, pyTruthy } from "../documents/pyregex.js";
+import { citeKeyPool } from "./cite-key-pool.js";
 import { assignCiteKey, buildGraph, workToRef } from "./graph.js";
 import { findDamagedTextDocs, seedFromOutput } from "./seed.js";
 import type { CrossrefResolution, CrossrefSource, MetadataSources } from "./sources.js";
@@ -71,7 +72,7 @@ export async function rebuild(paths: LibraryPaths, opts: RebuildOptions): Promis
     addBibRecords(store, records);
     nBib = records.length;
   }
-  await enrichAndPlan(store, opts.sources);
+  await enrichAndPlan(store, opts.sources, paths.dataDir);
   const graph = buildGraph(store, paths.outputDir);
   try {
     store.save(paths);
@@ -250,10 +251,7 @@ export async function addDoiWork(
   };
   w = store.upsert(w);
   if (!w.cite_key) {
-    w.cite_key = assignCiteKey(
-      w,
-      new Set(store.works.map((x) => x.cite_key).filter((x): x is string => x !== null))
-    );
+    w.cite_key = assignCiteKey(w, citeKeyPool(paths.dataDir, store.works));
   }
   w.acquisition = planToDict(planFor(w));
   store.save(paths);

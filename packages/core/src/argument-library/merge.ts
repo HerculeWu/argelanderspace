@@ -519,7 +519,8 @@ const ERROR_TEXT: Record<NonNullable<ArgumentGraphMergeNote["error"]>, string> =
   write_failed: "the copy could not be written",
   name_collision: "a folder that differs only in case or Unicode form is there",
   survivor_folder_exists: "the surviving Work's folder already exists",
-  schema_invalid: "the copy, with the surviving Work's key as its paper id, would not fit the schema",
+  schema_invalid:
+    "the copy, with the surviving Work's key as its paper id, would not fit the schema",
   processing_failed: "following the merge's argument graphs failed",
 };
 

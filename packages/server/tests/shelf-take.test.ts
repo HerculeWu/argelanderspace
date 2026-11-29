@@ -16,6 +16,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -909,10 +910,205 @@ describe("taking into a project that has the same paper", () => {
     mkdirSync(elsewhere);
     mkdirSync(join(target.dataDir, "argument-library"), { recursive: true });
     symlinkSync(elsewhere, folderOf(target));
+    // the preview says the same as the take: no `written` that turns into a 500 at the write
+    const preview = await appFor(target).app.request(
+      `/api/shelf/entries/${entry.entryId}/take/preview`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rev: entry.rev }),
+      }
+    );
+    expect(preview.status).toBe(500);
+    expect(await preview.json()).toMatchObject({ code: "argument_graph_unreadable" });
     const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
     expect(res.status).toBe(500);
-    expect(await res.json()).toMatchObject({ code: "write_failed" });
+    const body = (await res.json()) as { code: string; detail: string };
+    expect(body.code).toBe("argument_graph_unreadable");
+    expect(body.detail).not.toMatch(/UNKNOWN/);
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  const previewOf = (target: LibraryPaths, entry: { entryId: string; rev: number }) =>
+    appFor(target).app.request(`/api/shelf/entries/${entry.entryId}/take/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rev: entry.rev }),
+    });
+
+  describe("a shared-schema entry and the Work's own old-format graph", () => {
+    const oldGraph = (target: LibraryPaths, arguments_ = true) => {
+      const base = GRAPH(`doi:${DOI}`);
+      replaceArgumentGraph(target.dataDir, arguments_ ? base : { ...base, arguments: [] });
+      return argumentGraphPath(target.dataDir, `doi:${DOI}`);
+    };
+
+    test("a non-empty old graph is kept: kept_local in the preview and the take, nothing written", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      const file = oldGraph(target);
+      const before = treeOf(target.dataDir);
+      const preview = (await (await previewOf(target, entry)).json()) as ShelfTakePreview;
+      expect(preview.plan.argumentGraph).toBe("kept_local");
+      expect((await takeResult(target, entry)).argumentGraph).toBe("kept_local");
+      expect(existsSync(folderOf(target))).toBe(false);
+      expect(
+        Object.keys(treeOf(target.dataDir)).filter((f) => f.startsWith("argument-library"))
+      ).toEqual([]);
+      expect(readFileSync(file)).toEqual(
+        Buffer.from(
+          before[
+            `argument-graphs/${relative(join(target.dataDir, "argument-graphs"), file)}`
+          ] as string,
+          "base64"
+        )
+      );
+    });
+
+    test("an empty old graph is no graph (the page shows none): the shared graph is written, the old file untouched", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      const file = oldGraph(target, false);
+      const bytes = readFileSync(file);
+      expect((await takeResult(target, entry)).argumentGraph).toBe("written");
+      expect(existsSync(join(folderOf(target), "argument.json"))).toBe(true);
+      expect(readFileSync(file)).toEqual(bytes);
+    });
+
+    test("an old graph that cannot be read refuses the take (preview and take), nothing written", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      mkdirSync(join(target.dataDir, "argument-graphs"), { recursive: true });
+      writeFileSync(argumentGraphPath(target.dataDir, `doi:${DOI}`), "{ broken");
+      const before = treeOf(target.dataDir);
+      expect((await previewOf(target, entry)).status).toBe(500);
+      const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ code: "argument_graph_unreadable" });
+      expect(treeOf(target.dataDir)).toEqual(before);
+    });
+  });
+
+  describe("a folder left behind by a Work merge is not taken for the graph of a Work this take creates", () => {
+    test("the new Work gets another key; the standing folder is untouched and the plan says `written`", async () => {
+      const entry = await standardEntry();
+      const target = newProject([{ id: "doi:10.9/other", title: "Other", cite_key: "x1" }]);
+      // BIB has a bibcode, which would be its key: a folder of that name stands (a merge's leftover)
+      const orphan = argumentFolderPath(target.dataDir, "2024A&A...1A");
+      mkdirSync(orphan, { recursive: true });
+      writeFileSync(join(orphan, "argument.json"), sharedGraph("2024A&A...1A").argument);
+      const before = treeOf(orphan);
+      const preview = (await (await previewOf(target, entry)).json()) as ShelfTakePreview;
+      expect(preview.plan.argumentGraph).toBe("written");
+      expect(preview.plan.work.citeKey).not.toBe("2024A&A...1A");
+      const result = await takeResult(target, entry);
+      expect(result.argumentGraph).toBe("written");
+      expect(result.work.citeKey).toBe("argelander2024");
+      expect(treeOf(orphan)).toEqual(before);
+      expect(
+        existsSync(join(argumentFolderPath(target.dataDir, "argelander2024"), "argument.json"))
+      ).toBe(true);
+    });
+
+    test("a library directory that cannot be listed refuses a take that must choose a key", async () => {
+      if (process.getuid?.() === 0) return;
+      const entry = await standardEntry();
+      const target = newProject([]);
+      mkdirSync(join(target.dataDir, "argument-library"), { recursive: true });
+      chmodSync(join(target.dataDir, "argument-library"), 0o000);
+      try {
+        const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+        expect(res.status).toBe(500);
+        expect(await res.json()).toMatchObject({ code: "argument_graph_unreadable" });
+      } finally {
+        chmodSync(join(target.dataDir, "argument-library"), 0o755);
+      }
+    });
+  });
+
+  describe("a folder that is there without an argument.json: nothing leaves the library, nothing is replaced", () => {
+    test("figures/ a link to a folder elsewhere (inside or outside the library): refused whole, nothing written, preview agrees", async () => {
+      const entry = await standardEntry();
+      for (const where of ["outside", "inside"]) {
+        const target = targetWithKey();
+        const folder = folderOf(target);
+        mkdirSync(folder, { recursive: true });
+        const elsewhere =
+          where === "outside"
+            ? join(target.dataDir, "elsewhere")
+            : join(target.dataDir, "argument-library", "other");
+        mkdirSync(elsewhere, { recursive: true });
+        symlinkSync(elsewhere, join(folder, "figures"));
+        const before = treeOf(target.dataDir);
+        expect((await previewOf(target, entry)).status).toBe(500);
+        const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+        expect(res.status, where).toBe(500);
+        expect(await res.json()).toMatchObject({ code: "argument_graph_unreadable" });
+        expect(readdirSync(elsewhere)).toEqual([]);
+        expect(treeOf(target.dataDir)).toEqual(before);
+      }
+    });
+
+    test("figures/ is a file: refused whole", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      mkdirSync(folderOf(target), { recursive: true });
+      writeFileSync(join(folderOf(target), "figures"), "a file");
+      const before = treeOf(target.dataDir);
+      const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+      expect(res.status).toBe(500);
+      expect(treeOf(target.dataDir)).toEqual(before);
+    });
+
+    test("the folder itself is a link: preview and take refuse alike, with no raw errno in the detail", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      const elsewhere = join(target.dataDir, "elsewhere");
+      mkdirSync(elsewhere);
+      mkdirSync(join(target.dataDir, "argument-library"), { recursive: true });
+      symlinkSync(elsewhere, folderOf(target));
+      const p = await previewOf(target, entry);
+      const t = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+      expect([p.status, t.status]).toEqual([500, 500]);
+      const detail = ((await t.json()) as { detail: string }).detail;
+      expect(detail).not.toMatch(/UNKNOWN/);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    });
+
+    test("the local reading.json and figure are kept AND named in the result; the take then breaks `library check` and says so", async () => {
+      const entry = await standardEntry();
+      const target = targetWithKey();
+      const folder = folderOf(target);
+      mkdirSync(join(folder, "figures"), { recursive: true });
+      // a cleared page left an Audit Note naming a card the carried graph does not have
+      writeFileSync(
+        join(folder, "reading.json"),
+        `${JSON.stringify({ paper: { title: "mine" }, references: [], audit: [{ cards: ["r-gone"], note: "mine" }] })}\n`
+      );
+      writeFileSync(join(folder, "figures", "f1.png"), "local figure");
+      const preview = (await (await previewOf(target, entry)).json()) as ShelfTakePreview;
+      expect(preview.plan.argumentGraphDetail).toEqual({
+        folderExisted: true,
+        keptLocal: ["reading.json", "figures/f1.png"],
+      });
+      const result = await takeResult(target, entry);
+      expect(result.argumentGraph).toBe("written");
+      expect(result.argumentGraphDetail?.keptLocal).toEqual(["reading.json", "figures/f1.png"]);
+      const script = fileURLToPath(
+        new URL(
+          "../../core/tests/fixtures/sci-skills-46f4b76/build-argument-library/scripts/library.mjs",
+          import.meta.url
+        )
+      );
+      const run = spawnSync(process.execPath, [script, "check", folder], { encoding: "utf8" });
+      expect(run.status).not.toBe(0); // what the result warned about
+    });
+
+    test("a folder the take creates reports no detail", async () => {
+      const entry = await standardEntry();
+      const result = await takeResult(targetWithKey(), entry);
+      expect(result.argumentGraphDetail).toBeUndefined();
+    });
   });
 
   test("an entry that carries no graph writes none", async () => {
@@ -1006,17 +1202,57 @@ describe("taking into a project that has the same paper", () => {
       expect(readFileSync(file)).toEqual(bytes);
     });
 
-    test("an empty old-format graph is written over, as before", async () => {
+    test("an EMPTY old-format file of the Work is not rewritten (bytes and mtime unchanged), and the result says so", async () => {
       const entry = await legacyEntry();
       const second = targetWithKey();
       replaceArgumentGraph(second.dataDir, { ...GRAPH(`doi:${DOI}`), arguments: [] });
-      replaceArgumentGraph(second.dataDir, { ...GRAPH(`doi:${DOI}`), arguments: [], rev: 1 });
-      expect((await takeResult(second, entry)).argumentGraph).toBe("legacy_written");
-      const written = JSON.parse(
-        readFileSync(argumentGraphPath(second.dataDir, `doi:${DOI}`), "utf8")
-      ) as ArgumentGraph;
-      expect(written.rev).toBe(3);
-      expect(written.arguments).toHaveLength(1);
+      const file = argumentGraphPath(second.dataDir, `doi:${DOI}`);
+      const bytes = readFileSync(file);
+      const mtime = statSync(file).mtimeMs;
+      expect((await takeResult(second, entry)).argumentGraph).toBe("kept_local_empty_legacy");
+      expect(readFileSync(file)).toEqual(bytes);
+      expect(statSync(file).mtimeMs).toBe(mtime);
+    });
+
+    test("an old-format file that cannot be read refuses the take, nothing written", async () => {
+      const entry = await legacyEntry();
+      const second = targetWithKey();
+      mkdirSync(join(second.dataDir, "argument-graphs"), { recursive: true });
+      writeFileSync(argumentGraphPath(second.dataDir, `doi:${DOI}`), "{ broken");
+      const before = treeOf(second.dataDir);
+      const res = await take(appFor(second).app, entry.entryId, { rev: entry.rev });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ code: "argument_graph_unreadable" });
+      expect(treeOf(second.dataDir)).toEqual(before);
+    });
+
+    test("with no file in either format the old graph is created exclusively; a file that appears first is not replaced", async () => {
+      const entry = await legacyEntry();
+      const target = targetWithKey();
+      const file = argumentGraphPath(target.dataDir, `doi:${DOI}`);
+      const shelfTake = createShelfTake({
+        paths: target,
+        store: () => store,
+        libraryLock: new AsyncLock(),
+        argumentLibraryLock: new AsyncLock(),
+        argumentGraphLock: new AsyncLock(),
+        docMutations: new DocMutationRegistry(),
+        libraryChanged: () => undefined,
+        argumentGraphChanged: () => undefined,
+        argumentChanged: () => undefined,
+        hooks: {
+          beforeStep: (step) => {
+            if (step === "legacy_graph") {
+              // somebody writes the old-format file between the plan and the write
+              mkdirSync(join(target.dataDir, "argument-graphs"), { recursive: true });
+              writeFileSync(file, "theirs");
+            }
+          },
+        },
+      });
+      const outcome = await shelfTake.take(entry.entryId, { rev: entry.rev });
+      expect(outcome).toMatchObject({ ok: false, body: { code: "write_failed" } });
+      expect(readFileSync(file, "utf8")).toBe("theirs");
     });
 
     test("an old graph that does not parse refuses the take (entry_invalid), nothing written", async () => {
@@ -1448,6 +1684,84 @@ describe("rollback at each step", () => {
       expect(readdirSync(target.outputDir)).toEqual([]);
     });
   }
+});
+
+describe("rollback of the argument graph writes", () => {
+  const takeFailing = async (
+    target: LibraryPaths,
+    entry: { entryId: string; rev: number },
+    failAt: "legacy_graph" | "library" | "graph"
+  ) => {
+    const shelfTake = createShelfTake({
+      paths: target,
+      store: () => store,
+      libraryLock: new AsyncLock(),
+      argumentLibraryLock: new AsyncLock(),
+      argumentGraphLock: new AsyncLock(),
+      docMutations: new DocMutationRegistry(),
+      libraryChanged: () => undefined,
+      argumentGraphChanged: () => undefined,
+      argumentChanged: () => undefined,
+      hooks: {
+        beforeStep: (step) => {
+          if (step === failAt) throw Object.assign(new Error("injected"), { code: "EIO" });
+        },
+      },
+    });
+    return shelfTake.take(entry.entryId, { rev: entry.rev });
+  };
+  const snap = (dir: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    const walk = (d: string, prefix: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) {
+          out[`${prefix}${e.name}/`] = "dir";
+          walk(join(d, e.name), `${prefix}${e.name}/`);
+        } else out[`${prefix}${e.name}`] = readFileSync(join(d, e.name)).toString("base64");
+      }
+    };
+    walk(dir, "");
+    return out;
+  };
+
+  for (const failAt of ["legacy_graph", "library"] as const)
+    test(`a legacy entry's old-format graph: a failure at ${failAt} leaves the project as it was (no argument-graphs/ left)`, async () => {
+      const entry = await legacyEntry();
+      const target = newProject([
+        { id: `doi:${DOI}`, title: BIB.title, doi: DOI, cite_key: "loc2024" },
+      ]);
+      const before = snap(target.dataDir);
+      const outcome = await takeFailing(target, entry, failAt);
+      expect(outcome).toMatchObject({ ok: false, body: { code: "write_failed", cleanedUp: true } });
+      expect(snap(target.dataDir)).toEqual(before);
+    });
+
+  test("into a folder that already stands (without argument.json): a failure after the graph step removes only what the take added", async () => {
+    const entry = await standardEntry();
+    const target = newProject([
+      { id: `doi:${DOI}`, title: BIB.title, doi: DOI, cite_key: "loc2024" },
+    ]);
+    const folder = argumentFolderPath(target.dataDir, "loc2024");
+    mkdirSync(folder, { recursive: true }); // no figures/, no reading.json: the take adds all three
+    writeFileSync(join(folder, "notes.txt"), "mine");
+    const before = snap(target.dataDir);
+    const outcome = await takeFailing(target, entry, "library");
+    expect(outcome).toMatchObject({ ok: false, body: { code: "write_failed", cleanedUp: true } });
+    expect(snap(target.dataDir)).toEqual(before);
+  });
+
+  test("a crash residue `.shelf-take-<id>` in argument-library/ is removed by the next take", async () => {
+    const entry = await standardEntry();
+    const target = newProject([
+      { id: `doi:${DOI}`, title: BIB.title, doi: DOI, cite_key: "loc2024" },
+    ]);
+    const stale = join(target.dataDir, "argument-library", ".shelf-take-left-by-a-crash");
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, "argument.json"), "{}");
+    const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+    expect(res.status).toBe(200);
+    expect(readdirSync(join(target.dataDir, "argument-library"))).toEqual(["loc2024"]);
+  });
 });
 
 describe("the annotation list", () => {

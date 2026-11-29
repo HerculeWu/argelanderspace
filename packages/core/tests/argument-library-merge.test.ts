@@ -978,7 +978,11 @@ describe("notes that say what really happened", () => {
     const store = LibraryStore.load(paths);
     const a = store.get(A);
     if (!a) throw new Error("fixture");
-    const boom = { get cite_key(): string { throw new Error("boom"); } };
+    const boom = {
+      get cite_key(): string {
+        throw new Error("boom");
+      },
+    };
     store.folds.push({
       absorbed: C,
       survivor: A,
@@ -1150,4 +1154,105 @@ describe("whatever a merge does, nothing but the new copy changes under argument
         ).toEqual(["argument.json", "figures/c2001-f-widths.png", "reading.json"]);
       expect(libraryFolders(paths.dataDir).filter((n) => n.startsWith("."))).toEqual([]);
     });
+});
+
+describe("a folder left behind by a merge is never taken for the graph of a Work given its key later", () => {
+  const withBib = (paths: ReturnType<typeof libraryPaths>, text: string) => {
+    const bib = join(paths.dataDir, "later.bib");
+    writeFileSync(bib, text, "utf8");
+    return bib;
+  };
+  const LATER =
+    "@article{whatever,\n author={X, Y},\n title={A totally different paper},\n year={2001},\n doi={10.9/other}\n}\n";
+
+  it("rebuild: the unrelated Work added later gets another key and reads no graph", async () => {
+    const paths = seed({ C: "x2001", A: "a2001" });
+    putPaper(paths.dataDir, "x2001", "Gamma (the absorbed paper)");
+    expect((await merge(paths)).map((n) => n.outcome)).toEqual(["adopted"]);
+    const before = snapshot(argumentFolderPath(paths.dataDir, "x2001"));
+    await rebuild(paths, { sources: nullSources, bibPath: withBib(paths, LATER) });
+    const later = (
+      JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
+    ).find((w) => w.doi === "10.9/other");
+    expect(later?.cite_key).toBeDefined();
+    expect(later?.cite_key).not.toBe("x2001");
+    expect(later?.cite_key.toLowerCase()).not.toBe("x2001");
+    expect(
+      libraryFolders(paths.dataDir).includes(later?.cite_key as string),
+      "no folder under the new key"
+    ).toBe(false);
+    expect(snapshot(argumentFolderPath(paths.dataDir, "x2001"))).toEqual(before);
+  });
+
+  it("a key that differs only in case from a standing folder is avoided too", async () => {
+    const paths = seed({ C: "X2001", A: "a2001" });
+    putPaper(paths.dataDir, "X2001", "Gamma");
+    await merge(paths);
+    await rebuild(paths, { sources: nullSources, bibPath: withBib(paths, LATER) });
+    const later = (
+      JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
+    ).find((w) => w.doi === "10.9/other");
+    expect(later?.cite_key.toLowerCase()).not.toBe("x2001");
+  });
+
+  it("an orphan old-format graph file named like the candidate key is avoided", async () => {
+    const paths = seed();
+    mkdirSync(join(paths.dataDir, "argument-graphs"), { recursive: true });
+    writeFileSync(join(paths.dataDir, "argument-graphs", "x2001.json"), "{}");
+    await rebuild(paths, { sources: nullSources, bibPath: withBib(paths, LATER) });
+    const later = (
+      JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
+    ).find((w) => w.doi === "10.9/other");
+    expect(later?.cite_key).not.toBe("x2001");
+  });
+
+  it("a single DOI added later (addDoiWork) avoids the folder too", async () => {
+    const paths = seed();
+    const crossref = {
+      resolve: async () =>
+        ({
+          title: "Fresh",
+          authors: ["Zed"],
+          year: 2020,
+          venue: null,
+          type: "article",
+          abstract: null,
+          cited_by_count: null,
+        }) as never,
+    };
+    putPaper(paths.dataDir, "zed2020", "somebody else");
+    await addDoiWork(paths, "10.9999/fresh", crossref);
+    const w = (
+      JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
+    ).find((x) => x.doi === "10.9999/fresh");
+    expect(w?.cite_key).toBe("zed2020a");
+  });
+
+  it("a directory that cannot be listed is not read as 'no folders': the assignment fails instead of handing out a key blind", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    mkdirSync(argumentLibraryDir(paths.dataDir), { recursive: true });
+    chmodSync(argumentLibraryDir(paths.dataDir), 0o000);
+    try {
+      await expect(
+        rebuild(paths, { sources: nullSources, bibPath: withBib(paths, LATER) })
+      ).rejects.toThrow(/cite keys cannot be assigned/);
+    } finally {
+      chmodSync(argumentLibraryDir(paths.dataDir), 0o755);
+    }
+    // the library file was not changed by the failed pass
+    expect(libIds(paths)).toEqual([A, C, D]);
+  });
+
+  it("a pass that needs no new key never reads the folders (no failure from an unreadable directory)", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    mkdirSync(argumentLibraryDir(paths.dataDir), { recursive: true });
+    chmodSync(argumentLibraryDir(paths.dataDir), 0o000);
+    try {
+      await rebuild(paths, { sources: nullSources });
+    } finally {
+      chmodSync(argumentLibraryDir(paths.dataDir), 0o755);
+    }
+  });
 });

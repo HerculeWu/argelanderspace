@@ -76,22 +76,25 @@ import {
   argumentGraphPath,
   argumentLibraryDir,
   assignCiteKey,
+  CiteKeyPool,
   canonicalId,
   docContentFingerprintOfFiles,
   FIGURES_DIR,
   fillWorkNarrow,
   healGraph,
+  isRealDirectory,
   isTextDocId,
   type LibraryPaths,
   LibraryStore,
   loadArgumentGraph,
   loadCurrentGraph,
+  lstatOrNull,
   mergeWorkIntoGraph,
   planFor,
   planToDict,
   READING_FILE,
   readArgumentFolder,
-  replaceArgumentGraph,
+  reservedCiteKeys,
   saveWorksNarrow,
   seedWorkFor,
   serializeArgumentFile,
@@ -99,6 +102,7 @@ import {
   type Work,
   workFromJson,
   workToDict,
+  writeNewFile,
 } from "@argelanderspace/core";
 import {
   type ShelfArgumentContent,
@@ -562,6 +566,60 @@ function parseSharedEntry(content: ShelfArgumentContent): SharedArgumentFile {
   return raw as SharedArgumentFile;
 }
 
+/** What the target Work's argument folder holds now (read without following a link). */
+type LocalFolder =
+  | { kind: "absent" }
+  /** The folder is there; `names` are its entries, `figures` the plain files in its `figures/`. */
+  | { kind: "folder"; hasArgument: boolean; names: string[]; figures: string[] }
+  /** The folder, or its `figures/`, is a link or not a directory: nothing is written there. */
+  | { kind: "blocked"; what: string };
+
+/**
+ * Look at `argument-library/<key>/` the way a write will go through it: a real directory (not a link), and a `figures/`
+ * inside that is absent or a real directory. Throws {@link ArgumentLibraryFileError} when the argument file cannot be read
+ * or a lookalike folder is there, as `readArgumentFolder` does.
+ */
+function inspectLocalFolder(dataDir: string, key: string): LocalFolder {
+  const folder = join(argumentLibraryDir(dataDir), argumentFolderName(key));
+  const st = lstatOrNull(folder);
+  if (st === null) {
+    readArgumentFolder(dataDir, key); // a lookalike folder (case / Unicode form) still throws here
+    return { kind: "absent" };
+  }
+  if (!st.isDirectory())
+    return { kind: "blocked", what: st.isSymbolicLink() ? "link" : "not a directory" };
+  const figures = join(folder, FIGURES_DIR);
+  const fst = lstatOrNull(figures);
+  if (fst !== null && !fst.isDirectory())
+    return {
+      kind: "blocked",
+      what: `figures/ is ${fst.isSymbolicLink() ? "a link" : "not a directory"}`,
+    };
+  const state = readArgumentFolder(dataDir, key);
+  return {
+    kind: "folder",
+    hasArgument: state.argument !== null,
+    names: readdirSync(folder),
+    figures: state.figures,
+  };
+}
+
+/** The target Work's old-format graph (`argument-graphs/<work id>.json`): none, an EMPTY file, a graph, or one that cannot be read. */
+function localLegacyState(
+  dataDir: string,
+  workId: string
+): "none" | "empty" | "graph" | "unreadable" {
+  try {
+    const file = argumentGraphPath(dataDir, workId);
+    const graph = loadArgumentGraph(dataDir, workId);
+    if (graph.arguments.length > 0 || graph.edges.length > 0) return "graph";
+    return lexists(file) ? "empty" : "none";
+  } catch (err) {
+    if (err instanceof Error && (err as { kind?: string }).kind === "unsafe_id") return "none";
+    return "unreadable";
+  }
+}
+
 interface Plan {
   result: ShelfTakeResult;
   digest: string;
@@ -572,7 +630,6 @@ interface Plan {
   taking: PreparedDoc[];
   /** An OLD-format graph (a legacy entry) to write as an old-format graph; null when none. */
   graph: ArgumentGraph | null;
-  localGraphRev: number;
   /** The shared-schema graph to write into the target Work's argument-library folder; null when none. */
   shared: SharedWrite | null;
 }
@@ -795,10 +852,21 @@ function planTake(input: PlanInput): Plan | Refusal {
   let title: string;
   if (created) {
     created.doc_ids = taking.map((d) => d.docId);
-    const used = new Set(
-      rawWorks.map((w) => w.cite_key).filter((k): k is string => typeof k === "string")
+    // A key that names a folder already standing in the argument library (the leftover of a merge) is never handed out:
+    // that folder is someone else's graph. A library directory that cannot be listed is not read as "no folders".
+    const used = new CiteKeyPool(
+      rawWorks.map((w) => w.cite_key).filter((k): k is string => typeof k === "string"),
+      () => reservedCiteKeys(paths.dataDir)
     );
-    created.cite_key = assignCiteKey(created, used);
+    try {
+      created.cite_key = assignCiteKey(created, used);
+    } catch (error) {
+      return refuse(
+        500,
+        "argument_graph_unreadable",
+        `a cite key for the new Work cannot be chosen: ${error instanceof Error ? error.message : "the argument library could not be listed"}; nothing was written`
+      );
+    }
     created.acquisition = planToDict(planFor(created));
     citeKey = created.cite_key;
     title = created.title;
@@ -824,41 +892,43 @@ function planTake(input: PlanInput): Plan | Refusal {
         : hasShared
           ? "written"
           : "legacy_written";
-  let localGraphRev = 0;
   let sharedWrite: SharedWrite | null = null;
+  let graphDetail: ShelfTakeResult["argumentGraphDetail"];
   if (graphDecision === "written" || graphDecision === "legacy_written") {
+    const unreadable = () =>
+      refuse(
+        500,
+        "argument_graph_unreadable",
+        "the Work's argument graph in this project could not be read; nothing was written"
+      );
+    // What the target Work has now, in both formats (neither is ever replaced).
     let localHasShared = false;
+    let folderState: LocalFolder = { kind: "absent" };
     if (citeKey === null || citeKey === "") {
       if (graphDecision === "written") graphDecision = "no_cite_key";
     } else {
       try {
-        localHasShared = readArgumentFolder(paths.dataDir, citeKey).argument !== null;
+        folderState = inspectLocalFolder(paths.dataDir, citeKey);
+        localHasShared = folderState.kind === "folder" && folderState.hasArgument;
       } catch (err) {
         // a folder that cannot be read (or a lookalike of it) is not "no graph": nothing is written
         if (!(err instanceof ArgumentLibraryFileError && err.kind === "unsafe_key"))
-          return refuse(
-            500,
-            "argument_graph_unreadable",
-            "the Work's argument graph in this project could not be read; nothing was written"
-          );
+          return unreadable();
         if (graphDecision === "written") graphDecision = "no_cite_key";
       }
+      if (folderState.kind === "blocked")
+        return refuse(
+          500,
+          "argument_graph_unreadable",
+          `the Work's argument folder (or its figures/) is a link or not a plain folder (${folderState.what}); nothing was written`
+        );
     }
     if (graphDecision === "written" || graphDecision === "legacy_written") {
-      if (localHasShared) graphDecision = "kept_local";
-      else if (graphDecision === "legacy_written") {
-        try {
-          const local = loadArgumentGraph(paths.dataDir, targetId);
-          if (local.arguments.length > 0 || local.edges.length > 0) graphDecision = "kept_local";
-          localGraphRev = local.rev;
-        } catch {
-          return refuse(
-            500,
-            "argument_graph_unreadable",
-            "the Work's argument graph in this project could not be read; nothing was written"
-          );
-        }
-      }
+      const legacy = localLegacyState(paths.dataDir, targetId);
+      if (legacy === "unreadable") return unreadable();
+      if (localHasShared || legacy === "graph") graphDecision = "kept_local";
+      else if (graphDecision === "legacy_written" && legacy === "empty")
+        graphDecision = "kept_local_empty_legacy";
     }
     if (graphDecision === "written" && read.argument && sharedFile && citeKey) {
       const argument = Buffer.from(
@@ -871,6 +941,15 @@ function planTake(input: PlanInput): Plan | Refusal {
         reading: read.argument.reading,
         figures: read.argument.figures,
       };
+      if (folderState.kind === "folder") {
+        // The folder is there without an `argument.json` (a cleared page): what is already in it stays, and is said.
+        const keptLocal: string[] = [];
+        if (read.argument.reading && folderState.names.includes(READING_FILE))
+          keptLocal.push(READING_FILE);
+        for (const f of read.argument.figures)
+          if (folderState.figures.includes(f.name)) keptLocal.push(`${FIGURES_DIR}/${f.name}`);
+        graphDetail = { folderExisted: true, keptLocal };
+      }
     }
   }
   const listed = Array.isArray(targetRaw?.doc_ids)
@@ -895,6 +974,7 @@ function planTake(input: PlanInput): Plan | Refusal {
       }),
     },
     argumentGraph: graphDecision,
+    ...(graphDetail !== undefined ? { argumentGraphDetail: graphDetail } : {}),
     note,
   };
   // The digest binds what the person is shown: the entry and rev, and the whole plan (not the time of the Work).
@@ -909,7 +989,6 @@ function planTake(input: PlanInput): Plan | Refusal {
     fields,
     taking,
     graph: graphDecision === "legacy_written" ? graph : null,
-    localGraphRev,
     shared: sharedWrite,
   };
 }
@@ -1019,7 +1098,11 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
 
   /** Remove what a crashed take left staged (all of this server's takes run inside one synchronous section). */
   const clearLeftovers = () => {
-    for (const root of [paths.outputDir, annotationsRootDir(paths.dataDir)]) {
+    for (const root of [
+      paths.outputDir,
+      annotationsRootDir(paths.dataDir),
+      argumentLibraryDir(paths.dataDir),
+    ]) {
       let names: string[] = [];
       try {
         names = readdirSync(root);
@@ -1107,29 +1190,21 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
         sharedWritten = { workId: plan.targetId, key: plan.shared.key };
       }
       // An old-format graph (a legacy entry), taken as an old-format graph, its `work_id` naming the target Work. The one
-      // write of the old store that remains: only a legacy entry has such a graph, nothing is converted, and a Work
-      // that already has a graph in either format keeps it (the plan decided `kept_local`).
+      // write of the old store that remains: only a legacy entry has such a graph, nothing is converted. The plan decided
+      // `legacy_written` only when the target Work has NO file in either format (an old-format file, even an empty one, is
+      // never rewritten), and the file is created exclusively (`wx`): anything that appeared meanwhile is not replaced.
       if (plan.graph) {
         step("legacy_graph");
         const file = argumentGraphPath(paths.dataDir, plan.targetId);
-        const before = lexists(file) ? readFileSync(file) : null;
-        const dirBefore = lexists(argumentGraphDir(paths.dataDir));
-        const outcome = replaceArgumentGraph(paths.dataDir, {
-          ...plan.graph,
-          work_id: plan.targetId,
-          rev: plan.localGraphRev,
-        });
-        if ("conflictRev" in outcome) throw new Error("argument graph changed meanwhile");
-        undo.push(() => {
-          if (before !== null) {
-            const tmp = `${file}.shelf-undo`;
-            writeFileSync(tmp, before);
-            renameSync(tmp, file);
-          } else {
-            rmSync(file, { force: true });
-            if (!dirBefore) rmdirSync(argumentGraphDir(paths.dataDir));
-          }
-        });
+        const made = mkdirSync(argumentGraphDir(paths.dataDir), { recursive: true });
+        if (made !== undefined) undo.push(() => rmSync(made, { recursive: true, force: true }));
+        const text = JSON.stringify(
+          ArgumentGraphSchema.parse({ ...plan.graph, work_id: plan.targetId, rev: 1 }),
+          null,
+          2
+        );
+        writeNewFile(file, text, null);
+        undo.push(() => rmSync(file, { force: true }));
         graphWritten = plan.targetId;
       }
       // The library, last: a new Work appended, or the blank fields of the target filled and the Docs appended.
@@ -1216,41 +1291,46 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
       const stage = join(libraryDir, `${STAGE_PREFIX}${randomUUID()}`);
       mkdirSync(stage);
       undo.push(() => rmSync(stage, { recursive: true, force: true }));
-      writeFileSync(join(stage, ARGUMENT_FILE), shared.argument, { flag: "wx" });
-      if (shared.reading) writeFileSync(join(stage, READING_FILE), shared.reading, { flag: "wx" });
+      writeNewFile(join(stage, ARGUMENT_FILE), shared.argument, null);
+      if (shared.reading) writeNewFile(join(stage, READING_FILE), shared.reading, null);
       if (shared.figures.length > 0) {
         mkdirSync(join(stage, FIGURES_DIR));
         for (const f of shared.figures)
-          writeFileSync(join(stage, FIGURES_DIR, f.name), f.bytes, { flag: "wx" });
+          writeNewFile(join(stage, FIGURES_DIR, f.name), f.bytes, null);
       }
       renameSync(stage, folder);
       undo.push(() => rmSync(folder, { recursive: true, force: true }));
       return;
     }
-    // The folder exists (the plan saw no `argument.json` in it): add what is missing, never replace. Never through a link.
-    const st = lstatSync(folder);
-    if (st.isSymbolicLink() || !st.isDirectory())
-      throw new Error("the Work's folder is not a plain folder");
+    // The folder exists (the plan saw no `argument.json` in it): add what is missing, never replace. Every level down to a
+    // file to be written must be a real directory, not a link (a `figures/` that is a link would send the figures out of the
+    // library); anything else stops the whole take (nothing has been added to this folder yet).
+    if (!isRealDirectory(folder)) throw new Error("the Work's folder is not a plain folder");
+    const figures = join(folder, FIGURES_DIR);
+    const figuresStat = lstatOrNull(figures);
+    if (figuresStat !== null && !figuresStat.isDirectory())
+      throw new Error("the Work's figures/ is not a plain folder");
     const created: string[] = [];
     undo.push(() => {
       for (const file of created.reverse()) rmSync(file, { force: true });
     });
     const put = (file: string, bytes: Buffer) => {
       try {
-        writeFileSync(file, bytes, { flag: "wx" });
+        writeNewFile(file, bytes, null);
         created.push(file);
       } catch (error) {
         if (errCode(error) !== "EEXIST") throw error; // what is there stays
       }
     };
     put(join(folder, ARGUMENT_FILE), shared.argument);
-    if (!lexists(join(folder, ARGUMENT_FILE)) || !created.includes(join(folder, ARGUMENT_FILE)))
+    if (!created.includes(join(folder, ARGUMENT_FILE)))
       throw new Error("argument file appeared meanwhile");
     if (shared.reading) put(join(folder, READING_FILE), shared.reading);
     if (shared.figures.length > 0) {
-      const figures = join(folder, FIGURES_DIR);
-      const made = mkdirSync(figures, { recursive: true });
-      if (made !== undefined) undo.push(() => rmSync(made, { recursive: true, force: true }));
+      if (figuresStat === null) {
+        mkdirSync(figures); // not recursive: the folder is there and is a real directory
+        undo.push(() => rmSync(figures, { recursive: true, force: true }));
+      }
       for (const f of shared.figures) put(join(figures, f.name), f.bytes);
     }
   };
