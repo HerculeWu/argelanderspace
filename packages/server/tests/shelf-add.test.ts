@@ -514,23 +514,18 @@ describe("adding a Work", () => {
       item: { kind: "argument_graph" },
     });
     expect(shelfEntries()).toEqual([]);
-    // a link among the figures is not followed
+    // a link among the figures is not followed and not carried: counted, as the Work merge's copy counts it
     putSharedGraph("doe2021");
     symlinkSync("/etc/hostname", join(folder, "figures", "link.png"));
     res = await add(body({ argumentGraph: true }));
-    expect(res.status).toBe(500);
-    expect(await res.json()).toMatchObject({
-      code: "item_unreadable",
-      problem: "not_a_regular_file",
-    });
+    expect(res.status).toBe(200);
+    const left = (await res.json()) as ShelfAddResponse;
+    expect(left.carried.argumentFiguresLeftOut).toBe(1);
+    expect(
+      (await readEntry(left.entry.entryId)).argument?.figures.map((f) => f.name)
+    ).not.toContain("link.png");
     rmSync(join(folder, "figures", "link.png"));
-    // a FIFO in figures/ is refused without being opened
-    if (spawnSync("mkfifo", [join(folder, "figures", "pipe.png")]).status === 0) {
-      res = await add(body({ argumentGraph: true }));
-      expect(res.status).toBe(500);
-      expect(await res.json()).toMatchObject({ problem: "not_a_regular_file" });
-      rmSync(join(folder, "figures", "pipe.png"));
-    }
+    for (const e of shelfEntries()) rmSync(join(shelfDir, "entries", e), { recursive: true });
     // a reading.json that is not JSON cannot be carried
     writeFileSync(join(folder, "reading.json"), "{ nope");
     res = await add(body({ argumentGraph: true }));
@@ -542,6 +537,47 @@ describe("adding a Work", () => {
     putSharedGraph("DOE2021");
     res = await add(body({ argumentGraph: true }));
     expect(res.status).toBe(500);
+    expect(shelfEntries()).toEqual([]);
+  });
+
+  test("`.DS_Store` and other dot-leading files in figures/ are left out and counted, not a failure", async () => {
+    const folder = putSharedGraph("doe2021");
+    writeFileSync(join(folder, "figures", ".DS_Store"), "x");
+    const res = await add(body({ argumentGraph: true }));
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as ShelfAddResponse;
+    expect(out.carried.argumentFiguresLeftOut).toBe(1);
+    const entry = await readEntry(out.entry.entryId);
+    expect(entry.argument?.figures.map((f) => f.name)).toEqual(["f1.png"]);
+  });
+
+  test("a figure name the Shelf cannot carry (a backslash) stops the add, names the file, and writes nothing", async () => {
+    const folder = putSharedGraph("doe2021");
+    writeFileSync(join(folder, "figures", "a\\b.png"), "x");
+    const res = await add(body({ argumentGraph: true }));
+    expect(res.status).toBe(500);
+    const answer = (await res.json()) as {
+      code: string;
+      problem: string;
+      item: { path?: string };
+      detail: string;
+    };
+    expect(answer).toMatchObject({
+      code: "item_unreadable",
+      problem: "bad_file_name",
+      item: { kind: "argument_graph", path: "figures/a\\b.png" },
+    });
+    expect(answer.detail).toMatch(/figures\/a/);
+    expect(shelfEntries()).toEqual([]);
+  });
+
+  test("the Work's folder is a link: refused, as the Work merge refuses it, not followed", async () => {
+    const real = putSharedGraph("elsewhere2021");
+    const folder = argumentFolderPath(dataDir, "doe2021");
+    symlinkSync(real, folder);
+    const res = await add(body({ argumentGraph: true }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ problem: "not_a_regular_file" });
     expect(shelfEntries()).toEqual([]);
   });
 

@@ -119,6 +119,11 @@ export const ShelfAddResponseSchema = z.strictObject({
      * no graph, or a shared-schema one (carried when chosen).
      */
     argumentGraphLegacyLeftOut: z.boolean().optional(),
+    /**
+     * Entries of the graph's `figures/` that were left out of the entry: names starting with a dot (`.DS_Store`) and anything
+     * that is not a plain file (a link, a folder, a FIFO). The Work's own folder is not changed. Absent when none.
+     */
+    argumentFiguresLeftOut: z.number().int().positive().optional(),
     note: z.boolean(),
   }),
   /**
@@ -197,6 +202,8 @@ export const SHELF_ITEM_PROBLEMS = [
   "not_a_regular_file",
   /** A file could not be read (permissions, I/O). */
   "unreadable",
+  /** A file of the argument graph's `figures/` has a name the Shelf does not carry (a backslash, more than 255 bytes): `path` names it. */
+  "bad_file_name",
   /** The stored reading text, metadata or source is damaged or of a later version. */
   "invalid",
   /** An image or other asset the Doc declares is missing or does not match its recorded hash. */
@@ -230,7 +237,7 @@ export const ShelfItemSchema = z.discriminatedUnion("kind", [
     docId: z.string(),
     path: z.string().optional(),
   }),
-  z.strictObject({ kind: z.literal("argument_graph") }),
+  z.strictObject({ kind: z.literal("argument_graph"), path: z.string().optional() }),
   z.strictObject({ kind: z.literal("library") }),
 ]);
 export type ShelfItem = z.infer<typeof ShelfItemSchema>;
