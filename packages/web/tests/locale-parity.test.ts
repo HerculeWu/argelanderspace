@@ -143,3 +143,12 @@ it("the same-in-both allowlist has no stale entries", () => {
   const stale = Object.keys(SAME_IN_BOTH).filter((k) => !(k in zh && k in en && zh[k] === en[k]));
   expect(stale).toEqual([]);
 });
+
+it("the argument picker's counts read as a label and a number, not as a number in front of a number word (\"1 one layer above\")", () => {
+  const en = JSON.parse(readFileSync(fileURLToPath(new NodeURL("../src/locales/en.json", import.meta.url)), "utf8"));
+  for (const key of ["pickCountBelow", "pickCountAbove"] as const) {
+    const text = String(en.argument.edit[key]).replace("{{n}}", "1");
+    expect(text).not.toMatch(/\b1 one\b/);
+    expect(text).toMatch(/^One layer (below|above): 1$/);
+  }
+});

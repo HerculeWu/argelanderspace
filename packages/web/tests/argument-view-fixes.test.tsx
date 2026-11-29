@@ -392,3 +392,22 @@ describe("drafts", () => {
     expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("Typed, not saved.");
   });
 });
+
+describe("the End's rank is a radio group that the arrow keys move", () => {
+  it("an arrow selects the next rank and puts the focus on it (a real browser walk found the focus staying on the old one)", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-main");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-rank-input"]')).not.toBeNull());
+    const option = (key: string) => byKey(container, "argument-rank-option", key)!;
+    option("main").focus();
+    fireEvent.keyDown(q(container, '[data-ui="argument-rank-input"]')!, { key: "ArrowRight" });
+    await waitFor(() => expect(option("secondary").getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(document.activeElement).toBe(option("secondary")));
+    fireEvent.keyDown(q(container, '[data-ui="argument-rank-input"]')!, { key: "ArrowLeft" });
+    await waitFor(() => expect(document.activeElement).toBe(option("main")));
+    expect(option("main").getAttribute("aria-checked")).toBe("true");
+  });
+});

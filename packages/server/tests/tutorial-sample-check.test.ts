@@ -116,6 +116,10 @@ describe("chapter 5's check counts are what the check reports", () => {
       expect(number(t.audit.body)).toBe(expected.start);
       expect(number(t.create.body)).toBe(expected.afterNewCard);
       expect(number(t["link-end"].body)).toBe(expected.afterLinkEnd);
+      // 5.7 names 0 problems, not "check passed": with the problems gone the page also lists the notices the script
+      // prints about the sample's wording (8 in a real browser walk), so the chip does not read "Check passed".
+      expect(number(t["link-native"].body)).toBe(expected.afterLinkNative);
+      expect(t["link-native"].body).not.toMatch(/Check passed|检查通过/);
     }
   );
 });

@@ -1106,6 +1106,11 @@ svg.ui-icon.ui-icon { width: var(--ui-icon-side) !important; height: var(--ui-ic
 /* editing (ticket 05, prototype variant C) */
 .ag-spacer { flex: 1; }
 .ag-hint.warn { color: var(--warn); margin-top: 4px; }
+/* the other writer's value on a field both changed: the icon, the text and the "use theirs" action each in its own column */
+.ag-clash { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; font-size: var(--fs-sm); line-height: 1.5; color: var(--warn); }
+.ag-clash > svg { flex: none; margin-top: 3px; }
+.ag-clash > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ag-clash q { color: var(--text-dim); }
 .ag-picker-wrap { margin-top: 6px; }
 .ag-picker { display: flex; gap: 6px; align-items: center; }
 .ag-picker-scope { margin-top: 5px; font-family: var(--font-sans); }

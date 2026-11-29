@@ -224,6 +224,15 @@ describe("the check and its three graph-rule states", () => {
     expect(q(pop, '[data-ui="argument-check-clean"]')).toBeNull();
     expect(q(container, '[data-ui="argument-check-summary"]')!.textContent).not.toBe("Check passed");
   });
+  it("partial / not_run: the page gives its own localized reason; the server's English note (written for the agent) is not shown", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [], graphRules: "not_run", fingerprint: FP, note: "The graph rules did not run: the script timed out after 60 s. Treat findings as incomplete." } });
+    const { container } = mount();
+    const pop = await open(container);
+    const rules = q(pop, '[data-ui="argument-check-rules"]')!;
+    expect(rules.textContent).toContain("did not run");
+    expect(pop.textContent).not.toContain("timed out after 60 s");
+    expect(pop.textContent).not.toContain("Treat findings as incomplete");
+  });
   it("a finding that names a card selects it on the canvas", async () => {
     srv.check = () => ({ status: 200, body: { findings: [{ severity: "error", source: "library_check", message: "argument.json: nothing uses r-width", cards: ["r-width"] }], graphRules: "ran", fingerprint: FP } });
     const { container } = mount();

@@ -2522,8 +2522,8 @@
       "pickAll": "Show all arguments",
       "pickOther": "Other arguments",
       "pickRole": "As",
-      "pickCountBelow": "{{n}} one layer below",
-      "pickCountAbove": "{{n}} one layer above",
+      "pickCountBelow": "One layer below: {{n}}",
+      "pickCountAbove": "One layer above: {{n}}",
       "add": "Add",
       "removeLink": "Remove this relation: {{title}}",
       "roleChooser": "“{{a}}”'s Claim plays this role in “{{b}}”",
@@ -3422,7 +3422,7 @@
         },
         "create": {
           "title": "Create a card",
-          "body": "Click “New argument”, paste the short title and the fields below, and save. The check becomes 2 problems: the new card is used by no other card either.",
+          "body": "Click “New argument”, then copy each line below and paste it into its own field (short title, Claim, Grounds, Warrant), and save. The check becomes 2 problems: the new card is used by no other card either.",
           "waiting": "Moves on once the new argument is saved",
           "prepared": {
             "label": "Short title and three fields",
@@ -3436,7 +3436,7 @@
         },
         "link-native": {
           "title": "Link the orphan Native",
-          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check says “Check passed”.",
+          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check shows 0 problems; a few “notices” may remain beside it. They are suggestions about wording, and the tutorial leaves them.",
           "waiting": "Moves on once the Native is used"
         },
         "agent": {

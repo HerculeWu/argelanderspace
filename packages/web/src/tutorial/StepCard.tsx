@@ -264,7 +264,7 @@ export function StepCard(props: StepCardProps) {
             </div>
           </InlineMessage>
         )}
-        {prepared && dock?.kind !== "modal" && <PreparedText label={prepared.label} text={prepared.text} uiKey={step.id} />}
+        {prepared && dock?.kind !== "modal" && <PreparedText label={prepared.label} text={prepared.text} uiKey={step.id} fields={step.preparedFields === true} />}
         {agent && !props.browserCopy && (
           <p className="tut-skills" data-ui="tutorial-agent-skills">{t("tutorial.ui.agentSkill", { name: tk(t, `${key}.skill`) })}</p>
         )}

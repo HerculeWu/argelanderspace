@@ -119,6 +119,7 @@ export const ARGUMENT: ChapterDefinition = {
       },
       requires: ON_GRAPH,
       preparedCopy: true,
+      preparedFields: true,
     },
     {
       id: "argument.link-end",

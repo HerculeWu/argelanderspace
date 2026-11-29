@@ -86,8 +86,7 @@ export function CheckPopover({
         : check.graphRules === "partial"
           ? t(readingAbsent ? "argument.check.rulesPartialNoReading" : "argument.check.rulesPartial")
           : t("argument.check.rulesNotRun");
-  // the server's own account of what ran, when the rules did not (a timeout, an interruption, no runner)
-  const rulesWhy = check !== null && check.graphRules !== "ran" ? check.note : null;
+  // The server's `note` on a result is written for the agent and in English; the page says its own, localized reason above.
 
   return (
     <div className="ag-chip-anchor" ref={rootRef}>
@@ -108,10 +107,7 @@ export function CheckPopover({
             {rulesNote && (
               <div className={`ag-rules ${check?.graphRules === "ran" ? "ok" : "warn"}`} data-ui="argument-check-rules" data-rules={check?.graphRules}>
                 <Icon name={check?.graphRules === "ran" ? "check" : "triangle-alert"} cls="ico-sm" />
-                <span>
-                  {rulesNote}
-                  {rulesWhy ? ` ${rulesWhy}` : ""}
-                </span>
+                <span>{rulesNote}</span>
               </div>
             )}
             {check && check.findings.length === 0 && check.graphRules === "ran" && (

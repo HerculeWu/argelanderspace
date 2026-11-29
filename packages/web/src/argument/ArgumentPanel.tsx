@@ -204,10 +204,12 @@ export function ArgumentPanel({
   const rankKeys = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!form || !["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
     e.preventDefault();
+    // `currentTarget` is gone once the handler returns: keep the group for the frame that focuses
+    const group = e.currentTarget;
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
     const next = RANKS[(RANKS.indexOf(form.rank) + step + RANKS.length) % RANKS.length] as (typeof RANKS)[number];
     onChange({ ...form, rank: next });
-    requestAnimationFrame(() => e.currentTarget.querySelector<HTMLElement>(`[data-ui-key="${next}"]`)?.focus());
+    requestAnimationFrame(() => group.querySelector<HTMLElement>(`[data-ui-key="${next}"]`)?.focus());
   };
   const setGround = (i: number, patch: Partial<CardForm["grounds"][number]>) => form && onChange({ ...form, grounds: form.grounds.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
 
