@@ -415,7 +415,10 @@ function RoundHeader({
     if (!strip) return;
     const center = () => {
       const on = strip.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+      if (!on) return;
+      // measured against the strip itself (the buttons' offsetParent is not the strip)
+      const left = on.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+      strip.scrollLeft = Math.max(0, left - (strip.clientWidth - on.offsetWidth) / 2);
     };
     center();
     // the strip's width changes as the header fills in (the standing badge, the table button): centre again then
