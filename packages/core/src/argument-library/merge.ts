@@ -131,6 +131,12 @@ type Adoption =
   | { kind: "adopted"; skipped: number }
   | { kind: "failed"; error: NonNullable<ArgumentGraphMergeNote["error"]>; code?: string };
 
+/**
+ * Test seam: runs after the survivor's name was checked free and before the staging folder is renamed into it (where a
+ * concurrent writer could take the name or the directory could stop being writable). Not part of the production call.
+ */
+export const mergeCopyHooks: { afterNameCheck?: (to: string, stage: string) => void } = {};
+
 /** A failure of the copy with the kind it is reported as. */
 class CopyFailure extends Error {
   constructor(
@@ -217,6 +223,7 @@ function adoptByCopy(
     }
     // The name must still be free right before it is taken (a rename would also replace an empty folder there).
     if (existsStrict(to)) throw new CopyFailure("survivor_folder_exists");
+    mergeCopyHooks.afterNameCheck?.(to, stage);
     renameSync(stage, to);
     return { kind: "adopted", skipped };
   } catch (err) {

@@ -442,7 +442,8 @@ describe("library build folds Works that have argument graphs (ticket 06, 07)", 
       survivor_file: join(dataDir, "argument-library", "a2001"),
     });
     // the references to the absorbed key are counted (the CLI's project folder is its working directory)
-    expect(json.argument_graph_merges?.[0]).toHaveProperty("impact");
+    // (no proposal, Paper or link list names it in this fixture: not a member, nothing broken, nothing unreadable)
+    expect(json.argument_graph_merges?.[0]?.impact).toEqual({ state: "not_member" });
     const copy = JSON.parse(
       readFileSync(join(dataDir, "argument-library", "a2001", "argument.json"), "utf8")
     ) as { paper: { id: string } };

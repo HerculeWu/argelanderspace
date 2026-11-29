@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -872,24 +873,21 @@ describe("the argument graph of an entry (sci-skills-alignment ticket 07)", () =
 
   test("an entry of an old build (format 1 with an old-format argument-graph.json) is still listed, verified and read, never rewritten", async () => {
     const s = createShelfStore({ dir });
-    const id = ok(await s.put(input({ argument: null }), { mode: "new" })).entryId;
-    // what the earlier build wrote: a format 1 manifest that names an argument-graph.json
+    // the bytes the code of commit 6ba2f45 (before the shared-schema format 2) wrote: a fixed fixture, not built here
+    const fixture = fileURLToPath(new URL("./fixtures/format1-entry-6ba2f45/", import.meta.url));
+    cpSync(fixture, join(dir, "entries"), {
+      recursive: true,
+      filter: (src) => !src.endsWith("README.md"),
+    });
+    const id = "c27e637d38034df7fabfba8d1f3f0164";
     const manifestFile = join(entryDirOf(id), SHELF_MANIFEST_FILE);
-    const legacy = enc('{"version":1,"rev":2,"work_id":"w","arguments":[],"edges":[]}');
-    writeFileSync(join(entryDirOf(id), "argument-graph.json"), legacy);
-    const { createHash } = await import("node:crypto");
-    const m = JSON.parse(readFileSync(manifestFile, "utf8"));
-    m.argument_graph = {
-      bytes: legacy.length,
-      sha256: createHash("sha256").update(legacy).digest("hex"),
-    };
-    writeFileSync(manifestFile, `${JSON.stringify(m, null, 2)}\n`);
+    expect(JSON.parse(readFileSync(manifestFile, "utf8")).format).toBe(1);
     const before = readFileSync(manifestFile, "utf8");
     const listed = await s.list();
     expect(listed[0]?.status).toBe("ok");
     const read = await s.read(id);
     if (read.status !== "ok") throw new Error(read.status);
-    expect(read.argumentGraph?.toString()).toContain('"work_id":"w"');
+    expect(read.argumentGraph?.toString()).toContain('"work_id":"doi:10.1073/pnas.15.3.168"');
     expect(read.argument).toBeNull();
     expect(read.entry.manifest.format).toBe(1);
     expect((await s.readPart(read.entry, "argument_graph"))?.toString()).toContain('"rev":2');

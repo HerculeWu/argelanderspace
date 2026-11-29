@@ -26,7 +26,11 @@ import type { ArgumentGraphMergeNote, SharedArgumentFile } from "@argelanderspac
 import { afterEach, describe, expect, it } from "vitest";
 import { replaceArgumentGraph } from "../src/argument-graphs/store.js";
 import { existsStrict } from "../src/argument-library/fs-safe.js";
-import { describeArgumentGraphMerge, followWorkFolds } from "../src/argument-library/merge.js";
+import {
+  describeArgumentGraphMerge,
+  followWorkFolds,
+  mergeCopyHooks,
+} from "../src/argument-library/merge.js";
 import {
   argumentFolderPath,
   argumentLibraryDir,
@@ -1254,5 +1258,225 @@ describe("a folder left behind by a merge is never taken for the graph of a Work
     } finally {
       chmodSync(argumentLibraryDir(paths.dataDir), 0o755);
     }
+  });
+});
+
+// ---- protections of the old merge tests that still apply (repair round) ----
+
+describe("half failures, batch chains and library files that are directories", () => {
+  const N = "doi:10.1/n"; // created inside the batch
+  const CHAIN = (): string =>
+    [
+      bibEntry("e1", "Nu", "10.1/n"), // creates N
+      bibEntry("e2", "Gamma", "10.1/n"), // folds the stored C (with a graph) into the new N
+      bibEntry("e3", "Nu", "10.1/d"), // folds N into the stored D
+    ].join("\n");
+
+  it("library.json is saved but library.bib fails (addManualBibText): the merge stands, the graph follows, the error carries the note", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    mkdirSync(paths.libraryBib, { recursive: true });
+    writeFileSync(join(paths.libraryBib, "keep"), "x");
+    const error = await addManualBibText(paths, BRIDGE).then(
+      () => null,
+      (e: unknown) => e as Error & { argumentGraphMerges?: ArgumentGraphMergeNote[] }
+    );
+    expect(error).not.toBeNull();
+    expect(libIds(paths)).toEqual([A, D]);
+    expect(error?.argumentGraphMerges?.[0]?.outcome).toBe("adopted");
+    expect(libraryFolders(paths.dataDir)).toEqual([KA, KC]);
+    expect(error?.message).toContain("merge itself was saved");
+    expect(error?.message.split("(the Work merge itself was saved")[1]).not.toContain(
+      paths.dataDir
+    );
+  });
+
+  it("the same half failure in a rebuild", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const bib = join(paths.dataDir, "x.bib");
+    writeFileSync(bib, BRIDGE, "utf8");
+    mkdirSync(paths.libraryBib, { recursive: true });
+    writeFileSync(join(paths.libraryBib, "keep"), "x");
+    const error = await rebuild(paths, { sources: nullSources, bibPath: bib }).then(
+      () => null,
+      (e: unknown) => e as Error & { argumentGraphMerges?: ArgumentGraphMergeNote[] }
+    );
+    expect(error?.argumentGraphMerges?.[0]?.outcome).toBe("adopted");
+    expect(libraryFolders(paths.dataDir)).toEqual([KA, KC]);
+  });
+
+  for (const [name, tmpOf] of [
+    [
+      "library.json tmp",
+      (p: ReturnType<typeof libraryPaths>) => p.libraryJson.replace(/\.json$/, ".json.tmp"),
+    ],
+    [
+      "library.bib tmp",
+      (p: ReturnType<typeof libraryPaths>) => p.libraryBib.replace(/\.bib$/, ".bib.tmp"),
+    ],
+  ] as const) {
+    it(`addManualBibText, ${name} is a directory`, async () => {
+      const paths = seed();
+      putPaper(paths.dataDir, KC);
+      const before = read(paths.libraryJson);
+      mkdirSync(tmpOf(paths));
+      const err = await addManualBibText(paths, BRIDGE).then(
+        () => null,
+        (e: unknown) => e as { argumentGraphMerges?: unknown; message: string }
+      );
+      expect(err).not.toBeNull();
+      // a failed save before library.json was replaced: no merge, no note, no folder
+      if (name === "library.json tmp") {
+        expect(read(paths.libraryJson)).toBe(before);
+        expect(err?.argumentGraphMerges).toBeUndefined();
+        expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+      } else {
+        expect(libraryFolders(paths.dataDir)).toEqual(
+          read(paths.libraryJson) === before ? [KC] : [KA, KC]
+        );
+      }
+    });
+    it(`rebuild --bib, ${name} is a directory`, async () => {
+      const paths = seed();
+      putPaper(paths.dataDir, KC);
+      const before = read(paths.libraryJson);
+      const bib = join(paths.dataDir, "x.bib");
+      writeFileSync(bib, BRIDGE, "utf8");
+      mkdirSync(tmpOf(paths));
+      const err = await rebuild(paths, { sources: nullSources, bibPath: bib }).then(
+        () => null,
+        (e: unknown) => e as { argumentGraphMerges?: unknown }
+      );
+      expect(err).not.toBeNull();
+      if (name === "library.bib tmp") {
+        expect(read(paths.libraryJson)).not.toBe(before); // renamed before the bib is written: the merge IS saved
+        expect(libraryFolders(paths.dataDir)).toEqual([KA, KC]); // so the graph follows
+        return;
+      }
+      expect(read(paths.libraryJson)).toBe(before);
+      expect(err?.argumentGraphMerges).toBeUndefined();
+      expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+    });
+  }
+
+  it("rebuild: the library save fails, the merge throws and no folder is created", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const bib = join(paths.dataDir, "x.bib");
+    writeFileSync(bib, BRIDGE, "utf8");
+    chmodSync(paths.libraryDir, 0o555);
+    try {
+      await expect(rebuild(paths, { sources: nullSources, bibPath: bib })).rejects.toThrow();
+    } finally {
+      chmodSync(paths.libraryDir, 0o755);
+    }
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+  });
+
+  it("A into C, a new A appears, C into the new A (a cycle of ids): both steps are applied and reported, nothing is lost", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KA, "mine");
+    putPaper(paths.dataDir, KC, "theirs");
+    const out = await addManualBibText(
+      paths,
+      [
+        bibEntry("e1", "Alpha galaxies", "10.1/c"),
+        bibEntry("e2", "Brand new", "10.1/a"),
+        bibEntry("e3", "Gamma", "10.1/a"),
+      ].join("\n")
+    );
+    const notes = out.flatMap((o) => (o.status === "error" ? [] : (o.argumentGraphMerges ?? [])));
+    expect(notes.map((n) => [n.absorbed_id, n.survivor_id, n.outcome])).toEqual([
+      [A, C, "kept_survivor"],
+      [C, A, "adopted"], // the new A's own key has no folder: it gets a copy of C's graph
+    ]);
+    expect(libraryFolders(paths.dataDir).sort()).toEqual([KA, KC, "e2"].sort());
+  });
+
+  it("a Work created in the batch that was given a graph passes it on when it is folded away (addManualBibText)", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const out = await addManualBibText(paths, CHAIN());
+    const notes = out.flatMap((o) => (o.status === "error" ? [] : (o.argumentGraphMerges ?? [])));
+    expect(notes.map((n) => [n.absorbed_id, n.survivor_id, n.outcome])).toEqual([
+      [C, N, "adopted"],
+      [N, D, "adopted"],
+    ]);
+    // the copy made for N (key e1) is what D receives; every original stays
+    expect(libraryFolders(paths.dataDir)).toEqual([KC, KD, "e1"].sort());
+    expect(
+      JSON.parse(read(join(argumentFolderPath(paths.dataDir, KD), "argument.json"))).paper.id
+    ).toBe(KD);
+  });
+
+  it("the same chain through a rebuild --bib", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const bib = join(paths.dataDir, "x.bib");
+    writeFileSync(bib, CHAIN(), "utf8");
+    const summary = await rebuild(paths, { sources: nullSources, bibPath: bib });
+    expect(
+      summary.argument_graph_merges?.map((n) => [n.absorbed_id, n.survivor_id, n.outcome])
+    ).toEqual([
+      [C, N, "inherited"], // N has no key in a rebuild: it takes C's, so C's folder is its own
+      [N, D, "adopted"], // ... and what N was given is passed on to D
+    ]);
+    expect(libraryFolders(paths.dataDir)).toEqual([KC, KD].sort());
+  });
+
+  it("a new Work that took over nothing is folded without touching a same-key leftover folder", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, "e1", "stale leftover of an old Work with this key"); // no such Work in the library
+    putPaper(paths.dataDir, KC);
+    const before = snapshot(argumentFolderPath(paths.dataDir, "e1"));
+    const out = await addManualBibText(paths, CHAIN());
+    const notes = out.flatMap((o) => (o.status === "error" ? [] : (o.argumentGraphMerges ?? [])));
+    // N owns the stale folder only if it got it from this call; here C's graph is kept out by the survivor's folder
+    expect(notes.map((n) => n.outcome)).not.toContain("moved");
+    expect(snapshot(argumentFolderPath(paths.dataDir, "e1"))).toEqual(before);
+    expect(libraryFolders(paths.dataDir)).not.toContain(KD);
+  });
+});
+
+describe("the copy's last steps fail: nothing half-made, the original and anything that appeared are untouched", () => {
+  afterEach(() => {
+    mergeCopyHooks.afterNameCheck = undefined;
+  });
+
+  it("the name is taken (by a folder with something in it) right after the check: transfer_failed with the errno, their folder is untouched, no staging folder is left", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const theirs = argumentFolderPath(paths.dataDir, KA);
+    mergeCopyHooks.afterNameCheck = (to) => {
+      mkdirSync(to, { recursive: true });
+      writeFileSync(join(to, "theirs.txt"), "someone else's");
+    };
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "transfer_failed", error: "write_failed" });
+    expect(notes[0]?.code).toMatch(/ENOTEMPTY|EEXIST/);
+    expect(read(join(theirs, "theirs.txt"))).toBe("someone else's");
+    expect(libraryFolders(paths.dataDir).filter((n) => n.startsWith("."))).toEqual([]);
+    expect(libraryFolders(paths.dataDir)).toEqual([KA, KC]);
+  });
+
+  it("the rename itself fails (the library directory stopped being writable): transfer_failed, the staging folder is removed", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    mergeCopyHooks.afterNameCheck = () => {
+      chmodSync(argumentLibraryDir(paths.dataDir), 0o555);
+    };
+    const notes = await merge(paths);
+    chmodSync(argumentLibraryDir(paths.dataDir), 0o755);
+    expect(notes[0]).toMatchObject({
+      outcome: "transfer_failed",
+      error: "write_failed",
+      code: "EACCES",
+    });
+    // the staging folder could not even be removed while the directory was read-only: it is only clutter, never a folder of a paper
+    expect(libraryFolders(paths.dataDir).filter((n) => !n.startsWith("."))).toEqual([KC]);
+    expect(libraryFolders(paths.dataDir)).not.toContain(KA);
   });
 });
