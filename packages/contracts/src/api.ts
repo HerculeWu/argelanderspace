@@ -22,7 +22,7 @@
  */
 
 import { z } from "zod";
-import { ArgumentGraphMergeNoteSchema } from "./argument-graph.js";
+import { ArgumentGraphMergeNoteSchema } from "./argument-merge-note.js";
 import { LibraryPayloadSchema, LibraryRefSchema } from "./library.js";
 
 // ---- GET /api/papers ------------------------------------------------------- //

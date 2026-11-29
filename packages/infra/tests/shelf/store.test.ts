@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
@@ -76,7 +77,14 @@ function input(over: Partial<ShelfPutInput> = {}, title = "A paper"): ShelfPutIn
         annotations: null,
       },
     ],
-    argumentGraph: enc('{"version":1,"work_id":"doi:10.1073/pnas.15.3.168","arguments":[]}'),
+    argument: {
+      key: "1929PNAS...15..168H",
+      argument: enc(
+        '{"version":1,"paper":{"id":"1929PNAS...15..168H","title":"A paper"},"arguments":[]}'
+      ),
+      reading: enc('{"paper":{"title":"A paper"}}'),
+      figures: [{ name: "f1.png", bytes: Buffer.from([1, 2, 3]) }],
+    },
     note: "my note",
     ...over,
   };
@@ -86,7 +94,7 @@ function input(over: Partial<ShelfPutInput> = {}, title = "A paper"): ShelfPutIn
 function bare(title: string, ids: { doi?: string; arxiv_id?: string; openalex_id?: string } = {}) {
   return input({
     docs: [],
-    argumentGraph: null,
+    argument: null,
     note: null,
     bibliography: { title, authors: [], year: null, ...ids },
   });
@@ -123,7 +131,7 @@ describe("new, replace, delete", () => {
     expect(e.rev).toBe(1);
     expect(e.entryId).toMatch(/^[0-9a-f]{32}$/);
     const m = e.manifest;
-    expect(m.format).toBe(1);
+    expect(m.format).toBe(2); // it carries a shared-schema graph
     expect(m.identity).toEqual({ doi: "10.1073/pnas.15.3.168", arxiv: null, openalex: null });
     expect(m.source).toEqual({
       project: "/home/u/projects/one",
@@ -134,7 +142,11 @@ describe("new, replace, delete", () => {
       ["pdf-1", "pdf", null],
     ]);
     expect(shelfAnnotationCount(m)).toBe(2);
-    expect(m.argument_graph).not.toBeNull();
+    // carrying a shared-schema graph makes it a format 2 entry; the old-format field is not there
+    expect(m.format).toBe(2);
+    expect(m.argument_graph).toBeNull();
+    expect(m.argument?.key).toBe("1929PNAS...15..168H");
+    expect(m.argument?.figures.map((f) => f.name)).toEqual(["f1.png"]);
     expect(m.note).not.toBeNull();
 
     const listed = await s.list();
@@ -149,7 +161,9 @@ describe("new, replace, delete", () => {
       files.docs
         .flatMap((d) => [...d.files.map((f) => f.bytes.length), d.annotations?.bytes.length ?? 0])
         .reduce((a, b) => a + b, 0) +
-      (files.argumentGraph?.length ?? 0) +
+      (files.argument?.argument.length ?? 0) +
+      (files.argument?.reading?.length ?? 0) +
+      (files.argument?.figures.reduce((n, f) => n + f.bytes.length, 0) ?? 0) +
       enc("my note").length;
     expect(item.bytes).toBe(manifestSize + payload);
     expect(item.bytes).toBe(e.bytes);
@@ -164,7 +178,12 @@ describe("new, replace, delete", () => {
     expect(read.docs[0]?.annotations?.count).toBe(2);
     expect(read.docs[0]?.annotations?.bytes.equals(annotations(2))).toBe(true);
     expect(read.docs[1]?.annotations).toBeNull();
-    expect(read.argumentGraph?.toString()).toContain('"arguments":[]');
+    expect(read.argument?.argument.toString()).toContain('"arguments":[]');
+    expect(read.argument?.reading?.toString()).toContain("A paper");
+    expect(read.argument?.figures.map((f) => [f.name, [...f.bytes]])).toEqual([
+      ["f1.png", [1, 2, 3]],
+    ]);
+    expect(read.argumentGraph).toBeNull();
     expect(read.note).toBe("my note");
     expect(leftovers()).toEqual([]);
     expect(existsSync(join(dir, SHELF_LOCK))).toBe(false); // released
@@ -173,7 +192,7 @@ describe("new, replace, delete", () => {
   test("replace at the current rev swaps the whole entry; a stale rev changes nothing", async () => {
     const s = createShelfStore({ dir });
     const id = ok(await s.put(input(), { mode: "new" })).entryId;
-    const smaller = input({ docs: [], argumentGraph: null, note: null }, "Replaced");
+    const smaller = input({ docs: [], argument: null, note: null }, "Replaced");
     const e = ok(await s.put(smaller, { mode: "replace", targets: [{ entryId: id, rev: 1 }] }));
     expect(e.entryId).toBe(id);
     expect(e.rev).toBe(2);
@@ -319,7 +338,38 @@ describe("new, replace, delete", () => {
       doc("../x", "text", ["text-source.json"]),
       doc("text-1", "text", ["assets/../../x", "text-source.json"]),
       doc("text-1", "text", ["text-source.json"], { count: 3, bytes: annotations(2) }),
-      input({ argumentGraph: enc("{not json") }),
+      input({ argument: { key: "k", argument: enc("{not json"), reading: null, figures: [] } }),
+      input({
+        argument: { key: "k", argument: enc("{}"), reading: enc("{not json"), figures: [] },
+      }),
+      input({ argument: { key: "", argument: enc("{}"), reading: null, figures: [] } }),
+      input({
+        argument: {
+          key: "k",
+          argument: enc("{}"),
+          reading: null,
+          figures: [{ name: "../x.png", bytes: enc("x") }],
+        },
+      }),
+      input({
+        argument: {
+          key: "k",
+          argument: enc("{}"),
+          reading: null,
+          figures: [{ name: ".hidden", bytes: enc("x") }],
+        },
+      }),
+      input({
+        argument: {
+          key: "k",
+          argument: enc("{}"),
+          reading: null,
+          figures: [
+            { name: "a.png", bytes: enc("x") },
+            { name: "a.png", bytes: enc("y") },
+          ],
+        },
+      }),
     ];
     for (const b of bad)
       await expect(s.put(b, { mode: "new" })).rejects.toBeInstanceOf(ShelfInputError);
@@ -443,7 +493,7 @@ describe("entries this build cannot use", () => {
     writeFileSync(
       join(entry, SHELF_MANIFEST_FILE),
       JSON.stringify({
-        format: 2,
+        format: 3,
         entry_id: id,
         rev,
         bibliography: { title: "From the future" },
@@ -466,7 +516,7 @@ describe("entries this build cannot use", () => {
         entryId: id,
         rev: 4,
         bytes: manifestBytes.length + 1000,
-        format: 2,
+        format: 3,
         title: "From the future",
       },
     ]);
@@ -520,12 +570,12 @@ describe("entries this build cannot use", () => {
     const item = listed[0];
     if (item?.status !== "ok") throw new Error("not listed");
     expect((await s.readPart(item, "note"))?.toString("utf8")).toBe("my note");
-    expect((await s.readPart(item, "argument_graph"))?.toString("utf8")).toContain(
-      '"arguments":[]'
-    );
+    expect((await s.readPart(item, "argument"))?.toString("utf8")).toContain('"arguments":[]');
+    expect(await s.readPart(item, "argument_graph")).toBeNull(); // the old-format part is not there
     // a part the entry does not carry
     const bareEntry = ok(await s.put(bare("No parts", { doi: "10.1/none" }), { mode: "new" }));
     expect(await s.readPart(bareEntry, "note")).toBeNull();
+    expect(await s.readPart(bareEntry, "argument")).toBeNull();
     expect(await s.readPart(bareEntry, "argument_graph")).toBeNull();
     // a file whose bytes no longer match the manifest is not handed out
     writeFileSync(join(dir, "entries", `${e.entryId}.r1`, "note.md"), "my notf");
@@ -537,7 +587,7 @@ describe("entries this build cannot use", () => {
         targets: [{ entryId: e.entryId, rev: 1 }],
       })
     );
-    expect(await s.readPart(item, "argument_graph")).toBeNull();
+    expect(await s.readPart(item, "argument")).toBeNull();
   });
 
   test("missing, extra and misplaced files and manifests are damage; damaged entries can only be deleted", async () => {
@@ -756,4 +806,118 @@ describe("across processes", () => {
 test("the default Shelf directory is in the global data directory", () => {
   expect(resolveShelfDir()).toBe(join(resolveGlobalDirs().dataDir, "shelf"));
   expect(resolveShelfDir({ config: { global_dir: "/x/g" } as never })).toBe(join("/x/g", "shelf"));
+});
+
+describe("the argument graph of an entry (sci-skills-alignment ticket 07)", () => {
+  const entryDirOf = (id: string, rev = 1) => join(dir, "entries", `${id}.r${rev}`);
+  const manifestOf = (id: string, rev = 1) =>
+    JSON.parse(readFileSync(join(entryDirOf(id, rev), SHELF_MANIFEST_FILE), "utf8"));
+
+  test("an entry without a shared-schema graph stays format 1 (still readable by a build that knows only format 1)", async () => {
+    const s = createShelfStore({ dir });
+    const e = ok(await s.put(bare("Plain", { doi: "10.1/plain" }), { mode: "new" }));
+    const m = manifestOf(e.entryId);
+    expect(m.format).toBe(1);
+    expect(m.argument_graph).toBeNull();
+    expect("argument" in m).toBe(false);
+    expect((await s.read(e.entryId)).status).toBe("ok");
+  });
+
+  test("a format 2 entry holds the three parts under argument/, no old-format file, and nothing else", async () => {
+    const s = createShelfStore({ dir });
+    const e = ok(await s.put(input(), { mode: "new" }));
+    const m = manifestOf(e.entryId);
+    expect(m.format).toBe(2);
+    expect("argument_graph" in m).toBe(false);
+    expect(readdirSync(join(entryDirOf(e.entryId), "argument")).sort()).toEqual([
+      "argument.json",
+      "figures",
+      "reading.json",
+    ]);
+    expect(readdirSync(join(entryDirOf(e.entryId), "argument", "figures"))).toEqual(["f1.png"]);
+    expect(existsSync(join(entryDirOf(e.entryId), "argument-graph.json"))).toBe(false);
+  });
+
+  test("a graph without reading.json or figures is legal", async () => {
+    const s = createShelfStore({ dir });
+    const e = ok(
+      await s.put(
+        input({
+          docs: [],
+          argument: { key: "k", argument: enc('{"a":1}'), reading: null, figures: [] },
+        }),
+        { mode: "new" }
+      )
+    );
+    expect(manifestOf(e.entryId).argument).toMatchObject({ reading: null, figures: [] });
+    const read = await s.read(e.entryId);
+    if (read.status !== "ok") throw new Error(read.status);
+    expect(read.argument).toMatchObject({ key: "k", reading: null, figures: [] });
+  });
+
+  test("a tampered or missing part, an extra file or a link in argument/ is damage, never read", async () => {
+    const s = createShelfStore({ dir });
+    const id = ok(await s.put(input(), { mode: "new" })).entryId;
+    const base = join(entryDirOf(id), "argument");
+    writeFileSync(join(base, "figures", "f1.png"), Buffer.from([9, 9, 9]));
+    expect(await s.verify(id)).toEqual({ status: "damaged", rev: 1, problem: "file_changed" });
+    writeFileSync(join(base, "figures", "f1.png"), Buffer.from([1, 2, 3]));
+    expect((await s.verify(id)).status).toBe("ok");
+    writeFileSync(join(base, "figures", "extra.png"), "x");
+    expect(await s.verify(id)).toEqual({ status: "damaged", rev: 1, problem: "file_unexpected" });
+    rmSync(join(base, "figures", "extra.png"));
+    rmSync(join(base, "reading.json"));
+    expect(await s.verify(id)).toEqual({ status: "damaged", rev: 1, problem: "file_missing" });
+  });
+
+  test("an entry of an old build (format 1 with an old-format argument-graph.json) is still listed, verified and read, never rewritten", async () => {
+    const s = createShelfStore({ dir });
+    const id = ok(await s.put(input({ argument: null }), { mode: "new" })).entryId;
+    // what the earlier build wrote: a format 1 manifest that names an argument-graph.json
+    const manifestFile = join(entryDirOf(id), SHELF_MANIFEST_FILE);
+    const legacy = enc('{"version":1,"rev":2,"work_id":"w","arguments":[],"edges":[]}');
+    writeFileSync(join(entryDirOf(id), "argument-graph.json"), legacy);
+    const { createHash } = await import("node:crypto");
+    const m = JSON.parse(readFileSync(manifestFile, "utf8"));
+    m.argument_graph = {
+      bytes: legacy.length,
+      sha256: createHash("sha256").update(legacy).digest("hex"),
+    };
+    writeFileSync(manifestFile, `${JSON.stringify(m, null, 2)}\n`);
+    const before = readFileSync(manifestFile, "utf8");
+    const listed = await s.list();
+    expect(listed[0]?.status).toBe("ok");
+    const read = await s.read(id);
+    if (read.status !== "ok") throw new Error(read.status);
+    expect(read.argumentGraph?.toString()).toContain('"work_id":"w"');
+    expect(read.argument).toBeNull();
+    expect(read.entry.manifest.format).toBe(1);
+    expect((await s.readPart(read.entry, "argument_graph"))?.toString()).toContain('"rev":2');
+    expect(readFileSync(manifestFile, "utf8")).toBe(before); // reading never rewrites
+    // replacing it with a new-format graph writes a format 2 entry and removes the old directory
+    const e2 = ok(await s.put(input(), { mode: "replace", targets: [{ entryId: id, rev: 1 }] }));
+    expect(manifestOf(e2.entryId, 2).format).toBe(2);
+    expect(readdirSync(join(dir, "entries"))).toEqual([`${id}.r2`]);
+  });
+
+  test("a manifest of format 2 with the old field, or of format 1 with the new one, is damage (one field per format)", async () => {
+    const s = createShelfStore({ dir });
+    const id = ok(await s.put(input(), { mode: "new" })).entryId;
+    const manifestFile = join(entryDirOf(id), SHELF_MANIFEST_FILE);
+    const m = JSON.parse(readFileSync(manifestFile, "utf8"));
+    writeFileSync(manifestFile, JSON.stringify({ ...m, argument_graph: null }));
+    expect((await s.verify(id)).status).toBe("damaged");
+    writeFileSync(manifestFile, JSON.stringify({ ...m, format: 1 }));
+    expect((await s.verify(id)).status).toBe("damaged");
+  });
+
+  test("a format this build does not know is incompatible: listed, never read, never rewritten", async () => {
+    const s = createShelfStore({ dir });
+    const id = ok(await s.put(input(), { mode: "new" })).entryId;
+    const manifestFile = join(entryDirOf(id), SHELF_MANIFEST_FILE);
+    const m = JSON.parse(readFileSync(manifestFile, "utf8"));
+    writeFileSync(manifestFile, JSON.stringify({ ...m, format: 3 }));
+    expect((await s.list())[0]?.status).toBe("incompatible");
+    expect((await s.read(id)).status).toBe("incompatible");
+  });
 });

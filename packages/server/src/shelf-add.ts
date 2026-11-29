@@ -72,18 +72,21 @@ import {
 import {
   AnnotationsError,
   ArgumentGraphFileError,
+  ArgumentLibraryFileError,
   annotationsCurrentPath,
-  argumentGraphPath,
+  argumentFolderPath,
   docContentFingerprint,
   isTextDocId,
   type LibraryPaths,
   LibraryStore,
   loadAnnotationsFile,
-  loadArgumentGraph,
   loadStoredDocIr,
   PdfContentChangedError,
+  readArgumentFolder,
+  readLegacyArgumentGraph,
   readPdfAnnotationsFile,
   readPdfMetadataIfPresent,
+  readRegularFile,
   readTextSource,
   readVerifiedPdf,
   type Work,
@@ -394,6 +397,94 @@ interface ReadTrace {
 }
 const newTrace = (): ReadTrace => ({ reading: false, archived: [] });
 
+/**
+ * The Work's graph as an add carries it (contracts "与 sci-skills 对齐" 范围: the Work's OWN `argument.json`, `reading.json` and
+ * `figures/`; never links between papers, the library's Audit Notes, Shorts or calibration). Chosen but there is none:
+ * `none`. Only an old-format graph: `legacy` (read only, never converted, so not carried; the answer says so). A folder that
+ * cannot be read through (a system error, a bad file, a link or FIFO in it) is an {@link ItemProblem}: the add stops, it is
+ * never taken for "no graph".
+ */
+type CarriedGraph =
+  | { kind: "none" }
+  | { kind: "legacy" }
+  | { kind: "shared"; input: NonNullable<ShelfPutInput["argument"]> };
+
+function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
+  const item: ShelfItem = { kind: "argument_graph" };
+  const key = work.cite_key;
+  const legacyOnly = (): CarriedGraph => {
+    try {
+      const legacy = readLegacyArgumentGraph(paths.dataDir, work.id);
+      return legacy !== null && legacy.arguments.length > 0 ? { kind: "legacy" } : { kind: "none" };
+    } catch (err) {
+      // A Work whose id cannot name a file has no old-format graph; any other failure is not "none"
+      if (err instanceof ArgumentGraphFileError && err.kind === "unsafe_id")
+        return { kind: "none" };
+      throw new ItemProblem(
+        item,
+        err instanceof ArgumentGraphFileError
+          ? err.problem?.reason === "unreadable"
+            ? "unreadable"
+            : "invalid"
+          : problemOf(err, "unreadable")
+      );
+    }
+  };
+  if (key === null || key === "") return legacyOnly(); // no cite key: no folder can be its graph
+  let folder: ReturnType<typeof readArgumentFolder>;
+  try {
+    folder = readArgumentFolder(paths.dataDir, key);
+  } catch (err) {
+    if (err instanceof ArgumentLibraryFileError) {
+      if (err.kind === "unsafe_key") return legacyOnly();
+      throw new ItemProblem(item, err.problem.reason === "unreadable" ? "unreadable" : "invalid");
+    }
+    throw new ItemProblem(item, problemOf(err, "unreadable"));
+  }
+  if (folder.argument === null) return legacyOnly();
+  const dir = argumentFolderPath(paths.dataDir, key);
+  const read = (file: string): Buffer | null => {
+    try {
+      return readRegularFile(file);
+    } catch (err) {
+      throw new ItemProblem(item, problemOf(err, "unreadable"));
+    }
+  };
+  const argument = read(join(dir, "argument.json"));
+  if (argument === null) throw new ItemProblem(item, "unreadable"); // gone between the two reads
+  const reading = read(join(dir, "reading.json"));
+  if (reading !== null) {
+    try {
+      JSON.parse(reading.toString("utf8"));
+    } catch {
+      throw new ItemProblem(item, "invalid");
+    }
+  }
+  const figures: { name: string; bytes: Buffer }[] = [];
+  const figuresDir = join(dir, "figures");
+  let names: string[] = [];
+  try {
+    if (lstatSync(figuresDir).isDirectory()) names = readdirSync(figuresDir).sort();
+    else throw new ItemProblem(item, "not_a_regular_file");
+  } catch (err) {
+    if (err instanceof ItemProblem) throw err;
+    if (errnoOf(err) !== "ENOENT") throw new ItemProblem(item, problemOf(err, "unreadable"));
+  }
+  for (const name of names) {
+    const path = join(figuresDir, name);
+    try {
+      if (!lstatSync(path).isFile()) throw new ItemProblem(item, "not_a_regular_file");
+    } catch (err) {
+      if (err instanceof ItemProblem) throw err;
+      throw new ItemProblem(item, problemOf(err, "unreadable"));
+    }
+    const bytes = read(path);
+    if (bytes === null) throw new ItemProblem(item, "unreadable");
+    figures.push({ name, bytes });
+  }
+  return { kind: "shared", input: { key, argument, reading, figures } };
+}
+
 interface Collected {
   input: ShelfPutInput;
   carried: ShelfAddResponse["carried"];
@@ -413,7 +504,7 @@ function impactEntry(entry: ShelfEntry): ShelfReplacedEntry {
     sourceProject: m.source.project,
     docs: m.docs.map((d) => ({ docId: d.doc_id, kind: d.kind, bytes: d.bytes })),
     annotations: shelfAnnotationCount(m),
-    argumentGraph: m.argument_graph !== null,
+    argumentGraph: m.argument_graph !== null || m.argument !== null,
     note: m.note !== null,
   };
 }
@@ -560,25 +651,9 @@ export function createShelfWriter(deps: ShelfWriteDeps): ShelfWriter {
       }
 
       // 4. the argument graph and the note
-      let argumentGraph: Buffer | null = null;
-      if (request.argumentGraph) {
-        try {
-          const graph = loadArgumentGraph(paths.dataDir, work.id);
-          if (graph.arguments.length > 0)
-            argumentGraph = readFileSync(argumentGraphPath(paths.dataDir, work.id));
-        } catch (err) {
-          // A Work whose id cannot name a file has no graph.
-          if (!(err instanceof ArgumentGraphFileError && err.kind === "unsafe_id"))
-            throw new ItemProblem(
-              { kind: "argument_graph" },
-              err instanceof ArgumentGraphFileError
-                ? err.problem?.reason === "unreadable"
-                  ? "unreadable"
-                  : "invalid"
-                : problemOf(err, "unreadable")
-            );
-        }
-      }
+      const graph: CarriedGraph = request.argumentGraph
+        ? carryGraph(paths, work)
+        : { kind: "none" };
       const note = request.note && work.note && work.note.trim() !== "" ? work.note : null;
 
       // 5. the chosen annotations: only now, through the access path (LaTeX/text) or the verified sidecar (PDF)
@@ -689,7 +764,7 @@ export function createShelfWriter(deps: ShelfWriteDeps): ShelfWriter {
         bibliography: bibliographyOf(work),
         source: { project: deps.projectRoot, workId: work.id },
         docs: docs.map(({ fingerprint: _, ...d }) => d),
-        argumentGraph,
+        argument: graph.kind === "shared" ? graph.input : null,
         note,
       };
       return {
@@ -700,7 +775,8 @@ export function createShelfWriter(deps: ShelfWriteDeps): ShelfWriter {
             kind: d.kind,
             annotations: d.annotations?.count ?? 0,
           })),
-          argumentGraph: argumentGraph !== null,
+          argumentGraph: graph.kind === "shared",
+          ...(graph.kind === "legacy" ? { argumentGraphLegacyLeftOut: true } : {}),
           note: note !== null,
         },
         notCarried,

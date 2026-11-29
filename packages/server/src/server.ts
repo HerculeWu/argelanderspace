@@ -228,7 +228,8 @@ export function createServer(opts: ServerOptions): RunningServer {
   // Mail: drop week-old unsent attachment staging in this cache directory. Only when asked for
   // (startServer, the production entry): a default createServer never resolves the real global dirs.
   if (opts.sweepMailStagingIn) sweepStagedAttachmentsIn(opts.sweepMailStagingIn);
-  const paths = libraryPaths(opts.dataDir);
+  // The Project folder rides on the paths so a Work merge can count the references to an absorbed Work's cards.
+  const paths = libraryPaths(opts.dataDir, opts.projectRoot ?? process.cwd());
   const statusDir = statusDirFor(opts.dataDir);
   const log = opts.log ?? silentLog;
   // What the adapters report of their external calls goes to this server's log; without a log there is no observer

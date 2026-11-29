@@ -495,7 +495,12 @@ export function mountWebDist(
 // --------------------------------------------------------------------------- //
 
 export function createApp(deps: AppDeps): Hono {
-  const { paths, runner } = deps;
+  const { runner } = deps;
+  // The Project folder rides on the paths: a Work merge counts the references to an absorbed Work's cards there.
+  const paths: LibraryPaths =
+    deps.paths.projectRoot !== undefined
+      ? deps.paths
+      : { ...deps.paths, projectRoot: deps.projectRoot ?? process.cwd() };
   const log = deps.log ?? silentLog;
   // What the Writer's compile reports of the programs it runs (undefined without a log), and the record of job
   // transitions for a runner that was built without one (createServer builds its runner with it).
@@ -850,8 +855,8 @@ export function createApp(deps: AppDeps): Hono {
     annotationLock,
     docMutations,
     libraryChanged,
-    // not a PUT: a Work merge moved the file; a pending Copilot card on either Work is rechecked like after a PUT
-    argumentGraphChanged: (workId) => argumentGraphChanged(workId, "external"),
+    // not a PUT: a Work merge gave the survivor a graph; the page and a pending Copilot card on that Work follow
+    argumentChanged: (workId, key) => argumentChanged(workId, key, "external"),
     lockedRebuild: createLockedRebuild(libraryLock, log),
     pipelines: deps.pipelines,
     pipelinesForJob: deps.pipelinesForJob,
@@ -871,10 +876,12 @@ export function createApp(deps: AppDeps): Hono {
     paths,
     store: () => deps.shelf ?? shelfStoreOf(deps.configPath),
     libraryLock,
+    argumentLibraryLock,
     argumentGraphLock,
     docMutations,
     libraryChanged: () => libraryChanged("add"),
     argumentGraphChanged: (workId: string) => argumentGraphChanged(workId),
+    argumentChanged: (workId: string, key: string) => argumentChanged(workId, key, "put"),
   };
   const shelfTake = createShelfTake(shelfTakeDeps);
   mountShelfRoutes(app, shelfTakeDeps, shelfTake);

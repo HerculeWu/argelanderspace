@@ -309,7 +309,7 @@ function annotContext(
 // --------------------------------------------------------------------------- //
 
 function runSearch(dataDir: string): void {
-  const store = LibraryStore.load(libraryPaths(dataDir));
+  const store = LibraryStore.load(libraryPaths(dataDir, process.cwd()));
   for (const w of store.works) {
     console.log(
       JSON.stringify({
@@ -345,7 +345,7 @@ interface ReadOpts {
 }
 
 function runRead(docId: string, opts: ReadOpts, dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const ir = loadDocIr(paths, docId);
   const port = resolveLinkPort();
   const title = ir.title ?? docId;
@@ -375,7 +375,7 @@ function runRead(docId: string, opts: ReadOpts, dataDir: string): void {
 }
 
 function runShow(docId: string, floatId: string, dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const ir = loadDocIr(paths, docId);
   const floats = docFloats(ir);
   const b = floats.find((f) => f.id === floatId);
@@ -415,7 +415,7 @@ function runShow(docId: string, floatId: string, dataDir: string): void {
 }
 
 function runRef(docId: string, refIdOrKey: string, dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const ir = loadDocIr(paths, docId);
   const refs = ir.references ?? [];
   const ref =
@@ -455,7 +455,7 @@ function runRef(docId: string, refIdOrKey: string, dataDir: string): void {
 }
 
 function runNote(workId: string, text: string[], dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   loadWork(paths, workId); // actionable error on unknown id
   if (text.length > 0) {
     if (!patchWork(paths, workId, { note: text.join(" ") })) {
@@ -475,7 +475,7 @@ interface LabelOpts {
 }
 
 function runLabel(workId: string, opts: LabelOpts, dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   loadWork(paths, workId);
   const patch: Record<string, unknown> = {};
   if (opts.label !== undefined) patch.label = opts.label;
@@ -500,7 +500,7 @@ function runLabel(workId: string, opts: LabelOpts, dataDir: string): void {
 }
 
 function runList(dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const store = LibraryStore.load(paths);
   const nRead = store.works.filter((w) => w.read).length;
   const nLabeled = store.works.filter((w) => w.label !== null).length;
@@ -541,7 +541,7 @@ function runList(dataDir: string): void {
  * completely empty rather than half a stream.
  */
 function runAnnot(docId: string, dataDir: string): void {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const ir = loadDocIr(paths, docId);
   const current = loadAnnotationsFile(dataDir, docId);
   if (current === null || current.annotations.length === 0) return;

@@ -34,7 +34,7 @@ import {
   attachMergeNotes,
   followFoldsAfterFailedSave,
   followWorkFolds,
-} from "../argument-graphs/merge.js";
+} from "../argument-library/merge.js";
 import { pyOr, pyTruthy } from "../documents/pyregex.js";
 import { assignCiteKey, buildGraph, workToRef } from "./graph.js";
 import { findDamagedTextDocs, seedFromOutput } from "./seed.js";
@@ -80,7 +80,7 @@ export async function rebuild(paths: LibraryPaths, opts: RebuildOptions): Promis
     throw followFoldsAfterFailedSave(paths, store, error);
   }
   // Only after the library file was written: a failed save throws above and leaves every argument graph in place.
-  const argumentGraphMerges = followWorkFolds(paths.dataDir, store.folds);
+  const argumentGraphMerges = followWorkFolds(paths, store);
   try {
     mkdirSync(paths.cacheDir, { recursive: true });
     writeFileSync(paths.graphJson, JSON.stringify(graph), "utf8");

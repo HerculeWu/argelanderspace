@@ -50,7 +50,7 @@ import {
   followFolds,
   followFoldsAfterFailedSave,
   followWorkFolds,
-} from "../argument-graphs/merge.js";
+} from "../argument-library/merge.js";
 import { pyOr } from "../documents/pyregex.js";
 import { healGraph, loadCurrentGraph } from "./build.js";
 import { assignCiteKey, mergeWorkIntoGraph, workToRef } from "./graph.js";
@@ -220,7 +220,7 @@ async function commitWork(
     throw followFoldsAfterFailedSave(paths, store, error);
   }
   // Only after the library file was written (a failed save throws above and leaves every graph where it is).
-  const argumentGraphMerges = followWorkFolds(paths.dataDir, store.folds);
+  const argumentGraphMerges = followWorkFolds(paths, store);
   await mergeGraphQuiet(paths, store, saved);
   return {
     status: matched !== undefined ? "exists" : "created",
@@ -695,7 +695,7 @@ export async function addManualBibText(
       for (const index of indexes)
         (outcomes[index] as ManualAddOutcome).changed = changedIds.has(saved.id);
     // Only after the library file was written (a failed save throws above and leaves every graph where it is).
-    for (const { fold, note } of followFolds(paths.dataDir, store.folds)) {
+    for (const { fold, note } of followFolds(paths, store)) {
       const at = outcomes[foldAt.get(fold) ?? outcomes.length - 1];
       if (at === undefined) continue;
       at.argumentGraphMerges = [...(at.argumentGraphMerges ?? []), note];

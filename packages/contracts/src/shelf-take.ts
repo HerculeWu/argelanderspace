@@ -44,9 +44,16 @@ export interface ShelfEntrySummary {
   annotations: number;
   argumentGraph: boolean;
   /**
-   * How many arguments the carried graph has, counted when read from the entry's own `argument-graph.json` (shelf
-   * follow-up 01). Null when no graph is carried, or when this build cannot count it (a later version, not a graph,
-   * a file that no longer matches the manifest or cannot be read): unknown, never an error. A count, not content.
+   * Which kind of graph the entry carries: `shared` (the Work's `argument.json`, `reading.json` and figures in the shared
+   * schema; format 2), `legacy` (an old-format graph written by an earlier version, taken into a project as an old-format
+   * graph and shown read only), or null (none).
+   */
+  argumentFormat: "shared" | "legacy" | null;
+  /**
+   * How many arguments the carried graph has, counted when read from the entry's own `argument.json` (or, for a legacy entry,
+   * `argument-graph.json`; shelf follow-up 01). Null when no graph is carried, or when this build cannot count it (a later
+   * version, not a graph, a file that no longer matches the manifest or cannot be read): unknown, never an error. A count,
+   * not content.
    */
   argumentCount: number | null;
   note: boolean;
@@ -211,10 +218,18 @@ export interface ShelfTakeResult {
     }[];
   };
   /**
-   * `written`; `kept_local` (the Work already has a non-empty graph, kept); `not_carried` (the entry has none);
-   * `not_chosen`.
+   * `written` (the shared-schema graph goes into the Work's argument-library folder, named after the cite key the project
+   * gives it); `legacy_written` (a legacy entry's old-format graph goes in as an old-format graph, shown read only: it is not
+   * converted); `kept_local` (the Work already has a graph, in either format, kept); `no_cite_key` (the Work has no cite key
+   * yet, so no folder can be named after it: nothing is written); `not_carried` (the entry has none); `not_chosen`.
    */
-  argumentGraph: "written" | "kept_local" | "not_carried" | "not_chosen";
+  argumentGraph:
+    | "written"
+    | "legacy_written"
+    | "kept_local"
+    | "no_cite_key"
+    | "not_carried"
+    | "not_chosen";
   /**
    * `written` (into the new Work); `kept_local` (merged into a Work whose note is not empty: it is not written);
    * `existing_work` (merged into a Work: the project's note is left alone); `not_carried`; `not_chosen`.
@@ -259,7 +274,14 @@ export const ShelfTakeResultSchema = z.strictObject({
       })
     ),
   }),
-  argumentGraph: z.enum(["written", "kept_local", "not_carried", "not_chosen"]),
+  argumentGraph: z.enum([
+    "written",
+    "legacy_written",
+    "kept_local",
+    "no_cite_key",
+    "not_carried",
+    "not_chosen",
+  ]),
   note: z.enum(["written", "kept_local", "existing_work", "not_carried", "not_chosen"]),
 });
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;

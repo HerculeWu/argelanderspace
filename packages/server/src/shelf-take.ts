@@ -43,9 +43,11 @@ import {
   PdfAnnotationsFileSchema,
   PdfDocMetadataSchema,
   PdfReadingPositionSchema,
+  SHARED_ARGUMENT_VERSION,
   SHELF_ENTRY_ID_RE,
   SHELF_EXCLUDED_WORK_FIELDS,
   SHELF_NOTE_PREVIEW_CHARS,
+  type SharedArgumentFile,
   type ShelfAnnotationsResponse,
   type ShelfDocKind,
   type ShelfEntryResponse,
@@ -61,16 +63,22 @@ import {
   type ShelfTakeResult,
   type ShelfTakeSkipReason,
   StoredDocIrSchema,
+  sharedArgumentProblems,
   TextDocSourceSchema,
 } from "@argelanderspace/contracts";
 import {
+  ARGUMENT_FILE,
+  ArgumentLibraryFileError,
   annotationsDocDir,
   annotationsRootDir,
+  argumentFolderName,
   argumentGraphDir,
   argumentGraphPath,
+  argumentLibraryDir,
   assignCiteKey,
   canonicalId,
   docContentFingerprintOfFiles,
+  FIGURES_DIR,
   fillWorkNarrow,
   healGraph,
   isTextDocId,
@@ -81,15 +89,19 @@ import {
   mergeWorkIntoGraph,
   planFor,
   planToDict,
+  READING_FILE,
+  readArgumentFolder,
   replaceArgumentGraph,
   saveWorksNarrow,
   seedWorkFor,
+  serializeArgumentFile,
   stampSourceData,
   type Work,
   workFromJson,
   workToDict,
 } from "@argelanderspace/core";
 import {
+  type ShelfArgumentContent,
   type ShelfDocContent,
   type ShelfEntry,
   ShelfIoError,
@@ -107,7 +119,12 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
 const STAGE_PREFIX = ".shelf-take-";
 
 /** The steps a write goes through (test seam: `hooks.beforeStep` may throw to fail one). */
-export type ShelfTakeStep = "place_doc" | "place_annotations" | "graph" | "library";
+export type ShelfTakeStep =
+  | "place_doc"
+  | "place_annotations"
+  | "graph"
+  | "legacy_graph"
+  | "library";
 
 export interface ShelfTakeDeps {
   paths: LibraryPaths;
@@ -115,14 +132,21 @@ export interface ShelfTakeDeps {
   store: () => ShelfStore;
   /** The app's one libraryLock (received, never made here). */
   libraryLock: AsyncLock;
-  /** The app's one argumentGraphLock: the graph is decided and written under it (inside the libraryLock). */
+  /** The app's one argumentLibraryLock: a shared-schema graph is decided and written under it (inside the libraryLock). */
+  argumentLibraryLock: AsyncLock;
+  /**
+   * The app's one argumentGraphLock: the one remaining write of the OLD format (a legacy entry's graph, taken as an
+   * old-format graph) is decided and written under it, inside the two locks above.
+   */
   argumentGraphLock: AsyncLock;
   /** The app's one registry: a Doc id that is being written or deleted is not taken (409 busy). */
   docMutations: DocMutationRegistry;
   /** `library.changed{add}`, once per take that wrote something, after the locks are released. */
   libraryChanged: () => void;
-  /** `argument-graph.changed` of the Work whose graph the take wrote. */
+  /** `argument-graph.changed` of the Work whose OLD-format graph the take wrote (a legacy entry). */
   argumentGraphChanged: (workId: string) => void;
+  /** `argument.changed` of the Work (and its cite key) whose shared-schema graph the take wrote. */
+  argumentChanged: (workId: string, key: string) => void;
   /** Test seam only: called before each write step (the Doc's id for the per-Doc steps); a throw fails that step. */
   hooks?: { beforeStep?: (step: ShelfTakeStep, docId?: string) => void };
 }
@@ -184,8 +208,16 @@ function lexists(path: string): boolean {
  * matches or cannot be read.
  */
 async function argumentCountOf(store: ShelfStore, entry: ShelfEntry): Promise<number | null> {
-  if (entry.manifest.argument_graph === null) return null;
   try {
+    if (entry.manifest.argument !== null) {
+      const bytes = await store.readPart(entry, "argument");
+      if (bytes === null) return null;
+      const file = jsonOf(bytes) as { version?: unknown; arguments?: unknown } | null;
+      // a later version or a file that is not a graph is "not known", never an error
+      if (typeof file?.version === "number" && file.version > SHARED_ARGUMENT_VERSION) return null;
+      return Array.isArray(file?.arguments) ? file.arguments.length : null;
+    }
+    if (entry.manifest.argument_graph === null) return null;
     const bytes = await store.readPart(entry, "argument_graph");
     if (bytes === null) return null;
     const graph = ArgumentGraphSchema.safeParse(jsonOf(bytes));
@@ -238,7 +270,8 @@ async function summaryOf(store: ShelfStore, entry: ShelfEntry): Promise<ShelfEnt
       annotations: d.annotations?.count ?? null,
     })),
     annotations: m.docs.reduce((n, d) => n + (d.annotations?.count ?? 0), 0),
-    argumentGraph: m.argument_graph !== null,
+    argumentGraph: m.argument_graph !== null || m.argument !== null,
+    argumentFormat: m.argument !== null ? "shared" : m.argument_graph !== null ? "legacy" : null,
     argumentCount: await argumentCountOf(store, entry),
     note: m.note !== null,
   };
@@ -507,6 +540,28 @@ function bibliographyFields(bibliography: Raw): Raw {
   return out;
 }
 
+/** The carried `argument.json` as the shared schema reads it; a file that is not one, or of a later version, refuses the take. */
+function parseSharedEntry(content: ShelfArgumentContent): SharedArgumentFile {
+  let raw: unknown;
+  try {
+    raw = jsonOf(content.argument);
+  } catch {
+    throw invalid(null, "argument_graph", "not_json");
+  }
+  const version = (raw as { version?: unknown } | null)?.version;
+  if (typeof version === "number" && version > SHARED_ARGUMENT_VERSION)
+    throw invalid(null, "argument_graph", "future_version");
+  if (sharedArgumentProblems(raw).length > 0) throw invalid(null, "argument_graph", "schema");
+  if (content.reading !== null) {
+    try {
+      jsonOf(content.reading);
+    } catch {
+      throw invalid(null, "argument_graph", "reading_not_json");
+    }
+  }
+  return raw as SharedArgumentFile;
+}
+
 interface Plan {
   result: ShelfTakeResult;
   digest: string;
@@ -515,8 +570,19 @@ interface Plan {
   targetId: string;
   fields: Raw;
   taking: PreparedDoc[];
+  /** An OLD-format graph (a legacy entry) to write as an old-format graph; null when none. */
   graph: ArgumentGraph | null;
   localGraphRev: number;
+  /** The shared-schema graph to write into the target Work's argument-library folder; null when none. */
+  shared: SharedWrite | null;
+}
+
+/** What a take writes of a carried shared-schema graph: the files, with `paper.id` already set to the target's key. */
+interface SharedWrite {
+  key: string;
+  argument: Buffer;
+  reading: Buffer | null;
+  figures: { name: string; bytes: Buffer }[];
 }
 
 interface PlanInput {
@@ -632,6 +698,7 @@ function planTake(input: PlanInput): Plan | Refusal {
   }
   let prepared: PreparedDoc[];
   let graph: ArgumentGraph | null = null;
+  let sharedFile: SharedArgumentFile | null = null;
   try {
     // A Doc that is skipped is neither checked nor written: nothing of it can make the take fail.
     prepared = read.docs
@@ -651,6 +718,8 @@ function planTake(input: PlanInput): Plan | Refusal {
       if (!g.success) throw invalid(null, "argument_graph", "schema");
       graph = g.data;
     }
+    if (request.argumentGraph !== false && read.argument)
+      sharedFile = parseSharedEntry(read.argument);
   } catch (error) {
     if (error instanceof TakeRefused) return error.refusal;
     throw error;
@@ -708,27 +777,7 @@ function planTake(input: PlanInput): Plan | Refusal {
         docId: d.docId,
       });
 
-  // ---- the argument graph and the note -------------------------------------------------------------------------
-  let graphDecision: ShelfTakeResult["argumentGraph"] =
-    read.argumentGraph === null
-      ? "not_carried"
-      : request.argumentGraph === false
-        ? "not_chosen"
-        : "written";
-  let localGraphRev = 0;
-  if (graphDecision === "written") {
-    try {
-      const local = loadArgumentGraph(paths.dataDir, targetId);
-      if (local.arguments.length > 0 || local.edges.length > 0) graphDecision = "kept_local";
-      localGraphRev = local.rev;
-    } catch {
-      return refuse(
-        500,
-        "argument_graph_unreadable",
-        "the Work's argument graph in this project could not be read; nothing was written"
-      );
-    }
-  }
+  // ---- the argument graph is decided below, once the Work's cite key is known --------------------------------
   const projectNote = typeof targetRaw?.note === "string" ? targetRaw.note : "";
   const note: ShelfTakeResult["note"] =
     read.note === null
@@ -760,6 +809,69 @@ function planTake(input: PlanInput): Plan | Refusal {
       : typeof targetRaw?.title === "string"
         ? targetRaw.title
         : "";
+  }
+  // ---- the argument graph ---------------------------------------------------------------------------------------
+  // A shared-schema graph goes into `argument-library/<the target Work's cite key>/` (the key the target project gave or
+  // gives it; `paper.id` follows). An old-format graph (an entry of an earlier build) goes in as an old-format graph, read
+  // only, never converted. Whatever graph the target Work already has, in either format, is kept.
+  const hasShared = read.argument !== null;
+  const hasLegacy = read.argumentGraph !== null;
+  let graphDecision: ShelfTakeResult["argumentGraph"] =
+    !hasShared && !hasLegacy
+      ? "not_carried"
+      : request.argumentGraph === false
+        ? "not_chosen"
+        : hasShared
+          ? "written"
+          : "legacy_written";
+  let localGraphRev = 0;
+  let sharedWrite: SharedWrite | null = null;
+  if (graphDecision === "written" || graphDecision === "legacy_written") {
+    let localHasShared = false;
+    if (citeKey === null || citeKey === "") {
+      if (graphDecision === "written") graphDecision = "no_cite_key";
+    } else {
+      try {
+        localHasShared = readArgumentFolder(paths.dataDir, citeKey).argument !== null;
+      } catch (err) {
+        // a folder that cannot be read (or a lookalike of it) is not "no graph": nothing is written
+        if (!(err instanceof ArgumentLibraryFileError && err.kind === "unsafe_key"))
+          return refuse(
+            500,
+            "argument_graph_unreadable",
+            "the Work's argument graph in this project could not be read; nothing was written"
+          );
+        if (graphDecision === "written") graphDecision = "no_cite_key";
+      }
+    }
+    if (graphDecision === "written" || graphDecision === "legacy_written") {
+      if (localHasShared) graphDecision = "kept_local";
+      else if (graphDecision === "legacy_written") {
+        try {
+          const local = loadArgumentGraph(paths.dataDir, targetId);
+          if (local.arguments.length > 0 || local.edges.length > 0) graphDecision = "kept_local";
+          localGraphRev = local.rev;
+        } catch {
+          return refuse(
+            500,
+            "argument_graph_unreadable",
+            "the Work's argument graph in this project could not be read; nothing was written"
+          );
+        }
+      }
+    }
+    if (graphDecision === "written" && read.argument && sharedFile && citeKey) {
+      const argument = Buffer.from(
+        serializeArgumentFile({ ...sharedFile, paper: { ...sharedFile.paper, id: citeKey } }),
+        "utf8"
+      );
+      sharedWrite = {
+        key: citeKey,
+        argument,
+        reading: read.argument.reading,
+        figures: read.argument.figures,
+      };
+    }
   }
   const listed = Array.isArray(targetRaw?.doc_ids)
     ? (targetRaw.doc_ids as unknown[]).map(String)
@@ -796,8 +908,9 @@ function planTake(input: PlanInput): Plan | Refusal {
     targetId,
     fields,
     taking,
-    graph: graphDecision === "written" ? graph : null,
+    graph: graphDecision === "legacy_written" ? graph : null,
     localGraphRev,
+    shared: sharedWrite,
   };
 }
 
@@ -809,7 +922,7 @@ export interface ShelfTake {
 }
 
 export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
-  const { paths, libraryLock, argumentGraphLock, docMutations } = deps;
+  const { paths, libraryLock, argumentLibraryLock, argumentGraphLock, docMutations } = deps;
   const step = (name: ShelfTakeStep, docId?: string) => deps.hooks?.beforeStep?.(name, docId);
 
   /** Validate the request and read the whole entry (no lock). */
@@ -860,38 +973,47 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
     if (!got.ok) return got;
     let outcome: ShelfTakeOutcome | undefined;
     let graphWritten: string | null = null;
+    let sharedWritten: { workId: string; key: string } | null = null;
     let changed = false;
     await libraryLock.run(() =>
-      argumentGraphLock.run(() => {
-        const plan = planTake({
-          entryId,
-          read: got.read,
-          request: got.request,
-          paths,
-          docMutations,
-          now: new Date().toISOString(),
-        });
-        if ("ok" in plan) {
-          outcome = plan;
-          return;
-        }
-        if (got.request.planDigest !== undefined && got.request.planDigest !== plan.digest) {
-          outcome = refuse(
-            409,
-            "plan_changed",
-            "the project or the entry changed since the preview; look at the plan again",
-            { plan: plan.result, planDigest: plan.digest }
-          );
-          return;
-        }
-        const done = execute(plan);
-        outcome = done.outcome;
-        graphWritten = done.graphWritten;
-        changed = done.changed;
-      })
+      argumentLibraryLock.run(() =>
+        argumentGraphLock.run(() => {
+          const plan = planTake({
+            entryId,
+            read: got.read,
+            request: got.request,
+            paths,
+            docMutations,
+            now: new Date().toISOString(),
+          });
+          if ("ok" in plan) {
+            outcome = plan;
+            return;
+          }
+          if (got.request.planDigest !== undefined && got.request.planDigest !== plan.digest) {
+            outcome = refuse(
+              409,
+              "plan_changed",
+              "the project or the entry changed since the preview; look at the plan again",
+              { plan: plan.result, planDigest: plan.digest }
+            );
+            return;
+          }
+          const done = execute(plan);
+          outcome = done.outcome;
+          graphWritten = done.graphWritten;
+          sharedWritten = done.sharedWritten;
+          changed = done.changed;
+        })
+      )
     );
     if (changed) deps.libraryChanged();
     if (graphWritten !== null) deps.argumentGraphChanged(graphWritten);
+    if (sharedWritten !== null)
+      deps.argumentChanged(
+        (sharedWritten as { workId: string; key: string }).workId,
+        (sharedWritten as { workId: string; key: string }).key
+      );
     return outcome as ShelfTakeOutcome;
   };
 
@@ -917,7 +1039,12 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
 
   const execute = (
     plan: Plan
-  ): { outcome: ShelfTakeOutcome; graphWritten: string | null; changed: boolean } => {
+  ): {
+    outcome: ShelfTakeOutcome;
+    graphWritten: string | null;
+    sharedWritten: { workId: string; key: string } | null;
+    changed: boolean;
+  } => {
     clearLeftovers();
     const undo: (() => void)[] = [];
     let cleanedUp = true;
@@ -935,6 +1062,7 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
       if (made !== undefined) undo.push(() => rmSync(made, { recursive: true, force: true }));
     };
     let graphWritten: string | null = null;
+    let sharedWritten: { workId: string; key: string } | null = null;
     let wrote = false;
     try {
       // Stage every Doc next to its place (hidden names the build and the readers skip), then place them.
@@ -972,9 +1100,17 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
         renameSync(stage, place);
         undo.push(() => rmSync(place, { recursive: true, force: true }));
       }
-      // The argument graph, its `work_id` naming the target Work.
-      if (plan.graph) {
+      // The shared-schema graph: the three parts into the target Work's folder, named after its cite key.
+      if (plan.shared) {
         step("graph");
+        writeSharedGraph(plan.shared, undo);
+        sharedWritten = { workId: plan.targetId, key: plan.shared.key };
+      }
+      // An old-format graph (a legacy entry), taken as an old-format graph, its `work_id` naming the target Work. The one
+      // write of the old store that remains: only a legacy entry has such a graph, nothing is converted, and a Work
+      // that already has a graph in either format keeps it (the plan decided `kept_local`).
+      if (plan.graph) {
+        step("legacy_graph");
         const file = argumentGraphPath(paths.dataDir, plan.targetId);
         const before = lexists(file) ? readFileSync(file) : null;
         const dirBefore = lexists(argumentGraphDir(paths.dataDir));
@@ -1039,6 +1175,7 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
       return {
         outcome: refuse(500, "write_failed", detail, { cleanedUp }),
         graphWritten: null,
+        sharedWritten: null,
         changed: false,
       };
     }
@@ -1055,7 +1192,67 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
       } catch {
         /* derived cache only */
       }
-    return { outcome: { ok: true, result: plan.result }, graphWritten, changed: wrote };
+    return {
+      outcome: { ok: true, result: plan.result },
+      graphWritten,
+      sharedWritten,
+      changed: wrote || sharedWritten !== null || graphWritten !== null,
+    };
+  };
+
+  /**
+   * Put the carried graph into `argument-library/<key>/`: a folder that is not there is staged beside it and renamed into
+   * place; a folder that is there without an `argument.json` (a cleared graph leaves `reading.json` and `figures/`) gets
+   * the files it lacks, each created exclusively, so nothing that is there is ever replaced. Everything this call created
+   * is removed again by `undo` when a later step of the take fails.
+   */
+  const writeSharedGraph = (shared: SharedWrite, undo: (() => void)[]): void => {
+    const libraryDir = argumentLibraryDir(paths.dataDir);
+    const folder = join(libraryDir, argumentFolderName(shared.key));
+    const libraryMade = mkdirSync(libraryDir, { recursive: true });
+    if (libraryMade !== undefined)
+      undo.push(() => rmSync(libraryMade, { recursive: true, force: true }));
+    if (!lexists(folder)) {
+      const stage = join(libraryDir, `${STAGE_PREFIX}${randomUUID()}`);
+      mkdirSync(stage);
+      undo.push(() => rmSync(stage, { recursive: true, force: true }));
+      writeFileSync(join(stage, ARGUMENT_FILE), shared.argument, { flag: "wx" });
+      if (shared.reading) writeFileSync(join(stage, READING_FILE), shared.reading, { flag: "wx" });
+      if (shared.figures.length > 0) {
+        mkdirSync(join(stage, FIGURES_DIR));
+        for (const f of shared.figures)
+          writeFileSync(join(stage, FIGURES_DIR, f.name), f.bytes, { flag: "wx" });
+      }
+      renameSync(stage, folder);
+      undo.push(() => rmSync(folder, { recursive: true, force: true }));
+      return;
+    }
+    // The folder exists (the plan saw no `argument.json` in it): add what is missing, never replace. Never through a link.
+    const st = lstatSync(folder);
+    if (st.isSymbolicLink() || !st.isDirectory())
+      throw new Error("the Work's folder is not a plain folder");
+    const created: string[] = [];
+    undo.push(() => {
+      for (const file of created.reverse()) rmSync(file, { force: true });
+    });
+    const put = (file: string, bytes: Buffer) => {
+      try {
+        writeFileSync(file, bytes, { flag: "wx" });
+        created.push(file);
+      } catch (error) {
+        if (errCode(error) !== "EEXIST") throw error; // what is there stays
+      }
+    };
+    put(join(folder, ARGUMENT_FILE), shared.argument);
+    if (!lexists(join(folder, ARGUMENT_FILE)) || !created.includes(join(folder, ARGUMENT_FILE)))
+      throw new Error("argument file appeared meanwhile");
+    if (shared.reading) put(join(folder, READING_FILE), shared.reading);
+    if (shared.figures.length > 0) {
+      const figures = join(folder, FIGURES_DIR);
+      const made = mkdirSync(figures, { recursive: true });
+      if (made !== undefined) undo.push(() => rmSync(made, { recursive: true, force: true }));
+      for (const f of shared.figures) put(join(figures, f.name), f.bytes);
+    }
   };
 
   return { take, preview };

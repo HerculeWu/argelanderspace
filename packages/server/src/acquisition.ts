@@ -99,8 +99,11 @@ export interface AcquisitionDeps {
   libraryChanged: (cause: "refresh" | "add" | "upload" | "ingest") => void;
   /** rebuild through the libraryLock (`createLockedRebuild`). */
   lockedRebuild: LockedRebuild;
-  /** `argument-graph.changed` for a Work, right after a Work merge moved a graph (no waiting for the file poller). */
-  argumentGraphChanged?: ((workId: string) => void) | undefined;
+  /**
+   * `argument.changed` for a Work and its cite key, right after a Work merge gave the survivor a graph (`inherited`,
+   * `adopted`; no waiting for the file poller).
+   */
+  argumentChanged?: ((workId: string, key: string) => void) | undefined;
   pipelines: IngestPipelines;
   /**
    * The pipelines for one job: the same, except that a failed compile keeps its complete log beside that job's record
@@ -293,20 +296,21 @@ export function createAcquisition(deps: AcquisitionDeps): Acquisition {
     autoIngestArxiv,
     pdfOwners,
   } = deps;
-  /** A merge that moved a graph changed the survivor's and the absorbed Work's graph; say so now. */
+  /** A merge that gave the survivor a graph (its folder, by its cite key) changed what its page shows; say so now. */
   const announceMerges = (notes: readonly ArgumentGraphMergeNote[]): void => {
-    if (deps.argumentGraphChanged === undefined) return;
-    const ids = new Set<string>();
-    for (const n of notes)
-      if (n.outcome === "moved") {
-        ids.add(n.survivor_id);
-        ids.add(n.absorbed_id);
-      }
-    for (const id of ids) {
+    if (deps.argumentChanged === undefined) return;
+    const seen = new Set<string>();
+    for (const n of notes) {
+      if ((n.outcome !== "adopted" && n.outcome !== "inherited") || !n.survivor_key) continue;
+      if (seen.has(n.survivor_id)) continue;
+      seen.add(n.survivor_id);
       try {
-        deps.argumentGraphChanged(id);
+        deps.argumentChanged(n.survivor_id, n.survivor_key);
       } catch (e) {
-        log.error("argument_graph.broadcast_failed", { work: f.workId(id), error: f.error(e) });
+        log.error("argument_graph.broadcast_failed", {
+          work: f.workId(n.survivor_id),
+          error: f.error(e),
+        });
       }
     }
   };

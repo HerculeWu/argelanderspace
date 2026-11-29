@@ -158,7 +158,7 @@ async function runOperationCommand(op: OperationDef, cmd: Command): Promise<void
   // that ships beside this program.
   const entry = process.argv[1] === undefined ? null : realpathOr(resolve(process.argv[1]));
   const runtime = createLocalOperationRuntime(
-    libraryPaths(dataDir),
+    libraryPaths(dataDir, process.cwd()),
     {},
     {
       sciScripts: {

@@ -1,7 +1,7 @@
 import { SHELF_FORMAT, type ShelfAnnotationsResponse, type ShelfEntryResponse, type ShelfEntrySummary, type ShelfListRow, type ShelfNotePreview, type ShelfTakeRequest, type ShelfTakeResult } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchArgumentGraph } from "../api/argument-graph";
+import { localGraphOf } from "./local-graph";
 import { deleteShelfEntry, fetchShelf, fetchShelfAnnotations, fetchShelfEntry, onShelfChanged, previewTake, type ShelfFailure, takeFromShelf } from "../api/shelf";
 import { Icon } from "../lib/icons";
 import type { LibraryRef } from "../library/types";
@@ -348,7 +348,9 @@ function Summary({ row, works, onTake, onDelete }: { row: ShelfListRow; works: r
  */
 function graphText(row: OkRow, t: Translate, carried: "shelf.yes" | "shelf.take.graphCarried", none: "shelf.no" | "shelf.add.noGraph" = "shelf.no"): string {
   if (!row.argumentGraph) return t(none);
-  return row.argumentCount === null ? t(carried) : t("shelf.add.arguments", { count: row.argumentCount });
+  const what = row.argumentCount === null ? t(carried) : t("shelf.add.arguments", { count: row.argumentCount });
+  // an entry of an earlier version carries an old-format graph: it is taken as one (read only, not converted)
+  return row.argumentFormat === "legacy" ? `${what} · ${t("shelf.take.graphLegacy")}` : what;
 }
 
 /** The note's opening as the page shows it: an ellipsis marks that the note goes on. */
@@ -461,9 +463,9 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
     setLocalCount(null);
     if (keptWorkId === null) return;
     const controller = new AbortController();
-    void fetchArgumentGraph(keptWorkId, controller.signal)
-      .then((load) => {
-        if (!controller.signal.aborted && load.kind === "ok") setLocalCount(load.graph.arguments.length);
+    void localGraphOf(keptWorkId, controller.signal)
+      .then((local) => {
+        if (!controller.signal.aborted && (local.state === "shared" || local.state === "legacy")) setLocalCount(local.count);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -661,7 +663,20 @@ function resultLines(res: ShelfTakeResult, t: Translate): { text: string; warn?:
   if (res.docs.skipped.length) lines.push({ text: t("shelf.result.skipped", { list: res.docs.skipped.map((d) => d.docId).join(", ") }), warn: true });
   if (!res.work.created && res.mainDoc.changed && res.mainDoc.after) lines.push({ text: t("shelf.result.main", { doc: res.mainDoc.after }) });
   lines.push({ text: t("shelf.result.annotations", { count: res.docs.taken.reduce((n, d) => n + d.annotations, 0) }) });
-  lines.push({ text: t(res.argumentGraph === "written" ? "shelf.result.graphWritten" : res.argumentGraph === "kept_local" ? "shelf.result.graphKept" : "shelf.result.graphNone") });
+  lines.push({
+    text: t(
+      res.argumentGraph === "written"
+        ? "shelf.result.graphWritten"
+        : res.argumentGraph === "legacy_written"
+          ? "shelf.result.graphLegacyWritten"
+          : res.argumentGraph === "kept_local"
+            ? "shelf.result.graphKept"
+            : res.argumentGraph === "no_cite_key"
+              ? "shelf.result.graphNoCiteKey"
+              : "shelf.result.graphNone"
+    ),
+    ...(res.argumentGraph === "no_cite_key" ? { warn: true } : {}),
+  });
   if (res.note === "written") lines.push({ text: t("shelf.result.noteWritten") });
   if (res.note === "kept_local") lines.push({ text: t("shelf.result.noteKept") });
   if (res.note === "existing_work") lines.push({ text: t("shelf.result.noteExisting") });

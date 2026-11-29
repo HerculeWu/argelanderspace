@@ -49,13 +49,19 @@ export interface LibraryPaths {
   graphJson: string;
   /** `literatures/output` (ingested reader documents) */
   outputDir: string;
+  /**
+   * The Project folder (where `proposals/` and `papers/` are), when the caller knows it. Only the Work merge's note uses
+   * it, to count the references that name an absorbed Work's cards; absent, that count is told as "not known".
+   */
+  projectRoot?: string;
 }
 
 /** The standard layout under *dataDir* (default `./literatures`, decision 3). */
-export function libraryPaths(dataDir: string): LibraryPaths {
+export function libraryPaths(dataDir: string, projectRoot?: string): LibraryPaths {
   const libraryDir = join(dataDir, "library");
   const cacheDir = join(libraryDir, "cache");
   return {
+    ...(projectRoot !== undefined ? { projectRoot } : {}),
     dataDir,
     libraryDir,
     libraryJson: join(libraryDir, "library.json"),
@@ -405,6 +411,13 @@ export interface WorkFold {
    */
   absorbedWork?: object;
   survivorWork?: object;
+  /**
+   * The cite keys at the moment of the fold (the argument folder of a Work is named after its key, and a merge fills a blank
+   * key of the survivor from the absorbed Work): the absorbed Work's own, and the survivor's before and after this fold.
+   */
+  absorbedKey?: string | null;
+  survivorKeyBefore?: string | null;
+  survivorKeyAfter?: string | null;
 }
 
 const replacedLibraryJson = new WeakSet<object>();
@@ -495,6 +508,7 @@ export class LibraryStore {
     const survivor = matches[0] as Work;
     for (const extra of matches.slice(1)) {
       // collapse works the new record bridges
+      const survivorKeyBefore = survivor.cite_key;
       mergeInto(survivor, extra);
       this.works.splice(this.works.indexOf(extra), 1);
       this.folds.push({
@@ -503,6 +517,9 @@ export class LibraryStore {
         stored: this.storedWorks.has(extra),
         absorbedWork: extra,
         survivorWork: survivor,
+        absorbedKey: extra.cite_key,
+        survivorKeyBefore,
+        survivorKeyAfter: survivor.cite_key,
       });
     }
     mergeInto(survivor, w);

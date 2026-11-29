@@ -114,6 +114,11 @@ export const ShelfAddResponseSchema = z.strictObject({
       })
     ),
     argumentGraph: z.boolean(),
+    /**
+     * The Work has a graph only in the OLD format (read only, never converted): it was not carried. Absent when the Work has
+     * no graph, or a shared-schema one (carried when chosen).
+     */
+    argumentGraphLegacyLeftOut: z.boolean().optional(),
     note: z.boolean(),
   }),
   /**

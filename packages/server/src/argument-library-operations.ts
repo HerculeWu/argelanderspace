@@ -17,7 +17,6 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
   type ArgumentLibraryReadResult,
-  type CitationImpact,
   keyAcceptedUpstream,
   LINK_LIST_FILE,
   type LibraryMember,
@@ -32,27 +31,29 @@ import {
   ArgumentLibraryFileError,
   argumentFolderName,
   argumentLibraryDir,
-  brokenBy,
+  type CitationStanding,
+  citationImpactOf,
+  citationStandingAt,
   compareLibrary,
   hasProtoKey,
   LIBRARY_FILE,
   type LibraryPaths,
   LibraryStore,
   LinkListRefusal,
+  type LinkTouch,
   libraryCounts,
   libraryJsonState,
   libraryPaperKeys,
   libraryVersionProblem,
+  linkTouch,
   listLibraryFolder,
   type MemberInputs,
   memberFolderProblem,
   parseReferenceTarget,
-  type ReferenceProfile,
   readLibraryJson,
   readLinkList,
   readMemberInputs,
   readReferenceCount,
-  readReferenceProfile,
   SHORTS_DIR,
   WRITING_DIR,
   writeLinkList,
@@ -140,81 +141,14 @@ function loadWorks(deps: ArgumentLibraryDeps): WorkRow[] | "error" {
   }
 }
 
-/**
- * What of the link list points at a member's cards: every cross-paper link with an end on the key (the key's end cards of
- * it, one or two) and every Audit Note on one of its cards. The one place that counts them, so the card of a removed
- * member and the card of a replaced or cleared graph say the same numbers in the same words.
- */
-export interface LinkTouch {
-  links: string[][];
-  notes: string[];
-}
-
-export function linkTouch(
-  list: { links: readonly Link[]; notes: readonly Note[] },
-  key: string
-): LinkTouch {
-  return {
-    links: list.links
-      .filter((l) => l.from.paper === key || l.to.paper === key)
-      .map((l) => [
-        ...(l.from.paper === key ? [l.from.card] : []),
-        ...(l.to.paper === key ? [l.to.card] : []),
-      ]),
-    notes: list.notes.filter((n) => n.paper === key).map((n) => n.card),
-  };
-}
-
-/**
- * What a Work's cite key stands for in the argument library, for the card of a replaced or cleared graph: the places
- * of proposals and Papers that cite its cards (counted by card) whether or not it is a member (the link list may not list
- * it while a reference still names it), and for a member the links and Audit Notes of the link list on its cards. A
- * digest of the whole of it binds the card, so any change of what the user was told expires it. `unknown`: the link list
- * could not be read or is not usable, so even membership is not known.
- */
-export type CitationStanding =
-  | { state: "not_member"; profile: ReferenceProfile }
-  | ({ state: "member"; profile: ReferenceProfile } & LinkTouch)
-  | { state: "unknown" };
-
-/**
- * The impact the card shows for a standing: a clear breaks every citation, link and Audit Note of the cards, a replace
- * those of cards the new graph no longer has (`surviving`). A link counts once even when both ends are of this key, and
- * is broken when either end is gone. Counts of zero are left out, as is `unreadable` when every file could be read.
- */
-export function citationImpactOf(
-  standing: CitationStanding,
-  surviving: ReadonlySet<string> = new Set()
-): CitationImpact {
-  if (standing.state === "unknown") return standing;
-  const broken = brokenBy(standing.profile, surviving);
-  const unreadable = standing.profile.unknown > 0 ? { unreadable: standing.profile.unknown } : {};
-  if (standing.state === "not_member")
-    return { state: "not_member", ...(broken > 0 ? { broken } : {}), ...unreadable };
-  const links = standing.links.filter((ends) => ends.some((card) => !surviving.has(card))).length;
-  const notes = standing.notes.filter((card) => !surviving.has(card)).length;
-  return {
-    state: "member",
-    broken,
-    ...unreadable,
-    ...(links > 0 ? { links } : {}),
-    ...(notes > 0 ? { notes } : {}),
-  };
-}
+export { type CitationStanding, citationImpactOf, type LinkTouch, linkTouch };
 
 /**
  * Where the references to a Work's cards stand (contracts "与 sci-skills 对齐" first clause: told before the action, never
- * repaired). The proposals and Papers are always counted, member or not: a reference names a key, not a membership. A link
- * list that cannot be read or used leaves everything unknown, never "not a member". A file that cannot be read is counted
- * apart, never taken for no citations.
+ * repaired); the counting is core's `citationStandingAt`, shared with the Work merge's note.
  */
 export function citationStanding(deps: ArgumentLibraryDeps, key: string): CitationStanding {
-  const list = readLinkList(deps.paths.dataDir);
-  if (list.state === "invalid") return { state: "unknown" };
-  const profile = readReferenceProfile(deps.projectRoot, key);
-  if (list.state === "absent" || !list.list.papers.some((p) => p.key === key))
-    return { state: "not_member", profile };
-  return { state: "member", profile, ...linkTouch(list.list, key) };
+  return citationStandingAt(deps.paths.dataDir, deps.projectRoot, key);
 }
 
 // ---- running the bundled scripts --------------------------------------------------------------------- //

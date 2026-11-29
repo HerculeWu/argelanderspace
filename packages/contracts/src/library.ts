@@ -15,7 +15,7 @@
  */
 
 import { z } from "zod";
-import { ArgumentGraphMergeNoteSchema } from "./argument-graph.js";
+import { ArgumentGraphMergeNoteSchema } from "./argument-merge-note.js";
 
 export const LibraryProjectSchema = z.object({
   name: z.string(),
