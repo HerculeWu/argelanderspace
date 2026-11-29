@@ -193,8 +193,8 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     return runTextReadSource(runtime.text, params);
   },
   ...ARGUMENT_LIBRARY_HANDLERS,
-  "proposal.list": async (runtime) =>
-    runtime.research ? proposalList(runtime.research) : NO_RESEARCH,
+  "proposal.list": async (runtime, params) =>
+    runtime.research ? proposalList(runtime.research, params) : NO_RESEARCH,
   "proposal.read": async (runtime, params) =>
     runtime.research ? proposalRead(runtime.research, params) : NO_RESEARCH,
   "sci.run_script": (runtime, params, call) =>

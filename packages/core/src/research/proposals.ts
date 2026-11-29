@@ -407,6 +407,7 @@ export function listProposals(
     folder: { state: "ok" },
     proposals,
     truncated: folders.length > RESEARCH_LIMITS.maxProposals,
+    total: folders.length,
   };
 }
 
@@ -475,6 +476,75 @@ export function roundFileNames(
   return { proposal: slots?.json?.name ?? null, record: slots?.record?.name ?? null };
 }
 
+/** How a located folder that cannot be taken is told, the same in every answer (list, read with and without a round). */
+function folderFailure(
+  name: string,
+  located: { state: "absent" } | { state: "problem"; problem: ReadProblem }
+): { ok: false; status: "not_found" | "error"; detail: string } {
+  if (located.state === "absent")
+    return { ok: false, status: "not_found", detail: `no proposal ${JSON.stringify(name)}` };
+  const { kind, code: errno } = located.problem;
+  if (kind === "not_regular_file")
+    return {
+      ok: false,
+      status: "not_found",
+      detail: `proposals/${name} is not a folder, so it is not a proposal`,
+    };
+  if (kind === "symbolic_link")
+    return {
+      ok: false,
+      status: "error",
+      detail: `proposals/${name} is a symbolic link: it is not followed, so it cannot be read`,
+    };
+  return {
+    ok: false,
+    status: "error",
+    detail: `the folder of ${JSON.stringify(name)} cannot be read: ${kind}${errno ? ` (${errno})` : ""}`,
+  };
+}
+
+/**
+ * The highest round of one proposal, asked of the folder by its name (not of the list of proposals, which is cut at
+ * `maxProposals`): the same wording of what cannot be taken as `readRound`. `truncated`: more files than the reader lists,
+ * so `latest` is only the highest known. `latest: null`: the folder holds no round, record or canvas file at all.
+ */
+export function latestRound(
+  projectRoot: string,
+  name: string
+):
+  | { ok: true; latest: number | null; truncated: boolean }
+  | { ok: false; status: "bad_name" | "not_found" | "error"; detail: string } {
+  if (!validProposalName(name))
+    return { ok: false, status: "bad_name", detail: "not a proposal name" };
+  const dir = join(projectRoot, PROPOSALS_DIR, name);
+  const top = lstatOrProblem(join(projectRoot, PROPOSALS_DIR));
+  if (top.state === "problem" && top.problem.kind !== "not_regular_file")
+    return {
+      ok: false,
+      status: "error",
+      detail: `proposals/ cannot be read: ${top.problem.kind}${top.problem.code ? ` (${top.problem.code})` : ""}`,
+    };
+  const listing = listFolder(dir, (entry) => relevantName(entry.name), RESEARCH_LIMITS.maxEntries);
+  if (listing.state !== "ok") return folderFailure(name, listing);
+  return { ok: true, latest: highest(sortOut(listing.entries)), truncated: listing.truncated };
+}
+
+/** `lstat` of a path as a state: absent only for ENOENT. */
+function lstatOrProblem(
+  absolute: string
+): { state: "ok" } | { state: "absent" } | { state: "problem"; problem: ReadProblem } {
+  try {
+    const stat = lstatSync(absolute);
+    if (stat.isSymbolicLink()) return { state: "problem", problem: { kind: "symbolic_link" } };
+    if (!stat.isDirectory()) return { state: "problem", problem: { kind: "not_regular_file" } };
+    return { state: "ok" };
+  } catch (err) {
+    return code(err) === "ENOENT"
+      ? { state: "absent" }
+      : { state: "problem", problem: problemOf(err) };
+  }
+}
+
 /** One round: its proposal and record (each taken or reported), the highest round number, what waits on the user. */
 export function readRound(
   projectRoot: string,
@@ -486,14 +556,7 @@ export function readRound(
     return { ok: false, status: "bad_name", detail: "not a proposal name or a round number" };
   const dir = join(projectRoot, PROPOSALS_DIR, name);
   const located = locateRound(dir, round);
-  if (located.state === "absent")
-    return { ok: false, status: "not_found", detail: `no proposal ${JSON.stringify(name)}` };
-  if (located.state === "problem")
-    return {
-      ok: false,
-      status: "error",
-      detail: `the folder of ${JSON.stringify(name)} cannot be taken: ${located.problem.kind}${located.problem.code ? ` (${located.problem.code})` : ""}`,
-    };
+  if (located.state !== "ok") return folderFailure(name, located);
   const { found, truncated } = located;
   const slots = found.rounds.get(round);
   if (!slots && truncated)

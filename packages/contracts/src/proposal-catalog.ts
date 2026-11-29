@@ -11,7 +11,12 @@
  */
 import { z } from "zod";
 import { defineOperation } from "./operation-def.js";
-import { ReadProblemKindSchema, RoundStandingSchema, WaitingItemSchema } from "./research.js";
+import {
+  ReadProblemKindSchema,
+  RoundStandingSchema,
+  WaitingDecisionSchema,
+  WaitingItemSchema,
+} from "./research.js";
 
 export const PROPOSAL_TOOL_ACTIONS = ["list", "read"] as const;
 
@@ -22,6 +27,9 @@ export const PROPOSAL_OP_LIMITS = {
   cards: 80,
   edges: 160,
   waiting: 30,
+  /** The texts of one card listed in one answer (`from` pages on), and the record's decided items listed as facts. */
+  fields: 80,
+  progressItems: 40,
   messages: 5,
   title: 120,
   pointer: 240,
@@ -29,7 +37,13 @@ export const PROPOSAL_OP_LIMITS = {
   fieldSlice: 4000,
 } as const;
 
-export const ProposalListParamsSchema = z.object({ action: z.literal("list") }).strict();
+export const ProposalListParamsSchema = z
+  .object({
+    action: z.literal("list"),
+    /** Start at this proposal (of the ones the reader lists); the answer's `more` says whether there are more. */
+    from: z.number().int().min(0).optional(),
+  })
+  .strict();
 export const ProposalReadParamsSchema = z
   .object({
     action: z.literal("read"),
@@ -42,6 +56,9 @@ export const ProposalReadParamsSchema = z
     /** With `card`: read one text of the card from `offset` (names are those the card's answer lists). */
     field: z.string().min(1).max(200).optional(),
     offset: z.number().int().min(0).optional(),
+    /** Without `card`: which list of the overview `from` pages (cards, edges, waiting, rounds). With `card`: `from` pages its texts. */
+    list: z.enum(["cards", "edges", "waiting", "rounds"]).optional(),
+    from: z.number().int().min(0).optional(),
   })
   .strict();
 
@@ -90,12 +107,17 @@ export const ProposalOpListResultSchema = z.union([
             standing: RoundStandingSchema,
             waiting: z.number().int(),
             problem: ReadProblemKindSchema.optional(),
+            problemCode: z.string().optional(),
             hasTable: z.boolean(),
           })
           .strict()
       ),
-      /** Proposals not listed (over the answer's bound, or the folder's own limit). */
+      /** Where this answer starts, how many proposal folders there are (exact) and how many come after it. */
+      from: z.number().int(),
+      total: z.number().int(),
       more: z.number().int(),
+      /** Folders past the reader's 200 that are counted and never listed (read one by its name with `proposal read`). */
+      unread: z.number().int().optional(),
       note: z.string(),
     })
     .strict(),
@@ -112,7 +134,11 @@ export const ProposalOpReadResultSchema = z.union([
       rounds: z.array(
         z.object({ round: z.number().int(), proposal: z.string(), record: z.string() }).strict()
       ),
+      roundsFrom: z.number().int(),
+      roundsTotal: z.number().int(),
       goal: z.string(),
+      /** The goal's full length when `goal` is cut. */
+      goalChars: z.number().int().optional(),
       proposal: FileState,
       record: FileState,
       handedOver: z.boolean(),
@@ -130,6 +156,7 @@ export const ProposalOpReadResultSchema = z.union([
           })
           .strict()
       ),
+      cardsFrom: z.number().int(),
       cardsTotal: z.number().int(),
       edges: z.array(
         z
@@ -141,10 +168,20 @@ export const ProposalOpReadResultSchema = z.union([
           })
           .strict()
       ),
+      edgesFrom: z.number().int(),
       edgesTotal: z.number().int(),
       /** What waits on the user, in `implement-proposal`'s order (only the highest round has any). */
-      waiting: z.array(WaitingItemSchema),
+      waiting: z.array(
+        z.union([
+          WaitingItemSchema,
+          // a decision whose text was cut for the answer: `chars` is its full length (read it as `progress.decided.N`)
+          WaitingDecisionSchema.extend({ chars: z.number().int() }).strict(),
+        ])
+      ),
+      waitingFrom: z.number().int(),
       waitingTotal: z.number().int(),
+      /** Lists shortened to fit the model's room: how many of each were kept (read on with `list` and `from`). */
+      listed: z.record(z.string(), z.number().int()).optional(),
       library: z.enum(["ok", "absent", "problem"]),
       /** The folder holds more round files than the reader lists: `rounds` and `latest` are partial. */
       truncated: z.boolean().optional(),
@@ -170,6 +207,10 @@ export const ProposalOpReadResultSchema = z.union([
       ),
       /** The card's entry in the progress record, when there is one (each text cut). */
       progress: z.record(z.string(), z.unknown()).optional(),
+      /** Which texts of the card this answer lists, and how many it has: `from` pages on. */
+      fieldsFrom: z.number().int(),
+      fieldsTotal: z.number().int(),
+      listed: z.record(z.string(), z.number().int()).optional(),
       note: z.string(),
     })
     .strict(),

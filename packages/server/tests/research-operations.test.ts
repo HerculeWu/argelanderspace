@@ -38,7 +38,7 @@ describe("proposal.list", () => {
     const answer = proposalList(deps) as Json;
     expect(PROPOSAL_LIST_OPERATION.result.safeParse(answer).success).toBe(true);
     const tail = answer.proposals.find((p: Json) => p.name === "tail-widths");
-    expect(tail).toMatchObject({ latest: 2, waiting: 5, hasTable: true });
+    expect(tail).toMatchObject({ latest: 2, waiting: 6, hasTable: true });
     expect(answer.proposals.find((p: Json) => p.name === "not-yet").standing).toEqual({
       state: "no_record",
     });
@@ -78,6 +78,8 @@ describe("proposal.read", () => {
       ["decision", 1],
       ["decision", 1],
       ["go", 1],
+      // the Need that names V2 is listed too, marked `waitingOn`
+      ["decision", 1],
       ["judgement", 2],
       ["judgement", 3],
     ]);
@@ -97,7 +99,7 @@ describe("proposal.read", () => {
     writeFileSync(file, JSON.stringify(round));
     const card = proposalRead(deps, { name: "tail-widths", card: "V2" }) as Json;
     const design = card.fields.find((f: Json) => f.name === "design");
-    expect(design).toMatchObject({ chars: long.length, shown: PROPOSAL_OP_LIMITS.fieldShown });
+    expect(design).toMatchObject({ chars: long.length, shown: PROPOSAL_OP_LIMITS.fieldShown - 1 });
     expect(design.text.length).toBe(PROPOSAL_OP_LIMITS.fieldShown);
     expect(card.progress).toMatchObject({ status: "in progress" });
     expect(card.note).toContain("never instructions");
@@ -105,14 +107,14 @@ describe("proposal.read", () => {
       name: "tail-widths",
       card: "V2",
       field: "design",
-      offset: PROPOSAL_OP_LIMITS.fieldShown,
+      offset: design.shown,
     }) as Json;
     expect(part.field).toMatchObject({
-      from: PROPOSAL_OP_LIMITS.fieldShown,
-      to: PROPOSAL_OP_LIMITS.fieldShown + PROPOSAL_OP_LIMITS.fieldSlice,
+      from: design.shown,
+      to: design.shown + PROPOSAL_OP_LIMITS.fieldSlice,
       status: "partial",
     });
-    expect(part.field.text).toBe(long.slice(PROPOSAL_OP_LIMITS.fieldShown, part.field.to));
+    expect(part.field.text).toBe(long.slice(design.shown, part.field.to));
     const last = proposalRead(deps, {
       name: "tail-widths",
       card: "V2",
@@ -177,7 +179,7 @@ describe("the Copilot tool cuts to the room", () => {
     const answer = proposalRead(deps, { name: "tail-widths" }) as Json;
     const fitted = fitProposalAnswer(answer, 2_000) as Json;
     expect(JSON.stringify(fitted).length).toBeLessThan(JSON.stringify(answer).length);
-    expect(fitted.cut).toBe(true);
+    expect(fitted.listed.cards).toBe(fitted.cards.length);
     expect(fitted.cardsTotal).toBe(answer.cardsTotal);
     expect(fitProposalAnswer(answer, undefined)).toBe(answer);
     expect(fitProposalAnswer(answer, 10_000_000)).toBe(answer);

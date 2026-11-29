@@ -214,22 +214,23 @@ export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
  * Conjecture, one that feeds another Verification or Conjecture), 3 the other results that are in. The list is read off the
  * files as they are (core `research/waiting.ts` says how).
  */
+export const WaitingDecisionSchema = z
+  .object({
+    type: z.literal("decision"),
+    group: z.literal(1),
+    verification: z.string(),
+    text: z.string(),
+    /**
+     * Where it comes from: the record's **Decided** (an item still `→ open`, the default), or the proposal card's
+     * `for_user` list or an unmet `needs` item that the record does not speak of yet.
+     */
+    source: z.enum(["record", "for_user", "need"]).optional(),
+    /** A Need that names other Verifications of the round (`V2`): the item is listed and says it may wait on them. */
+    waitingOn: z.array(z.string()).optional(),
+  })
+  .strict();
 export const WaitingItemSchema = z.discriminatedUnion("type", [
-  z
-    .object({
-      type: z.literal("decision"),
-      group: z.literal(1),
-      verification: z.string(),
-      text: z.string(),
-      /**
-       * Where it comes from: the record's **Decided** (an item still `→ open`, the default), or the proposal card's
-       * `for_user` list or an unmet `needs` item that the record does not speak of yet.
-       */
-      source: z.enum(["record", "for_user", "need"]).optional(),
-      /** A Need that names other Verifications of the round (`V2`): the item is listed and says it may wait on them. */
-      waitingOn: z.array(z.string()).optional(),
-    })
-    .strict(),
+  WaitingDecisionSchema,
   z.object({ type: z.literal("go"), group: z.literal(1), verification: z.string() }).strict(),
   z
     .object({
@@ -314,6 +315,8 @@ export const ProposalListResultSchema = z
     proposals: z.array(ProposalEntrySchema),
     /** More folders than the limit: the rest were not listed. */
     truncated: z.boolean(),
+    /** How many proposal folders `proposals/` holds (exact; listed or not). Absent when it could not be listed. */
+    total: z.number().int().optional(),
   })
   .strict();
 export type ProposalListResult = z.infer<typeof ProposalListResultSchema>;
