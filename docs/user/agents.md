@@ -25,6 +25,27 @@ Copilot has no operation that writes a note, tags or flags or that ingests a
 local source (it hands the user the command), and an external agent cannot
 create Plans or Tasks.
 
+## The Research view: a board for proposals
+
+When an outside agent (Codex, Claude Code) works with the sci-skills research
+skills, it writes plain files in the Project folder: `proposals/<name>/round-N.json`
+(a proposal), `round-N.progress.md` (its progress record) and `table.md`. The
+**Research** view (between Document and Write in the left rail) shows them and
+refreshes by itself when they change, about every second and a half. It is
+read-only: nothing in `proposals/` is written from the workbench in this
+release, and the files stay the authority.
+
+It lists the proposals with how far the highest round has come (no record yet, *k* of *M*
+judged, handed over) and what is waiting on you; draws a round's five layers
+(bands by default, or a canvas) coloured by the record; shows every card with its
+progress, the pointers in the record (a project path opens as text), the findings of
+the bundled `proposal.mjs check`, `progress.mjs check` and `progress.mjs align`, and
+the dangling references to the Argument Library. A file the workbench cannot take
+(unreadable, a symbolic link, too large, not JSON, an unknown `version`, not matching the
+schema, a progress record in another layout) is reported by its kind and is never
+parsed, repaired or rewritten. Limits: 200 proposal folders, 500 entries each, two levels
+deep, files up to 32 MiB; symbolic links are not followed and pipes are not opened.
+
 ## Install the guides
 
 **Claude Code.** The npm package and the desktop app carry an Agent plugin that

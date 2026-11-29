@@ -194,3 +194,6 @@ export function judgedCounts(record: ProgressRecord | null): { judged: number; t
   const judged = record.conjectures.filter((c) => ["held", "failed", "not done"].includes(c.status)).length;
   return { judged, total: record.conjectures.length };
 }
+
+/** A goal question without the trailing source marker upstream appends (`— *said by the user*`). */
+export const plainQuestion = (value: unknown): string => str(value).replace(/\s*—\s*\*[^*]+\*\s*$/, "");

@@ -11,6 +11,7 @@ import {
   NODE_H,
   NODE_W,
   neighbours,
+  plainQuestion,
   shortTitle,
   standingOf,
   toneOf,
@@ -58,7 +59,7 @@ function BandsGraph({ round, record, selected, onSelect, dangling }: GraphProps)
           <h3 className="rs-band-title">{t(`research.layers.${layer}`)}</h3>
           <div className="rs-band-cards">
             {layer === "goal" ? (
-              <Chip id={GOAL_ID} title={str(round.goal.question)} kind="goal" status={null} on={selected === GOAL_ID} dim={!!lit && !lit.has(GOAL_ID)} onSelect={onSelect} />
+              <Chip id={GOAL_ID} title={plainQuestion(round.goal.question)} kind="goal" status={null} on={selected === GOAL_ID} dim={!!lit && !lit.has(GOAL_ID)} onSelect={onSelect} />
             ) : by[layer].length === 0 ? (
               <span className="rs-band-empty">{t("research.layerEmpty")}</span>
             ) : (
@@ -261,7 +262,7 @@ function CanvasGraph({ round, record, selected, onSelect, dangling }: GraphProps
             const on = selected === n.id;
             const dim = !!lit && !lit.has(n.id);
             const flags = card ? flagsOf(card, dangling) : [];
-            const title = goal ? str(round.goal.question) : card ? shortTitle(card, 40) : n.id;
+            const title = goal ? plainQuestion(round.goal.question) : card ? shortTitle(card, 40) : n.id;
             return (
               <g
                 key={n.id}

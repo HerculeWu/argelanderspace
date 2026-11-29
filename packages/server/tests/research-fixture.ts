@@ -121,7 +121,10 @@ const ROUND_1 = {
 const round1Card = (id: string) =>
   ROUND_1.cards.find((c) => c.id === id) as unknown as Record<string, string>;
 const DESIGN_V1 = round1Card("V1")?.design as string;
-const CLAIM_C1 = [round1Card("C1")?.claim as string, round1Card("C1")?.criterion as string] as const;
+const CLAIM_C1 = [
+  round1Card("C1")?.claim as string,
+  round1Card("C1")?.criterion as string,
+] as const;
 
 const RECORD_1 = `# Progress · tail-widths · round 1
 

@@ -121,6 +121,18 @@ const SAME_IN_BOTH: Record<string, string> = {
   "argument.canvas.roleRebuttal": "Toulmin term",
   "argument.view.kind.native": "domain term Native",
   "argument.view.kind.end": "domain term End",
+  // sci-skills terms and file names the Research view shows as upstream writes them (CONTEXT.md「研究流程」)
+  "research.kinds.motivation": "upstream card kind",
+  "research.kinds.discussion": "upstream card kind",
+  "research.kinds.benchmark": "upstream card kind",
+  "research.kinds.verification": "domain term Verification",
+  "research.kinds.conjecture": "domain term Conjecture",
+  "research.flag.costly": "upstream word costly",
+  "research.flag.not-shallow": "upstream tag ⚠ not shallow",
+  "research.costly": "upstream word costly",
+  "research.edge.rebuttal": "Toulmin term",
+  "research.openTable": "file name table.md",
+  "research.waiting.kind.go": "upstream word go",
   // Manuscript content: English-language paper structure written into the output
   "writer.abstract.context": "A&A structured-abstract heading, goes into the paper",
   "writer.abstract.aims": "A&A structured-abstract heading, goes into the paper",
