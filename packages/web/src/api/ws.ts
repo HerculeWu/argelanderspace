@@ -73,6 +73,17 @@ export function onArgumentGraphChanged(cb: (msg: WsArgumentGraphChanged) => void
 }
 
 /**
+ * A file under the Project's `proposals/` changed (an external agent wrote a round, a progress record or `table.md`); the
+ * message names the proposal folders. `onResync` fires on every (re)connect, when a change may have been missed.
+ */
+export function onProposalsChanged(cb: (names: readonly string[]) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("proposals.changed", (msg) => cb(msg.names)), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
  * config.toml changed (a key changed through the settings endpoint, or the file changed on disk). `onResync` fires on
  * every (re)connect, when a change may have been missed.
  */

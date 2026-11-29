@@ -4,6 +4,7 @@
       "plan": "计划",
       "library": "文献",
       "doc": "文档",
+      "research": "研究",
       "write": "写作",
       "mail": "邮件",
       "settings": "设置"
@@ -24,6 +25,7 @@
       "placeholder": "搜索命令、文件、文献…",
       "goLibrary": "转到 · 文献库",
       "goDoc": "转到 · 文档查看器",
+      "goResearch": "转到 · 研究",
       "goPlan": "转到 · 计划",
       "goWrite": "转到 · 写作",
       "groupNav": "导航",
@@ -3049,8 +3051,7 @@
     "doneTitleRefresh": "已开始替换",
     "doneBodyRefresh": "正在获取 arXiv 源码；命令行会等待最终结果。",
     "deniedBodyRefresh": "命令行收到错误码 denied；没有替换任何内容。",
-    "notDoneTitleRefresh": "没有替换"
-,
+    "notDoneTitleRefresh": "没有替换",
     "summaryReplaceArgument": "替换「{{title}}」的论证图",
     "summaryClearArgument": "清空「{{title}}」的论证图",
     "doneTitleReplaceArgument": "论证图已替换",
@@ -3878,5 +3879,276 @@
       "createAsUsual": "照常创建条目",
       "addAsUsual": "照常加入"
     }
+  },
+  "research": {
+    "title": "研究",
+    "loading": "读取中…",
+    "readFailed": "读取失败",
+    "failure": {
+      "unreachable": "连不上工作台服务",
+      "refused": "服务拒绝了这次请求（HTTP {{status}}）",
+      "unreadable": "服务的答复不是这个版本能读的形状"
+    },
+    "roundFailed": {
+      "not_found": "没有这个提案的这一轮",
+      "bad_name": "这不是一个提案名",
+      "error": "这一轮读不了（系统错误）",
+      "too_many_entries": "这个提案的轮次与记录文件多于能列出的数量"
+    },
+    "roundGone": "这一轮读不到",
+    "absent": "文件不存在",
+    "close": "关闭",
+    "goal": "目标",
+    "rounds": "轮次",
+    "roundN": "第 {{n}} 轮",
+    "roundShort": "第 {{n}} 轮",
+    "layersView": "提案图的显示方式",
+    "mode": {
+      "bands": "分栏",
+      "canvas": "画布"
+    },
+    "nav": {
+      "label": "提案与 Paper",
+      "proposals": "提案",
+      "paper": "Paper",
+      "paperEmpty": "Paper 的论证图与版本稍后在这里提供。"
+    },
+    "list": {
+      "absent": "Project 里还没有 proposals/ 文件夹。",
+      "empty": "proposals/ 里还没有提案。",
+      "truncated": "只列出前 200 个提案文件夹，其余没有读取。"
+    },
+    "empty": {
+      "title": "还没有提案",
+      "body": "外部 agent（Codex、Claude Code）用 sci-skills 把提案写进 proposals/<名字>/round-N.json 后，这里会自动出现。"
+    },
+    "folderProblem": "proposals/ 读不了",
+    "standing": {
+      "noRecord": "尚无进度记录",
+      "judged": "已判定 {{judged}} / {{total}}",
+      "handedOver": "已交接",
+      "unknown": "读不了",
+      "noRound": "没有轮次文件"
+    },
+    "layers": {
+      "library": "论证库卡片",
+      "own": "自有论证与 Verification",
+      "conjecture": "Conjecture",
+      "outlook": "展望",
+      "goal": "目标"
+    },
+    "layerEmpty": "这一层没有卡片",
+    "kinds": {
+      "library": "论证库卡片",
+      "motivation": "Motivation",
+      "discussion": "Discussion",
+      "benchmark": "Benchmark",
+      "result": "Result（前一轮）",
+      "verification": "Verification",
+      "conjecture": "Conjecture",
+      "outlook": "展望",
+      "goal": "目标"
+    },
+    "flag": {
+      "costly": "costly",
+      "dangling": "引用悬空",
+      "not-shallow": "⚠ not shallow"
+    },
+    "edge": {
+      "rebuttal": "Rebuttal",
+      "outcome": "若 holds / fails"
+    },
+    "legend": "边的图例",
+    "canvasLabel": "提案的五层图",
+    "unjudged": "未判定",
+    "noRecordShort": "无记录",
+    "noRecord": "这一轮还没有进度记录（round-N.progress.md）。",
+    "noCards": "没有可显示的卡片。",
+    "pickCard": "点一张卡片看它的内容与进度。",
+    "noSuchCard": "没有卡片 {{id}}。",
+    "proposalFile": "{{name}} 不能显示",
+    "recordFile": "{{name}} 不能显示进度",
+    "openFile": "打开这个文件",
+    "openTable": "table.md",
+    "tableProblem": "table.md：{{kind}}",
+    "fromRound": "来自第 {{n}} 轮",
+    "costly": "costly",
+    "inference": "读者的推断",
+    "outlookCostly": "若要做会是 costly 的 Verification。",
+    "warrantImplicit": "Warrant 在论证库里没有写明（隐含）。",
+    "needMet": "已满足",
+    "needUnmet": "未满足",
+    "handedOver": "这一轮已交接：每个 Conjecture 都已有判定。",
+    "progress": "进度记录",
+    "progressOf": "{{id}} 的进度记录",
+    "problemMore": "另有 {{n}} 条未显示",
+    "fields": {
+      "text": "内容",
+      "lacks": "还缺",
+      "summary": "摘要",
+      "category": "类别",
+      "inLibrary": "在论证库里",
+      "feeds": "为这些 Conjecture 提供依据",
+      "hangsOn": "挂在这些 Verification 上"
+    },
+    "goalFields": {
+      "question": "问题",
+      "object": "对象",
+      "levers": "可调量",
+      "quantities": "量",
+      "notes": "备注"
+    },
+    "library": {
+      "found": "在论证库里找到了这张卡",
+      "missing_card": "论证库里有这篇文献，但没有这张卡（引用悬空）",
+      "missing_paper": "论证库里没有这篇文献（引用悬空）",
+      "unresolved_ok": "没有解析",
+      "unresolved_absent": "没有 library.json，无法核对这张卡",
+      "unresolved_problem": "library.json 读不了，无法核对这张卡",
+      "unresolved_problem_kind": "library.json 读不了（{{kind}}），无法核对这张卡",
+      "danglingMark": "引用悬空"
+    },
+    "right": {
+      "label": "这一轮的详情"
+    },
+    "tabs": {
+      "card": "卡片",
+      "waiting": "等你处理",
+      "checks": "检查",
+      "record": "记录"
+    },
+    "waiting": {
+      "count": "{{n}} 项在等你",
+      "countMaybe": "{{open}} 项在等你，另有 {{maybe}} 项标注「记录里可能已决定」",
+      "none": "没有等你处理的事。",
+      "olderRound": "只有最高的第 {{n}} 轮有事在等你；这一轮是早先的轮次，只读。",
+      "group1": "卡住 Verification 的决定",
+      "group2": "别的工作依赖的判定",
+      "group3": "其余已有结果的 Conjecture",
+      "kind": {
+        "decision": "决定",
+        "go": "go",
+        "go_check": "请核对 go",
+        "judgement": "判定"
+      },
+      "goText": "昂贵的 Verification 还没有 go",
+      "goCheckText": "请核对：这一行记成了 go，但话里像是没同意：{{line}}",
+      "maybeDecided": "记录里有一行可能已决定它：{{line}}",
+      "maybeCountOne": "另有 1 项列出，并标注记录里可能已决定它",
+      "maybeCount": "另有 {{n}} 项列出，并标注记录里可能已决定它们",
+      "continued": "（这一行有续行，未解析）",
+      "continuedLines": "它后面的续行，不当作决定的一部分：",
+      "unknownShort": "不知道有什么在等你",
+      "unknown": "不知道有什么在等你：{{why}}。这不等于「没有等你处理的事」。",
+      "unknownWhy": {
+        "proposal": "这一轮的提案读不了（{{kind}}）",
+        "record": "进度记录读不了（{{kind}}）",
+        "truncated": "文件夹里的文件太多，列不全",
+        "no_round": "没有轮次文件",
+        "folder_problem": "这个提案的文件夹读不了",
+        "loading": "这一轮还没有读到",
+        "unread": "这个提案没有被读取"
+      },
+      "source": {
+        "for_user": "留给用户决定",
+        "need": "未满足的 Need"
+      },
+      "waitsOn": "可能在等 {{ids}}"
+    },
+    "refuting": {
+      "met": "refuting condition：met",
+      "not_met": "refuting condition：not met",
+      "cannot_be_read": "refuting condition：cannot be read"
+    },
+    "checks": {
+      "none": "没有检查结果。",
+      "loading": "检查中…",
+      "rerun": "重新检查",
+      "source": "随包 sci-skills 脚本在读取时现算的结果，不保存。",
+      "failedAs": "脚本异常结束：{{how}}",
+      "state": {
+        "ok": "通过",
+        "findings": "有发现",
+        "not_run": "没有运行",
+        "failed": "异常"
+      }
+    },
+    "problem": {
+      "symbolic_link": "符号链接，没有跟随",
+      "changed_while_reading": "这个文件在读取时被替换了，再试一次",
+      "not_regular_file": "不是普通文件，没有打开",
+      "unreadable": "系统不让读",
+      "too_large": "太大，没有读取",
+      "not_utf8": "不是 UTF-8 文本",
+      "not_json": "不是 JSON",
+      "unknown_version": "版本不认识，没有解析",
+      "schema_invalid": "不符合提案 schema，没有解析",
+      "unchecked": "没有可用来校验的随包 schema，所以不信任这份文件",
+      "bad_format": "不是上游进度记录的格式，没有解析",
+      "canvas_only": "这一轮还是 Obsidian 画布，先用 proposal convert 转成 JSON",
+      "too_many_entries": "轮次与记录文件太多，列不全：不知道最高是哪一轮"
+    },
+    "file": {
+      "not_found": "项目里没有这个文件（可能还没有生成）",
+      "bad_path": "这不是一个路径",
+      "outside_project": "不在 Project 里，不打开",
+      "binary": "不是文本文件，不显示",
+      "problem": "这个文件打不开",
+      "not_allowed": "只打开 proposals/ 里的文件和这一轮点名的文件，这个路径都不是",
+      "multiple_links": "这个文件有多个硬链接，不打开",
+      "too_large": "超过 1 MiB，不显示"
+    },
+    "field": {
+      "claim": "Claim",
+      "grounds": "Grounds",
+      "warrant": "Warrant",
+      "backing": "Backing",
+      "qualifier": "Qualifier",
+      "rebuttal": "Rebuttal",
+      "design": "design",
+      "needs": "needs",
+      "yields": "yields",
+      "scale": "scale",
+      "yardstick": "yardstick",
+      "criterion": "criterion",
+      "holds": "holds",
+      "fails": "fails",
+      "exception": "exception",
+      "recordOn": "on",
+      "recordDesign": "design",
+      "decided": "Decided",
+      "results": "Results",
+      "deviations": "Deviations",
+      "fingerprint": "claim + criterion",
+      "result": "Result",
+      "user": "User",
+      "status": "状态",
+      "forUser": "留给用户决定",
+      "effectSize": "效应量"
+    },
+    "record": {
+      "verifications": "Verifications",
+      "conjectures": "Conjectures",
+      "log": "日志"
+    },
+    "problemShort": {
+      "symbolic_link": "符号链接",
+      "changed_while_reading": "读取时被替换",
+      "not_regular_file": "不是文件",
+      "unreadable": "读不了",
+      "too_large": "太大",
+      "not_utf8": "非 UTF-8",
+      "not_json": "不是 JSON",
+      "unknown_version": "版本不认识",
+      "schema_invalid": "不合 schema",
+      "unchecked": "未校验",
+      "bad_format": "记录格式不对",
+      "canvas_only": "仅画布",
+      "too_many_entries": "文件太多"
+    },
+    "roundTooMany": "这个提案的轮次与记录文件多于能列出的数量，所以不知道这一轮是否存在",
+    "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。",
+    "roundAtLeast": "至少第 {{n}} 轮",
+    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。"
   }
 }

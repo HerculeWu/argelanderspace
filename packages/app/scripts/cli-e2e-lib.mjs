@@ -828,6 +828,55 @@ export async function runCliE2E(o) {
         }
       }
 
+      // proposal: the Project's proposals/ folder, read only (sci-skills-alignment ticket 12): a synthetic proposal whose
+      // round file is not JSON, so the answers are the reported categories (nothing is repaired, nothing is "absent"), and
+      // the same answers from this process and from a running workbench
+      {
+        mkdirSync(join(root, "proposals", "e2e-prop"), { recursive: true });
+        writeFileSync(join(root, "proposals", "e2e-prop", "round-1.json"), "{ not json");
+        const propList = await c(
+          ["proposal", "list"],
+          "proposal list: the synthetic proposal, its round reported",
+          {
+            code: 0,
+            status: undefined,
+          }
+        );
+        check(
+          propList.json?.ok === true &&
+            propList.json?.proposals?.some((p) => p.name === "e2e-prop" && p.latest === 1),
+          tag("proposal list names the proposal and its highest round"),
+          JSON.stringify(propList.json?.proposals).slice(0, 160)
+        );
+        const propRead = await c(
+          ["proposal", "read", "--name", "e2e-prop"],
+          "proposal read: a round file that is not JSON is reported by category",
+          { code: 0 }
+        );
+        check(
+          propRead.json?.proposal?.state === "problem" &&
+            propRead.json?.proposal?.problem?.kind === "not_json",
+          tag("the category is not_json, not absent"),
+          JSON.stringify(propRead.json?.proposal)
+        );
+        await c(
+          ["proposal", "read", "--name", "e2e-none"],
+          "proposal read of a proposal that is not there",
+          {
+            code: 1,
+            status: "not_found",
+          }
+        );
+        await c(
+          ["proposal", "read", "--name", "e2e-prop", "--round", "7"],
+          "proposal read of a round that is not there",
+          {
+            code: 1,
+            status: "not_found",
+          }
+        );
+      }
+
       // argument_library: the Project's argument library (sci-skills-alignment ticket 08): the Work imported above is the
       // member (its cite key names the folder), its paper folder is the synthetic one; members, links, Audit Notes, the
       // rebuild of library.json by the bundled script, the lookups, the references and the removal (a card)

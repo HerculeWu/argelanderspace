@@ -1,0 +1,94 @@
+# 研究：提案与进度记录的读取、监视与只读看板
+
+sci-skills 对齐票 12。数据保护的权威在 [contracts](contracts.md)「与 sci-skills 对齐」第四、五款；词汇在 [CONTEXT](../CONTEXT.md)「研究流程」；上游格式在随包 `sci-skills/skills/research-proposal/proposal-output.md` 与 `implement-proposal/progress-format.md`。本篇写这一票做了什么、边界在哪。Paper 的读取与页面（票 14、15）、用户的三类写入（判定、决定、go，票 13）落地后补在这里。
+
+## 范围与保证
+
+- **只读。** 工作台不写 `proposals/` 下任何文件，这一票没有任何写入控件（也没有假按钮）。文件是权威，工作台不另存副本；页面只持有最近一次读取的结果，文件变了就重读。
+- **读不了就如实报告类别，不解析、不改写、不当成「不存在」。** 类别（contracts `ReadProblemKind`）：`symbolic_link`、`not_regular_file`（目录、管道、设备在文件位置上）、`unreadable`（带系统错误码，如 `EACCES`）、`too_large`、`not_utf8`、`not_json`、`unknown_version`、`schema_invalid`（带校验器的原话）、`unchecked`（没有可用的随包 schema，所以不信任这份文件）、`bad_format`（进度记录不合上游版式，带原因）、`canvas_only`（这一轮还是 Obsidian 画布）、`too_many_entries`、`changed_while_reading`（文件路由：目标文件正在被编辑器「写临时文件再改名」覆盖保存，读取时路径对不上先前打开的那个文件；**它不是链接**：只有真的看到链接〔打开时的 `ELOOP`、或复核时 `lstat` 看到链接〕才报 `symbolic_link`，其余对不上的情形先重读至多 3 次，仍不成才报 `changed_while_reading`，页面写「这个文件在读取时被替换了，再试一次」）。只有 ENOENT 才是「不存在」。类别不合格的文件，内容不返回给页面。
+- **校验用上游的东西。** `round-N.json` 用随包 `proposal.schema.json` 加契约里那份逐字复制的校验器（`json-schema.mjs`）验；schema 在读取时从随包目录取出，并先对着 `PINNED.json` 核对哈希，不是「随包目录原样」就按 `unchecked` 处理。进度记录的结构（标题、三节、`### V<n>|C<n> · 状态` 标题、状态词、各节归属、不重复）由 `core/src/research/record.ts` 按上游 `parseRecord`/`checkRecord` 的同一组规则解析，并由 `core/tests/research-record-parity.test.ts` 与随包 `progress.mjs` 逐项对拍（上游测试里的样例记录、`progress-format.md` 的示例、`initialRecord` 的输出与二十几种畸形变体：每张卡的每个字段、状态词表与 `JUDGED`、已交接的判定都要等于上游函数的结果）；某状态应带哪些字段（如 `waiting` 要有 `**on**`）不是解析条件，由 `progress.mjs check` 报。
+- **提案检查的发现来自随包脚本。** `GET …/rounds/:n/checks` 经 `sci.run_script` 同一个运行器跑 `proposal check round-N.json library.json`、`progress check round-N.progress.md`、`progress align round-N.json round-N.progress.md`，把脚本自己的输出给页面（路径前缀去掉 Project 根）。结果状态：`ok`、`findings`（脚本报了问题，`warning:` 行另列、不算失败）、`not_run`（没有 `library.json`、没有记录、没有随包脚本时，写明原因，**绝不报成通过**）、`failed`（超时或崩溃）。每次读取现算，不保存。
+
+## 读取与有界
+
+深度两层：`proposals/<名字>/<文件>`；提案文件夹里的子文件夹（`notes/` 等）不进入。上限（`RESEARCH_LIMITS`）：
+
+| 项 | 上限 | 超出时 |
+|---|---|---|
+| 提案文件夹数 | 200 | 列表只含前 200 个，答复里 `truncated: true` 与**准确的** `total`（文件夹总数；`proposal list` 另给 `more`＝没列出的个数、`unread`＝超出 200 因而根本没读的个数，`from` 翻页），页面注明；超出 200 的文件夹用名字读（`proposal read <name>` 与带轮次的读取都直接探测该文件夹，不经被截断的列表） |
+| 一个提案文件夹里的「相关文件」数（`round-N.json`、`round-N.progress.md`、`round-N.canvas`、`table.md`） | 500 | **先挑出相关文件再谈上限**：无关文件（任意多）不占名额；相关文件多于 500 时该提案的列表项带 `problem: too_many_entries`、`truncated: true`、standing 为「读不了」（不读、不猜最高轮），读某一轮时若它不在已列出的里面就按文件名直接探测（`round-N.json` 等），探到就读并带 `truncated: true`，探不到答 `too_many_entries`（HTTP 500，页面与 `proposal read` 同），**绝不答 `not_found` 或「没有轮次」** |
+| 轮次文件、进度记录、`table.md` 大小 | 32 MiB | `too_large`，不读 |
+| 从指针打开的文件 | 1 MiB，且为 UTF-8 文本、不含 NUL | `too_large` / `binary` |
+
+符号链接一律不跟随（文件夹或文件位置上的链接报 `symbolic_link`）；不是普通文件的条目（管道、套接字、设备）一律只做 `lstat`、不打开，读取本身再用 `readRegularFile`（非阻塞打开、对句柄再核对），所以检查之后被换成管道也不会挂住进程。提案文件夹只挑文件夹（文件夹位置上的符号链接也算，它被如实报告），`proposals/` 根下的普通文件不是提案、不占 200 个名额、也不参与指纹；文件夹里点名名字之外的文件（`notes.txt`、点开头的临时文件）不参与指纹。
+
+列表只对每个提案的**最高轮**完整读取与校验（其状态、「等你处理」数量）；较低的轮只按目录项判断是不是普通文件，打开那一轮时才读取并校验。
+
+## 监视
+
+`server/src/watch.ts` 增加第八个子指纹：每个提案文件夹里 `round-N.json`、`round-N.progress.md`、`round-N.canvas`、`table.md` 的（类型、大小、纳秒修改时间），全部是 `lstat`（`core/src/research/fingerprint.ts`），1.5 秒轮询，首轮只建基线。变化时广播 WS 消息 `proposals.changed { names, at }`（`names` 是变了的提案文件夹；`proposals/` 自身出现、消失或换了形状**且其下没有提案文件夹可点名**时为空——有提案文件夹随之出现或消失时 `names` 就是那些文件夹；`proposals/` 根下普通文件的变化不广播）。外部 agent 用「写临时文件再改名」写入，是一次变化；点开头的临时文件不引起变化。上限与读取同一口径、同一顺序（先挑出文件夹再取 200 个；一个文件夹里先挑出相关文件再取 500 个），其外的变化不会被注意到。极端目录下（200 个提案文件夹 × 每个 600 个相关文件）单次指纹约 650 ms，是同步 `lstat`，会占住事件循环这么久；实现不变（只在 1.5 秒轮询里发生，正常的 Project 是毫秒级），记在这里作为现状与数字。页面收到后重读列表，并在名字相关（或为空）时重读打开的一轮及它的检查；连接重连（`resync`）时也重读一次。web 的 WS 分发器给它显式分支（`api/ws-bus.ts` 的 `HANDLERS`），穷尽测试登记在 `tests/ws-bus.test.ts`。
+
+## HTTP
+
+只读，`Cache-Control: no-store`，无确认。页面用下面的 HTTP 读取面；Copilot 与 CLI 用同一份读取的两个只读目录条目 `proposal.list` / `proposal.read`（见 [operation-catalog](operation-catalog.md)「提案领域」：有界、文字带不可信标记、长文用 `field`/`offset` 续读；**`shown` 是答复里实际给出的原文字符数**（省略号不算），从 `offset = shown` 续读不丢字符，切口落在字素簇之间：代理对、组合字符、emoji 序列不会被劈开），写入类操作属票 13。`proposal read` 里凡是截断或只取前 N 项的地方都有总数与续读办法：一张卡的文字（含记录的 on / Decided / Results / Deviations / Result，命名为 `progress.…`，深于三层的值以 JSON 为一段文字）有 `fieldsTotal` 与 `from` 翻页；总览的 cards / edges / waiting / rounds 各有 `…Total` 与 `list` + `from` 翻页；被截的等你处理的决定带 `chars`；为适应模型窗口而缩短的列表带 `listed`（各保留几项）。同一个对象（符号链接文件夹、读不了的文件夹、文件夹位置上的普通文件、没有轮次文件的文件夹、文件太多的文件夹、超出 200 个的文件夹、不存在）在 `proposal list`、带轮次的 `proposal read`、不带轮次的 `proposal read`、HTTP 的列表与某一轮五处答复一致，`research-operations-bounds.test.ts` 有对照表测试。
+
+| 路由 | 答复 |
+|---|---|
+| `GET /api/research/proposals` | `ProposalListResult`：`proposals/` 本身（`absent` / `problem` / `ok`）、每个提案的各轮（`present` / `absent` / 类别）、最高轮的 standing（无记录、k / M 已判定、已交接、读不了、无轮次）、Conjecture 状态计数、等你处理的数量（与 `waitingState`：known / unknown＋原因）、`table.md` |
+| `GET /api/research/proposals/:name/rounds/:n` | `RoundResult`：提案卡与边（或类别）、进度记录（或类别）、最高轮号、等你处理（仅最高轮）与 `waitingState`、论证库卡片的解析结果、`table.md`；名字不是一个文件夹名 400，没有该提案或轮 404 |
+| `GET /api/research/proposals/:name/rounds/:n/checks` | 三个脚本的结果（上节）；用读取层找到的真实文件名（`round-01.json` 也是第 1 轮）；读不了的文件各按原因措辞（符号链接、不是普通文件、不存在、读不了带 errno），不再统称「没有」 |
+| `GET /api/research/file?path=&proposal=&round=` | 一个 Project 内文本文件的内容，**按白名单**，见下节 |
+
+### 打开指针里的文件：白名单
+
+这个路由不是通用的文件读取器。能打开的只有两类（core `research/file.ts`）：
+
+- (a) `proposals/` 之内的普通文件（`table.md`、提案文件夹里的说明文件）；
+- (b) 请求里带着提案名与轮次（`proposal`、`round`）时，服务端**重读那一轮**，只有**进度记录里页面给出按钮的那几个字段**里指针点名的 Project 内路径才能开：Verification 的 `on`、**Decided** 各行、**Results**、**Deviations**，Conjecture 的 **Result**（contracts `research-pointers.ts` 的 `verificationPointerTexts` / `conjecturePointerTexts` / `pointerPaths`，页面的进度块与服务端用同一份字段清单，`web/tests/research-pointers-page.test.tsx` 把「页面给出的按钮 == 服务端认可的集合」钉成测试）。指针＝反引号里像路径的词。Log、**design**、**User**、卡片自己的文字、提案的 goal 里写的路径只显示为文字，不开；其余路径一律拒绝。
+
+白名单之上仍然拒绝：相对路径含 `..`、绝对路径（400/403）；**路径任一段以点开头**（`.git`、`.env`、`.scratch` 等）；**路径任一段是符号链接**；解析后（`realpath`，且按 dev+ino 比对每一层目录）落在 **dataDir 内**的任何路径——dataDir 里有论证库、`workbench.json`（本机令牌）与标注，即使指针点名了也不开；不是普通文件（目录、管道、设备）；**有多个硬链接的文件**（`nlink > 1`，状态 `multiple_links`、403：它的另一个名字可能在 dataDir 里；页面用词条说「这个文件有多个硬链接，不打开」，其余服务端英文 detail 一律改成类别加词条，页面不再显示未翻译的 detail）；超过 1 MiB；不是 UTF-8 文本。**读取本身不跟随链接，也不信先前的检查**：`openSync(O_RDONLY | O_NONBLOCK | O_NOFOLLOW)`（最后一段是链接则 `ELOOP`，答符号链接），随后一切问句柄（`fstat`：普通文件、`nlink`、大小），在读第一个字节之前把写出的路径从 Project 根再逐段 `lstat` 走一遍（每段不是符号链接、末段是普通文件），并要求末段的 dev+ino 与句柄一致；**Linux 上再问内核**：`readlink /proc/self/fd/<n>` 给出已打开文件的真实位置，必须恰好等于「Project 根的真实路径＋写出的路径」，所以路径中间的目录在打开瞬间被换成指向 dataDir 的链接也读不到（逐段 `lstat` 对中间的链接是在它自己被问的那一刻跟随的，单靠它挡不住这种换法：测试里的目录互换竞态曾读到 3 次，加这一步后为 0）。没有 `/proc` 的平台（macOS、Windows、没挂 `/proc` 的容器）上 Node 没有 `openat`，中间一层目录被换成指向 dataDir 的链接再换回来时，这一次「逐段 `lstat`」对中间链接是在它自己被问的那一刻跟随的，单走一遍挡不住：第三轮复审用 `renameat2(RENAME_EXCHANGE)` 不停互换中间目录与指向 dataDir 的链接模拟，49375 次读取里 5512 次读到 dataDir 的内容。现在这条路径改为：**打开前**取一遍每一段的 dev+ino；打开后先逐段 lstat 一遍且末段必须是已打开的那个文件，再重复 4 次「问 realpath（必须等于 Project 根的真实路径＋写出的路径）＋再逐段走一遍（必须与打开前的完全一致）」才返回内容，任何一次不符就拒绝。同一个模拟（`/tmp` 里 `race-read2.mjs noproc`，`readlinkSync` 对 `/proc/self/fd` 恒失败，12 秒、每秒约 12 万次互换）实测：修复前 5512/49375（11%），第一版重复（共两遍）25/74506（0.03%），现在 0/75436、0/75367、0/75217（三次）；这是**降低而不是证明为零**：攻击者需要 Project 文件夹的写权限，并且得在十几微秒里让链接「在、不在、在、不在……」五六次交替。Linux 有 `/proc` 时命中恒为 0（12759 次读取）。`core/tests/research-file-race.test.ts` 在 Linux 上用 `useProc: false` 开关把「没有 `/proc`」这条路径也纳入测试（目录互换 1.5 秒；旧实现 116/15767 命中，新实现 0；没有 `python3` + `ctypes` 的环境跳过这两条）。检查与打开之间被换成指向 dataDir 的链接（末段或中间目录）都读不到：同一路径在 7 秒里被不断换成指向 dataDir 文件的链接，读 68141 次、命中 0（`core/tests/research-file-race.test.ts` 留有界的竞态测试）。Windows 没有 `O_NOFOLLOW`，那里靠逐段 `lstat` 与 dev+ino 复核（NTFS 的文件 id 即 `ino`）；macOS 有 `O_NOFOLLOW`，与 Linux 相同。`readRegularFile` 的这一模式是可选的（`noFollow`），其他调用方的行为不变；提案文件夹里的轮次、记录与 `table.md` 也用 `noFollow` 模式打开（`readProjectFileBytes`：`O_NOFOLLOW` 加句柄 `fstat`，先前的 `lstat` 之后被换成链接也读不到），但**不拒绝多个硬链接**（备份过的 Project 里的文件常有第二个名字，不能因此整个读不了；拒绝多硬链接只是文件路由这条白名单路径的规则），也不做逐段复核（它们的路径是服务端自己拼的文件夹名加固定的文件名，不是调用方给的）。这三类文件的内容以**解析之后的结构**返回：解析成功时轮次的卡片文字、记录各字段的原文都会返回（所以在页面上可见、在 `proposal.read` 里可读），读不了或不合格式时只返回分类与校验器的话，不返回文件原文。「在不在某目录内」用 `isInside` 与 `reachesFolder`（core `path-inside.ts`，Copilot 文件工具写保护 `guardTarget` 的同一个定义：按平台做 NFC 与大小写折叠，真实路径与字面路径都比），所以 macOS/Windows 上的 `Literatures/…` 和经符号链接别名给出的 dataDir 都是同一个拒绝。
+
+状态码：400 不是路径（含 `proposal` 与 `round` 没成对给）；**403** 被拒绝（项目外、dataDir、点开头、不在白名单、符号链接、不是普通文件）；404 不存在；413 太大；415 不是文本；500 系统不让读（带错误码）。422 只用于别处的查询参数不合法。被拒的答复不带文件内容。
+
+### 「等你处理」的顺序
+
+出处是 `implement-proposal/SKILL.md` 的 Reply「At the start of a session」（Waiting on you 的三组）、「Carry one Verification to a pause point」（昂贵 Verification 动用资源前要什么）与「Hand over results」（有条件的依赖）。只从文件读出（`core/src/research/waiting.ts`）。**总原则：漏列比多列危险**（用户看不到该他决定的事，票 13 的 go 对话框也用这份数据），每处拿不准都落在「列出」一边。
+
+1. **卡住 Verification 的决定**，每个 Verification 按提案里卡片的顺序：
+   - 记录里 **Decided** 下带 open 标记的项（`→ open`；也认 `-> open`、`⇒ open`、`= open`、`: open`，大小写、其后的句点、括注 `(asked 2026-11-21)` 或更多文字；`→ open-ended` 不算）——一行里只要有这个标记就是未决；
+   - 然后是提案卡的 `for_user` 各项与 `met: false` 的 Needs 里**用户还没有决定的**（新一轮开始时记录没有 Decided 行，所以这些就是卡住它的东西）；
+   - 然后，对尚未 `done`/`dropped`、`not started`/`in progress`/`waiting` 的 costly Verification，没有 `go — user` 行时的「go」。便宜的 Verification「needs no go, but its For-the-user items are still the user's」，所以它的未决项也在这一组。
+   **永不因猜测而隐藏（第三轮改设计）。** 前三轮每轮收紧一次「这一项像是已经决定了」的相似度判断，每轮复审都找到新的漏列写法（`go → open` 藏掉含 go 一词的项、`k → open` 藏掉「the seeds k」、较长的嵌套项消掉较短的、署名行顺带提到别的项就消掉它、短项 `N` 被 `N-body` 消掉、句中或引号里的 `user:` 被当成署名）。Decided 行是自由文本，用文字相似判断「已决定」本质上不可靠，而漏列是危险方向，所以现在只有一种情形把项移出未决：
+   - 提案卡的每个 `for_user` 项与每个 `met: false` 的 Need **始终列出**，除非有一条 Decided 行与它**逐字对应**：该行以这一项的原文开头（规范化只有：首尾空白去掉、连续空白压成一个、Unicode NFC；不折叠大小写，不做子串或按词匹配），其后紧跟分隔（`=`、`→`、`->`、`⇒`、`:`）与决定内容，再是用户署名 `— user, <日期>`（`—` 或 `–`），署名之后**只允许文档写明的形状**：行尾，或 `: "用户的话"`（也可以用弯引号）及其后的指针（`` `路径` `` 或带扩展名的路径，可带 See）；其余尾巴（`— revoked, ask again`、`; not decided yet`、`but ask the PI first`）一律不算逐字对应。还要求：**日期是合法的日历日期**（`2026-13-45`、`0000-00-00`、`2026-02-30` 不是）；决定内容（分隔符与署名之间）**非空**，且整体**不是未决的说法**——折掉括号、强调符号与引号并转小写后，等于或以表里某词开头（整词）：`open`、`opened`、`still open`、`leave it open`、`leave open`、`keep open`、`left open`、`undecided`、`not decided`、`tbd`、`tba`、`tbc`、`not yet`、`pending`、`unknown`、`unsure`、`unclear`、`to be decided`、`to be determined`、`待定`、`未定`、`未决`、`尚未决定`、`还没决定`、`还没定`、`暂未`（`core/src/research/waiting.ts` 的 `UNDECIDED_WORDS`，新增一种说法是加一行），或以 `?` 开头或结尾，或只有标点；该行不含 open 标记、不是 go，署名前的文字里引号成对（引号里的署名不算）；**该行没有续行**（见下）。票 13 以后由工作台写入决定时按这个逐字形状写，所以这条路是走得通的。
+   - **一行至多移出一项**：一行可以对应同一个 Verification 下的好几项（项 A＝`the bin width`，项 B＝`the bin width: inner`，行 `the bin width: inner = 0.5 — user, 2026-11-21` 以 A 开头、A 后紧跟分隔符 `:`，也以 B 开头），此时只移出规范化后原文**最长**的那一项（B）；最长的有并列（原文相同的两项，for_user 与 Need 之间也一样）则都移出（文字相同）；较短的候选一律留下，并带这一行作为 `maybeDecided` 标注。
+   - **带续行的行不解析**：Decided 的某一项后面跟着缩进的续行（或空行之后的缩进文字）时，上游 `progress.mjs` 的 `listField` 把续行丢掉，而续行可能正是撤回（`  → open (user withdrew)`）。这里条目本身仍与上游完全一致（`tests/research-record-parity.test.ts`），续行另存在条目的 `continuation` 里：带续行的行**不算逐字对应**，项留在清单并标「这一行有续行，未解析」（`maybeDecidedContinued`），页面的卡片详情把续行原文显示在那一项下面（纯文字，不当指针）。这只让「等你处理」的判定更保守，字段解析结果仍与上游一致。
+   - **工作台不验证署名的真伪**：agent 若写出逐字形状并带 `— user, <日期>` 的行，同样会把对应的项移出；这属契约第五款所说「绕过操作直接改进度记录不在本保证之内」。
+   - 其余一切（措辞不同的真实决定、顺带提及、嵌套、短词、agent 写的行、他人署名、无日期或不合法日期的署名、`→ opened`、`k → still open`、「leave it open」、署名后有尾巴的行、带续行的行）**都不隐藏**。为了不让清单被其实已决定的项塞满，有一条带用户署名、不含 open 标记的 Decided 行**按词**提到该项时，在该项下显示「记录里有一行可能已决定它：<那一行原文>」（`maybeDecided`，原行 `maybeDecidedField` 可读全）；**短项（不到 3 个字符，或只有一个词）不做这种按词匹配**（项 `N` 不会被 `N-body code chosen — user` 引到），保持未决、无标注。项仍在清单里：`maybeDecided` 的项**仍未决**，等用户确认，Copilot 不得当作已决定转述。**两个计数处处同名同义**：`open`＝没有任何可能对应行的项（`proposal.list` 与页面上下文的 `waiting`，`proposal.read` 的 `waitingOpen`），`maybeDecided`＝带标注的项（四处同名），另给总数 `waitingTotal`（＝两者之和，只在 `proposal.read`）；页面角标显示前者并带 `+n`。
+   - open 行（`→ open` 及其变体）**各自单独列出，不与提案卡的项合并**（`✗ storage → open` 与 Need `a storage allocation…` 各列一条；重复是安全方向）。
+   - 每个决定项带 `field`（`for_user.0`、`needs.1.text`、`progress.decided.N`），文字被答复截短时据此读全。
+   原先的「相似即消掉」、`standingFor` 合并与 12 字符头部规则都已删除。复审的 26 种攻击行与前两轮的全部情形、加上 400 个种子的随机属性测试（随机的 for_user/Needs 与随机的 Decided 行：引用、截断、嵌入、大小写变体、加前后缀、引号里的署名；不变量是「凡没有逐字对应行的项都在清单里」，有逐字对应的被移出）是 `core/tests/research-waiting.test.ts`。
+   **Need 的文字点名了本轮另一个 Verification（`V2`）时仍然列出**，带 `waitingOn: ["V2"]`，页面写「可能在等 V2」：上游里这样的 Verification 是 `waiting · on: Vk`，但 Need 也可能是别的 Verification 只是也在用的真实资源（「GPU hours on the queue V2 also uses」），只有人分得出，不隐藏；
+2. **别的工作依赖的判定**（「benchmarks, conditional dependencies」）：`result in` 且带 `benchmark` 标签，或有边从它指向某个 Verification / Conjecture（站在它的结果上的工作；SKILL：「Where a card says a result is read only after another Conjecture is judged, hand it over anyway」）。边指向**提案自己的论证**（如 C2→M1：它的结果会喂给那个论证）不是「别的工作」在等，这样的 Conjecture 在第 3 组；
+3. 其余 `result in` 的 Conjecture。
+
+同组按提案里卡片的顺序。`go` 只认 `go — user, <日期>…`（小写 go、破折号、user、**日期**；不带日期的 `go — user` 不算 go，go 照旧列出——往「多列」方向收紧），「Go with 8 seeds instead of 10 — user…」只是一条决定，不是 go（`progress-format.md` 的 Decided 示例就是这个写法）；没认出的 go 写法只会让「go」多列一次，是安全方向。go 行带续行时（续行可能是撤回）不算已给 go：go 照旧列出，并多一条 `go_check`。**go 的核对提示**：go 行里用户原话含明显的否定（not yet、don't、wait、不、先别……）时，该行仍算已给 go（上游字面：没给 go 写 `go → open`），但多一条 `go_check`「请核对：这一行记成了 go，但话里像是没同意」，只是提醒。只有最高轮有等你处理的项。票 13 的 go 对话框列「仍未决的各项」用的就是这份清单里该 Verification 的第 1 组条目。
+
+**「不知道」不是「没有」。** `RoundResult` 与每个提案条目带 `waitingState`：`known`（清单是读出来的，可以为空），或 `unknown` 加原因——不是最高轮（`not_latest`）、文件夹被截短（`truncated`）、提案读不了（`proposal_<类别>`、`proposal_absent`、`no_round`）、进度记录读不了（`record_<类别>`，不存在不算）、文件夹本身读不了（`folder_problem`）、没有读取（`unread`）。`unknown` 时 `waiting` 为空且**什么也没说**：页面写「不知道有什么在等你：<原因>」（不写「没有等你处理的事」），标签页与左栏的角标写 `?` 而不是 0，`proposal.list` / `proposal.read`（`waitingState`、`waitingUnknown`）与 `page.research`（`open.waitingState`）同样给出，Copilot 的工具说明要它在 unknown 时不得说没有等你处理的事。**记录不存在而提案可读**（新一轮还没建记录，最常见）是 `known`：按提案卡列出 for_user、未满足的 Needs 与 costly 的 go（没有记录就是没有任何决定）；记录读得出但没有某张 Verification 的条目时，该卡同样当作「没开始、没有 Decided」列出它要用户做的事。
+
+### 论证库卡片的解析
+
+页面读一轮时，把 `kind: "library"` 的卡的 id（`<key>:<card>`）对着 `<dataDir>/argument-library/library.json` 解析：`found`、`missing_card`（文献在库里、卡不在）、`missing_paper`（文献不在库里）；没有 `library.json` 或它读不了时不解析（不是悬空）。悬空的卡标出，只显示文字与解析结果，不报错。论证库页面（票 09）还不存在，所以不提供跳转链接（不做死链）。
+
+## 页面
+
+新顶层视图「研究」，导航顺序为 计划、文献库、阅读、**研究**、写作、邮件（`WORKSPACE_VIEWS = plan, library, doc, research, write, mail`；Copilot 的 `switch_view` 与命令面板随之增加）。左栏分两组：提案（每项带最高轮的 standing 与「等你处理」数量角标）与 Paper（在票 14、15 之前只有一行说明）。主区：提案名、轮次切换、已判定计数、`table.md` 按钮、「分栏 / 画布」切换；五层图（自上而下：目标、展望、Conjecture、自有论证与 Verification、论证库卡片，即上游的自下而上），分栏是默认（常量 `DEFAULT_GRAPH_MODE`，用户改主意时只改它），画布可切换（平移、缩放、适配、键盘可选中）。卡片按记录着色并写出状态词（held / failed / not done / result in / open；无记录时不着色）；Verification 显示状态、它在等什么（`**on**` 指针原样显示，反引号里的项目路径是可打开的链接）、costly 虚线框，Conjecture ↔ Verification 双向列出；`⚠ not shallow`、悬空的论证库卡片有标记。右栏标签页：卡片（内容加它在记录里的部分）、等你处理（带数量）、检查、记录（标题、各 Verification / Conjecture 的状态、Log）。
+
+读取失败、版本不认识、不合格式分别在页面上说明类别与校验器的原话，图不画；记录读不了但提案可用时，图照画、不着色。
+
+Copilot 的页面上下文（contracts `ResearchPageSchema`，`PageContext.research`）：打开的提案名、轮次与最高轮、两个文件的状态类别（`ok` / `absent` / 问题类别）、等你处理的数量与 `waitingState`（`known` / `unknown`：unknown 时数量不是计数，不得说「没有」）、已判定计数、选中的卡的 id 与 kind；**不带任何文件正文**（正文让模型用 `proposal` 工具取）。`phase`：`loading`（还没有答复）、`failed`（列表请求失败，什么都不知道）、`ready`（已答复）；`listState` 给 `proposals/` 本身的状态（`ok` / `absent` / 问题类别 / `failed` / `loading`），所以 0 个提案只有在 `ok` 或 `absent` 时才是「没有」。切换轮次或提案时先清空旧的一轮：新选择与旧轮次的数字不会拼在一起发出（新一轮读到之前是 `proposalFile: loading`、`latest: null`）；列表说不准最高轮（文件太多、`truncated`）时 `latest` 为 `null`，页面不自动打开这样的提案、写「至少第 N 轮」，`proposal read` 不带轮次时同样答 `too_many_entries`。名字超过 200 字符或卡 id 超过 600 字符时页面截断并标 `nameCut` / `idCut`，一个超长的 id 不会让整份页面上下文被 400 拒绝。列表读完（`phase: ready`）即 `complete`，否则 `unavailable`。观察摘要里的 `research` 同形。Copilot 提示词体积与窗口常量见 [architecture](architecture.md)「窗口常量（研究票 12…）」，本篇不重复现值。
+
+页面的文字：卡片详情与记录面板里的字段标签进词条（`research.field.*`、`research.record.*`）；Toulmin 元素（Claim/Grounds/Warrant/Backing/Qualifier/Rebuttal，CONTEXT 里的术语，大写）与上游字段名（卡片的 `design`、`needs`、`yields`、`scale`、`yardstick`、`criterion`、`holds`、`fails`、`exception`，上游文件里就是小写，原样回显；记录的 `Decided`、`claim + criterion`……）两种语言都原样保留；标签不做 `text-transform: uppercase`（含中文的标签与 Verification、Conjecture 这类术语要保持原样大小写）；文件对话框里服务端的英文 `not found` 不显示，用词条的标题（登记在 `locale-parity` 的 `SAME_IN_BOTH`，各写理由），Status、「For the user to decide」、「Effect size」这类不是术语的给中文。左栏读不了的提案写出类别（`research.problemShort.*`），论证库卡片在 `library.json` 读不了时带类别。正文里反引号写的 `<key>:<card>` 在读一轮时一并对着 `library.json` 解析（与 `library` 卡同一张表），悬空的在页面上标 `⚠ 引用悬空`。
+
+## 本票之外
+
+写入 `proposals/`（判定、决定、go 与确认卡，票 13）；启动研究技能的入口（票 11、14）；论证库页面与跳转（票 09）；Paper 的论证图与 Version（票 14、15）。

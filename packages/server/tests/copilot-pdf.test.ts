@@ -548,7 +548,11 @@ test("a PDF image larger than the room left in the window is refused whole with 
   // + 139 for its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B); + 175 for its second repair round (the tool description tells the new read fields: footprint +306 B, final footprint 86973 B)
   // + 328 for sci-skills-alignment ticket 05 (the argument tool in the shared schema: footprint +574 B x 4/7; final footprint 83996 B): 47051 -> 47379; + 19 for its fix round (footprint +34 B, final 84030 B): 47379 -> 47398
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  model.contextWindow = 49_427;
+  // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 49427 -> 50421
+  // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 50421 -> 50819
+  // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50819 -> 51188
+  // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 51188 -> 51416
+  model.contextWindow = 51_416;
   model.maxTokens = 1024;
   try {
     fx.script = [

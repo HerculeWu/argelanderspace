@@ -18,7 +18,7 @@ Full hashes and per-action modifications: icons.provenance.json.
 
 Source: https://github.com/lucide-icons/lucide/tree/0.460.0
 
-Adopted for Copilot header, composer, context and tool-card controls, for the text source toolbar (image assets), for the Library Doc row actions (refresh, upload and trash icons), for the argument graph's edit, delete, link and remove actions, for the LaTeX annotation collapse toggle and for the tutorial rail's more menu. Geometry comes from installed lucide-react 0.460.0; React keys are omitted. Full hashes and mappings: packages/web/src/ui/icons.provenance.json.
+Adopted for Copilot header, composer, context and tool-card controls, for the text source toolbar (image assets), for the Library Doc row actions (refresh, upload and trash icons), for the argument graph's edit, delete, link and remove actions, for the LaTeX annotation collapse toggle, for the tutorial rail's more menu and for the Research navigation entry (FlaskConical). Geometry comes from installed lucide-react 0.460.0; React keys are omitted. Full hashes and mappings: packages/web/src/ui/icons.provenance.json.
 
 ```text
 ISC License

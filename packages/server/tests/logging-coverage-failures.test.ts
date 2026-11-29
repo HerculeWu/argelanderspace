@@ -751,7 +751,7 @@ describe("an error the page reports", () => {
     await nextWindow();
     const from = mark();
     // The views of the navigation rail and its foot, as the Shell reports them (`notePane`), and `none`.
-    const panes = ["plan", "library", "doc", "write", "mail", "settings", "none"];
+    const panes = ["plan", "library", "doc", "research", "write", "mail", "settings", "none"];
     expect([...PAGE_ERROR_PANES]).toEqual(panes);
     for (const pane of panes) {
       expect(await (await report({ kind: "render", name: "TypeError", pane })).json()).toEqual({

@@ -4,6 +4,7 @@
       "plan": "Plan",
       "library": "Literature",
       "doc": "Document",
+      "research": "Research",
       "write": "Write",
       "mail": "Mail",
       "settings": "Settings"
@@ -24,6 +25,7 @@
       "placeholder": "Search commands, files, literature…",
       "goLibrary": "Go to · Library",
       "goDoc": "Go to · Document viewer",
+      "goResearch": "Go to · Research",
       "goPlan": "Go to · Plan",
       "goWrite": "Go to · Write",
       "groupNav": "Navigation",
@@ -3049,8 +3051,7 @@
     "doneTitleRefresh": "Replacement started",
     "doneBodyRefresh": "The arXiv source is being fetched; the command line waits for the result.",
     "deniedBodyRefresh": "The command received error code denied; nothing was replaced.",
-    "notDoneTitleRefresh": "Nothing was replaced"
-,
+    "notDoneTitleRefresh": "Nothing was replaced",
     "summaryReplaceArgument": "Replace the argument graph of “{{title}}”",
     "summaryClearArgument": "Clear the argument graph of “{{title}}”",
     "doneTitleReplaceArgument": "Argument graph replaced",
@@ -3878,5 +3879,276 @@
       "createAsUsual": "Create entry as usual",
       "addAsUsual": "Add as usual"
     }
+  },
+  "research": {
+    "title": "Research",
+    "loading": "Reading…",
+    "readFailed": "Could not read",
+    "failure": {
+      "unreachable": "The workbench server cannot be reached",
+      "refused": "The server refused the request (HTTP {{status}})",
+      "unreadable": "The server's answer is not in the shape this build reads"
+    },
+    "roundFailed": {
+      "not_found": "There is no such proposal round",
+      "bad_name": "That is not a proposal name",
+      "error": "The round could not be read (a system error)",
+      "too_many_entries": "This proposal holds more round and record files than can be listed"
+    },
+    "roundGone": "This round cannot be read",
+    "absent": "The file is not there",
+    "close": "Close",
+    "goal": "Goal",
+    "rounds": "Rounds",
+    "roundN": "Round {{n}}",
+    "roundShort": "Round {{n}}",
+    "layersView": "How the proposal is drawn",
+    "mode": {
+      "bands": "Bands",
+      "canvas": "Canvas"
+    },
+    "nav": {
+      "label": "Proposals and Papers",
+      "proposals": "Proposals",
+      "paper": "Papers",
+      "paperEmpty": "Paper argument graphs and versions will appear here later."
+    },
+    "list": {
+      "absent": "This Project has no proposals/ folder yet.",
+      "empty": "There are no proposals in proposals/ yet.",
+      "truncated": "Only the first 200 proposal folders are listed; the rest were not read."
+    },
+    "empty": {
+      "title": "No proposals yet",
+      "body": "When an outside agent (Codex, Claude Code) writes a proposal with sci-skills into proposals/<name>/round-N.json, it appears here by itself."
+    },
+    "folderProblem": "proposals/ cannot be read",
+    "standing": {
+      "noRecord": "No progress record yet",
+      "judged": "{{judged}} of {{total}} judged",
+      "handedOver": "Handed over",
+      "unknown": "Cannot be read",
+      "noRound": "No round file"
+    },
+    "layers": {
+      "library": "Argument Library cards",
+      "own": "Own arguments and Verifications",
+      "conjecture": "Conjectures",
+      "outlook": "Outlook",
+      "goal": "Goal"
+    },
+    "layerEmpty": "No cards in this layer",
+    "kinds": {
+      "library": "Library card",
+      "motivation": "Motivation",
+      "discussion": "Discussion",
+      "benchmark": "Benchmark",
+      "result": "Result (earlier round)",
+      "verification": "Verification",
+      "conjecture": "Conjecture",
+      "outlook": "Outlook",
+      "goal": "Goal"
+    },
+    "flag": {
+      "costly": "costly",
+      "dangling": "dangling",
+      "not-shallow": "⚠ not shallow"
+    },
+    "edge": {
+      "rebuttal": "Rebuttal",
+      "outcome": "If holds / fails"
+    },
+    "legend": "Edge key",
+    "canvasLabel": "The five layers of the proposal",
+    "unjudged": "not judged",
+    "noRecordShort": "no record",
+    "noRecord": "This round has no progress record (round-N.progress.md) yet.",
+    "noCards": "No cards to show.",
+    "pickCard": "Select a card to see its content and progress.",
+    "noSuchCard": "There is no card {{id}}.",
+    "proposalFile": "{{name}} cannot be shown",
+    "recordFile": "{{name}} cannot be used for progress",
+    "openFile": "Open this file",
+    "openTable": "table.md",
+    "tableProblem": "table.md: {{kind}}",
+    "fromRound": "from round {{n}}",
+    "costly": "costly",
+    "inference": "a reader's inference",
+    "outlookCostly": "Would be a costly Verification.",
+    "warrantImplicit": "The Warrant is implicit in the library.",
+    "needMet": "met",
+    "needUnmet": "not met",
+    "handedOver": "This round is handed over: every Conjecture is judged.",
+    "progress": "Progress record",
+    "progressOf": "Progress record of {{id}}",
+    "problemMore": "{{n}} more not shown",
+    "fields": {
+      "text": "Text",
+      "lacks": "Lacks",
+      "summary": "Summary",
+      "category": "Category",
+      "inLibrary": "In the argument library",
+      "feeds": "Grounds these Conjectures",
+      "hangsOn": "Hangs on these Verifications"
+    },
+    "goalFields": {
+      "question": "Question",
+      "object": "Object",
+      "levers": "Levers",
+      "quantities": "Quantities",
+      "notes": "Notes"
+    },
+    "library": {
+      "found": "Found in the argument library",
+      "missing_card": "The paper is in the library but has no such card (dangling)",
+      "missing_paper": "The paper is not in the library (dangling)",
+      "unresolved_ok": "Not resolved",
+      "unresolved_absent": "There is no library.json to check this card against",
+      "unresolved_problem": "library.json cannot be read, so this card is not checked",
+      "unresolved_problem_kind": "library.json cannot be read ({{kind}}), so this card cannot be checked",
+      "danglingMark": "dangling"
+    },
+    "right": {
+      "label": "Details of this round"
+    },
+    "tabs": {
+      "card": "Card",
+      "waiting": "Waiting on you",
+      "checks": "Checks",
+      "record": "Record"
+    },
+    "waiting": {
+      "count": "{{n}} waiting on you",
+      "countMaybe": "{{open}} waiting on you, {{maybe}} listed with a note that the record may have decided them",
+      "none": "Nothing is waiting on you.",
+      "olderRound": "Only the highest round, round {{n}}, has things waiting on you; this one is an earlier round.",
+      "group1": "Decisions holding a Verification",
+      "group2": "Judgements other work depends on",
+      "group3": "The other results that are in",
+      "kind": {
+        "decision": "Decision",
+        "go": "go",
+        "go_check": "Check the go",
+        "judgement": "Judgement"
+      },
+      "goText": "this costly Verification has no go yet",
+      "goCheckText": "The record has this as the go, but the words read as if the user did not agree: {{line}}",
+      "maybeDecided": "A line of the record may have decided this one: {{line}}",
+      "maybeCountOne": "1 more listed with a note that the record may have decided it",
+      "maybeCount": "{{n}} more listed with a note that the record may have decided them",
+      "continued": "(this line has a continuation, not read)",
+      "continuedLines": "The lines that follow it, not read as part of the decision:",
+      "unknownShort": "What waits on you is not known",
+      "unknown": "What waits on you is not known: {{why}}. This is not \"nothing is waiting\".",
+      "unknownWhy": {
+        "proposal": "the round's proposal cannot be taken ({{kind}})",
+        "record": "the progress record cannot be taken ({{kind}})",
+        "truncated": "the folder holds more files than can be listed",
+        "no_round": "there is no round file",
+        "folder_problem": "the proposal's folder cannot be read",
+        "loading": "the round has not been read yet",
+        "unread": "this proposal was not read"
+      },
+      "source": {
+        "for_user": "For the user to decide",
+        "need": "Need not met"
+      },
+      "waitsOn": "may be waiting on {{ids}}"
+    },
+    "refuting": {
+      "met": "refuting condition: met",
+      "not_met": "refuting condition: not met",
+      "cannot_be_read": "refuting condition: cannot be read"
+    },
+    "checks": {
+      "none": "No check results.",
+      "loading": "Checking…",
+      "rerun": "Check again",
+      "source": "Output of the bundled sci-skills scripts, run when this is read; not stored.",
+      "failedAs": "The script ended abnormally: {{how}}",
+      "state": {
+        "ok": "ok",
+        "findings": "findings",
+        "not_run": "not run",
+        "failed": "failed"
+      }
+    },
+    "problem": {
+      "symbolic_link": "A symbolic link, not followed",
+      "changed_while_reading": "This file was replaced while it was being read; try again",
+      "not_regular_file": "Not a regular file, not opened",
+      "unreadable": "The system refused to read it",
+      "too_large": "Too large, not read",
+      "not_utf8": "Not UTF-8 text",
+      "not_json": "Not JSON",
+      "unknown_version": "A version this build does not know, not parsed",
+      "schema_invalid": "Does not fit the proposal schema, not parsed",
+      "unchecked": "No bundled schema to check it with, so the file is not trusted",
+      "bad_format": "Not the upstream progress-record layout, not parsed",
+      "canvas_only": "This round is still an Obsidian canvas; convert it with proposal convert",
+      "too_many_entries": "Too many round and record files to list: the highest round is not known"
+    },
+    "file": {
+      "not_found": "The Project has no such file (it may not exist yet)",
+      "bad_path": "That is not a path",
+      "outside_project": "Not inside the Project, not opened",
+      "binary": "Not a text file, not shown",
+      "problem": "The file cannot be opened",
+      "not_allowed": "Only files in proposals/ and files this round points at are opened",
+      "multiple_links": "This file has several hard links, so it is not opened",
+      "too_large": "Larger than 1 MiB, not shown"
+    },
+    "field": {
+      "claim": "Claim",
+      "grounds": "Grounds",
+      "warrant": "Warrant",
+      "backing": "Backing",
+      "qualifier": "Qualifier",
+      "rebuttal": "Rebuttal",
+      "design": "design",
+      "needs": "needs",
+      "yields": "yields",
+      "scale": "scale",
+      "yardstick": "yardstick",
+      "criterion": "criterion",
+      "holds": "holds",
+      "fails": "fails",
+      "exception": "exception",
+      "recordOn": "on",
+      "recordDesign": "design",
+      "decided": "Decided",
+      "results": "Results",
+      "deviations": "Deviations",
+      "fingerprint": "claim + criterion",
+      "result": "Result",
+      "user": "User",
+      "status": "Status",
+      "forUser": "For the user to decide",
+      "effectSize": "Effect size"
+    },
+    "record": {
+      "verifications": "Verifications",
+      "conjectures": "Conjectures",
+      "log": "Log"
+    },
+    "problemShort": {
+      "symbolic_link": "symbolic link",
+      "changed_while_reading": "changed while reading",
+      "not_regular_file": "not a file",
+      "unreadable": "unreadable",
+      "too_large": "too large",
+      "not_utf8": "not UTF-8",
+      "not_json": "not JSON",
+      "unknown_version": "unknown version",
+      "schema_invalid": "schema invalid",
+      "unchecked": "unchecked",
+      "bad_format": "bad record",
+      "canvas_only": "canvas only",
+      "too_many_entries": "too many files"
+    },
+    "roundTooMany": "This proposal holds more round and record files than can be listed, so it is not known whether this round exists",
+    "roundTruncated": "The folder holds more round files than can be listed: the round list is partial.",
+    "roundAtLeast": "At least round {{n}}",
+    "notLatest": "The list is partial: round {{n}} is the highest known, not necessarily the latest."
   }
 }

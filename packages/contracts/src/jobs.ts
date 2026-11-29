@@ -30,6 +30,7 @@ import { JobKindSchema, JobStatusSchema } from "./job-status.js";
 import { WsMailChangedSchema } from "./mail-events.js";
 import { WsPdfReadingPositionChangedSchema } from "./pdf-doc.js";
 import { WsPlanChangedSchema } from "./plans.js";
+import { WsProposalsChangedSchema } from "./research.js";
 import { WsSettingsChangedSchema } from "./settings-api.js";
 import { WsShelfChangedSchema } from "./shelf-write.js";
 import { WsTextDocPublishedSchema, WsTextSourceChangedSchema } from "./text-doc.js";
@@ -122,6 +123,7 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
   WsArgumentGraphChangedSchema,
   WsArgumentChangedSchema,
   WsArgumentLibraryChangedSchema,
+  WsProposalsChangedSchema,
   WsAnnotationChangedSchema,
   WsWriterChangedSchema,
   WsPdfReadingPositionChangedSchema,

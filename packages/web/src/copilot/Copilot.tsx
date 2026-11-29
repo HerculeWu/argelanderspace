@@ -377,7 +377,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     if (following.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     else setNewContent(true);
   }, [open]);
-  const viewName = (view: string) => view === "plan" ? t("shell.nav.plan") : view === "library" ? t("shell.nav.library") : view === "doc" ? t("shell.nav.doc") : view === "write" ? t("shell.nav.write") : view === "mail" ? t("shell.nav.mail") : t("copilot.unavailable");
+  const viewName = (view: string) => view === "plan" ? t("shell.nav.plan") : view === "library" ? t("shell.nav.library") : view === "doc" ? t("shell.nav.doc") : view === "research" ? t("shell.nav.research") : view === "write" ? t("shell.nav.write") : view === "mail" ? t("shell.nav.mail") : t("copilot.unavailable");
   const choice = snapshot?.conversation.model ?? draftModel;
   const provider = providers.find((item) => item.id === choice?.provider);
   const model = provider?.models.find((item) => item.id === choice?.model);

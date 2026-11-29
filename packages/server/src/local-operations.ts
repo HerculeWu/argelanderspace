@@ -221,6 +221,15 @@ export function createLocalOperationRuntime(
     argument,
     ...(sci ? { sci } : {}),
     ...(argumentLibrary ? { argumentLibrary } : {}),
+    ...(seams.sciScripts
+      ? {
+          research: {
+            projectRoot: seams.sciScripts.projectRoot,
+            dataDir: paths.dataDir,
+            researchSkillsDir: seams.sciScripts.researchSkillsDir,
+          },
+        }
+      : {}),
     reader: createReaderOps({ paths, annotationAccess, pdfAccess, docMutations }),
     text: new TextDocService({
       paths,

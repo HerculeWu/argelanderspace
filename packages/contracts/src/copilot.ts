@@ -52,6 +52,7 @@ import {
   ReaderPageSchema,
   ReaderViewActionSchema,
 } from "./reader-ops.js";
+import { ResearchPageSchema } from "./research.js";
 import { SHELF_ENTRY_ID_RE } from "./shelf.js";
 import { ShelfTakeRequestSchema, ShelfTakeResultSchema } from "./shelf-take.js";
 import {
@@ -142,6 +143,8 @@ const pageContext = (reader: typeof ReaderPageSchema | typeof ReaderObservationP
       writer: WriterPageSchema.nullable().optional(),
       /** The Mail page (Mail ticket 09): the open message in full and the list headers, all untrusted external data. */
       mail: MailPageSchema.nullable().optional(),
+      /** The Research page (sci-skills-alignment ticket 12): the open proposal and round, the selected card, what waits. */
+      research: ResearchPageSchema.nullable().optional(),
       /** Layout and appearance of the Shell; optional so older views and headless callers stay valid. */
       workspace: WorkspaceSnapshotSchema.optional(),
     })
@@ -166,7 +169,9 @@ const pageContext = (reader: typeof ReaderPageSchema | typeof ReaderObservationP
             (value.writer.editor?.phase === "ready" &&
               !!(value.writer.editor.saved || value.writer.editor.savedOmitted)))) ||
         // A Mail page is complete once its accounts and lists really loaded.
-        (value.view === "mail" && value.mail?.phase === "ready");
+        (value.view === "mail" && value.mail?.phase === "ready") ||
+        // A Research page is complete once its list of proposals really loaded.
+        (value.view === "research" && value.research?.phase === "ready");
       if ((value.status === "complete") !== covered)
         ctx.addIssue({ code: "custom", message: "invalid page coverage" });
     });
@@ -953,6 +958,8 @@ export const CopilotContextReferenceSchema = z
         writer: WriterContextSummarySchema.optional(),
         /** What the Mail page carried (Mail ticket 09); no body and no addresses. */
         mail: MailContextSummarySchema.optional(),
+        /** What the Research page carried (sci-skills-alignment ticket 12): the open round, the selection, the waiting count. */
+        research: ResearchPageSchema.optional(),
         /** What of the Reader reading / PDF material this message delivered (copilot ticket 24). */
         coverage: ContextCoverageSchema.optional(),
         objects: z.array(

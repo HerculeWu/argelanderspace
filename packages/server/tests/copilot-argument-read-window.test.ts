@@ -273,7 +273,11 @@ describe("a Chinese graph in a real window", () => {
     mkdirSync(dirname(argumentFilePath()), { recursive: true });
     writeFileSync(argumentFilePath(), JSON.stringify(graph, null, 2));
     // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7) + 1715 (sci-skills-alignment ticket 08: the argument_library tool, footprint +3002 B x 4/7) + 139 (its repair round: the tool's parameter schema got the bounds of the catalog's zod, footprint +243 B x 4/7, final footprint 86667 B) + 175 (its second repair round: the tool description tells the new read fields, footprint +306 B x 4/7, footprint 86973 B) + 328 (sci-skills-alignment ticket 05: the argument tool in the shared schema, footprint +574 B x 4/7) + 19 (its fix round: the argument prompt names read_legacy, footprint +34 B x 4/7); both tickets merged, final footprint 87581 B: the instruction and tool schemas take almost all of it
-    await withWindow(Number(process.env.GAP_WINDOW ?? 48_730), async () => {
+    // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 48730 -> 49724
+    // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B is +2436 B x 4/7 = +1392): 49724 -> 50122
+    // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50122 -> 50491
+    // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 50491 -> 50719
+    await withWindow(Number(process.env.GAP_WINDOW ?? 50_719), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

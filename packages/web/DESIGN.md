@@ -128,6 +128,13 @@ Mail icon-button exception (user decision, Mail closing review 2026-10-09): the 
 reply-all artwork; the other Mail icon buttons use Dazzle. This is a finite preservation exception, not a
 precedent for other lucide controls.
 
+Research navigation icon exception (user review of the approved prototype, 2026-11-29): the main navigation's
+**Research** entry (`data-ui="navigate-view"`, `data-ui-key="research"`, catalog variant `navigate-view/flask-conical`)
+uses the lucide **FlaskConical** glyph, because the Dazzle collection has no flask or research artwork. The prototype
+the user approved on 2026-11-29 shows it; the entry's provenance record is `set: "lucide"` and the glyph is credited
+in the Lucide section of [`THIRD_PARTY_LICENSES.md`](../../THIRD_PARTY_LICENSES.md). A finite preservation exception,
+not a precedent for other lucide controls.
+
 Adopted Dazzle UI resources are traced in `src/ui/icons.provenance.json` (source filename,
 original/normalized hashes, modifications and `data-ui`/variant), with the collection-level
 CC Attribution notice in [`THIRD_PARTY_LICENSES.md`](../../THIRD_PARTY_LICENSES.md).

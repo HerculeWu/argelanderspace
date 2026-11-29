@@ -486,7 +486,11 @@ test("29b: an evicted text source part is replaced by a stand-in naming text rea
   // + 139: its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B); + 175: its second repair round (the tool description tells the new read fields: footprint +306 B, final footprint 86973 B)
   // + 328: sci-skills-alignment ticket 05 (the argument tool in the shared schema: footprint +574 B); final footprint 83996 B: 69611 -> 69939; + 19 for its fix round (footprint +34 B, final 84030 B): 69939 -> 69958
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  model.contextWindow = 71_987; // + 512: release-0.2 ticket 09 search_ads (footprint +896 B); + 120: ticket 04 repair round 2 (footprint +210 B); + 44: ticket 04 repair round (footprint +77 B); - 3: ticket 03 closing touch-up (footprint -6 B); + 317: ticket 03 fix round (footprint +555 B); + 63: ticket 02 second repair round (footprint +110 B); + 375: project intake ticket 03 (footprint +657 B)
+  // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 71987 -> 72981
+  // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 72981 -> 73379
+  // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 73379 -> 73748
+  // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 73748 -> 73976
+  model.contextWindow = 73_976; // + 512: release-0.2 ticket 09 search_ads (footprint +896 B); + 120: ticket 04 repair round 2 (footprint +210 B); + 44: ticket 04 repair round (footprint +77 B); - 3: ticket 03 closing touch-up (footprint -6 B); + 317: ticket 03 fix round (footprint +555 B); + 63: ticket 02 second repair round (footprint +110 B); + 375: project intake ticket 03 (footprint +657 B)
   model.maxTokens = 1024;
   try {
     type Batch = { from: number; to: number; total: number; status: string; version: string };

@@ -46,6 +46,7 @@ import {
   LIBRARY_FILE,
   listArgumentGraphWorkIds,
   plansPath,
+  proposalsFingerprint,
   READING_FILE,
   SHORTS_DIR,
   WRITING_DIR,
@@ -88,6 +89,13 @@ export interface WatcherOptions {
   projectRoot?: string;
   /** Called once per poll in which the checklist's state (`present` / `absent` / `unknown`) changed. */
   onIntakeChange?: () => void;
+  /**
+   * Called once per poll in which something under the Project root's `proposals/` changed (sci-skills-alignment ticket 12:
+   * an external agent wrote a round, a progress record or `table.md`), with the proposal folders that changed (sorted;
+   * empty when `proposals/` itself appeared, vanished or changed shape). Needs `projectRoot`. The fingerprint is `lstat`
+   * stamps only, bounded and never following a link (core `proposalsFingerprint`).
+   */
+  onProposalsChange?: (names: string[]) => void;
 }
 
 export interface Watcher {
@@ -105,6 +113,9 @@ export function startWatcher(opts: WatcherOptions): Watcher {
   let lastLibraryFiles = argumentLibraryFilesFingerprint(opts.dataDir);
   const intakeRoot = opts.onIntakeChange ? opts.projectRoot : undefined;
   let lastIntake = intakeRoot === undefined ? "" : intakeChecklistState(intakeRoot);
+  const proposalsRoot = opts.onProposalsChange ? opts.projectRoot : undefined;
+  let lastProposals =
+    proposalsRoot === undefined ? new Map<string, string>() : proposalsFingerprint(proposalsRoot);
   const timer = setInterval(() => {
     const nextLibrary = libraryFingerprint(opts.dataDir);
     if (nextLibrary !== lastLibrary) {
@@ -145,6 +156,14 @@ export function startWatcher(opts: WatcherOptions): Watcher {
     if (changedFiles.length > 0) {
       lastLibraryFiles = nextFiles;
       opts.onArgumentLibraryFilesChange?.(changedFiles);
+    }
+    if (proposalsRoot !== undefined) {
+      const nextProposals = proposalsFingerprint(proposalsRoot);
+      const changedProposals = changedKeys(lastProposals, nextProposals);
+      if (changedProposals.length > 0) {
+        lastProposals = nextProposals;
+        opts.onProposalsChange?.(changedProposals.filter((name) => name !== ""));
+      }
     }
     if (intakeRoot !== undefined) {
       const nextIntake = intakeChecklistState(intakeRoot);

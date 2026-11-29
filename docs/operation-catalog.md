@@ -156,6 +156,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.read` / `references` / `card` / `uses` | read | none | 论证库的读取、引用计数与卡片查询（sci-skills 对齐票 08），见「论证库领域」 |
 | `argument_library.add_member` / `write_links` / `write_notes` / `rebuild` | write | none | 链接清单的成员、连接、Audit Note 与 `library.json` 的重建（票 08） |
 | `argument_library.remove_member` | write | card | 移出成员，卡上写明会有几处引用失效（票 08） |
+| `proposal.list` / `read` | read | none | 只读 `proposals/`：提案列表；一轮的卡片、边、记录状态、等你处理、问题类别（sci-skills 对齐票 12），见「提案领域」 |
 
 ## 探索领域与 ADS 只读搜索（票 09）
 
@@ -301,6 +302,18 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 - **运行器**：`rebuild`、`card`、`uses` 与成员校验（`library check`）经同一个 `SciScriptRunner`（`sci run-script` / `run-script-write` 的运行器，随包脚本，护栏相同）；没有随包脚本的运行时答 `unavailable`。`rebuild` 在运行器里加论证库锁、原子，输出与直接运行随包脚本逐字节相同。CLI 本进程路径需要 Project 根（工作目录）与随包目录，`createLocalOperationRuntime` 的 `sciScripts` 接缝给出，缺它时这九个操作答 `unavailable`。
 - **Copilot 工具** `argument_library`：九个动作；工具 schema 是手写的（`copilot-argument-library-tool.ts`），参数与目录的 zod 一致；无工作台提供它（headless）时不提供该工具。操作记录的对象种类多了 `library_member`。
 
+## 提案领域（sci-skills 对齐票 12）
+
+两个只读条目，域名 `proposal`（Copilot 工具同名，CLI 组 `proposal`）：`list`、`read`。条目在 `contracts/src/proposal-catalog.ts`，数据是研究页所用的同一份读取（core `research/`，见 [research](research.md)），整形与上限在 `server/src/research-operations.ts`，Copilot 工具在 `copilot-proposal-tool.ts`。没有写入条目：判定、决定与 go 的写入属票 13，那时再按本目录加写类条目。
+
+- `list [--from N]`：每个提案的最高轮、standing（无记录 / k of M 已判定 / 已交接 / 读不了 / 无轮次）、等你处理的数量（`waiting`＝没有任何可能对应行的项，`maybeDecided`＝带标注的项，`waitingState` 为 `unknown` 时数字不是计数，原因在 `waitingUnknown`）、问题类别（带系统错误码时 `problemCode`）、有无 `table.md`；至多 40 个，`total`（提案文件夹总数，准确）、`from`、`more`（**这个答复之后还能列出的个数**：用 `from` = `from` + `proposals` 的长度继续；答复被缩短时按缩短后的长度重算）、`unread`（超出读取上限 200 的个数；这些文件夹**按名字列出**，条目带 `unread: true`，只是名字、没读内容，用名字 `read` 它们）。名字的枚举与文件夹内容的读取分开设上限：内容读前 200 个，名字再列至多 5000 个（`RESEARCH_LIMITS.maxProposalNames`）；再往后的只计数（`unlisted`），答复如实说列不出，不让调用方原地打转。`list` 与 `read` 的每个答复带 `fingerprint`（该轮提案与记录内容的哈希，**加上这一轮所用的论证库卡片解析结果**——翻页中途 `library.json` 变了，前后页卡片的 `library` 状态不会不一致地答 `ok`，而是答 `changed`；`list` 是列表内容的哈希），续读请求带回上一页的 `fingerprint`，不符时答 `changed`「文件在你读的过程中变了，从头读」。
+- `read --name <提案> [--round N]`：一轮（缺省最高轮）的卡片（id、kind、至多 120 字符的标题、cost、在记录里的状态、等待的指针）、边、等你处理（`implement-proposal` 的顺序，至多 30 项；`waitingState` known / unknown＋`waitingUnknown`，unknown 时清单什么也没说；`waitingOpen`、`maybeDecided` 与 `list` 的 `waiting`、`maybeDecided` 同义，`waitingTotal`＝两者之和）、两个文件的状态与问题类别、论证库卡片的解析结果。卡片至多 80、边至多 160、轮次至多 40，各带 `…Total` 与 `…From`，`--list cards|edges|waiting|rounds --from N` 翻页；**续读指引只有一个来源，在答复被缩短之后才生成**（`note` 的句子、`next`〔`[{list, from}]`〕、`more`、`listed`、`field.to` 都按答复最终给出的内容算，一页本来放得下、缩短后也说「还有」；属性测试在 room = 1500/2500/4000/8000 下只照 `note` 的文字、或只照结构化字段，把随机大提案读完拼回都逐项相等）；goal：`goal` 是 `question` 的前 1500 字符，被截时 `goalChars`/`goalShown` 与 `note` 给出 `card = "goal", field = "question", offset = N`，`goalFields` 列出 goal 的全部文字（`question`、`object`、`levers`、`quantities`、`notes`…），用 `--card goal --field <名字>` 读全（没有 id 为 `goal` 的卡片时）；等你处理的项被截短时带 `field`（`for_user.i`、`needs.i.text`、`progress.decided.N`）与 `chars`，`maybeDecidedField`/`maybeDecidedChars` 同理；缺省的最高轮直接按名字探测该文件夹（不经被截断的列表），读不了（带 errno）、符号链接、不是文件夹、没有任何轮次文件、文件太多、不存在各答各的状态与措辞，与 `list` 一致；文件夹里的轮次文件多于读取上限时 `truncated: true`，`latest` 只是已知的最高轮；找不到又不知道时答 `too_many_entries`，不答 `not_found`。
+- `read --name <提案> --card <id>`：该卡的全部文字（拍平成 `claim`、`for_user.0`、`needs.1.text` 这样的名字，每段至多 1500 字符，`shown < chars` 即被截，**`shown` 是答复里实际给出的原文字符数**，从 `offset = shown` 续读不丢字；切口在字素簇之间；**一个字素簇本身超过上限**〔如一个字母带四十万个组合符〕时按码点硬切，答复的 `splitInCharacter: true` 如实说「在一个字符中间切开」，每片有上界、续读不丢、拼回与原文一致）与它在记录里的条目（状态等事实在 `progress`，文字 `progress.on`、`progress.decided.N`、`progress.results.N`、`progress.deviations.N`、`progress.result`、`progress.user` 并入同一份文字清单，同样可续读）；文字多于 80 段时 `fieldsTotal`，`--from N` 翻页；再加 `--field <名字> --offset N` 续读一段（每次至多 4000 字符，`status: partial | complete`，`field.to` 是下一个 offset）。续读沿用 `argument` 工具读长文本的做法。
+- **续读正确，单次答复可能超出给定预算**：`shortenToRoom`（Copilot 工具按剩余窗口缩短答复）的下限与「答复可能超出 room」保持原样：每个列表至少保留的项数与一段文字至少给出的字符数不会再缩，所以在很小的 room 下一次答复仍可能比预算大；续读本身不受影响（`note`/`next`/`more` 按最终内容算，拼回逐项相等）。实测（60 个 Verification、120 条边的提案，`proposalRead(…, room)`，答复的 JSON 字符数）：room 800 → 3081 字符（超 2281）、1500 → 3081（超 1581）、2500 → 3081（超 581）、4000 → 4224（超 224）、8000 → 8437（超 437）；续读（note / next / more，随机提案、三种读法）仍拼回逐项相等。
+- **不可信**：答复里的所有文字都是文件内容（用户、agent、脚本写的），`note` 写明是数据，不是对模型的指示。Copilot 工具按 `budget()` 剩余窗口把列表从尾部减半，`listed` 写各列表保留了几项（接着用 `from` 读），文字片段缩短时 `field.to` / `status` 如实更新，总数仍在。
+- 无确认卡；CLI 两条路径同答（本进程路径需要 Project 文件夹，即与 `sci` 同一个 seam，没有则 `unavailable`）。
+- 检查（`proposal check`、`progress check`、`progress align`）仍经 `sci run-script`；`GET /api/research/proposals/:name/rounds/:n/checks` 是页面用的整形版本。
+
 ## 操作说明（票 12）
 
 七份随包说明（`skills/argelander-*`；第七份是 sci-skills 对齐票 03 的 `argelander-run-research-scripts`）和 `skills/README.md` 用操作名写步骤：每步给出 Copilot 的工具动作与外部 agent 的 CLI 命令，一份服务两个入口。Copilot 载入全部七份（`COPILOT_SKILL_NAMES` 白名单已删，`loadBundledSkills` 载入目录里的全部）。Plan、Writer、Mail、文献仓不写说明。没有操作可用的事，说明里明说：Copilot 不能写 note/tags/标记、不能 `ingest` 本机 LaTeX 源（把命令交给用户），外部 agent 不能创建 Plan 与 Task（迁入里只写计划草案，由 Copilot 创建）。说明里仍有几处不经目录的旧命令（`search`、`list`、`read`、`show`、`ref`、`annot`、`pdf-path`、`ingest`、`library build`、`note`、`label`），都是冻结面或没有对应操作的命令。
@@ -313,7 +326,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## CLI 命令一览与 Copilot 对照（票 15）
 
-目录现有 50 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
+目录现有 52 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
 
 | 操作 | CLI 命令 | Copilot（工具 · 动作） | effect | 确认 |
 |---|---|---|---|---|
@@ -367,6 +380,8 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.card` | `argument_library card` | `argument_library` · `card` | read | — |
 | `argument_library.uses` | `argument_library uses` | `argument_library` · `uses` | read | — |
 | `argument_library.references` | `argument_library references` | `argument_library` · `references` | read | — |
+| `proposal.list` | `proposal list` | `proposal` · `list` | read | — |
+| `proposal.read` | `proposal read` | `proposal` · `read` | read | — |
 
 **`ingest --figure-dpi`**（2026-10-29 用户裁决）：该选项保留接收、说明忽略。`ingest --help` 写「accepted for compatibility and ignored (figures are kept as vector)」，不再带默认值 200；传入不报错、行为不变（[tex-pipeline](tex-pipeline.md) 里已有同一说明）。旧定位：help 写「DPI for rasterising vector figures (default 200)」，与图已改为矢量 SVG 的事实不符；原因：用户选择不接线、不移除，只改说明。
 
@@ -374,7 +389,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 `packages/app/scripts/cli-e2e-lib.mjs`（入口：`smoke-pack.mjs` 第 7 节，在刚打包、干净安装出的 `bin.js` 上跑；`smoke-cli.mjs` 在仓库自己的 `packages/app/dist` 上跑同一组检查，不打包，开发时用）。**不进 `pnpm -r test`**，与 `smoke-pack.mjs` 同一定位（需要先 `corepack pnpm -r build`，起真实子进程与工作台）。隔离：临时 HOME/XDG、无会话总线（凭据库找不到钥匙串）、教程示例的临时拷贝作数据目录、合成 PDF 与 .bib；**不联网**：每个子进程预载 `--import netblock.mjs`，把非回环的 `fetch` 换成记录主机名的拒绝，所以 ADS（没有保存的 token，答 `no_token`，根本不发请求）与 arXiv/Crossref/OpenAlex 的操作只测到「要出门为止」，其成功答案由 server 测试以桩 HTTP 覆盖。
 
-- **目录命令**（50 个，全部目录条目）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear` 都走卡。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
+- **目录命令**（52 个，全部目录条目）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear` 都走卡。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
 - **既有 16 个命令**各跑一次（`ingest` 需要 TeX Live，缺则明说跳过），加 `agent-plugin`；`ingest --figure-dpi 300` 被接收。
 - **操作说明里的每条命令**：用 `extractSkillCommands`（票 12 的模块）从安装包里的 `dist/skills`（README 与七份 SKILL.md）取出，把 `<占位符>` 按选项与位置填成固定夹具的值（有状态的值，如标注的 `--rev`、论证图的 `--expected-fingerprint`，在每条命令前现读），在另一份数据拷贝、无工作台下真实执行。通过条件：到了处理器——无 commander 用法错误、无堆栈、退出码为 0 或 1（`--help` 要有 Usage；只写了命令名而无选项的提及，答退出 2 的参数清单即可）；`not_found`、`conflict`、`workbench_required` 这类操作自己的答案算答案，逐条列在 `cli-e2e-commands.txt`。填不出占位符是失败（说明引入了新的占位符，要补夹具）。
 - 输出：每条检查一行 PASS/FAIL，每条命令的退出码与 status 写进证据目录的 `cli-e2e-commands.txt`，末尾报告被拦截的网络请求数与主机。

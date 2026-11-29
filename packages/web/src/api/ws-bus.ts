@@ -113,6 +113,8 @@ function createRouter(send: (frame: object) => void) {
     "argument.changed": emit,
     // A file of the argument library beside the paper folders changed: library.json, links.json, shorts/, writing/ (ticket 08).
     "argument-library.changed": emit,
+    // A file under the Project's proposals/ changed: an external agent wrote a round, a record or table.md (ticket 12).
+    "proposals.changed": emit,
     "writer.changed": emit,
     "text-source.changed": emit,
     "text-doc.published": emit,

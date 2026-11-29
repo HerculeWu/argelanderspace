@@ -37,6 +37,7 @@ export function CommandPalette({
   const cmds: Cmd[] = [
     { id: "library", ic: "library", t: t("shell.palette.goLibrary"), run: () => onNav("library"), grp: t("shell.palette.groupNav") },
     { id: "doc", ic: "file-text", t: t("shell.palette.goDoc"), run: () => onNav("doc"), grp: t("shell.palette.groupNav") },
+    { id: "research", ic: "flask-conical", t: t("shell.palette.goResearch"), run: () => onNav("research"), grp: t("shell.palette.groupNav") },
     { id: "plan", ic: "telescope", t: t("shell.palette.goPlan"), run: () => onNav("plan"), grp: t("shell.palette.groupNav") },
     { id: "write", ic: "pen-line", t: t("shell.palette.goWrite"), run: () => onNav("write"), grp: t("shell.palette.groupNav") },
     { id: "split", ic: "columns-2", t: t("shell.split"), run: () => onSplit(), grp: t("shell.palette.groupActions") },

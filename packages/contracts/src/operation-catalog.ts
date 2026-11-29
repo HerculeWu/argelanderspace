@@ -42,6 +42,7 @@ import {
   WORKSPACE_OPEN_DOC_OPERATION,
 } from "./navigation-catalog.js";
 import { type OperationDef, parseOperationCall } from "./operation-def.js";
+import { PROPOSAL_OPERATIONS } from "./proposal-catalog.js";
 import {
   READER_CREATE_ANNOTATION_OPERATION,
   READER_CREATE_PDF_ANNOTATION_OPERATION,
@@ -100,6 +101,7 @@ export const OPERATION_CATALOG = [
   SCI_RUN_SCRIPT_OPERATION,
   SCI_RUN_SCRIPT_WRITE_OPERATION,
   ...ARGUMENT_LIBRARY_OPERATIONS,
+  ...PROPOSAL_OPERATIONS,
 ] as const;
 export type CatalogOperation = (typeof OPERATION_CATALOG)[number];
 export type OperationId = CatalogOperation["id"];

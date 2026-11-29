@@ -410,6 +410,9 @@ export function createServer(opts: ServerOptions): RunningServer {
     // The one Project root the app also binds: its intake checklist appearing or going.
     projectRoot,
     onIntakeChange: () => hub.broadcast({ type: "intake.changed", at: new Date().toISOString() }),
+    // Sci-skills alignment ticket 12: `proposals/` of the Project (an external agent wrote a round or a record).
+    onProposalsChange: (names) =>
+      hub.broadcast({ type: "proposals.changed", names, at: new Date().toISOString() }),
     onLibraryChange: () =>
       hub.broadcast({ type: "library.changed", cause: "external", at: new Date().toISOString() }),
     onPlansChange: () => {
