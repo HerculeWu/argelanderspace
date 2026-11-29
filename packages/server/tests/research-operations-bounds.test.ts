@@ -15,7 +15,7 @@ import { createApp } from "../src/app.js";
 import { fitProposalAnswer } from "../src/copilot-proposal-tool.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
-import { clip, proposalList, proposalRead, takeEnd } from "../src/research-operations.js";
+import { clip, proposalList, proposalRead, takeEnd, takeSlice } from "../src/research-operations.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { SAMPLE, writeSampleProject } from "./research-fixture.js";
 import { REPO_SCI_SKILLS } from "./sci-fixture.js";
@@ -99,7 +99,7 @@ describe("item 1: reading on after a cut loses no character", () => {
     const c = clip(text, 1500);
     expect(c.shown).toBe(1499);
     expect(c.text).toBe(`${"x".repeat(1499)}…`);
-    expect(clip("x".repeat(1500), 1500)).toEqual({ text: "x".repeat(1500), shown: 1500 });
+    expect(clip("x".repeat(1500), 1500)).toEqual({ text: "x".repeat(1500), shown: 1500, split: false });
     expect(clip("x".repeat(1501), 1500).shown).toBe(1499);
   });
 
@@ -121,10 +121,21 @@ describe("item 1: reading on after a cut loses no character", () => {
       }
   });
 
-  test("a cluster longer than the bound is taken whole, so the reader still moves on", () => {
+  test("a cluster longer than the bound is cut between code points and says so; the pieces join to the original", () => {
     const zalgo = `a${"́".repeat(50)}`;
-    expect(takeEnd(zalgo, 0, 10)).toBe(zalgo.length);
-    expect(takeEnd(`${zalgo}b`, 0, 10)).toBe(zalgo.length);
+    expect(takeSlice(zalgo, 0, 10)).toEqual({ end: 10, split: true });
+    // a cluster that fits is still kept whole, wherever it sits
+    expect(takeSlice(`${zalgo.slice(0, 5)}b`, 0, 10)).toEqual({ end: 6, split: false });
+    let text = "";
+    for (let at = 0; at < zalgo.length; ) {
+      const { end } = takeSlice(zalgo, at, 10);
+      expect(end - at).toBeLessThanOrEqual(10);
+      text += zalgo.slice(at, end);
+      at = end;
+    }
+    expect(text).toBe(zalgo);
+    // never inside a surrogate pair, even when the bound is one unit
+    expect(takeSlice("😀😀", 0, 1).end).toBe(2);
   });
 
   // properties over random texts: lengths on the boundaries of the two bounds, +-1 and +-2, and in between

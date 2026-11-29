@@ -41,7 +41,7 @@ import {
 import { readRegularFile } from "../regular-file.js";
 import { resolveLibraryCards } from "./library.js";
 import { parseProgressRecord } from "./record.js";
-import { waitingItems } from "./waiting.js";
+import { waitingCounts, waitingItems } from "./waiting.js";
 
 /**
  * What a round file is checked with: the schema's problems as text (empty: it passes), or `null` when no check can be made
@@ -54,6 +54,8 @@ export interface ResearchReadOptions {
   validate: RoundValidator;
   /** The argument library's `library.json`, to resolve a round's library cards against (none: left unresolved). */
   libraryJson?: string;
+  /** `listProposals`: also name the folders past the ones read (`unreadNames`); the page does not need them. */
+  listUnread?: boolean;
 }
 
 export const code = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
@@ -283,7 +285,7 @@ function standingOf(
   round: ReadOutcome<ProposalRound>,
   record: ReadOutcome<ProgressRecord>,
   roundCanvasOnly: boolean
-): { standing: RoundStanding; waiting: number; conjectures?: Record<string, number> } {
+): { standing: RoundStanding; waiting: number; maybeDecided?: number; conjectures?: Record<string, number> } {
   if (round.state === "absent" && !roundCanvasOnly)
     return { standing: { state: "no_round" }, waiting: 0 };
   if (round.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
@@ -293,11 +295,13 @@ function standingOf(
   const judged = record.value.conjectures.filter((c) =>
     ["held", "failed", "not done"].includes(c.status)
   ).length;
+  const counts = waitingCounts(waitingItems(round.value, record.value));
   return {
     standing: record.value.handedOver
       ? { state: "handed_over", total }
       : { state: "judged", judged, total },
-    waiting: waitingItems(round.value, record.value).length,
+    waiting: counts.open,
+    maybeDecided: counts.maybeDecided,
     conjectures: countOf(record.value),
   };
 }
@@ -398,6 +402,7 @@ export function listProposals(
       latest,
       standing: standing.standing,
       waiting: standing.waiting,
+      ...(standing.maybeDecided ? { maybeDecided: standing.maybeDecided } : {}),
       ...(standing.conjectures ? { conjectures: standing.conjectures } : {}),
       table: tableOf(dir, found),
     });
@@ -408,6 +413,16 @@ export function listProposals(
     proposals,
     truncated: folders.length > RESEARCH_LIMITS.maxProposals,
     total: folders.length,
+    ...(options.listUnread
+      ? {
+          unreadNames: folders
+            .slice(
+              RESEARCH_LIMITS.maxProposals,
+              RESEARCH_LIMITS.maxProposals + RESEARCH_LIMITS.maxProposalNames
+            )
+            .map((f) => f.name),
+        }
+      : {}),
   };
 }
 

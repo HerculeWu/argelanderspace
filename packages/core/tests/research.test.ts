@@ -200,7 +200,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!record.ok) throw new Error(record.messages.join("; "));
-    expect(waitingItems(round(cards, edges) as never, record.record)).toEqual([
+    expect(waitingItems(round(cards, edges) as never, record.record)).toMatchObject([
       { type: "decision", group: 1, verification: "V1", text: "✗ storage → open" },
       { type: "decision", group: 1, verification: "V1", text: "keep the shift → open" },
       { type: "go", group: 1, verification: "V1" },
@@ -234,7 +234,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!fresh.ok) throw new Error("bad");
-    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, fresh.record)).toEqual([
+    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, fresh.record)).toMatchObject([
       { type: "decision", group: 1, verification: "V1", text: "k = 10 seeds", source: "for_user" },
       {
         type: "decision",
@@ -261,7 +261,8 @@ describe("what waits on the user", () => {
       },
       { type: "go", group: 1, verification: "V1" },
     ]);
-    // the record speaks of two of them (one decided, one still open): they are not listed twice
+    // the record speaks of two of them: the decided one is listed with a note (its line is not the item letter for letter),
+    // the open line is listed on its own and does not hide the Need it resembles
     const some = parseProgressRecord(
       [
         "# Progress · p · round 1",
@@ -276,7 +277,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!some.ok) throw new Error("bad");
-    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, some.record)).toEqual([
+    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, some.record)).toMatchObject([
       {
         type: "decision",
         group: 1,
@@ -287,8 +288,23 @@ describe("what waits on the user", () => {
         type: "decision",
         group: 1,
         verification: "V1",
+        text: "k = 10 seeds",
+        source: "for_user",
+        maybeDecided: 'k = 10 seeds. — user, 2026-10-16: "ok"',
+      },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
         text: "which snapshots to keep",
         source: "for_user",
+      },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "a storage allocation for 30 runs",
+        source: "need",
       },
       {
         type: "decision",
@@ -316,7 +332,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!record.ok) throw new Error("bad");
-    expect(waitingItems(round([V("V1", "costly"), C("C1")]) as never, record.record)).toEqual([
+    expect(waitingItems(round([V("V1", "costly"), C("C1")]) as never, record.record)).toMatchObject([
       { type: "decision", group: 1, verification: "V1", text: "go → open" },
     ]);
   });
@@ -337,7 +353,7 @@ describe("what waits on the user", () => {
     if (!record.ok) throw new Error("bad");
     const cards = [V("V1", "costly"), { id: "M1", kind: "motivation" }, C("C2")];
     const edges = [{ from: "C2", to: "M1", role: "grounds", outcome: "holds" }];
-    expect(waitingItems(round(cards, edges) as never, record.record)).toEqual([
+    expect(waitingItems(round(cards, edges) as never, record.record)).toMatchObject([
       { type: "go", group: 1, verification: "V1" },
       { type: "judgement", group: 3, conjecture: "C2" },
     ]);

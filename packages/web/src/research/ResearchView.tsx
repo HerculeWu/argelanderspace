@@ -138,6 +138,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     [body]
   );
   const waiting = body?.waiting ?? [];
+  const maybeN = waiting.filter((w) => w.type === "decision" && w.maybeDecided !== undefined).length;
   const goTo = (id: string) => {
     setCardId(id);
     setTab("card");
@@ -158,7 +159,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
       phase: "ready",
       listState,
       proposals: list.data.proposals.length,
-      open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length, judged: counts } : reading(selection)) : null,
+      open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length - maybeN, ...(maybeN > 0 ? { maybeDecided: maybeN } : {}), judged: counts } : reading(selection)) : null,
       selected: card ? { id: card.id.slice(0, 600), ...(card.id.length > 600 ? { idCut: true } : {}), kind: card.kind.slice(0, 40) } : null,
     };
   }, [list, selection, body, proposal, cardId]);
@@ -264,7 +265,12 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                         label: (
                           <span className="rs-tab-label">
                             {t("research.tabs.waiting")}
-                            {waiting.length > 0 && <span className="rs-count" role="img" aria-label={t("research.waiting.count", { n: waiting.length })}>{waiting.length}</span>}
+                            {waiting.length > 0 && (
+                              <span className="rs-count" role="img" aria-label={maybeN > 0 ? t("research.waiting.countMaybe", { open: waiting.length - maybeN, maybe: maybeN }) : t("research.waiting.count", { n: waiting.length })}>
+                                {waiting.length - maybeN}
+                                {maybeN > 0 && <span className="rs-count-maybe">+{maybeN}</span>}
+                              </span>
+                            )}
                           </span>
                         ),
                       },
@@ -363,7 +369,12 @@ function ProposalList({ list, selection, onChoose }: { list: ResearchRead<Propos
                   {!folderProblem && <span className={`rs-standing rs-standing-${p.standing.state}`}>{standingText(t, p)}</span>}
                 </span>
                 {folderProblem && <span className="rs-proposal-problem">{t(`research.problem.${folderProblem.kind}`)}</span>}
-                {p.waiting > 0 && <span className="rs-count" role="img" aria-label={t("research.waiting.count", { n: p.waiting })}>{p.waiting}</span>}
+                {(p.waiting > 0 || (p.maybeDecided ?? 0) > 0) && (
+                  <span className="rs-count" role="img" aria-label={p.maybeDecided ? t("research.waiting.countMaybe", { open: p.waiting, maybe: p.maybeDecided }) : t("research.waiting.count", { n: p.waiting })}>
+                    {p.waiting}
+                    {p.maybeDecided ? <span className="rs-count-maybe">+{p.maybeDecided}</span> : null}
+                  </span>
+                )}
               </button>
             </li>
           );

@@ -298,7 +298,8 @@ async function send(id: string, context: PageContext, text: string) {
 // Tickets 08 and 05 merged: 68851 + 2029 + 347 = 71227 (footprint 83422 + 3551 + 608 = 87581 bytes).
 // sci-skills-alignment ticket 12 (the `proposal` tool: description and parameter schema; `research` in the switch_view enum): measured footprint 87581 -> 89321 bytes (+1740 B; baseline 87581 = tickets 08 and 05 merged; ticket 06 runs in parallel and moves these constants too: ADD the two deltas when merging): +1740 * 4/7 = +994 tokens, 71227 -> 72221 (footprint 89321 bytes).
 // Second review of ticket 12: measured footprint 89321 -> 90017 B (page.research sentence in the system prompt, `from`/`list` parameters of the proposal tool); baseline 87581 B, the ticket's total delta +2436 B, x 4/7 = +1392 (was +994): 71227 -> 72619.
-const WINDOW_BIG_DOC = 72_619;
+// third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 72619 -> 72988.
+const WINDOW_BIG_DOC = 72_988;
 
 // ---- Reader: a document many windows long -------------------------------------------------------------- //
 test("a Reader document several windows long is delivered in parts with its range; reading on reaches the last unique marker, earlier parts leave the conversation and the record stays", async () => {
@@ -621,7 +622,8 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
   // + 328 + 19 for sci-skills-alignment ticket 05 and its fix round (footprint +608 B), merged with ticket 08 (+2029): 58151 -> 60527.
   // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint +1740 B x 4/7; see WINDOW_BIG_DOC; ticket 06 adds its own delta in parallel): 60527 -> 61521.
   // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta +2436 B x 4/7 = +1392): 61521 -> 61919.
-  await withWindow(61_919, async () => {
+  // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 61919 -> 62288.
+  await withWindow(62_288, async () => {
     // 51_740 + 800 (copilot ticket 58, see WINDOW_BIG_DOC) + 1_710 (shelf ticket 07, see WINDOW_BIG_DOC) + 556 (project intake ticket 01) + 839 (project intake ticket 02) + 236 (ticket 02 repair round) + 63 (ticket 02 second repair round) + 375 (project intake ticket 03) + 317 (ticket 03 fix round); - 3 (ticket 03 closing touch-up); + 44 (ticket 04 repair round); + 120 (ticket 04 repair round 2); + 512 (release-0.2 ticket 09) + 777 (sci-skills-alignment ticket 10) + 65 (its repair round) + 1_715 (sci-skills-alignment ticket 08) + 139 (its repair round) + 175 (its second repair round) + 328 (sci-skills-alignment ticket 05) + 19 (its fix round)
     const reader: ScriptStep = (c) => {
       const state = progress(c);

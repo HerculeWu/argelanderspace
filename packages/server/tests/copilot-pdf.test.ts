@@ -550,7 +550,8 @@ test("a PDF image larger than the room left in the window is refused whole with 
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
   // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 49427 -> 50421
   // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 50421 -> 50819
-  model.contextWindow = 50_819;
+  // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50819 -> 51188
+  model.contextWindow = 51_188;
   model.maxTokens = 1024;
   try {
     fx.script = [

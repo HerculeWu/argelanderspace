@@ -42,6 +42,8 @@ export const ProposalListParamsSchema = z
     action: z.literal("list"),
     /** Start at this proposal (of the ones the reader lists); the answer's `more` says whether there are more. */
     from: z.number().int().min(0).optional(),
+    /** The `fingerprint` of the previous answer of this paging: when the files changed since, the answer is `changed`. */
+    fingerprint: z.string().min(1).max(64).optional(),
   })
   .strict();
 export const ProposalReadParamsSchema = z
@@ -59,6 +61,8 @@ export const ProposalReadParamsSchema = z
     /** Without `card`: which list of the overview `from` pages (cards, edges, waiting, rounds). With `card`: `from` pages its texts. */
     list: z.enum(["cards", "edges", "waiting", "rounds"]).optional(),
     from: z.number().int().min(0).optional(),
+    /** The `fingerprint` of the previous answer of this paging: when the files changed since, the answer is `changed`. */
+    fingerprint: z.string().min(1).max(64).optional(),
   })
   .strict();
 
@@ -80,6 +84,8 @@ const Failure = z
       "too_many_entries",
       "invalid",
       "out_of_range",
+      /** The files changed since the `fingerprint` the caller sent (it was paging through them): read again from the start. */
+      "changed",
       "unavailable",
       "error",
     ]),
@@ -106,6 +112,10 @@ export const ProposalOpListResultSchema = z.union([
             latest: z.number().int().nullable(),
             standing: RoundStandingSchema,
             waiting: z.number().int(),
+            /** Items listed with a note that a line of the record may have decided them (not in `waiting`). */
+            maybeDecided: z.number().int().optional(),
+            /** Only the name was listed (past the reader's 200 folders): read it with `proposal read`. */
+            unread: z.boolean().optional(),
             problem: ReadProblemKindSchema.optional(),
             problemCode: z.string().optional(),
             hasTable: z.boolean(),
@@ -115,7 +125,13 @@ export const ProposalOpListResultSchema = z.union([
       /** Where this answer starts, how many proposal folders there are (exact) and how many come after it. */
       from: z.number().int(),
       total: z.number().int(),
+      /** Proposals that can still be listed after this answer: call again with `from` = `from` + the length of `proposals`. */
       more: z.number().int(),
+      /** Folders whose names cannot be listed at all (past the name limit): counted only. */
+      unlisted: z.number().int().optional(),
+      /** What the folder holds now; send it back with `from` to learn that it changed under the paging. */
+      fingerprint: z.string(),
+      listed: z.record(z.string(), z.number().int()).optional(),
       /** Folders past the reader's 200 that are counted and never listed (read one by its name with `proposal read`). */
       unread: z.number().int().optional(),
       note: z.string(),
@@ -139,6 +155,15 @@ export const ProposalOpReadResultSchema = z.union([
       goal: z.string(),
       /** The goal's full length when `goal` is cut. */
       goalChars: z.number().int().optional(),
+      /** How much of the goal's question `goal` carries (read on with card = "goal", field = "question", offset = this). */
+      goalShown: z.number().int().optional(),
+      goalSplitInCharacter: z.literal(true).optional(),
+      /** The goal object's texts by name (`question`, `object`, `levers.0`, ...): read one with card = "goal" and field. */
+      goalFields: z.array(z.object({ name: z.string(), chars: z.number().int() }).strict()),
+      goalFieldsTotal: z.number().int(),
+      /** The lists that were not read to their end, and where each goes on (from what this answer holds). */
+      next: z.array(z.object({ list: z.string(), from: z.number().int() }).strict()),
+      fingerprint: z.string(),
       proposal: FileState,
       record: FileState,
       handedOver: z.boolean(),
@@ -175,7 +200,20 @@ export const ProposalOpReadResultSchema = z.union([
         z.union([
           WaitingItemSchema,
           // a decision whose text was cut for the answer: `chars` is its full length (read it as `progress.decided.N`)
-          WaitingDecisionSchema.extend({ chars: z.number().int() }).strict(),
+          WaitingDecisionSchema.extend({
+            chars: z.number().int().optional(),
+            maybeDecidedChars: z.number().int().optional(),
+          }).strict(),
+          z
+            .object({
+              type: z.literal("go_check"),
+              group: z.literal(1),
+              verification: z.string(),
+              text: z.string(),
+              field: z.string().optional(),
+              chars: z.number().int(),
+            })
+            .strict(),
         ])
       ),
       waitingFrom: z.number().int(),
@@ -201,6 +239,8 @@ export const ProposalOpReadResultSchema = z.union([
             name: z.string(),
             chars: z.number().int(),
             shown: z.number().int(),
+            /** The cut falls inside one (very long) character: the next piece starts in the middle of it. */
+            splitInCharacter: z.literal(true).optional(),
             text: z.string(),
           })
           .strict()
@@ -210,6 +250,8 @@ export const ProposalOpReadResultSchema = z.union([
       /** Which texts of the card this answer lists, and how many it has: `from` pages on. */
       fieldsFrom: z.number().int(),
       fieldsTotal: z.number().int(),
+      next: z.array(z.object({ from: z.number().int() }).strict()),
+      fingerprint: z.string(),
       listed: z.record(z.string(), z.number().int()).optional(),
       note: z.string(),
     })
@@ -226,8 +268,12 @@ export const ProposalOpReadResultSchema = z.union([
         from: z.number().int(),
         to: z.number().int(),
         status: z.enum(["partial", "complete"]),
+        /** The slice ends inside one (very long) character; the next one starts in the middle of it. */
+        splitInCharacter: z.literal(true).optional(),
         text: z.string(),
       }),
+      fingerprint: z.string(),
+      listed: z.record(z.string(), z.number().int()).optional(),
       note: z.string(),
     })
     .strict(),

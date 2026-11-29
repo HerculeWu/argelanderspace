@@ -5,6 +5,7 @@
  * this ticket.
  */
 
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   type ConjectureProgress,
@@ -44,33 +45,45 @@ export const NO_RESEARCH = {
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
- * Where a piece of `text` that starts at `from` and is at most `max` UTF-16 units long ends: always between grapheme
- * clusters (a surrogate pair, an emoji sequence, a letter with its combining marks is never split), so the next piece
- * starts where this one ended. A first cluster longer than `max` is taken whole.
+ * Where a piece of `text` that starts at `from` and is at most `max` UTF-16 units long ends, and whether that cut is
+ * INSIDE one character: it falls between grapheme clusters (a surrogate pair, an emoji sequence, a letter with its combining
+ * marks is never split) so the next piece starts where this one ended. A cluster longer than `max` (a letter with hundreds
+ * of thousands of combining marks) cannot be kept whole without losing the bound: the piece is then cut between code
+ * points (never inside a surrogate pair) and `split` says so; the next piece starts in the middle of that character and
+ * joining the pieces still gives the original text.
  */
-export function takeEnd(text: string, from: number, max: number): number {
-  if (from + max >= text.length) return text.length;
+export function takeSlice(text: string, from: number, max: number): { end: number; split: boolean } {
+  if (from + max >= text.length) return { end: text.length, split: false };
   let end = from;
-  for (const part of segmenter.segment(text.slice(from))) {
+  for (const part of segmenter.segment(text.slice(from, from + max + 1024))) {
     const next = from + part.index + part.segment.length;
     if (next - from > max) break;
     end = next;
   }
-  if (end === from) {
-    const first = segmenter.segment(text.slice(from))[Symbol.iterator]().next().value;
-    end = from + (first ? first.segment.length : 1);
+  if (end > from) return { end, split: false };
+  // the first cluster is longer than `max`: by code points
+  let at = from;
+  while (at < text.length) {
+    const width = (text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1;
+    if (at + width - from > max) break;
+    at += width;
   }
-  return end;
+  if (at === from) at = from + ((text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1); // `max` smaller than one code point
+  return { end: at, split: at < text.length };
 }
+
+export const takeEnd = (text: string, from: number, max: number): number =>
+  takeSlice(text, from, max).end;
 
 /**
  * A text cut to a bound and told so: `shown` is the number of characters of the ORIGINAL that `text` carries (the `…` is
- * not one of them), so a reader that goes on from `offset = shown` loses nothing.
+ * not one of them), so a reader that goes on from `offset = shown` loses nothing; `split` when the cut is inside one
+ * (very long) character.
  */
-export function clip(text: string, max: number): { text: string; shown: number } {
-  if (text.length <= max) return { text, shown: text.length };
-  const end = takeEnd(text, 0, max - 1);
-  return { text: `${text.slice(0, end)}…`, shown: end };
+export function clip(text: string, max: number): { text: string; shown: number; split: boolean } {
+  if (text.length <= max) return { text, shown: text.length, split: false };
+  const { end, split } = takeSlice(text, 0, max - 1);
+  return { text: `${text.slice(0, end)}…`, shown: end, split };
 }
 
 /** A display cut for texts whose full form is read elsewhere (titles, validator messages): ends in `…`. */
@@ -92,35 +105,76 @@ const stateOf = <T>(read: ReadOutcome<T>) =>
       ? ({ state: "absent" } as const)
       : ({ state: "problem", problem: problemOf(read.problem) } as const);
 
-export function proposalList(deps: ResearchOpDeps, params: { from?: number | undefined } = {}) {
+/** A short content fingerprint: what a reader sends back to learn that the files changed between two of its calls. */
+const fingerprintOf = (...parts: unknown[]): string =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+
+type Failure = { ok: false; status: string; detail: string };
+const changed = (): Failure => ({
+  ok: false,
+  status: "changed",
+  detail:
+    "the files changed while you were reading (the fingerprint you sent is not the one they have now): read again from the start",
+});
+
+export function proposalList(
+  deps: ResearchOpDeps,
+  params: { from?: number | undefined; fingerprint?: string | undefined } = {},
+  room?: number
+) {
   const list = listProposals(deps.projectRoot, {
     validate: proposalValidator(deps.researchSkillsDir),
+    listUnread: true,
   });
+  const fingerprint = fingerprintOf(list.folder, list.proposals, list.total, list.unreadNames);
+  if (params.fingerprint !== undefined && params.fingerprint !== fingerprint) return changed();
   const from = params.from ?? 0;
-  const shown = list.proposals.slice(from, from + L.proposals);
-  // exact: `total` counts the folders, not the entries read (an entry past the folder limit is not read at all)
-  const total = list.total ?? list.proposals.length;
-  return {
-    ok: true as const,
-    folder: list.folder.state,
-    ...(list.folder.state === "problem" ? { folderProblem: problemOf(list.folder.problem) } : {}),
-    proposals: shown.map((p) => ({
+  // the folders the reader went through, then the names of the ones past its limit (named, never read): the enumeration of
+  // names is bounded apart from the reading of what is in the folders
+  const entries = [
+    ...list.proposals.map((p) => ({
       name: p.name,
       latest: p.latest,
       standing: p.standing,
       waiting: p.waiting,
+      ...(p.maybeDecided ? { maybeDecided: p.maybeDecided } : {}),
       ...(p.problem ? { problem: p.problem.kind } : {}),
       ...(p.problem?.code ? { problemCode: p.problem.code } : {}),
       hasTable: p.table.state === "present",
     })),
-    from,
-    total,
-    /** Proposals past this answer (after `from + proposals.length`); continue with `from`. */
-    more: Math.max(0, total - from - shown.length),
-    /** The reader goes through the first 200 folders only: the ones past it are counted, never read. */
-    ...(list.truncated ? { unread: Math.max(0, total - list.proposals.length) } : {}),
-    note: PROPOSAL_UNTRUSTED,
-  };
+    ...(list.unreadNames ?? []).map((name) => ({
+      name,
+      latest: null,
+      standing: { state: "unknown" as const },
+      waiting: 0,
+      unread: true as const,
+      hasTable: false,
+    })),
+  ];
+  const shown = entries.slice(from, from + L.proposals);
+  // exact: `total` counts the folders, not the entries read (an entry past the folder limit is not read at all)
+  const total = list.total ?? list.proposals.length;
+  return finishAnswer(
+    {
+      ok: true as const,
+      folder: list.folder.state,
+      ...(list.folder.state === "problem"
+        ? { folderProblem: problemOf(list.folder.problem) }
+        : {}),
+      proposals: shown,
+      from,
+      total,
+      /** Proposals that this answer's `from + proposals.length` can still list; set by `finishAnswer`. */
+      more: 0,
+      /** The reader goes through the first 200 folders only: the ones past it are listed by name (`unread: true`), never read. */
+      ...(list.truncated ? { unread: Math.max(0, total - list.proposals.length) } : {}),
+      /** Folders whose names cannot be listed (past the name limit): counted, not listable. */
+      ...(total > entries.length ? { unlisted: total - entries.length } : {}),
+      fingerprint,
+      note: PROPOSAL_UNTRUSTED,
+    },
+    room
+  );
 }
 
 /**
@@ -128,21 +182,30 @@ export function proposalList(deps: ResearchOpDeps, params: { from?: number | und
  * value nested deeper than three levels is not dropped: it is one text, its JSON.
  */
 function flatten(card: ProposalCard): { name: string; text: string }[] {
+  return flattenValue(card, ["id", "kind"]);
+}
+
+/** The texts of an object as named fields (the goal object the same way as a card). */
+function flattenValue(
+  value: unknown,
+  skip: readonly string[] = []
+): { name: string; text: string }[] {
   const out: { name: string; text: string }[] = [];
-  const walk = (name: string, value: unknown, depth: number) => {
-    if (typeof value === "string") out.push({ name, text: value });
-    else if (value === null || typeof value === "boolean" || typeof value === "number")
-      out.push({ name, text: String(value) });
-    else if (depth < 3 && Array.isArray(value))
-      value.forEach((item, i) => {
+  const walk = (name: string, v: unknown, depth: number) => {
+    if (typeof v === "string") out.push({ name, text: v });
+    else if (v === null || typeof v === "boolean" || typeof v === "number")
+      out.push({ name, text: String(v) });
+    else if (depth < 3 && Array.isArray(v))
+      v.forEach((item, i) => {
         walk(`${name}.${i}`, item, depth + 1);
       });
-    else if (depth < 3 && typeof value === "object")
-      for (const [k, v] of Object.entries(value)) walk(`${name}.${k}`, v, depth + 1);
-    else if (value !== undefined) out.push({ name, text: JSON.stringify(value) });
+    else if (depth < 3 && typeof v === "object")
+      for (const [k, x] of Object.entries(v as object)) walk(`${name}.${k}`, x, depth + 1);
+    else if (v !== undefined) out.push({ name, text: JSON.stringify(v) });
   };
-  for (const [key, value] of Object.entries(card))
-    if (key !== "id" && key !== "kind") walk(key, value, 0);
+  if (value && typeof value === "object")
+    for (const [key, v] of Object.entries(value))
+      if (!skip.includes(key)) walk(key, v, 0);
   return out;
 }
 
@@ -207,10 +270,19 @@ export function proposalRead(
     offset?: number | undefined;
     list?: "cards" | "edges" | "waiting" | "rounds" | undefined;
     from?: number | undefined;
-  }
+    fingerprint?: string | undefined;
+  },
+  room?: number
 ) {
   const failure = (
-    status: "bad_name" | "not_found" | "too_many_entries" | "invalid" | "out_of_range" | "error",
+    status:
+      | "bad_name"
+      | "not_found"
+      | "too_many_entries"
+      | "invalid"
+      | "out_of_range"
+      | "changed"
+      | "error",
     detail: string
   ) => ({ ok: false as const, status, detail });
   if (!validProposalName(params.name))
@@ -237,6 +309,10 @@ export function proposalRead(
   }
   const read = readRound(deps.projectRoot, params.name, round, { validate, libraryJson });
   if (!read.ok) return failure(read.status === "bad_name" ? "bad_name" : read.status, read.detail);
+  // what the two files hold now: a reader paging through sends it back and learns that they changed under it
+  const fingerprint = fingerprintOf(round, read.proposal, read.record, read.latest);
+  if (params.fingerprint !== undefined && params.fingerprint !== fingerprint)
+    return failure("changed", changed().detail);
   const proposal: ProposalRound | null = read.proposal.state === "ok" ? read.proposal.value : null;
   const record = read.record.state === "ok" ? read.record.value : null;
   const from = params.from ?? 0;
@@ -244,24 +320,33 @@ export function proposalRead(
     params.card === undefined && params.list === list ? from : 0;
 
   if (params.card !== undefined) {
-    const card = proposal?.cards.find((c) => c.id === params.card);
     if (!proposal)
       return failure(
         "not_found",
         "this round's proposal cannot be read, so it has no cards to show"
       );
-    if (!card) return failure("not_found", `no card ${JSON.stringify(params.card)} in this round`);
-    const progress = progressOf(
-      record?.verifications.find((v) => v.id === card.id),
-      record?.conjectures.find((c) => c.id === card.id)
-    );
-    const flat = [...flatten(card), ...(progress?.texts ?? [])];
+    const card = proposal.cards.find((c) => c.id === params.card);
+    // `goal` (when no card has that id) is the proposal's goal object: its texts are read the same way
+    const goalAsCard = !card && params.card === "goal";
+    if (!card && !goalAsCard)
+      return failure("not_found", `no card ${JSON.stringify(params.card)} in this round`);
+    const progress = card
+      ? progressOf(
+          record?.verifications.find((v) => v.id === card.id),
+          record?.conjectures.find((c) => c.id === card.id)
+        )
+      : undefined;
+    const flat = [
+      ...(card ? flatten(card) : flattenValue(proposal.goal)),
+      ...(progress?.texts ?? []),
+    ];
+    const cardRef = card ? { id: card.id, kind: card.kind } : { id: "goal", kind: "goal" };
     if (params.field !== undefined) {
       const item = flat.find((f) => f.name === params.field);
       if (!item)
         return failure(
           "not_found",
-          `card ${card.id} has no text named ${JSON.stringify(params.field)}`
+          `card ${cardRef.id} has no text named ${JSON.stringify(params.field)}`
         );
       const offset = params.offset ?? 0;
       if (offset > item.text.length)
@@ -269,40 +354,55 @@ export function proposalRead(
           "out_of_range",
           `offset ${offset} is past the end of this text (${item.text.length} characters)`
         );
-      const to = takeEnd(item.text, offset, L.fieldSlice);
-      return {
-        ok: true as const,
-        name: params.name,
-        round,
-        card: card.id,
-        field: {
-          name: item.name,
-          chars: item.text.length,
-          from: offset,
-          to,
-          status: to < item.text.length ? ("partial" as const) : ("complete" as const),
-          text: item.text.slice(offset, to),
+      const { end: to, split } = takeSlice(item.text, offset, L.fieldSlice);
+      return finishAnswer(
+        {
+          ok: true as const,
+          name: params.name,
+          round,
+          card: cardRef.id,
+          field: {
+            name: item.name,
+            chars: item.text.length,
+            from: offset,
+            to,
+            status: to < item.text.length ? ("partial" as const) : ("complete" as const),
+            ...(split ? { splitInCharacter: true as const } : {}),
+            text: item.text.slice(offset, to),
+          },
+          fingerprint,
+          note: PROPOSAL_UNTRUSTED,
         },
-        note: `When field.status is "partial", the rest of this text is NOT read yet: call read again with the same card and field and offset = field.to. ${PROPOSAL_UNTRUSTED}`,
-      };
+        room
+      );
     }
     if (from > flat.length)
       return failure("out_of_range", `from ${from} is past the last text (${flat.length} texts)`);
     const page = flat.slice(from, from + L.fields);
-    return {
-      ok: true as const,
-      name: params.name,
-      round,
-      card: { id: card.id, kind: card.kind },
-      fields: page.map((f) => {
-        const part = clip(f.text, L.fieldShown);
-        return { name: f.name, chars: f.text.length, shown: part.shown, text: part.text };
-      }),
-      fieldsFrom: from,
-      fieldsTotal: flat.length,
-      ...(progress ? { progress: progress.facts } : {}),
-      note: `A text with shown < chars is cut: read the rest with field = its name and offset = shown. ${from + page.length < flat.length ? `This card has more texts: call read again with from = ${from + page.length}. ` : ""}${PROPOSAL_UNTRUSTED}`,
-    };
+    return finishAnswer(
+      {
+        ok: true as const,
+        name: params.name,
+        round,
+        card: cardRef,
+        fields: page.map((f) => {
+          const part = clip(f.text, L.fieldShown);
+          return {
+            name: f.name,
+            chars: f.text.length,
+            shown: part.shown,
+            ...(part.split ? { splitInCharacter: true as const } : {}),
+            text: part.text,
+          };
+        }),
+        fieldsFrom: from,
+        fieldsTotal: flat.length,
+        ...(progress ? { progress: progress.facts } : {}),
+        fingerprint,
+        note: PROPOSAL_UNTRUSTED,
+      },
+      room
+    );
   }
 
   const waitingAll = read.waiting;
@@ -314,66 +414,181 @@ export function proposalRead(
   const roundsFrom = pageOf("rounds");
   const goalText = proposal ? String((proposal.goal as { question?: unknown }).question ?? "") : "";
   const goal = clip(goalText, L.fieldShown);
+  const goalFlat = proposal ? flattenValue(proposal.goal) : [];
   const cardPage = cards.slice(cardsFrom, cardsFrom + L.cards);
   const edgePage = edges.slice(edgesFrom, edgesFrom + L.edges);
   const waitingPage = waitingAll.slice(waitingFrom, waitingFrom + L.waiting);
   const roundPage = read.rounds.slice(roundsFrom, roundsFrom + L.rounds);
-  const more = (shownFrom: number, page: number, total: number) =>
-    Math.max(0, total - shownFrom - page);
-  return {
-    ok: true as const,
-    name: params.name,
-    round,
-    latest: read.latest,
-    rounds: roundPage.map((r) => ({ round: r.round, proposal: r.proposal, record: r.record })),
-    roundsFrom,
-    roundsTotal: read.rounds.length,
-    goal: goal.text,
-    ...(goal.shown < goalText.length ? { goalChars: goalText.length } : {}),
-    proposal: stateOf(read.proposal),
-    record: stateOf(read.record),
-    handedOver: record?.handedOver ?? false,
-    cards: cardPage.map((card) => {
-      const v = record?.verifications.find((x) => x.id === card.id);
-      const c = record?.conjectures.find((x) => x.id === card.id);
-      const title = cut(
-        (typeof card.title === "string" && card.title) ||
-          (typeof card.claim === "string" && card.claim) ||
-          (typeof card.design === "string" && card.design) ||
-          (typeof card.summary === "string" && card.summary) ||
-          card.id,
-        L.title
-      );
-      return {
-        id: card.id,
-        kind: card.kind,
-        title,
-        ...(typeof card.cost === "string" ? { cost: card.cost } : {}),
-        ...(v || c ? { status: (v ?? c)?.status as string } : {}),
-        ...(c?.refuting ? { refuting: c.refuting } : {}),
-        ...(v?.on ? { on: cut(v.on, L.pointer) } : {}),
-        ...(read.library.cards[card.id] ? { library: read.library.cards[card.id] } : {}),
+  return finishAnswer(
+    {
+      ok: true as const,
+      name: params.name,
+      round,
+      latest: read.latest,
+      rounds: roundPage.map((r) => ({ round: r.round, proposal: r.proposal, record: r.record })),
+      roundsFrom,
+      roundsTotal: read.rounds.length,
+      goal: goal.text,
+      ...(goal.shown < goalText.length
+        ? {
+            goalChars: goalText.length,
+            goalShown: goal.shown,
+            ...(goal.split ? { goalSplitInCharacter: true as const } : {}),
+          }
+        : {}),
+      /** Every text of the goal object (`question`, `object`, `levers.0`, ...): read one with card = "goal", field = its name. */
+      goalFields: goalFlat.slice(0, L.fields).map((f) => ({ name: f.name, chars: f.text.length })),
+      goalFieldsTotal: goalFlat.length,
+      proposal: stateOf(read.proposal),
+      record: stateOf(read.record),
+      handedOver: record?.handedOver ?? false,
+      cards: cardPage.map((card) => {
+        const v = record?.verifications.find((x) => x.id === card.id);
+        const c = record?.conjectures.find((x) => x.id === card.id);
+        const title = cut(
+          (typeof card.title === "string" && card.title) ||
+            (typeof card.claim === "string" && card.claim) ||
+            (typeof card.design === "string" && card.design) ||
+            (typeof card.summary === "string" && card.summary) ||
+            card.id,
+          L.title
+        );
+        return {
+          id: card.id,
+          kind: card.kind,
+          title,
+          ...(typeof card.cost === "string" ? { cost: card.cost } : {}),
+          ...(v || c ? { status: (v ?? c)?.status as string } : {}),
+          ...(c?.refuting ? { refuting: c.refuting } : {}),
+          ...(v?.on ? { on: cut(v.on, L.pointer) } : {}),
+          ...(read.library.cards[card.id] ? { library: read.library.cards[card.id] } : {}),
+        };
+      }),
+      cardsFrom,
+      cardsTotal: cards.length,
+      edges: edgePage.map((e) => ({
+        from: e.from,
+        to: e.to,
+        role: e.role,
+        ...(e.outcome ? { outcome: e.outcome } : {}),
+      })),
+      edgesFrom,
+      edgesTotal: edges.length,
+      waiting: waitingPage.map((w) => {
+        if (w.type === "judgement" || w.type === "go") return w;
+        const part = clip(w.text, L.pointer * 2);
+        const maybe =
+          w.type === "decision" && w.maybeDecided !== undefined
+            ? clip(w.maybeDecided, L.pointer * 2)
+            : null;
+        return {
+          ...w,
+          ...(part.shown < w.text.length ? { text: part.text, chars: w.text.length } : {}),
+          ...(maybe && w.type === "decision" && maybe.shown < (w.maybeDecided ?? "").length
+            ? { maybeDecided: maybe.text, maybeDecidedChars: (w.maybeDecided ?? "").length }
+            : {}),
+        };
+      }),
+      waitingFrom,
+      waitingTotal: waitingAll.length,
+      library: read.library.state,
+      ...(read.truncated ? { truncated: true } : {}),
+      fingerprint,
+      note: PROPOSAL_UNTRUSTED,
+    },
+    room
+  );
+}
+
+// ---- one place for the lengths, the totals and where to read on --------------------------------------------- //
+
+const OVERVIEW_LISTS = ["cards", "edges", "waiting", "rounds", "fields"] as const;
+const size = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
+
+/**
+ * The answer shortened to the room the model's window has left: the tail of every list is halved until it fits and `listed`
+ * says how many of each were kept; a text slice is cut at a character boundary with `to` and `status` brought up to date.
+ * Nothing here says where to go on: {@link continuation} reads that off what is LEFT.
+ */
+function fit(answer: Record<string, unknown>, room: number | undefined): Record<string, unknown> {
+  if (room === undefined || size(answer) <= Math.max(2_000, room)) return answer;
+  const limit = Math.max(2_000, room);
+  let fitted = { ...answer };
+  const listed: Record<string, number> = {};
+  for (let guard = 0; guard < 12 && size(fitted) > limit; guard++) {
+    for (const key of [...OVERVIEW_LISTS, "proposals"]) {
+      const list = fitted[key];
+      if (Array.isArray(list) && list.length > 1) {
+        const kept = Math.ceil(list.length / 2);
+        fitted = { ...fitted, [key]: list.slice(0, kept) };
+        listed[key] = kept;
+      }
+    }
+    const field = fitted.field as
+      | { text: string; from: number; to: number; chars: number; status: string }
+      | undefined;
+    if (field && typeof field.text === "string" && size(fitted) > limit && field.text.length > 1) {
+      const { end, split } = takeSlice(field.text, 0, Math.floor(field.text.length / 2));
+      fitted = {
+        ...fitted,
+        field: {
+          ...field,
+          text: field.text.slice(0, end),
+          to: field.from + end,
+          status: "partial",
+          ...(split ? { splitInCharacter: true } : {}),
+        },
       };
-    }),
-    cardsFrom,
-    cardsTotal: cards.length,
-    edges: edgePage.map((e) => ({
-      from: e.from,
-      to: e.to,
-      role: e.role,
-      ...(e.outcome ? { outcome: e.outcome } : {}),
-    })),
-    edgesFrom,
-    edgesTotal: edges.length,
-    waiting: waitingPage.map((w) => {
-      if (w.type !== "decision") return w;
-      const part = clip(w.text, L.pointer * 2);
-      return part.shown < w.text.length ? { ...w, text: part.text, chars: w.text.length } : w;
-    }),
-    waitingFrom,
-    waitingTotal: waitingAll.length,
-    library: read.library.state,
-    ...(read.truncated ? { truncated: true } : {}),
-    note: `Lists end at the bound: where from + the list's length < its Total, read on with list = cards, edges, waiting or rounds and from = that sum (${more(cardsFrom, cardPage.length, cards.length) + more(edgesFrom, edgePage.length, edges.length) + more(waitingFrom, waitingPage.length, waitingAll.length) + more(roundsFrom, roundPage.length, read.rounds.length) > 0 ? "some do here" : "none here"}). Card texts: read one card with card = its id (full texts, its record entry; a text cut to shown < chars is read on with field and offset). ${PROPOSAL_UNTRUSTED}`,
-  };
+    }
+  }
+  return Object.keys(listed).length > 0 ? { ...fitted, listed } : fitted;
+}
+
+/**
+ * The ONE source of the reading-on guidance, computed from what the answer finally holds (after {@link fit}): `more`, `next`
+ * and the sentences of `note` all come from the lengths and totals of the lists that are left, so a shortened answer never
+ * points at a place that skips what it did not give.
+ */
+function continuation(answer: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...answer };
+  const base = PROPOSAL_UNTRUSTED;
+  const lenOf = (key: string): number => (Array.isArray(out[key]) ? (out[key] as unknown[]).length : 0);
+  const num = (key: string): number => (typeof out[key] === "number" ? (out[key] as number) : 0);
+  if (Array.isArray(out.proposals)) {
+    const next = num("from") + lenOf("proposals");
+    const more = Math.max(0, num("total") - num("unlisted") - next);
+    out.more = more;
+    out.note = `${more > 0 ? `More proposals follow: call list again with from = ${next}. ` : "No more proposals can be listed from here. "}${typeof out.unlisted === "number" && more === 0 ? `${out.unlisted} further folder names cannot be listed (past the name limit). ` : ""}${typeof out.unread === "number" ? "An entry with unread: true is only a name: read it with proposal read and its name. " : ""}${base}`;
+    return out;
+  }
+  if (typeof out.cardsTotal === "number") {
+    const next: { list: string; from: number }[] = [];
+    for (const list of ["cards", "edges", "waiting", "rounds"] as const) {
+      const at = num(`${list}From`) + lenOf(list);
+      if (at < num(`${list}Total`)) next.push({ list, from: at });
+    }
+    out.next = next;
+    const goalCut = typeof out.goalChars === "number";
+    out.note = `${next.length > 0 ? `Not yet read: ${next.map((n) => `list = ${n.list} with from = ${n.from}`).join("; ")} (call read again with that list and from). ` : "Every list is complete. "}${goalCut ? `The goal's question is cut: read the rest with card = "goal", field = "question", offset = ${out.goalShown}. ` : ""}Other texts of the goal (goalFields) and of a card are read with card and field. ${base}`;
+    return out;
+  }
+  if (typeof out.fieldsTotal === "number") {
+    const at = num("fieldsFrom") + lenOf("fields");
+    out.next = at < num("fieldsTotal") ? [{ from: at }] : [];
+    out.note = `A text with shown < chars is cut: read the rest with field = its name and offset = shown. ${at < num("fieldsTotal") ? `This card has more texts: call read again with the same card and from = ${at}. ` : ""}${base}`;
+    return out;
+  }
+  const field = out.field as { status?: string; to?: number } | undefined;
+  if (field && typeof field.to === "number") {
+    out.note =
+      field.status === "partial"
+        ? `The rest of this text is NOT read yet: call read again with the same card and field and offset = ${field.to}. ${base}`
+        : `This text is complete. ${base}`;
+  }
+  return out;
+}
+
+/** Shorten to the room, then say where to go on from what is left. */
+export function finishAnswer<T extends object>(answer: T, room?: number): T {
+  return continuation(fit(answer as Record<string, unknown>, room)) as T;
 }

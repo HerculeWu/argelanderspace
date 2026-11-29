@@ -38,7 +38,7 @@ describe("proposal.list", () => {
     const answer = proposalList(deps) as Json;
     expect(PROPOSAL_LIST_OPERATION.result.safeParse(answer).success).toBe(true);
     const tail = answer.proposals.find((p: Json) => p.name === "tail-widths");
-    expect(tail).toMatchObject({ latest: 2, waiting: 6, hasTable: true });
+    expect(tail).toMatchObject({ latest: 2, waiting: 8, maybeDecided: 1, hasTable: true });
     expect(answer.proposals.find((p: Json) => p.name === "not-yet").standing).toEqual({
       state: "no_record",
     });
@@ -75,6 +75,9 @@ describe("proposal.read", () => {
       refuting: "not met",
     });
     expect(answer.waiting.map((w: Json) => [w.type, w.group])).toEqual([
+      ["decision", 1],
+      ["decision", 1],
+      ["decision", 1],
       ["decision", 1],
       ["decision", 1],
       ["go", 1],
@@ -181,8 +184,8 @@ describe("the Copilot tool cuts to the room", () => {
     expect(JSON.stringify(fitted).length).toBeLessThan(JSON.stringify(answer).length);
     expect(fitted.listed.cards).toBe(fitted.cards.length);
     expect(fitted.cardsTotal).toBe(answer.cardsTotal);
-    expect(fitProposalAnswer(answer, undefined)).toBe(answer);
-    expect(fitProposalAnswer(answer, 10_000_000)).toBe(answer);
+    expect(fitProposalAnswer(answer, undefined)).toEqual(answer);
+    expect(fitProposalAnswer(answer, 10_000_000)).toEqual(answer);
   });
 });
 

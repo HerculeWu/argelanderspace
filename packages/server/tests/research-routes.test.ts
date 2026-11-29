@@ -85,8 +85,10 @@ describe("GET /api/research/proposals", () => {
     expect(by["tail-widths"]).toMatchObject({
       latest: 2,
       standing: { state: "judged", judged: 0, total: 5 },
-      // V1's two open items and its go, then C1 (a benchmark that V1 stands on), then C2
-      waiting: 6,
+      // V1's two open lines, its for_user item and Need that no line of the record repeats, its go, V3's Need, then C1 and C2;
+      // "which treatment is the control" is listed too, with the signed line that may have decided it, and counted apart
+      waiting: 8,
+      maybeDecided: 1,
       table: { state: "present" },
     });
     expect(by["not-yet"]).toMatchObject({ standing: { state: "no_record" } });
@@ -143,7 +145,7 @@ describe("GET /api/research/proposals/:name/rounds/:n", () => {
       ["C4", "open"],
       ["C5", "open"],
     ]);
-    expect(body.waiting).toEqual([
+    expect(body.waiting).toMatchObject([
       {
         type: "decision",
         group: 1,
@@ -156,6 +158,15 @@ describe("GET /api/research/proposals/:name/rounds/:n", () => {
         verification: "V1",
         text: "whether to keep the shift after removal or drop it → open",
       },
+      { type: "decision", verification: "V1", source: "for_user", text: "whether to keep the shift after removal or drop it" },
+      {
+        type: "decision",
+        verification: "V1",
+        source: "for_user",
+        text: "which treatment is the control",
+        maybeDecided: 'which treatment is the control — user, 2026-11-21: "T1 is the control."',
+      },
+      { type: "decision", verification: "V1", source: "need", text: "a storage allocation for 30 runs" },
       { type: "go", group: 1, verification: "V1" },
       {
         type: "decision",

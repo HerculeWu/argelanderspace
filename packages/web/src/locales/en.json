@@ -4008,6 +4008,7 @@
     },
     "waiting": {
       "count": "{{n}} waiting on you",
+      "countMaybe": "{{open}} waiting on you, {{maybe}} listed with a note that the record may have decided them",
       "none": "Nothing is waiting on you.",
       "olderRound": "Only the highest round, round {{n}}, has things waiting on you; this one is an earlier round.",
       "group1": "Decisions holding a Verification",
@@ -4016,9 +4017,13 @@
       "kind": {
         "decision": "Decision",
         "go": "go",
+        "go_check": "Check the go",
         "judgement": "Judgement"
       },
       "goText": "this costly Verification has no go yet",
+      "goCheckText": "The record has this as the go, but the words read as if the user did not agree: {{line}}",
+      "maybeDecided": "A line of the record may have decided this one: {{line}}",
+      "maybeCount": "{{n}} more listed with a note that the record may have decided them",
       "source": {
         "for_user": "For the user to decide",
         "need": "Need not met"

@@ -4008,6 +4008,7 @@
     },
     "waiting": {
       "count": "{{n}} 项在等你",
+      "countMaybe": "{{open}} 项在等你，另有 {{maybe}} 项标注「记录里可能已决定」",
       "none": "没有等你处理的事。",
       "olderRound": "只有最高的第 {{n}} 轮有事在等你；这一轮是早先的轮次，只读。",
       "group1": "卡住 Verification 的决定",
@@ -4016,9 +4017,13 @@
       "kind": {
         "decision": "决定",
         "go": "go",
+        "go_check": "请核对 go",
         "judgement": "判定"
       },
       "goText": "昂贵的 Verification 还没有 go",
+      "goCheckText": "请核对：这一行记成了 go，但话里像是没同意：{{line}}",
+      "maybeDecided": "记录里有一行可能已决定它：{{line}}",
+      "maybeCount": "另有 {{n}} 项列出，并标注记录里可能已决定它们",
       "source": {
         "for_user": "留给用户决定",
         "need": "未满足的 Need"

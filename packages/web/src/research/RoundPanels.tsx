@@ -418,8 +418,10 @@ const GROUPS = [1, 2, 3] as const;
 export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelect: (id: string) => void }) {
   const { t } = useTranslation();
   if (items.length === 0) return <p className="rs-muted rs-pad">{t("research.waiting.none")}</p>;
+  const maybe = items.filter((item) => item.type === "decision" && item.maybeDecided !== undefined).length;
   return (
     <div className="rs-waiting" data-ui="research-waiting">
+      {maybe > 0 && <p className="rs-muted rs-pad" data-ui="research-waiting-maybe-count">{t("research.waiting.maybeCount", { n: maybe })}</p>}
       {GROUPS.map((group) => {
         const mine = items.filter((item) => item.group === group);
         if (mine.length === 0) return null;
@@ -431,8 +433,9 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
             <ul className="rs-waiting-items">
               {mine.map((item) => {
                 const target = item.type === "judgement" ? item.conjecture : item.verification;
+                const textOf = item.type === "decision" || item.type === "go_check" ? item.text : "";
                 return (
-                  <li key={`${item.type}:${target}:${item.type === "decision" ? item.text : ""}`}>
+                  <li key={`${item.type}:${target}:${textOf}`}>
                     <button type="button" className="rs-waiting-item" onClick={() => onSelect(target)} data-ui="research-waiting-item" data-ui-key={`${item.type}:${target}`}>
                       <span className="rs-waiting-kind">{t(`research.waiting.kind.${item.type}`)}</span>
                       <span className="mono rs-waiting-id">{target}</span>
@@ -444,6 +447,10 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
                       )}
                       {item.type === "decision" && <span className="rs-waiting-text">{item.text}</span>}
                       {item.type === "go" && <span className="rs-waiting-text">{t("research.waiting.goText")}</span>}
+                      {item.type === "go_check" && <span className="rs-waiting-text" data-ui="research-waiting-go-check">{t("research.waiting.goCheckText", { line: item.text })}</span>}
+                      {item.type === "decision" && item.maybeDecided !== undefined && (
+                        <span className="rs-waiting-maybe" data-ui="research-waiting-maybe">{t("research.waiting.maybeDecided", { line: item.maybeDecided })}</span>
+                      )}
                     </button>
                   </li>
                 );

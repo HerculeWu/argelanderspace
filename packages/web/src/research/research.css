@@ -17,7 +17,7 @@
 .rs-standing-judged, .rs-standing-handed_over { color: var(--text-dim); }
 .rs-standing-unknown { color: var(--warn); }
 .rs-proposal .rs-count { position: absolute; right: 8px; top: 8px; }
-.rs-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rs-count { display: inline-grid; grid-auto-flow: column; gap: 3px; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .rs-tab-label { display: inline-flex; align-items: center; gap: 6px; }
 
 /* main */
@@ -179,4 +179,6 @@
   .rs-canvas { min-height: 320px; }
 }
 
+.rs-count-maybe { font-weight: 500; opacity: 0.8; }
+.rs-waiting-maybe { display: block; font-size: var(--fs-xs); color: var(--text-faint); border-left: 2px solid var(--line); padding-left: 6px; margin-top: 2px; }
 .rs-waiting-source { font-size: var(--fs-xs); color: var(--text-faint); }

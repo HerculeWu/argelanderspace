@@ -649,7 +649,8 @@ test("a reading larger than the room left is read in parts by the tool, never re
   // and tool schemas (+2376 tokens at 4/7), which left no room for one whole part. Shifted by the same amount.
   // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 58376 -> 59370
   // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 59370 -> 59768
-  model.contextWindow = 59_768;
+  // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 59768 -> 60137
+  model.contextWindow = 60_137;
   model.maxTokens = 1024;
   try {
     script = [() => read(), () => ({ text: "x" })];
@@ -808,7 +809,8 @@ test("a reading larger than the model's window is sent in parts as a message, wi
     .find((candidate) => candidate.id === "gpt-4.1");
   if (!model) throw new Error("fixture model");
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
-  model.contextWindow = 56_000;
+  // 56 000 held through the first two rounds of ticket 12; the third round's +645 B of footprint (x 4/7 = +369) left it no room for one whole part: 56000 -> 56369
+  model.contextWindow = 56_369;
   model.maxTokens = 1024;
   try {
     const context = page(readerPage());

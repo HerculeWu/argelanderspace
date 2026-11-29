@@ -30,6 +30,8 @@ export const TABLE_FILE = "table.md";
 export const RESEARCH_LIMITS = {
   /** Proposal folders listed; more are not read (the answer says so). */
   maxProposals: 200,
+  /** Folder NAMES enumerated past the ones read (asked for by the operations only): a name is not a read of its folder. */
+  maxProposalNames: 5000,
   /** Entries examined in one proposal's folder; more are not read (the answer says so). */
   maxEntries: 500,
   /** The most a round file, a record or the table may weigh to be read: 32 MiB, as the reference counter's. */
@@ -227,11 +229,34 @@ export const WaitingDecisionSchema = z
     source: z.enum(["record", "for_user", "need"]).optional(),
     /** A Need that names other Verifications of the round (`V2`): the item is listed and says it may wait on them. */
     waitingOn: z.array(z.string()).optional(),
+    /**
+     * A line of the record's **Decided** that is signed by the user, has no open marker and mentions this item: it MAY have
+     * decided it (the line, verbatim). The item stays listed; only a line that repeats the item letter for letter takes it
+     * out of the list (core `research/waiting.ts`).
+     */
+    maybeDecided: z.string().optional(),
+    /** The card field this item's text is read from (`for_user.0`, `needs.1.text`, `progress.decided.2`), to read it whole. */
+    field: z.string().optional(),
+    /** Where the line of `maybeDecided` is read whole: `progress.decided.N`. */
+    maybeDecidedField: z.string().optional(),
   })
   .strict();
 export const WaitingItemSchema = z.discriminatedUnion("type", [
   WaitingDecisionSchema,
   z.object({ type: z.literal("go"), group: z.literal(1), verification: z.string() }).strict(),
+  /**
+   * The record has the go (`go — user, <date>`), but the user's words in that line read like a refusal: a prompt to check
+   * it. The line still counts as the go.
+   */
+  z
+    .object({
+      type: z.literal("go_check"),
+      group: z.literal(1),
+      verification: z.string(),
+      text: z.string(),
+      field: z.string().optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal("judgement"),
@@ -287,8 +312,12 @@ export const ProposalEntrySchema = z
     /** The highest round number, whatever state its files are in. */
     latest: z.number().int().nullable(),
     standing: RoundStandingSchema,
-    /** How many things wait on the user in the highest round. */
+    /**
+     * How many things wait on the user in the highest round and have no line of the record that may have decided them
+     * (`maybeDecided` counts the ones that have: they are listed too; core `research/waiting.ts`).
+     */
     waiting: z.number().int(),
+    maybeDecided: z.number().int().optional(),
     /** The highest round's conjectures by status (for a bar), when its record was taken. */
     conjectures: z.record(z.string(), z.number().int()).optional(),
     /** `table.md`: present (its size), absent, or why it is not taken. */
@@ -317,6 +346,11 @@ export const ProposalListResultSchema = z
     truncated: z.boolean(),
     /** How many proposal folders `proposals/` holds (exact; listed or not). Absent when it could not be listed. */
     total: z.number().int().optional(),
+    /**
+     * Only when asked for (`ResearchReadOptions.listUnread`): the names of the folders past the ones read, in order, at
+     * most `RESEARCH_LIMITS.maxProposalNames` of them (`total` says whether the list is the whole rest).
+     */
+    unreadNames: z.array(z.string()).optional(),
   })
   .strict();
 export type ProposalListResult = z.infer<typeof ProposalListResultSchema>;
@@ -467,7 +501,9 @@ export const ResearchPageSchema = z
         latest: z.number().int().nonnegative().nullable(),
         proposalFile: z.string().max(40),
         recordFile: z.string().max(40),
+        /** Items with no line of the record that may have decided them; `maybeDecided` counts the listed others. */
         waiting: z.number().int().nonnegative(),
+        maybeDecided: z.number().int().nonnegative().optional(),
         judged: z
           .object({ judged: z.number().int().nonnegative(), total: z.number().int().nonnegative() })
           .strict()
