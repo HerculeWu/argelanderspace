@@ -7,11 +7,12 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ArgumentGraphSchema } from "@argelanderspace/contracts";
+import { sharedArgumentProblems } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+  argumentFilePath,
   disk,
-  fileOf,
+  endOf,
   H,
   type Loose,
   setup,
@@ -88,13 +89,16 @@ function followNotes(sink: {
           },
         };
       }
-      if (field.name.startsWith("sources.")) {
-        const index = Number(/^sources\.(\d+)/.exec(field.name)?.[1]);
-        field.into.sources[index] = {
-          ...(field.into.sources[index] ?? {}),
-          text: (field.into.sources[index]?.text ?? "") + field.acc,
-          ...(result.field.target ? { target: result.field.target } : {}),
-        };
+      const source = /^sources\.(\d+)$/.exec(field.name);
+      const ground = /^grounds\.(\d+)(\.source)?$/.exec(field.name);
+      if (source) {
+        const index = Number(source[1]);
+        field.into.sources[index] = (field.into.sources[index] ?? "") + field.acc;
+      } else if (ground) {
+        const at = Number(ground[1]);
+        const item = field.into.grounds[at] ?? { text: "", source: "" };
+        field.into.grounds[at] = item;
+        item[ground[2] ? "source" : "text"] += field.acc;
       } else field.into[field.name] += field.acc;
       sink.pending.delete(`${field.id}|${field.name}`);
       field = null;
@@ -106,10 +110,14 @@ function followNotes(sink: {
         sink.edges.set(i, result.edges[i - result.edgesBatch.from]);
       for (const clip of (result.batch.clipped ?? []) as Loose[]) {
         const target = result.arguments.find((a: Loose) => a.id === clip.id) as Loose;
-        if (clip.field === "sources") {
+        if (clip.field === "sources" || clip.field === "grounds") {
           for (let n = clip.shown; n < clip.chars; n++) {
-            jobs.push({ id: clip.id, name: `sources.${n}`, at: 0, into: target });
-            sink.pending.add(`${clip.id}|sources.${n}`);
+            const names =
+              clip.field === "sources" ? [`sources.${n}`] : [`grounds.${n}`, `grounds.${n}.source`];
+            for (const name of names) {
+              jobs.push({ id: clip.id, name, at: 0, into: target });
+              sink.pending.add(`${clip.id}|${name}`);
+            }
           }
         } else {
           jobs.push({ id: clip.id, name: clip.field, at: clip.shown, into: target });
@@ -137,23 +145,33 @@ function followNotes(sink: {
 
 describe("a Chinese graph in a real window", () => {
   const seed = (unit: string) => {
-    const ids = Array.from({ length: 12 }, (_, i) => `a${i}`);
-    const graph = ArgumentGraphSchema.parse({
+    const ids = Array.from({ length: 12 }, (_, i) => `r-a${i}`);
+    const graph = {
       version: 1,
-      rev: 2,
-      work_id: WORK,
-      arguments: ids.map((id) => ({
-        id,
-        title: `论证 ${id}`,
-        claim: repeatTo(unit, 3000),
-        grounds: repeatTo(unit, 600),
-        warrant: repeatTo(unit, 400),
-        sources: [{ text: repeatTo(unit, 300), target: { doc_id: "d1", anchor: "第三节" } }],
-      })),
+      paper: { id: "author1", title: "A paper" },
+      arguments: [
+        ...ids.map((id) => ({
+          id,
+          kind: "result",
+          title: `论证 ${id}`,
+          claim: repeatTo(unit, 3000),
+          grounds: [{ text: repeatTo(unit, 600), source: "第三节" }],
+          warrant: repeatTo(unit, 400),
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [repeatTo(unit, 300)],
+          cites: [],
+        })),
+        endOf(),
+      ],
+      figures: [],
       edges: ids.slice(1).map((id, i) => ({ from: id, to: ids[i], role: "grounds" })),
-    });
-    mkdirSync(dirname(fileOf()), { recursive: true });
-    writeFileSync(fileOf(), JSON.stringify(graph, null, 2));
+    };
+    expect(sharedArgumentProblems(graph)).toEqual([]);
+    mkdirSync(dirname(argumentFilePath()), { recursive: true });
+    writeFileSync(argumentFilePath(), JSON.stringify(graph, null, 2));
   };
   const walkIt = async (tokens: number) => {
     const sink = {
@@ -227,18 +245,35 @@ describe("a Chinese graph in a real window", () => {
     }
 
   test("a window with almost no room left gets an honest capacity gap, and the task still completes", async () => {
-    const ids = Array.from({ length: 12 }, (_, i) => `a${i}`);
-    const graph = ArgumentGraphSchema.parse({
+    const ids = Array.from({ length: 12 }, (_, i) => `r-a${i}`);
+    const graph = {
       version: 1,
-      rev: 2,
-      work_id: WORK,
-      arguments: ids.map((id) => ({ id, title: `论证 ${id}`, claim: repeatTo(CJK, 3000) })),
+      paper: { id: "author1", title: "A paper" },
+      arguments: [
+        ...ids.map((id) => ({
+          id,
+          kind: "result",
+          title: `论证 ${id}`,
+          claim: repeatTo(CJK, 3000),
+          grounds: [{ text: "evidence", source: "Section 1" }],
+          warrant: "rule",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+        })),
+        endOf(),
+      ],
+      figures: [],
       edges: [],
-    });
-    mkdirSync(dirname(fileOf()), { recursive: true });
-    writeFileSync(fileOf(), JSON.stringify(graph, null, 2));
-    // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7) + 1715 (sci-skills-alignment ticket 08: the argument_library tool, footprint +3002 B x 4/7) + 139 (its repair round: the tool's parameter schema got the bounds of the catalog's zod, footprint +243 B x 4/7, final footprint 86667 B) + 175 (its second repair round: the tool description tells the new read fields, footprint +306 B x 4/7, final footprint 86973 B): the instruction and tool schemas take almost all of it
-    await withWindow(Number(process.env.GAP_WINDOW ?? 48_383), async () => {
+    };
+    expect(sharedArgumentProblems(graph)).toEqual([]);
+    mkdirSync(dirname(argumentFilePath()), { recursive: true });
+    writeFileSync(argumentFilePath(), JSON.stringify(graph, null, 2));
+    // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7) + 1715 (sci-skills-alignment ticket 08: the argument_library tool, footprint +3002 B x 4/7) + 139 (its repair round: the tool's parameter schema got the bounds of the catalog's zod, footprint +243 B x 4/7, final footprint 86667 B) + 175 (its second repair round: the tool description tells the new read fields, footprint +306 B x 4/7, footprint 86973 B) + 328 (sci-skills-alignment ticket 05: the argument tool in the shared schema, footprint +574 B x 4/7) + 19 (its fix round: the argument prompt names read_legacy, footprint +34 B x 4/7); both tickets merged, final footprint 87581 B: the instruction and tool schemas take almost all of it
+    await withWindow(Number(process.env.GAP_WINDOW ?? 48_730), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

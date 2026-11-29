@@ -1,15 +1,26 @@
 /**
- * The argument graph in the operation catalog (release-0.2 ticket 08): the business operations the Copilot `argument`
- * tool and the page share, now also `argelanderspace argument <op>`. Both paths (the running workbench's route and the
- * command's own process) answer alike; a write on a stale rev is a conflict that carries the latest graph; replacing or
- * clearing a graph that has arguments waits for the user's card - approved, denied, withdrawn, expired - and with no
- * workbench is refused without writing. The Copilot side of the same operations is `argument-operations-parity.test.ts`.
+ * The argument graph in the operation catalog (release-0.2 ticket 08; the shared schema, sci-skills alignment ticket 05):
+ * the business operations the Copilot `argument` tool and the CLI share. Both paths (the running workbench's route and
+ * the command's own process) answer alike; a write on a stale fingerprint is a conflict that carries the latest file; a
+ * file that does not fit the schema, or whose `paper.id` is not the cite key, writes nothing; replacing or clearing a
+ * graph that exists waits for the user's card - approved, denied, withdrawn, expired - and with no workbench is refused
+ * without writing. The Copilot side of the same operations is `argument-operations-parity.test.ts`.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OPERATION_CATALOG } from "@argelanderspace/contracts";
-import { argumentGraphPath, libraryPaths, loadArgumentGraph } from "@argelanderspace/core";
+import { argumentGraphPath, libraryPaths, readArgumentFolder } from "@argelanderspace/core";
 import { afterEach, expect, test } from "vitest";
 import { ExternalRequestQueue } from "../src/external-requests.js";
 import {
@@ -22,8 +33,11 @@ import {
   runOnWorkbench,
 } from "../src/index.js";
 import { isolatedGlobalDirs, stubSources } from "./helpers.js";
+import { REPO_SCI_SKILLS } from "./sci-fixture.js";
 
+/** The fixture library's `arxiv:2603.03522`; its cite key names the argument folder. */
 const WORK = "arxiv:2603.03522";
+const KEY = "huisjes2025";
 const roots: string[] = [];
 const servers: RunningServer[] = [];
 
@@ -43,27 +57,54 @@ function fixtureDataDir(): string {
   );
   return dir;
 }
+const rootOf = (dir: string) => join(dir, "..");
 
-const draft = (title: string) => ({
-  title,
-  claim: `claim of ${title}`,
-  grounds: `grounds of ${title}`,
-  warrant: `warrant of ${title}`,
+const card = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  kind: id.slice(0, 1) === "e" ? "end" : id.slice(0, 1) === "n" ? "native" : "result",
+  title: `title of ${id}`,
+  claim: `claim of ${id}`,
+  grounds: [{ text: `grounds of ${id}`, source: "Section 1" }],
+  warrant: `warrant of ${id}`,
+  warrant_implicit: false,
+  backing: "",
+  qualifier: "",
+  rebuttal: "",
+  sources: [],
+  cites: [],
+  ...(id.startsWith("e-")
+    ? { rank: "main", sentence: `the line of ${id}`, reader: `for a reader: ${id}` }
+    : {}),
+  ...extra,
 });
+/** A body for `replace`: result cards `r-<ids>`, each feeding the next, and the main End `e-top`. */
 const body = (...ids: string[]) => ({
-  arguments: ids.map((id) => ({ id, ...draft(id) })),
-  edges: ids.slice(1).map((id, i) => ({ from: id, to: ids[i], role: "grounds" })),
+  arguments: [...ids.map((id) => card(`r-${id}`)), card("e-top")],
+  edges: [...ids.map((id) => `r-${id}`), "e-top"]
+    .slice(1)
+    .map((to, i) => ({ from: `r-${ids[i]}`, to, role: "grounds" })),
 });
+const filePath = (dir: string) => join(dir, "argument-library", KEY, "argument.json");
 const fileText = (dir: string) => {
   try {
-    return readFileSync(argumentGraphPath(dir, WORK), "utf8");
+    return readFileSync(filePath(dir), "utf8");
   } catch {
     return "";
   }
 };
+const idsOf = (dir: string) =>
+  readArgumentFolder(dir, KEY).argument?.file.arguments.map((a) => a.id) ?? [];
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const resultOf = (id: string) => OPERATION_CATALOG.find((op) => op.id === id)?.result;
 /** A CLI command has no memory of an earlier one: a runtime per call. */
-const inProcess = (dir: string) => createLocalOperationRuntime(libraryPaths(dir));
+const inProcess = (dir: string) =>
+  createLocalOperationRuntime(
+    libraryPaths(dir),
+    {},
+    {
+      sciScripts: { researchSkillsDir: REPO_SCI_SKILLS, projectRoot: rootOf(dir) },
+    }
+  );
 // biome-ignore lint/suspicious/noExplicitAny: answers are read by shape, field by field
 type Answer = Record<string, any>;
 
@@ -88,6 +129,8 @@ async function workbench(dir: string) {
     webDist: null,
     deps: { makeSources: () => stubSources() },
     operationToken: token,
+    researchSkillsDir: REPO_SCI_SKILLS,
+    projectRoot: rootOf(dir),
   });
   servers.push(srv);
   const port = await srv.ready();
@@ -99,6 +142,9 @@ test("the catalog holds the argument operations, and not the interface actions o
   expect(names).toEqual([
     "open",
     "read",
+    "read_reading",
+    "read_legacy",
+    "check",
     "create",
     "update",
     "delete",
@@ -107,6 +153,7 @@ test("the catalog holds the argument operations, and not the interface actions o
     "remove_edge",
     "replace",
     "clear",
+    "write_reading",
   ]);
   for (const ui of ["select", "exit", "guide", "select_argument", "exit_argument_graph"])
     expect(names).not.toContain(ui);
@@ -120,69 +167,255 @@ test("the workbench's route and the command's own process answer alike, answers 
   const viaRouteDir = fixtureDataDir();
   const localDir = fixtureDataDir();
   const { port, token } = await workbench(viaRouteDir);
-  const steps: [string, Record<string, unknown>][] = [
-    ["argument.read", { workId: WORK }],
-    ["argument.create", { workId: WORK, expectedRev: 0, id: "a", argument: draft("A") }],
-    ["argument.create", { workId: WORK, expectedRev: 1, id: "b", argument: draft("B") }],
-    ["argument.add_edge", { workId: WORK, expectedRev: 2, from: "a", to: "b", role: "grounds" }],
+  // A first replace on a Work without a file needs no card; the rest chain on the fingerprints it gives.
+  const first = await run(localDir, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: null,
+    graph: body("a", "b"),
+  });
+  await runOnWorkbench(
+    { port, token },
+    {
+      id: "argument.replace",
+      params: { workId: WORK, expectedFingerprint: null, graph: body("a", "b") },
+    }
+  );
+  const fp0 = first.fingerprint as string;
+  expect(fileText(viaRouteDir)).toBe(fileText(localDir));
+  const fp: Record<string, string> = {};
+  const steps: [string, (f: (n: string) => string) => Record<string, unknown>][] = [
+    ["argument.read", () => ({ workId: WORK })],
+    [
+      "argument.create",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("0"),
+        id: "r-c",
+        argument: {
+          kind: "result",
+          title: "C",
+          claim: "c",
+          warrant: "w",
+          grounds: [{ text: "g" }],
+        },
+      }),
+    ],
+    [
+      "argument.add_edge",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("1"),
+        from: "r-c",
+        to: "r-a",
+        role: "warrant",
+      }),
+    ],
     // refused edits: nothing written, same words
-    ["argument.add_edge", { workId: WORK, expectedRev: 3, from: "a", to: "b", role: "grounds" }],
-    ["argument.add_edge", { workId: WORK, expectedRev: 3, from: "a", to: "a", role: "warrant" }],
-    ["argument.update", { workId: WORK, expectedRev: 3, id: "ghost", patch: { claim: "x" } }],
-    ["argument.update", { workId: WORK, expectedRev: 3, id: "a", patch: { title: "   " } }],
-    // a stale rev is a conflict that carries the latest graph
-    ["argument.update", { workId: WORK, expectedRev: 1, id: "a", patch: { claim: "x" } }],
-    ["argument.update", { workId: WORK, expectedRev: 3, id: "a", patch: { claim: "new claim" } }],
-    ["argument.read", { workId: WORK }],
-    ["argument.read", { workId: WORK, ids: ["a", "ghost"] }],
-    ["argument.read", { workId: WORK, ids: ["a"], field: "claim", offset: 4 }],
-    ["argument.read", { workId: WORK, ids: ["a"], field: "claim", offset: 9999 }],
-    ["argument.read", { workId: WORK, field: "claim" }],
-    ["argument.remove_edge", { workId: WORK, expectedRev: 4, from: "a", to: "b", role: "grounds" }],
-    ["argument.remove_edge", { workId: WORK, expectedRev: 5, from: "a", to: "b", role: "grounds" }],
-    ["argument.delete", { workId: WORK, expectedRev: 5, id: "b" }],
-    ["argument.read", { workId: "no-such-work" }],
-    ["argument.create", { workId: "no-such-work", expectedRev: 0, argument: draft("Z") }],
+    [
+      "argument.add_edge",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("2"),
+        from: "r-c",
+        to: "r-a",
+        role: "warrant",
+      }),
+    ],
+    [
+      "argument.add_edge",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("2"),
+        from: "r-a",
+        to: "r-a",
+        role: "warrant",
+      }),
+    ],
+    [
+      "argument.update",
+      (f) => ({ workId: WORK, expectedFingerprint: f("2"), id: "ghost", patch: { claim: "x" } }),
+    ],
+    [
+      "argument.update",
+      (f) => ({ workId: WORK, expectedFingerprint: f("2"), id: "r-a", patch: { title: "   " } }),
+    ],
+    ["argument.delete", (f) => ({ workId: WORK, expectedFingerprint: f("2"), id: "e-top" })],
+    // a stale fingerprint is a conflict that carries the latest file
+    [
+      "argument.update",
+      () => ({ workId: WORK, expectedFingerprint: fp0, id: "r-a", patch: { claim: "x" } }),
+    ],
+    [
+      "argument.update",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("2"),
+        id: "r-a",
+        patch: { claim: "new claim" },
+      }),
+    ],
+    ["argument.read", () => ({ workId: WORK })],
+    ["argument.read", () => ({ workId: WORK, ids: ["r-a", "ghost"] })],
+    ["argument.read", () => ({ workId: WORK, ids: ["r-a"], field: "claim", offset: 4 })],
+    ["argument.read", () => ({ workId: WORK, ids: ["r-a"], field: "grounds.0.source" })],
+    ["argument.read", () => ({ workId: WORK, ids: ["r-a"], field: "claim", offset: 9999 })],
+    ["argument.read", () => ({ workId: WORK, field: "claim" })],
+    ["argument.read_reading", () => ({ workId: WORK })],
+    [
+      "argument.write_reading",
+      () => ({ workId: WORK, expectedFingerprint: null, reading: { paper: { title: "A paper" } } }),
+    ],
+    [
+      "argument.write_reading",
+      () => ({ workId: WORK, expectedFingerprint: null, reading: { paper: { title: "A paper" } } }),
+    ],
+    ["argument.read_reading", () => ({ workId: WORK })],
+    ["argument.check", () => ({ workId: WORK })],
+    ["argument.read_legacy", () => ({ workId: WORK })],
+    [
+      "argument.remove_edge",
+      (f) => ({
+        workId: WORK,
+        expectedFingerprint: f("last"),
+        from: "r-a",
+        to: "r-b",
+        role: "grounds",
+      }),
+    ],
+    ["argument.delete", (f) => ({ workId: WORK, expectedFingerprint: f("last"), id: "r-b" })],
+    ["argument.read", () => ({ workId: "no-such-work" })],
+    [
+      "argument.create",
+      () => ({
+        workId: "no-such-work",
+        expectedFingerprint: null,
+        argument: { kind: "result", title: "Z" },
+      }),
+    ],
   ];
-  for (const [id, params] of steps) {
-    const viaRoute = await runOnWorkbench({ port, token }, { id, params });
-    const alone = await run(localDir, id, params);
+  fp["0"] = fp0;
+  const f = (n: string) => fp[n] as string;
+  for (const [i, [id, params]] of steps.entries()) {
+    const given = params(f);
+    const viaRoute = await runOnWorkbench({ port, token }, { id, params: given });
+    const alone = await run(localDir, id, given);
     expect(viaRoute.status, id).toBe(200);
-    expect(viaRoute.body, `${id} ${JSON.stringify(params)}`).toEqual(
+    expect(viaRoute.body, `${i} ${id} ${JSON.stringify(given)}`).toEqual(
       JSON.parse(JSON.stringify(alone))
     );
     expect(resultOf(id)?.safeParse(viaRoute.body).success).toBe(true);
+    // the fingerprint a write answers is the next write's; "last" is whatever the latest write answered
+    if (
+      alone.ok === true &&
+      typeof alone.fingerprint === "string" &&
+      id !== "argument.read_reading" &&
+      id !== "argument.write_reading" &&
+      id !== "argument.check"
+    ) {
+      if (id === "argument.create") fp["1"] = alone.fingerprint;
+      if (id === "argument.add_edge" && i === 2) fp["2"] = alone.fingerprint;
+      fp.last = alone.fingerprint;
+    }
   }
-  // Both ended on the same file.
+  // Both ended on the same files.
   expect(fileText(viaRouteDir)).toBe(fileText(localDir));
-  expect(loadArgumentGraph(localDir, WORK).arguments.map((a) => a.id)).toEqual(["a"]);
+  expect(idsOf(localDir)).toEqual(["r-a", "e-top", "r-c"]);
 });
 
-test("a stale rev is a conflict: nothing written, the latest graph in the answer; a fresh rev then succeeds", async () => {
+test("a stale fingerprint is a conflict: nothing written, the latest file in the answer; a fresh one then succeeds", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.create", {
+  const first = await run(dir, "argument.replace", {
     workId: WORK,
-    expectedRev: 0,
-    id: "a",
-    argument: draft("A"),
+    expectedFingerprint: null,
+    graph: body("a"),
   });
   const before = fileText(dir);
   const stale = await run(dir, "argument.create", {
     workId: WORK,
-    expectedRev: 0,
-    id: "b",
-    argument: draft("B"),
+    expectedFingerprint: null,
+    id: "r-b",
+    argument: { kind: "result", title: "B", claim: "b", warrant: "w", grounds: [{ text: "g" }] },
   });
-  expect(stale).toMatchObject({ ok: false, status: "conflict", currentRev: 1 });
-  expect(stale.latest.arguments.map((a: { id: string }) => a.id)).toEqual(["a"]);
+  expect(stale).toMatchObject({
+    ok: false,
+    status: "conflict",
+    currentFingerprint: first.fingerprint,
+  });
+  expect(stale.latest.arguments.map((a: { id: string }) => a.id)).toEqual(["r-a", "e-top"]);
   expect(fileText(dir)).toBe(before);
   const fresh = await run(dir, "argument.create", {
     workId: WORK,
-    expectedRev: stale.currentRev,
-    id: "b",
-    argument: draft("B"),
+    expectedFingerprint: stale.currentFingerprint,
+    id: "r-b",
+    argument: { kind: "result", title: "B", claim: "b", warrant: "w", grounds: [{ text: "g" }] },
   });
-  expect(fresh).toMatchObject({ ok: true, status: "ok", rev: 2, id: "b" });
+  expect(fresh).toMatchObject({ ok: true, status: "ok", id: "r-b", counts: { arguments: 3 } });
+});
+
+test("a file that does not fit the schema, or names another paper, writes nothing, on either path", async () => {
+  const dir = fixtureDataDir();
+  const { port, token } = await workbench(dir);
+  for (const via of ["alone", "route"] as const) {
+    const ask = (id: string, params: Record<string, unknown>) =>
+      via === "alone"
+        ? run(dir, id, params)
+        : runOnWorkbench({ port, token }, { id, params }).then((r) => r.body as Answer);
+    const noEnd = await ask("argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: { arguments: [card("r-a")], edges: [] },
+    });
+    expect(noEnd).toMatchObject({ ok: false, status: "invalid" });
+    expect(JSON.stringify(noEnd.issues)).toContain("main");
+    const wrongPaper = await ask("argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: { ...body("a"), paper: { id: "another-paper", title: "T" } },
+    });
+    expect(wrongPaper).toMatchObject({ ok: false, status: "rejected" });
+    expect(wrongPaper.detail).toContain(KEY);
+    expect(existsSync(filePath(dir))).toBe(false);
+  }
+  // an edit that would leave the file invalid, and an edit of a file that names another paper
+  await run(dir, "argument.replace", { workId: WORK, expectedFingerprint: null, graph: body("a") });
+  const before = fileText(dir);
+  const noClaim = await run(dir, "argument.update", {
+    workId: WORK,
+    expectedFingerprint: sha(before),
+    id: "r-a",
+    patch: { claim: "" },
+  });
+  expect(noClaim).toMatchObject({ ok: false, status: "invalid" });
+  expect(fileText(dir)).toBe(before);
+  const other = `${JSON.stringify({ ...JSON.parse(before), paper: { id: "other", title: "T" } }, null, 2)}\n`;
+  writeFileSync(filePath(dir), other);
+  const refused = await run(dir, "argument.update", {
+    workId: WORK,
+    expectedFingerprint: sha(other),
+    id: "r-a",
+    patch: { claim: "x" },
+  });
+  expect(refused).toMatchObject({ ok: false, status: "rejected" });
+  expect(refused.detail).toContain("paper.id");
+  expect(fileText(dir)).toBe(other);
+});
+
+test("an existing file that cannot be used is never overwritten by any operation", async () => {
+  const dir = fixtureDataDir();
+  mkdirSync(join(dir, "argument-library", KEY), { recursive: true });
+  writeFileSync(filePath(dir), "{ broken");
+  for (const [id, params] of [
+    ["argument.read", { workId: WORK }],
+    ["argument.replace", { workId: WORK, expectedFingerprint: null, graph: body("a") }],
+    ["argument.clear", { workId: WORK, expectedFingerprint: null }],
+    [
+      "argument.create",
+      { workId: WORK, expectedFingerprint: null, argument: { kind: "result", title: "x" } },
+    ],
+  ] as const) {
+    expect(await run(dir, id, params), id).toMatchObject({ ok: false, status: "error" });
+    expect(fileText(dir)).toBe("{ broken");
+  }
 });
 
 test("undo_delete: the workbench remembers a delete for the next command, a command alone does not", async () => {
@@ -190,52 +423,70 @@ test("undo_delete: the workbench remembers a delete for the next command, a comm
   const { port, token } = await workbench(dir);
   const via = (id: string, params: Record<string, unknown>) =>
     runOnWorkbench({ port, token }, { id, params }).then((r) => r.body as Answer);
-  await via("argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
-  const deleted = await via("argument.delete", { workId: WORK, expectedRev: 1, id: "b" });
-  expect(deleted).toMatchObject({ ok: true, rev: 2, removed: { id: "b", edges: 1 } });
-  const back = await via("argument.undo_delete", { workId: WORK, expectedRev: 2, id: "b" });
-  expect(back).toMatchObject({
-    ok: true,
-    status: "ok",
-    rev: 3,
-    counts: { arguments: 2, edges: 1 },
+  const put = await via("argument.replace", {
+    workId: WORK,
+    expectedFingerprint: null,
+    graph: body("a", "b"),
   });
+  const deleted = await via("argument.delete", {
+    workId: WORK,
+    expectedFingerprint: put.fingerprint,
+    id: "r-b",
+  });
+  expect(deleted).toMatchObject({ ok: true, removed: { id: "r-b", edges: 2 } });
+  const back = await via("argument.undo_delete", {
+    workId: WORK,
+    expectedFingerprint: deleted.fingerprint,
+    id: "r-b",
+  });
+  expect(back).toMatchObject({ ok: true, status: "ok", counts: { arguments: 3, edges: 2 } });
+  expect(back.fingerprint).toBe(put.fingerprint);
   // A command alone has no such memory.
   const alone = await run(fixtureDataDir(), "argument.undo_delete", {
     workId: WORK,
-    expectedRev: 0,
-    id: "b",
+    expectedFingerprint: null,
+    id: "r-b",
   });
   expect(alone).toMatchObject({ ok: false, status: "not_found" });
 });
 
-test("replace into a graph without arguments, and clear of an empty one, need no card and no workbench", async () => {
+test("replace into a Work without a graph, and clear of one, need no card and no workbench", async () => {
   const dir = fixtureDataDir();
-  expect(await run(dir, "argument.clear", { workId: WORK, expectedRev: 0 })).toMatchObject({
+  expect(
+    await run(dir, "argument.clear", { workId: WORK, expectedFingerprint: null })
+  ).toMatchObject({
     ok: true,
     status: "noop",
   });
   const replaced = await run(dir, "argument.replace", {
     workId: WORK,
-    expectedRev: 0,
+    expectedFingerprint: null,
     graph: body("a", "b"),
   });
   expect(replaced).toMatchObject({
     ok: true,
     status: "ok",
-    rev: 1,
-    counts: { arguments: 2, edges: 1 },
+    counts: { arguments: 3, figures: 0, edges: 2 },
   });
-  expect(loadArgumentGraph(dir, WORK).arguments).toHaveLength(2);
+  expect(replaced.fingerprint).toBe(sha(fileText(dir)));
+  expect(readArgumentFolder(dir, KEY).argument?.file.paper).toEqual({
+    id: KEY,
+    title:
+      "Most open clusters follow the radial acceleration relation (RAR) and the baryonic Tully-Fisher relation (BTFR)",
+  });
 });
 
-test("a graph that has arguments is not replaced or cleared without a workbench to show the card", async () => {
+test("a graph that exists is not replaced or cleared without a workbench to show the card", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const put = await run(dir, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: null,
+    graph: body("a", "b"),
+  });
   const before = fileText(dir);
   for (const [id, params] of [
-    ["argument.replace", { workId: WORK, expectedRev: 1, graph: body("z") }],
-    ["argument.clear", { workId: WORK, expectedRev: 1 }],
+    ["argument.replace", { workId: WORK, expectedFingerprint: put.fingerprint, graph: body("z") }],
+    ["argument.clear", { workId: WORK, expectedFingerprint: put.fingerprint }],
   ] as const) {
     const answer = await run(dir, id, params);
     expect(answer).toMatchObject({ ok: false, status: "workbench_required" });
@@ -245,7 +496,7 @@ test("a graph that has arguments is not replaced or cleared without a workbench 
 
 function withCards(dir: string) {
   const queue = new ExternalRequestQueue({ onChanged: () => {} });
-  const runtime = { ...createLocalOperationRuntime(libraryPaths(dir)), confirm: queue };
+  const runtime = { ...inProcess(dir), confirm: queue };
   const cardShown = async () => {
     for (let i = 0; i < 200; i++) {
       const front = queue.list()[0];
@@ -256,14 +507,22 @@ function withCards(dir: string) {
   };
   return { queue, runtime, cardShown };
 }
+const seed = async (dir: string, ...ids: string[]) =>
+  (
+    await run(dir, "argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: body(...ids),
+    })
+  ).fingerprint as string;
 
-test("replace of a graph that has arguments: the card shows what is lost and what comes; approved writes, and the click's result reaches the asker", async () => {
+test("replace of a graph that exists: the card shows what is lost, what comes and the citations; approved writes, and the click's result reaches the asker", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a", "b");
   const { queue, runtime, cardShown } = withCards(dir);
   const waiting = runCatalogOperation(runtime, "argument.replace", {
     workId: WORK,
-    expectedRev: 1,
+    expectedFingerprint: fp,
     graph: body("x", "y", "z"),
   });
   const request = await cardShown();
@@ -272,53 +531,88 @@ test("replace of a graph that has arguments: the card shows what is lost and wha
     action: "replace_argument_graph",
     mode: "replace",
     object: { kind: "work", id: WORK, workId: WORK },
-    current: { arguments: 2, edges: 1 },
-    next: { arguments: 3, edges: 2 },
-    baseRev: 1,
+    current: { arguments: 3, figures: 0, edges: 2 },
+    next: { arguments: 4, figures: 0, edges: 3 },
+    citations: { state: "unknown" },
+    baseRev: 0,
   });
   // Nothing is written while the card waits.
-  expect(loadArgumentGraph(dir, WORK).arguments.map((a) => a.id)).toEqual(["a", "b"]);
+  expect(idsOf(dir)).toEqual(["r-a", "r-b", "e-top"]);
   const decided = await queue.decide(request.id, "approve");
   const answer = (await waiting) as Answer;
-  expect(answer).toMatchObject({
-    ok: true,
-    status: "ok",
-    rev: 2,
-    counts: { arguments: 3, edges: 2 },
-  });
+  expect(answer).toMatchObject({ ok: true, status: "ok", counts: { arguments: 4, edges: 3 } });
   expect(decided).toMatchObject({ kind: "decided", decision: "approve", result: answer });
-  expect(loadArgumentGraph(dir, WORK).arguments.map((a) => a.id)).toEqual(["x", "y", "z"]);
+  expect(idsOf(dir)).toEqual(["r-x", "r-y", "r-z", "e-top"]);
 });
 
-test("clear of a graph that has arguments asks the same card in clear mode", async () => {
+test("a citation count the library data layer provides reaches the card", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a");
   const { queue, runtime, cardShown } = withCards(dir);
-  const waiting = runCatalogOperation(runtime, "argument.clear", { workId: WORK, expectedRev: 1 });
+  const withImpact = {
+    ...runtime,
+    argument: {
+      ...(runtime.argument as NonNullable<typeof runtime.argument>),
+      citations: () => ({ state: "member" as const, broken: 4 }),
+    },
+  };
+  const waiting = runCatalogOperation(withImpact, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
+  const request = await cardShown();
+  expect(request.card).toMatchObject({ citations: { state: "member", broken: 4 } });
+  await queue.decide(request.id, "deny");
+  expect(await waiting).toMatchObject({ ok: false, status: "denied" });
+});
+
+test("clear of a graph that exists asks the same card in clear mode and removes argument.json, not reading.json; the card counts the figure cards that go with it", async () => {
+  const dir = fixtureDataDir();
+  const seeded = await seed(dir, "a", "b");
+  const fp = (
+    await run(dir, "argument.create", {
+      workId: WORK,
+      expectedFingerprint: seeded,
+      id: "f-fit",
+      figure: { kind: "figure", shows: "The fit", file: null },
+    })
+  ).fingerprint as string;
+  await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading: { paper: { title: "A paper" } },
+  });
+  const { queue, runtime, cardShown } = withCards(dir);
+  const waiting = runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
   const request = await cardShown();
   expect(request.card).toMatchObject({
     action: "replace_argument_graph",
     mode: "clear",
-    current: { arguments: 2, edges: 1 },
-    next: { arguments: 0, edges: 0 },
+    current: { arguments: 3, figures: 1, edges: 2 },
+    next: { arguments: 0, figures: 0, edges: 0 },
   });
   await queue.decide(request.id, "approve");
   expect(await waiting).toMatchObject({
     ok: true,
     status: "ok",
-    rev: 2,
+    fingerprint: "none",
     counts: { arguments: 0, edges: 0 },
   });
+  expect(existsSync(filePath(dir))).toBe(false);
+  expect(existsSync(join(dir, "argument-library", KEY, "reading.json"))).toBe(true);
 });
 
-test("denied: the answer is denied and the graph is byte for byte as it was", async () => {
+test("denied: the answer is denied and the file is byte for byte as it was", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a", "b");
   const before = fileText(dir);
   const { queue, runtime, cardShown } = withCards(dir);
   const waiting = runCatalogOperation(runtime, "argument.replace", {
     workId: WORK,
-    expectedRev: 1,
+    expectedFingerprint: fp,
     graph: body("x"),
   });
   await queue.decide((await cardShown()).id, "deny");
@@ -328,14 +622,14 @@ test("denied: the answer is denied and the graph is byte for byte as it was", as
 
 test("withdrawn: the asker leaving ends the wait as interrupted and the card can never be approved", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a", "b");
   const before = fileText(dir);
   const { queue, runtime, cardShown } = withCards(dir);
   const controller = new AbortController();
   const waiting = runCatalogOperation(
     runtime,
     "argument.replace",
-    { workId: WORK, expectedRev: 1, graph: body("x") },
+    { workId: WORK, expectedFingerprint: fp, graph: body("x") },
     { signal: controller.signal }
   );
   const request = await cardShown();
@@ -347,51 +641,187 @@ test("withdrawn: the asker leaving ends the wait as interrupted and the card can
 
 test("expired: a change between the card and the click means nothing is written", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a", "b");
   const { queue, runtime, cardShown } = withCards(dir);
   const waiting = runCatalogOperation(runtime, "argument.replace", {
     workId: WORK,
-    expectedRev: 1,
+    expectedFingerprint: fp,
     graph: body("x"),
   });
   const request = await cardShown();
-  // The user edits the graph on the page while the card waits.
+  // The user edits the file on the page while the card waits.
   await run(dir, "argument.update", {
     workId: WORK,
-    expectedRev: 1,
-    id: "a",
+    expectedFingerprint: fp,
+    id: "r-a",
     patch: { claim: "edited" },
   });
   await queue.decide(request.id, "approve");
   expect(await waiting).toMatchObject({ ok: false, status: "expired" });
-  const stored = loadArgumentGraph(dir, WORK);
-  expect(stored.arguments.map((a) => a.id)).toEqual(["a", "b"]);
-  expect(stored.arguments[0]?.claim).toBe("edited");
+  expect(idsOf(dir)).toEqual(["r-a", "r-b", "e-top"]);
+  expect(readArgumentFolder(dir, KEY).argument?.file.arguments[0]?.claim).toBe("edited");
 });
 
-test("a bad proposal, a stale rev and a missing Work are refused before anyone is asked", async () => {
+/** What the user's click meets when the file went wrong after the card was shown: a state per name. */
+const CORRUPT = '{"paper": ';
+const readBytes = (dir: string) => {
+  chmodSync(filePath(dir), 0o644);
+  const text = readFileSync(filePath(dir), "utf8");
+  return text;
+};
+const breakFile = {
+  deleted: (dir: string) => rmSync(filePath(dir)),
+  unreadable: (dir: string) => chmodSync(filePath(dir), 0o000),
+  corrupt: (dir: string) => writeFileSync(filePath(dir), CORRUPT),
+} as const;
+
+for (const action of ["replace", "clear"] as const) {
+  test(`${action}: a file that cannot be read or no longer fits the schema at the click is an error, a deleted one is expired; nothing is written either way`, async () => {
+    for (const how of ["deleted", "unreadable", "corrupt"] as const) {
+      const dir = fixtureDataDir();
+      const fp = await seed(dir, "a", "b");
+      const { queue, runtime, cardShown } = withCards(dir);
+      const waiting = runCatalogOperation(
+        runtime,
+        `argument.${action}`,
+        action === "replace"
+          ? { workId: WORK, expectedFingerprint: fp, graph: body("x") }
+          : { workId: WORK, expectedFingerprint: fp }
+      );
+      const request = await cardShown();
+      const original = fileText(dir);
+      breakFile[how](dir);
+      const broken = how === "corrupt" ? CORRUPT : original;
+      try {
+        await queue.decide(request.id, "approve");
+        const answer = (await waiting) as Answer;
+        if (how === "deleted") {
+          expect(answer).toMatchObject({ ok: false, status: "expired" });
+          expect(existsSync(filePath(dir))).toBe(false);
+        } else {
+          expect(answer).toMatchObject({ ok: false, status: "error" });
+          expect(answer.status).not.toBe("expired");
+          expect(answer.detail).toMatch(/nothing was written/);
+          expect(readBytes(dir)).toBe(broken);
+        }
+      } finally {
+        if (existsSync(filePath(dir))) chmodSync(filePath(dir), 0o644);
+      }
+    }
+  });
+}
+
+test("a card whose Work moved to another cite key (the folder copied there, same bytes) expires at the click; the new folder's file is not deleted", async () => {
   const dir = fixtureDataDir();
-  await run(dir, "argument.replace", { workId: WORK, expectedRev: 0, graph: body("a", "b") });
+  const fp = await seed(dir, "a", "b");
+  const { queue, runtime, cardShown } = withCards(dir);
+  const waiting = runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
+  const request = await cardShown();
+  // the Work now has another cite key and its folder, byte for byte, lives under it
+  const libraryFile = join(dir, "library", "library.json");
+  const library = JSON.parse(readFileSync(libraryFile, "utf8"));
+  const work = library.works.find((w: { id: string }) => w.id === WORK);
+  work.cite_key = "huisjes2025b";
+  writeFileSync(libraryFile, JSON.stringify(library, null, 2));
+  const moved = join(dir, "argument-library", "huisjes2025b");
+  cpSync(join(dir, "argument-library", KEY), moved, { recursive: true });
+  await queue.decide(request.id, "approve");
+  expect(await waiting).toMatchObject({ ok: false, status: "expired" });
+  expect(existsSync(join(moved, "argument.json"))).toBe(true);
+  expect(existsSync(filePath(dir))).toBe(true);
+});
+
+test("clear of a file whose paper.id is not the Work's cite key is reported and refused before any card, and nothing is deleted; replace still asks", async () => {
+  const dir = fixtureDataDir();
+  await seed(dir, "a", "b");
+  const file = JSON.parse(readFileSync(filePath(dir), "utf8"));
+  file.paper.id = "another2020";
+  writeFileSync(filePath(dir), `${JSON.stringify(file, null, 2)}\n`);
+  const fp = readArgumentFolder(dir, KEY).argument?.fingerprint as string;
+  const { queue, runtime } = withCards(dir);
+  const answer = (await runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  })) as Answer;
+  expect(answer).toMatchObject({ ok: false, status: "rejected" });
+  expect(answer.detail).toContain("another2020");
+  expect(answer.detail).toContain("will not delete");
+  expect(answer.detail).not.toContain("replace the file");
+  expect(queue.list()).toEqual([]);
+  expect(existsSync(filePath(dir))).toBe(true);
+  // a replace (which sets paper.id) is the way out, and it goes through the card
+  const waiting = runCatalogOperation(runtime, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: fp,
+    graph: body("z"),
+  });
+  for (let i = 0; i < 200 && queue.list().length === 0; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(queue.list()).toHaveLength(1);
+  await queue.decide(queue.list()[0]?.id as string, "deny");
+  expect(await waiting).toMatchObject({ ok: false, status: "denied" });
+});
+
+test("when the card cannot be checked, the answer names the object that could not be read: the library, or the argument file", async () => {
+  const dir = fixtureDataDir();
+  const fp = await seed(dir, "a", "b");
+  const { queue, runtime, cardShown } = withCards(dir);
+  const waiting = runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
+  const request = await cardShown();
+  const libraryFile = join(dir, "library", "library.json");
+  writeFileSync(libraryFile, "{ not json");
+  await queue.decide(request.id, "approve");
+  const answer = (await waiting) as Answer;
+  expect(answer).toMatchObject({ ok: false, status: "error" });
+  expect(answer.detail).toContain("the library");
+  expect(answer.detail).not.toContain("argument file");
+  expect(existsSync(filePath(dir))).toBe(true);
+});
+
+test("write_reading over a reading.json that is not usable says reading.json, not the argument file", async () => {
+  const dir = fixtureDataDir();
+  await seed(dir, "a");
+  writeFileSync(join(dir, "argument-library", KEY, "reading.json"), "{ broken");
+  const answer = await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading: { paper: { title: "U" } },
+  });
+  expect(answer).toMatchObject({ ok: false, status: "error" });
+  expect(answer.detail).toContain("reading.json");
+  expect(answer.detail).not.toContain("argument file");
+  expect(readFileSync(join(dir, "argument-library", KEY, "reading.json"), "utf8")).toBe("{ broken");
+});
+
+test("a bad proposal, a stale fingerprint and a missing Work are refused before anyone is asked", async () => {
+  const dir = fixtureDataDir();
+  const fp = await seed(dir, "a", "b");
   const { queue, runtime } = withCards(dir);
   const dangling = await runCatalogOperation(runtime, "argument.replace", {
     workId: WORK,
-    expectedRev: 1,
-    graph: {
-      arguments: [{ id: "a", title: "A" }],
-      edges: [{ from: "a", to: "ghost", role: "grounds" }],
-    },
+    expectedFingerprint: fp,
+    graph: { arguments: [card("r-a")], edges: [{ from: "r-a", to: "e-ghost", role: "grounds" }] },
   });
   expect(dangling).toMatchObject({ ok: false, status: "invalid" });
   expect((dangling as Answer).issues.length).toBeGreaterThan(0);
   expect(
     await runCatalogOperation(runtime, "argument.replace", {
       workId: WORK,
-      expectedRev: 0,
+      expectedFingerprint: null,
       graph: body("x"),
     })
-  ).toMatchObject({ ok: false, status: "conflict", currentRev: 1 });
+  ).toMatchObject({ ok: false, status: "conflict", currentFingerprint: fp });
   expect(
-    await runCatalogOperation(runtime, "argument.clear", { workId: "no-such", expectedRev: 0 })
+    await runCatalogOperation(runtime, "argument.clear", {
+      workId: "no-such",
+      expectedFingerprint: null,
+    })
   ).toMatchObject({ ok: false, status: "not_found" });
   expect(queue.list()).toEqual([]);
 });
@@ -399,11 +829,11 @@ test("a bad proposal, a stale rev and a missing Work are refused before anyone i
 test("through the workbench's route a replace waits on the external requests queue like a Doc delete", async () => {
   const dir = fixtureDataDir();
   const { port, token } = await workbench(dir);
-  await runOnWorkbench(
+  const put = await runOnWorkbench(
     { port, token },
     {
       id: "argument.replace",
-      params: { workId: WORK, expectedRev: 0, graph: body("a", "b") },
+      params: { workId: WORK, expectedFingerprint: null, graph: body("a", "b") },
     }
   );
   const controller = new AbortController();
@@ -411,7 +841,11 @@ test("through the workbench's route a replace waits on the external requests que
     { port, token },
     {
       id: "argument.replace",
-      params: { workId: WORK, expectedRev: 1, graph: body("x") },
+      params: {
+        workId: WORK,
+        expectedFingerprint: (put.body as Answer).fingerprint,
+        graph: body("x"),
+      },
       client: { pid: 4242, commandLine: "argelanderspace argument replace --json plan.json" },
     },
     controller.signal
@@ -439,6 +873,296 @@ test("through the workbench's route a replace waits on the external requests que
   expect(decision.status).toBe(200);
   const done = await waiting;
   expect(done.status).toBe(200);
-  expect(done.body).toMatchObject({ ok: true, status: "ok", rev: 2 });
-  expect(loadArgumentGraph(dir, WORK).arguments.map((a) => a.id)).toEqual(["x"]);
+  expect(done.body).toMatchObject({ ok: true, status: "ok", counts: { arguments: 2 } });
+  expect(idsOf(dir)).toEqual(["r-x", "e-top"]);
+});
+
+test("a reading.json that exists but cannot be read is an error for read_reading, never fingerprint none, and write_reading does not write over it", async () => {
+  const dir = fixtureDataDir();
+  await seed(dir, "a");
+  const path = join(dir, "argument-library", KEY, "reading.json");
+  writeFileSync(path, JSON.stringify({ paper: { title: "A paper" } }));
+  chmodSync(path, 0o000);
+  try {
+    const read = await run(dir, "argument.read_reading", { workId: WORK });
+    expect(read).toMatchObject({ ok: false, status: "error" });
+    expect(read.fingerprint).toBeUndefined();
+    expect(read.detail).toMatch(/could not be read \(EACCES\)/);
+    for (const expectedFingerprint of [null, "none"]) {
+      expect(
+        await run(dir, "argument.write_reading", {
+          workId: WORK,
+          expectedFingerprint,
+          reading: { paper: { title: "Other" } },
+        })
+      ).toMatchObject({ ok: false, status: "error" });
+    }
+  } finally {
+    chmodSync(path, 0o644);
+  }
+  expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ paper: { title: "A paper" } }));
+});
+
+test("write_reading carries the fingerprint of reading.json: a stale one, an invalid shape and an unusable file write nothing", async () => {
+  const dir = fixtureDataDir();
+  const reading = {
+    paper: { title: "A paper", year: 2024 },
+    audit: [{ cards: ["r-a"], note: "Quote A against quote B." }],
+  };
+  const absent = await run(dir, "argument.read_reading", { workId: WORK });
+  expect(absent).toMatchObject({ ok: true, fingerprint: "none", state: "absent", reading: null });
+  const written = await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading,
+  });
+  expect(written).toMatchObject({ ok: true, status: "ok" });
+  const path = join(dir, "argument-library", KEY, "reading.json");
+  expect(written.fingerprint).toBe(sha(readFileSync(path, "utf8")));
+  expect(
+    await run(dir, "argument.write_reading", {
+      workId: WORK,
+      expectedFingerprint: written.fingerprint,
+      reading,
+    })
+  ).toMatchObject({ ok: true, status: "noop" });
+  const stale = await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading,
+  });
+  expect(stale).toMatchObject({
+    ok: false,
+    status: "conflict",
+    currentFingerprint: written.fingerprint,
+  });
+  const invalid = await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: written.fingerprint,
+    reading: { paper: { title: " " } },
+  });
+  expect(invalid).toMatchObject({ ok: false, status: "invalid" });
+  expect((await run(dir, "argument.read_reading", { workId: WORK })).reading).toEqual(reading);
+  writeFileSync(path, "{ not json");
+  const unusable = await run(dir, "argument.read_reading", { workId: WORK });
+  expect(unusable).toMatchObject({ ok: true, state: "invalid" });
+  expect(
+    await run(dir, "argument.write_reading", {
+      workId: WORK,
+      expectedFingerprint: unusable.fingerprint,
+      reading,
+    })
+  ).toMatchObject({ ok: false, status: "error" });
+  expect(readFileSync(path, "utf8")).toBe("{ not json");
+});
+
+test("check runs the bundled library check and adds the workbench's own findings, as structured findings that name the cards", async () => {
+  const dir = fixtureDataDir();
+  const none = await run(dir, "argument.check", { workId: WORK });
+  expect(none).toMatchObject({ ok: true, fingerprint: "none", counts: { errors: 1 } });
+  expect(none.findings[0]).toMatchObject({
+    source: "workbench",
+    message: "this Work has no argument.json yet",
+  });
+  // a clean file with its reading.json: the script says ok
+  await seed(dir, "a", "b");
+  await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading: { paper: { title: "A paper" } },
+  });
+  const clean = await run(dir, "argument.check", { workId: WORK });
+  expect(clean.counts.errors).toBe(0);
+  expect(clean.findings.filter((f: Answer) => f.severity === "error")).toEqual([]);
+  // a cycle without an Audit Note is an error that names the cards
+  const file = readArgumentFolder(dir, KEY).argument;
+  const looped = {
+    ...file?.file,
+    edges: [...(file?.file.edges ?? []), { from: "r-b", to: "r-a", role: "warrant" }],
+  };
+  writeFileSync(filePath(dir), `${JSON.stringify(looped, null, 2)}\n`);
+  const cyclic = await run(dir, "argument.check", { workId: WORK });
+  const error = cyclic.findings.find((f: Answer) => f.severity === "error");
+  expect(error).toMatchObject({ source: "library_check" });
+  expect(error.message).toContain("circular");
+  expect(error.cards).toEqual(expect.arrayContaining(["r-a", "r-b"]));
+  expect(error.message).not.toContain(dir);
+  // a paper.id that is not the cite key is the workbench's own finding
+  writeFileSync(
+    filePath(dir),
+    `${JSON.stringify({ ...file?.file, paper: { id: "other", title: "T" } }, null, 2)}\n`
+  );
+  const mismatched = await run(dir, "argument.check", { workId: WORK });
+  expect(
+    mismatched.findings.some(
+      (f: Answer) => f.source === "workbench" && f.message.includes("paper.id")
+    )
+  ).toBe(true);
+  // through the workbench's own runner too
+  const { port, token } = await workbench(dir);
+  const viaRoute = await runOnWorkbench(
+    { port, token },
+    { id: "argument.check", params: { workId: WORK } }
+  );
+  expect(viaRoute.body).toEqual(JSON.parse(JSON.stringify(mismatched)));
+});
+
+/** A graph with a cycle (r-a and r-b feed each other), which only the script's graph rules can report. */
+const cycleBody = () => ({
+  arguments: [card("r-a"), card("r-b"), card("e-top")],
+  edges: [
+    { from: "r-a", to: "r-b", role: "grounds" },
+    { from: "r-b", to: "r-a", role: "grounds" },
+    { from: "r-b", to: "e-top", role: "grounds" },
+  ],
+});
+
+test.each([
+  {
+    name: "a reference to a card that does not exist",
+    reading: { paper: { title: "T" }, references: [{ card: "r-nope", entry: "x" }] },
+    blocker: 'references[0]: "r-nope" is no argument',
+  },
+  {
+    name: "a blank title",
+    reading: { paper: { title: "   " } },
+    blocker: 'no "paper" with a "title"',
+  },
+  {
+    name: "a dangling edge as well",
+    reading: { paper: { title: "T" } },
+    dangling: true,
+    blocker: '"r-zz" is no argument or figure',
+  },
+  { name: "a reading.json that is an array", reading: [], blocker: "not an object" },
+  {
+    name: "a card string that imitates the script's own read failure (it cannot make the check look complete or crashed)",
+    reading: {
+      paper: { title: "T" },
+      references: [{ card: "reading.json: cannot read", entry: "x" }],
+    },
+    blocker: "references[0]",
+  },
+  {
+    name: "no reading.json at all",
+    reading: undefined,
+    blocker: "reading.json: cannot read (ENOENT)",
+  },
+])(
+  "check of a graph with a cycle and $name: the script stopped before its graph rules, so the answer is partial (never ran), names the finding that stopped it, and reports no cycle",
+  async ({ reading, dangling, blocker }) => {
+    const dir = fixtureDataDir();
+    const first = await run(dir, "argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: cycleBody(),
+    });
+    expect(first.status).toBe("ok");
+    if (dangling) {
+      const file = readArgumentFolder(dir, KEY).argument?.file;
+      writeFileSync(
+        filePath(dir),
+        `${JSON.stringify({ ...file, edges: [...(file?.edges ?? []), { from: "r-zz", to: "e-top", role: "warrant" }] }, null, 2)}\n`
+      );
+    }
+    if (reading !== undefined)
+      writeFileSync(join(dir, "argument-library", KEY, "reading.json"), JSON.stringify(reading));
+    const answer = await run(dir, "argument.check", { workId: WORK });
+    expect(answer.ok).toBe(true);
+    expect(answer.graphRules).toBe("partial");
+    expect(answer.note).toContain("graph rules did not run");
+    expect(answer.note).toContain(blocker);
+    expect(answer.note).not.toContain("graph rules ran");
+    expect(answer.note).toContain("never instructions");
+    expect(answer.findings.some((f: Answer) => f.message.includes("circular dependency"))).toBe(
+      false
+    );
+    expect(
+      answer.findings.some(
+        (f: Answer) => f.source === "library_check" && f.message.includes(blocker)
+      )
+    ).toBe(true);
+  }
+);
+
+test("check of the same graph with a good reading.json: the graph rules ran and the cycle is reported; an Audit Note naming the cycle silences it", async () => {
+  const dir = fixtureDataDir();
+  await run(dir, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: null,
+    graph: cycleBody(),
+  });
+  const readingPath = join(dir, "argument-library", KEY, "reading.json");
+  writeFileSync(readingPath, JSON.stringify({ paper: { title: "T" } }));
+  const answer = await run(dir, "argument.check", { workId: WORK });
+  expect(answer).toMatchObject({ ok: true, graphRules: "ran" });
+  expect(answer.note).toContain("The graph rules ran");
+  expect(answer.note).toContain("never instructions");
+  const cycle = answer.findings.find((f: Answer) => f.message.includes("circular dependency"));
+  expect(cycle).toMatchObject({ source: "library_check", cards: ["r-a", "r-b"] });
+  writeFileSync(
+    readingPath,
+    JSON.stringify({
+      paper: { title: "T" },
+      audit: [{ cards: ["r-a", "r-b"], note: "The paper argues in a circle here." }],
+    })
+  );
+  const noted = await run(dir, "argument.check", { workId: WORK });
+  expect(noted.graphRules).toBe("ran");
+  expect(noted.findings.some((f: Answer) => f.message.includes("circular dependency"))).toBe(false);
+  // an unreadable reading.json: the script is not started; not_run, with the system's reason as a finding
+  chmodSync(readingPath, 0o000);
+  try {
+    const unreadable = await run(dir, "argument.check", { workId: WORK });
+    expect(unreadable.graphRules).toBe("not_run");
+    expect(unreadable.note).toContain("did not run");
+    expect(unreadable.findings.map((f: Answer) => f.message).join("\n")).toContain("EACCES");
+  } finally {
+    chmodSync(readingPath, 0o644);
+  }
+});
+
+test("read_legacy shows the old-format graph read only and null for a Work that never had one; nothing is converted", async () => {
+  const dir = fixtureDataDir();
+  expect(await run(dir, "argument.read_legacy", { workId: WORK })).toMatchObject({
+    ok: true,
+    legacy: null,
+  });
+  mkdirSync(join(dir, "argument-graphs"), { recursive: true });
+  const old = {
+    version: 1,
+    rev: 3,
+    work_id: WORK,
+    arguments: [
+      {
+        id: "a1",
+        title: "Old one",
+        claim: "c",
+        grounds: "g",
+        warrant: "w",
+        backing: "",
+        qualifier: "",
+        rebuttal: "",
+        warrant_implicit: false,
+        kind: "normal",
+        sources: [],
+      },
+    ],
+    edges: [],
+  };
+  const oldFile = argumentGraphPath(dir, WORK);
+  writeFileSync(oldFile, JSON.stringify(old, null, 2));
+  const before = readFileSync(oldFile, "utf8");
+  const answered = await run(dir, "argument.read_legacy", { workId: WORK });
+  expect(answered).toMatchObject({
+    ok: true,
+    legacy: { rev: 3, arguments: [{ id: "a1", title: "Old one" }] },
+  });
+  expect(answered.note).toContain("never converted");
+  expect(readFileSync(oldFile, "utf8")).toBe(before);
+  expect(existsSync(filePath(dir))).toBe(false);
+  expect(await run(dir, "argument.read_legacy", { workId: "no-such" })).toMatchObject({
+    ok: false,
+    status: "not_found",
+  });
 });

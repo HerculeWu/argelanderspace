@@ -20,15 +20,17 @@
  * rewritten. `reading.json` is only ever read here; trouble with it is reported, not thrown.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -45,6 +47,7 @@ import {
   sharedArgumentProblems,
 } from "@argelanderspace/contracts";
 import { loadArgumentGraph } from "../argument-graphs/store.js";
+import { readRegularFile } from "../regular-file.js";
 import {
   decodeFolderName,
   encodeCiteKeyForFolder,
@@ -179,10 +182,9 @@ function parseArgumentBytes(bytes: Buffer, file: string): SharedArgumentFile {
 /** The bytes of a file, `null` when it does not exist; any other failure is a system error. */
 function readBytes(file: string): Buffer | null {
   try {
-    return readFileSync(file);
+    return readRegularFile(file);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return null;
     throw new ArgumentLibraryFileError(
       "corrupt",
       `argument library: ${file} could not be read: ${(err as Error).message}`,
@@ -195,7 +197,9 @@ function readBytes(file: string): Buffer | null {
 export type ArgumentReading =
   | { state: "absent" }
   | { state: "ok"; reading: ReadingFile }
-  | { state: "invalid"; problems: string[] };
+  | { state: "invalid"; problems: string[] }
+  /** The file exists but the system could not read it (permission, a directory, I/O): `code` is the errno. */
+  | { state: "unreadable"; code: string };
 
 export interface ArgumentFolderState {
   key: string;
@@ -203,31 +207,48 @@ export interface ArgumentFolderState {
   /** `null` when the Work has no `argument.json` (the folder may still exist). */
   argument: { file: SharedArgumentFile; fingerprint: string } | null;
   reading: ArgumentReading;
+  /** SHA-256 of the exact bytes of `reading.json` that `reading` was parsed from; `null` when there is none or it cannot be read (`reading.state` says which). */
+  readingFingerprint: string | null;
   /** File names directly inside `figures/`, sorted. */
   figures: string[];
 }
 
-function readReading(file: string): ArgumentReading {
+/** `reading.json` read once: the state and the fingerprint come from the same bytes. */
+function readReading(file: string): {
+  reading: ArgumentReading;
+  fingerprint: string | null;
+} {
   let bytes: Buffer | null;
   try {
-    bytes = readFileSync(file);
+    bytes = readRegularFile(file);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" };
-    return { state: "invalid", problems: ["reading.json could not be read"] };
+    const code = (err as NodeJS.ErrnoException).code;
+    return {
+      reading: { state: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
+      fingerprint: null,
+    };
   }
+  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null };
+  const fingerprint = argumentFingerprint(bytes);
   let data: unknown;
   try {
     data = JSON.parse(bytes.toString("utf8"));
   } catch {
-    return { state: "invalid", problems: ["reading.json is not valid JSON"] };
+    return {
+      reading: { state: "invalid", problems: ["reading.json is not valid JSON"] },
+      fingerprint,
+    };
   }
   const parsed = ReadingFileSchema.safeParse(data);
-  if (parsed.success) return { state: "ok", reading: parsed.data };
+  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint };
   return {
-    state: "invalid",
-    problems: parsed.error.issues
-      .slice(0, 20)
-      .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    reading: {
+      state: "invalid",
+      problems: parsed.error.issues
+        .slice(0, 20)
+        .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    },
+    fingerprint,
   };
 }
 
@@ -260,16 +281,62 @@ export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderSt
   const folder = basename(dir);
   const file = join(dir, ARGUMENT_FILE);
   const bytes = readBytes(file);
+  const argument =
+    bytes === null
+      ? null
+      : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) };
+  const reading = readReading(join(dir, READING_FILE));
   return {
     key,
     folder,
-    argument:
-      bytes === null
-        ? null
-        : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) },
-    reading: readReading(join(dir, READING_FILE)),
+    argument,
+    reading: reading.reading,
+    readingFingerprint: reading.fingerprint,
     figures: listFigures(join(dir, FIGURES_DIR)),
   };
+}
+
+/**
+ * Write `text` as `file` through a same-directory temp file renamed over the target, creating the folder. A failed
+ * write leaves no half-written temp file and no folder this very call created and that is still empty. Cleaning up is
+ * best effort: it must never replace the error that matters.
+ */
+function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
+  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
+  const created = mkdirSync(dir, { recursive: true });
+  // A random name taken exclusively (`wx`): an entry that is already there (a planted link included) is never followed
+  // or written through, and only a file this call created is ever removed.
+  const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
+  let tmpCreated = false;
+  try {
+    const fd = openSync(tmp, "wx", 0o666);
+    tmpCreated = true;
+    try {
+      writeFileSync(fd, text, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+  } catch (err) {
+    if (tmpCreated) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        /* the original error is the one to report */
+      }
+    }
+    if (created !== undefined) {
+      for (const made of [dir, libraryDir]) {
+        try {
+          rmdirSync(made); // fails (and stays) unless empty
+        } catch {
+          /* not empty, or gone already */
+        }
+        if (made === created) break;
+      }
+    }
+    throw err;
+  }
 }
 
 export type WriteArgumentOutcome =
@@ -319,32 +386,7 @@ export function writeArgumentFile(
     return { unchanged: { fingerprint: currentFingerprint as string } };
   }
   const text = serializeArgumentFile(value);
-  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
-  const created = mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp`;
-  try {
-    writeFileSync(tmp, text, "utf8");
-    renameSync(tmp, file);
-  } catch (err) {
-    // A failed write leaves no half-written temp file and no folder this very call created and that is still empty.
-    // Cleaning up is best effort: it must never replace the error that matters.
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* the original error is the one to report */
-    }
-    if (created !== undefined) {
-      for (const made of [dir, libraryDir]) {
-        try {
-          rmdirSync(made); // fails (and stays) unless empty
-        } catch {
-          /* not empty, or gone already */
-        }
-        if (made === created) break;
-      }
-    }
-    throw err;
-  }
+  writeAtomically(libraryDir, dir, file, text);
   return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 
@@ -374,6 +416,100 @@ export function listArgumentKeys(dataDir: string): string[] {
     if (isPaperFolder) keys.add(key);
   }
   return [...keys].sort();
+}
+
+export type RemoveArgumentOutcome =
+  | { removed: { fingerprint: string } }
+  /** There was no file and the writer knew it (`expectedFingerprint` null): nothing to do. */
+  | { absent: true }
+  | { conflict: { fingerprint: string | null } };
+
+/**
+ * Remove a Work's `argument.json` on the condition that it is still what the writer read (the same comparison as
+ * {@link writeArgumentFile}; `null` = the writer saw no file). An empty graph is not a valid argument file (the schema
+ * wants exactly one main End), so "clear" is the file's removal: the Work then has no graph. `reading.json`, `figures/`
+ * and the folder stay. An existing file this build cannot use is never removed (it throws, as a write does).
+ */
+export function removeArgumentFile(
+  dataDir: string,
+  key: string,
+  expectedFingerprint: string | null
+): RemoveArgumentOutcome {
+  const folder = argumentFolderName(key);
+  assertNoLookalike(dataDir, folder);
+  const file = join(argumentLibraryDir(dataDir), folder, ARGUMENT_FILE);
+  const current = readBytes(file);
+  if (current !== null) parseArgumentBytes(current, file);
+  const currentFingerprint = current === null ? null : argumentFingerprint(current);
+  if (currentFingerprint !== expectedFingerprint)
+    return { conflict: { fingerprint: currentFingerprint } };
+  if (current === null) return { absent: true };
+  unlinkSync(file);
+  return { removed: { fingerprint: currentFingerprint as string } };
+}
+
+export type WriteReadingOutcome =
+  | { saved: { fingerprint: string } }
+  | { unchanged: { fingerprint: string } }
+  /** The value is not a `reading.json` the workbench accepts: nothing was written. */
+  | { invalid: string[] }
+  | { conflict: { fingerprint: string | null } };
+
+/**
+ * Replace a Work's `reading.json` on the condition that it is still what the writer read (the content fingerprint of its
+ * exact bytes; `null` = none). Same order and same guarantees as {@link writeArgumentFile}: the shape is checked before
+ * the disk is touched, an existing file that cannot be used (unreadable, not JSON, off the shape) throws
+ * {@link ArgumentLibraryFileError} and is never overwritten, a different current content is a conflict, an equal value is
+ * not written, and the write is a same-directory temp file renamed over the target. Whether the Audit Notes and reference
+ * entries name cards that exist is `library check`'s to say (it needs `argument.json`), not a reason to refuse here.
+ */
+export function writeReadingFile(
+  dataDir: string,
+  key: string,
+  value: unknown,
+  expectedFingerprint: string | null
+): WriteReadingOutcome {
+  const folder = argumentFolderName(key);
+  const parsed = ReadingFileSchema.safeParse(value);
+  if (!parsed.success)
+    return {
+      invalid: parsed.error.issues
+        .slice(0, 20)
+        .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    };
+  assertNoLookalike(dataDir, folder);
+  const libraryDir = argumentLibraryDir(dataDir);
+  const dir = join(libraryDir, folder);
+  const file = join(dir, READING_FILE);
+  const current = readBytes(file);
+  let held: unknown;
+  if (current !== null) {
+    try {
+      held = JSON.parse(current.toString("utf8"));
+    } catch {
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} is not valid JSON`,
+        { reason: "not_json" },
+        file
+      );
+    }
+    if (!ReadingFileSchema.safeParse(held).success)
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} does not fit the reading.json shape`,
+        { reason: "schema", problems: [], more: 0 },
+        file
+      );
+  }
+  const currentFingerprint = current === null ? null : argumentFingerprint(current);
+  if (currentFingerprint !== expectedFingerprint)
+    return { conflict: { fingerprint: currentFingerprint } };
+  if (current !== null && isDeepStrictEqual(held, value))
+    return { unchanged: { fingerprint: currentFingerprint as string } };
+  const text = serializeArgumentFile(value);
+  writeAtomically(libraryDir, dir, file, text);
+  return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 
 // ---- The old format, read only -------------------------------------------------------------------- //

@@ -22,17 +22,10 @@
  * or hidden). The mapping is injective and reversible.
  */
 
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ArgumentGraph, ArgumentGraphSchema } from "@argelanderspace/contracts";
+import { readRegularFile } from "../regular-file.js";
 
 export const ARGUMENT_GRAPH_DIR = "argument-graphs";
 
@@ -165,12 +158,14 @@ export function loadArgumentGraph(dataDir: string, workId: string): ArgumentGrap
   const file = argumentGraphPath(dataDir, workId);
   let text: string;
   try {
-    text = readFileSync(file, "utf8");
+    // Only a regular file is read (a pipe would block the process); no such file means "no graph yet".
+    const bytes = readRegularFile(file);
+    if (bytes === null) return emptyArgumentGraph(workId);
+    text = bytes.toString("utf8");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    // Only "there is no such file" (or no such directory above it) means "no graph yet"; a directory that cannot be
-    // searched, a plain file where the directory should be, ... are system errors, not an empty graph.
-    if (code === "ENOENT") return emptyArgumentGraph(workId);
+    // A directory that cannot be searched, a plain file where the directory should be, a non-regular file, ... are
+    // system errors, not an empty graph.
     throw new ArgumentGraphFileError(
       "corrupt",
       `argument graph: ${file} could not be read: ${(err as Error).message}`,

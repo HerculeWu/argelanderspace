@@ -130,8 +130,8 @@ export function sharedArgumentProblemLine(p: SharedArgumentProblem): string {
 /**
  * `reading.json` beside `argument.json`: what a read paper carries that the schema has no field for. Upstream has no
  * JSON Schema for it; the shape is `read-a-paper/argument-output.md` and what `library.mjs check` verifies
- * (`checkPaper`). Loose on purpose: upstream ignores other keys, and so does this reader. The workbench only reads it
- * in this ticket; it never writes one.
+ * (`checkPaper`). Loose on purpose: upstream ignores other keys, and so does this reader. The workbench reads it
+ * (the argument folder's GET) and writes it only through `write_reading`, on the file's content fingerprint.
  */
 export const ReadingFileSchema = z.looseObject({
   paper: z.looseObject({
@@ -162,11 +162,15 @@ export type ReadingFile = z.infer<typeof ReadingFileSchema>;
 
 // ---- HTTP: GET / PUT /api/works/:workId/argument -------------------------------------------------- //
 
-/** `reading.json` as the read endpoint reports it: absent, usable, or present but unusable (never an error). */
+/**
+ * `reading.json` as the read endpoint reports it: absent, usable, present but unusable (`invalid`) or present but not
+ * readable by the system (`unreadable`, with the errno); never an error of the read itself.
+ */
 export const ArgumentReadingStateSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("absent") }),
   z.object({ state: z.literal("ok"), reading: ReadingFileSchema }),
   z.object({ state: z.literal("invalid"), problems: z.array(z.string()) }),
+  z.object({ state: z.literal("unreadable"), code: z.string() }),
 ]);
 
 /**

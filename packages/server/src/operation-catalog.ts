@@ -14,7 +14,15 @@ import {
 import { acquireContext, runAttachArxivOperation } from "./acquisition-operations.js";
 import { ARGUMENT_LIBRARY_HANDLERS } from "./argument-library-catalog-handlers.js";
 import type { ArgumentLibraryDeps } from "./argument-library-operations.js";
-import { runArgumentEdit, runArgumentRead, runArgumentReplace } from "./argument-operations.js";
+import {
+  runArgumentCheck,
+  runArgumentEdit,
+  runArgumentRead,
+  runArgumentReadLegacy,
+  runArgumentReadReading,
+  runArgumentReplace,
+  runArgumentWriteReading,
+} from "./argument-operations.js";
 import type { ArgumentOpDeps } from "./copilot-argument-tool.js";
 import type { ReaderOpDeps } from "./copilot-reader-tool.js";
 import { exploreSeed, searchAds } from "./discovery-actions.js";
@@ -162,6 +170,12 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     runArgumentReplace(runtime, { action: "replace", ...params }, call),
   "argument.clear": (runtime, params, call) =>
     runArgumentReplace(runtime, { action: "clear", ...params }, call),
+  "argument.read_reading": async (runtime, params) => runArgumentReadReading(runtime, params),
+  "argument.write_reading": (runtime, params) =>
+    runArgumentWriteReading(runtime, { action: "write_reading", ...params }),
+  "argument.check": (runtime, params, call) =>
+    runArgumentCheck(runtime, params, call?.signal ?? runtime.signal),
+  "argument.read_legacy": async (runtime, params) => runArgumentReadLegacy(runtime, params),
   "reader.read": (runtime, params) => runReaderRead(readerOf(runtime), params),
   "reader.read_image": (runtime, params) => runReadImage(readerOf(runtime), params),
   "reader.read_svg_image": (runtime, params) => runReadSvgImage(readerOf(runtime), params),

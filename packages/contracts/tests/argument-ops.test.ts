@@ -595,6 +595,16 @@ describe("the notes of every form leave a clear margin under the note limit", ()
         }
   });
 
+  it("no partial form sends the model to `read` for the page's old-format graph, nor claims the Copilot wrote it", () => {
+    for (const level of [1, 2, 3, 4] as const)
+      for (const held of [null, 7]) {
+        const note = argumentPartialNote(level, held, false);
+        expect(note).not.toContain("without ids");
+        expect(note).not.toContain("written by you");
+        expect(note).toContain("read_legacy");
+      }
+  });
+
   it("every phase and the whole forms, stale or not", () => {
     const graph = graphOf(5);
     const pages = [
@@ -654,5 +664,16 @@ describe("the notes of every form leave a clear margin under the note limit", ()
     expect(stale.note).toContain(ARGUMENT_STALE_NOTE);
     expect(ArgumentPageSchema.safeParse(stale).success).toBe(true);
     expect(stale.note?.length).toBeLessThanOrEqual(ARGUMENT_NOTE_MAX - MARGIN);
+  });
+});
+
+describe("the partial page points to the tool that reads the graph the page shows", () => {
+  it("every partial note names read_legacy (the old-format graph the page shows), never argument read, which reads the shared-schema file", () => {
+    for (const level of [1, 2, 3, 4] as const)
+      for (const held of [null, 2]) {
+        const note = argumentPartialNote(level, held, false);
+        expect(note).toContain("read_legacy");
+        expect(note).not.toMatch(/argument read \{|read \{workId, ids\}/);
+      }
   });
 });

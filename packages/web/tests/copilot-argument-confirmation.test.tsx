@@ -44,7 +44,7 @@ const open = async () => { const view = render(<Copilot open context={context} o
 
 const ui = (name: string) => document.querySelector(`[data-ui="${name}"]`) as HTMLElement | null;
 const WORK = "doi:10.1000/tails";
-const argCard = (over: Partial<Extract<CopilotConfirmation, { action: "replace_argument_graph" }>> = {}): CopilotConfirmation => ({ id: CARD, runId: RUN, toolCallId: "call_1", action: "replace_argument_graph", object: { kind: "work", id: WORK, workId: WORK }, label: "Tidal tails of <b>open</b> clusters", mode: "replace", current: { arguments: 11, edges: 13 }, next: { arguments: 9, edges: 11 }, baseRev: 7, objectDigest: "d".repeat(64), ...over });
+const argCard = (over: Partial<Extract<CopilotConfirmation, { action: "replace_argument_graph" }>> = {}): CopilotConfirmation => ({ id: CARD, runId: RUN, toolCallId: "call_1", action: "replace_argument_graph", object: { kind: "work", id: WORK, workId: WORK }, label: "Tidal tails of <b>open</b> clusters", mode: "replace", current: { arguments: 11, figures: 4, edges: 13 }, next: { arguments: 9, figures: 2, edges: 11 }, citations: { state: "not_member" }, baseRev: 7, objectDigest: "d".repeat(64), ...over });
 
 test("a waiting replacement shows the work, what the graph holds now and what it will hold; confirm is the danger action", async () => {
   await open();
@@ -55,19 +55,36 @@ test("a waiting replacement shows the work, what the graph holds now and what it
   // The work's title is user data: verbatim text, never markup.
   expect(ui("copilot-confirmation-work")?.textContent).toBe("Tidal tails of <b>open</b> clusters");
   expect(shown.querySelector("b")).toBeNull();
-  expect(ui("copilot-confirmation-scope")?.textContent).toBe("The existing 11 arguments and 13 edges will be replaced by 9 arguments and 11 edges.");
+  expect(ui("copilot-confirmation-scope")?.textContent).toBe("The existing 11 arguments, 4 figure cards and 13 edges will be replaced by 9 arguments, 2 figure cards and 11 edges.");
   expect(ui("copilot-confirmation-confirm")?.textContent).toBe("Replace");
   expect(ui("copilot-confirmation-confirm")?.className).toContain("danger");
   expect(ui("copilot-confirmation-cancel")).not.toBeNull();
   expect(ui("copilot-running")).toBeNull(); // waiting for the user, not "Replying…"
 });
 
+test("the card says how many references of the argument library would stop resolving, or that this is not known; a Work outside the library says nothing", async () => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 3 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("3 references from other papers of the argument library will stop resolving.");
+  cleanup();
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "unknown" } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("How many references in the argument library would stop resolving is not known.");
+  cleanup();
+  current = snap("waiting-for-user", { confirmations: [argCard()] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")).toBeNull();
+});
+
 test("a clear says what is deleted and that it cannot be undone, and confirms with the page's own Clear label", async () => {
-  current = snap("waiting-for-user", { confirmations: [argCard({ mode: "clear", next: { arguments: 0, edges: 0 } })] });
+  current = snap("waiting-for-user", { confirmations: [argCard({ mode: "clear", next: { arguments: 0, figures: 0, edges: 0 } })] });
   await open();
   await waitFor(() => expect(ui("copilot-confirmation")).not.toBeNull());
   expect(ui("copilot-confirmation")?.querySelector("h3")?.textContent).toBe("Clear the argument graph");
-  expect(ui("copilot-confirmation-scope")?.textContent).toBe("All 11 arguments and 13 edges of this work will be deleted. This cannot be undone.");
+  expect(ui("copilot-confirmation-scope")?.textContent).toBe("All 11 arguments, 4 figure cards and 13 edges of this work will be deleted. This cannot be undone.");
   expect(ui("copilot-confirmation-confirm")?.textContent).toBe("Clear");
 });
 
@@ -108,7 +125,7 @@ test("the card and the operation names are worded in Chinese too", async () => {
   await open();
   await waitFor(() => expect(ui("copilot-confirmation")).not.toBeNull());
   expect(ui("copilot-confirmation")?.querySelector("h3")?.textContent).toBe("替换论证图");
-  expect(ui("copilot-confirmation-scope")?.textContent).toBe("现有的 11 个论证和 13 条边将被 9 个论证、11 条边替换。");
+  expect(ui("copilot-confirmation-scope")?.textContent).toBe("现有的 11 个论证、4 张图卡和 13 条边将被 9 个论证、2 张图卡、11 条边替换。");
   expect(ui("copilot-confirmation-confirm")?.textContent).toBe("替换");
   expect(operationActionLabel(i18n.t.bind(i18n), "argument", "replace")).toBe("替换论证图");
   await i18n.changeLanguage("en");

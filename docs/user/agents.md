@@ -103,7 +103,7 @@ table, the exit codes and the output conventions are in [`skills/README.md`](../
 | `show <docId> <floatId>` | one figure/table/equation/code/algorithm as JSON (+ `link`) | JSON |
 | `ref <docId> <refIdOrKey>` | one bibliography entry as JSON (+ `cited_in`, `link`) | JSON |
 | `annot <docId>` | a doc's current annotations as JSONL (reading order; `target` + `context` + `link` per row; read-only, stale-after-edit annotations hidden) | JSONL |
-| `argument get <workId>` / `argument put <workId> <file\|-> --rev n [--replace]` | the whole argument graph as JSON with `rev`; write it back (no confirmation card: prefer `argument replace`) | JSON |
+| `argument get` / `argument put` | retired: they read and write no graph; one line on stderr points at `argument read` / `argument replace`, exit 1 | stderr only |
 | `pdf-path <docId>` | absolute path of a PDF Doc's original file | one line |
 | `note <workId> [text...]` | set / print a work's note | JSON |
 | `label <workId> [--label c] [--read b] [--star b] [--tags a,b]` | patch user state | JSON |

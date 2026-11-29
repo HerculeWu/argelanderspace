@@ -280,8 +280,8 @@ export const ARGUMENT_ACTIONS_NOTE =
 export const ARGUMENT_STALE_NOTE = "The last refresh failed: this may be out of date.";
 const WHICH = "this is the Library tab showing one Work's argument graph";
 const LATER =
-  "Fetch missing text with the argument tool, read {workId, ids} (its note says how to continue); never guess it.";
-const HELD_LATER = "Fetch the text you need with argument read {workId, ids}.";
+  "Fetch missing text with the argument tool, read_legacy {workId} (read gives a different, new-format file); never guess it.";
+const HELD_LATER = "Fetch the text you need with argument read_legacy {workId}.";
 
 /** What a whole page says of itself. */
 export const ARGUMENT_WHOLE_NOTE = `${WHICH}: page.graph is the whole graph and selectedId the argument the user has open. ${ARGUMENT_ACTIONS_NOTE}.`;
@@ -314,12 +314,12 @@ function levelText(level: 1 | 2 | 3 | 4): string {
     return `${others}; ${cut}; outline lists every argument and which fields have text; edges lists every edge.`;
   if (level === 3)
     return `${others}; ${cut}; outline lists every argument and which fields have text; edges lists only the selected argument's edges (counts.edges is the total).`;
-  return `${others}; ${cut}; outline has id, title, kind of the arguments that fit (reduction.outlineOmitted counts the rest; read {workId} without ids lists them all); edges has only the selected argument's (counts.edges is the total); audit lists are capped (audit.total is the count).`;
+  return `${others}; ${cut}; outline has id, title, kind of the arguments that fit (reduction.outlineOmitted counts the rest; read_legacy lists them all); edges has only the selected argument's (counts.edges is the total); audit lists are capped (audit.total is the count).`;
 }
 
 /**
- * The note of a partial page. `heldRev` set: that revision's whole graph was carried earlier in this conversation or
- * written by the Copilot itself, so its text may already be in the context but is not in this page. The note makes no
+ * The note of a partial page. `heldRev` set: that revision's whole graph was carried earlier in this conversation, so
+ * its text may already be in the context but is not in this page. The note makes no
  * claim beyond that. Every form of every phase stays well under {@link ARGUMENT_NOTE_MAX} (a test holds each one to it).
  */
 export function argumentPartialNote(
@@ -330,7 +330,7 @@ export function argumentPartialNote(
   const intro =
     heldRev === null
       ? `${WHICH}. Partial (too large to carry whole):`
-      : `${WHICH}. Partial, revision ${heldRev} (carried earlier or written by you; its text is not repeated):`;
+      : `${WHICH}. Partial, revision ${heldRev} (carried earlier; its text is not repeated):`;
   const tail = heldRev === null ? LATER : HELD_LATER;
   return `${intro} ${levelText(level)} ${tail} ${ARGUMENT_ACTIONS_NOTE}.${stale ? ` ${ARGUMENT_STALE_NOTE}` : ""}`;
 }

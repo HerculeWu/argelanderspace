@@ -93,7 +93,11 @@ test("a command that does not exist is reported: unknown command, option, choice
   expect(
     check("`argelanderspace discovery search-ads --query q --limit 5 --fields title`")
   ).toEqual([]);
-  expect(check("`argelanderspace argument put <workId> g.json --rev 0 --replace`")).toEqual([]);
+  expect(check("`argelanderspace argument replace --json plan.json`")).toEqual([]);
+  // the retired commands take nothing: a guide that still shows their old options is reported
+  expect(
+    check("`argelanderspace argument put <workId> g.json --rev 0 --replace`").length
+  ).toBeGreaterThan(0);
   expect(check("`argelanderspace library --help`")).toEqual([]);
   expect(check("`argelanderspace <group> --help`")).toEqual([]);
   expect(check("`argelanderspace library nope`")[0]).toContain('unknown command "nope"');

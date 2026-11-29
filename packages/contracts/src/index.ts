@@ -8,6 +8,7 @@ export * from "./argument-edit.js";
 export * from "./argument-graph.js";
 export * from "./argument-library.js";
 export * from "./argument-library-catalog.js";
+export * from "./argument-library-edit.js";
 export * from "./argument-library-ops.js";
 export * from "./argument-ops.js";
 export * from "./argument-source.js";

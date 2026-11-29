@@ -169,24 +169,8 @@ export function createLocalOperationRuntime(
   };
   // Argument graphs (ticket 08): their own lock and no notice, like the library above. The undo memory lasts as long
   // as this one command, so `undo_delete` has nothing to undo here (it answers so).
-  const argument: ArgumentOpDeps = {
-    dataDir: paths.dataDir,
-    lock: new AsyncLock(),
-    onChanged: () => {},
-    work: (workId) => {
-      try {
-        const found = LibraryStore.load(paths).get(workId);
-        return found
-          ? { id: found.id, title: found.title, docIds: [...(found.doc_ids ?? [])] }
-          : null;
-      } catch {
-        return "error";
-      }
-    },
-    undo: new ArgumentUndoRegistry(),
-  };
-  // The research skills (ticket 03) and the argument library built on them (ticket 08): one lock for the command, so the
-  // runner's `library merge` and the link-list writes exclude each other. The Project folder is the working directory.
+  // One lock for the command, as on the workbench: the argument-file writes, the link-list writes and the runner's
+  // `library merge` exclude each other (tickets 03, 05 and 08). The Project folder is the scripts' working directory.
   const argumentLibraryLock = new AsyncLock();
   const sci = seams.sciScripts
     ? createSciScriptRunner({
@@ -196,6 +180,28 @@ export function createLocalOperationRuntime(
         libraryLock: argumentLibraryLock,
       })
     : undefined;
+  const argument: ArgumentOpDeps = {
+    dataDir: paths.dataDir,
+    lock: argumentLibraryLock,
+    onChanged: () => {},
+    work: (workId) => {
+      try {
+        const found = LibraryStore.load(paths).get(workId);
+        return found
+          ? {
+              id: found.id,
+              title: found.title,
+              citeKey: found.cite_key ? found.cite_key : null,
+              docIds: [...(found.doc_ids ?? [])],
+            }
+          : null;
+      } catch {
+        return "error";
+      }
+    },
+    undo: new ArgumentUndoRegistry(),
+    sci,
+  };
   return {
     library,
     argument,

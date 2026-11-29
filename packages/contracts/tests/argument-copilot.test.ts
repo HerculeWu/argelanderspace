@@ -1,77 +1,116 @@
 import { describe, expect, test } from "vitest";
 import {
-  ARGUMENT_PAGE_WRITE_TOOL,
+  ARGUMENT_READ_FIELD,
   ARGUMENT_TOOL_ACTIONS,
+  ARGUMENT_TOOL_READ_ACTIONS,
   ARGUMENT_TOOL_WRITE_ACTIONS,
   ArgumentToolReadSchema,
   ArgumentToolWriteSchema,
   ArgumentViewActionSchema,
-  CopilotConfirmationDecisionSchema,
-  CopilotConfirmationSchema,
+  CitationImpactSchema,
   isArgumentViewAction,
-  OperationConfirmationSchema,
-  WsCopilotViewActionSchema,
 } from "../src/index.js";
 
-const VIEW = "00000000-0000-4000-8000-000000000001";
-const UUID = "00000000-0000-4000-8000-0000000000aa";
+const card = { kind: "result", title: "T", claim: "c", warrant: "w", grounds: [{ text: "g" }] };
 
-describe("the argument tool's requests", () => {
-  test("every write needs the Work and the rev the model read; unknown keys, approval keys and wrong types are refused", () => {
-    const ok = { action: "create", workId: "w", expectedRev: 0, argument: { title: "x" } };
+describe("the argument tool's write schemas", () => {
+  test("every write names the Work and the fingerprint it read (null: there was no file), nothing else", () => {
+    const ok = { action: "create", workId: "w", expectedFingerprint: "abc", argument: card };
     expect(ArgumentToolWriteSchema.safeParse(ok).success).toBe(true);
-    expect(ArgumentToolWriteSchema.safeParse({ ...ok, expectedRev: undefined }).success).toBe(
-      false
-    );
-    expect(ArgumentToolWriteSchema.safeParse({ ...ok, workId: undefined }).success).toBe(false);
-    expect(ArgumentToolWriteSchema.safeParse({ ...ok, confirmed: true }).success).toBe(false);
-    expect(ArgumentToolWriteSchema.safeParse({ ...ok, argument: {} }).success).toBe(false);
-    expect(
-      ArgumentToolWriteSchema.safeParse({ ...ok, argument: { title: "x", kind: "huge" } }).success
-    ).toBe(false);
-    expect(
-      ArgumentToolWriteSchema.safeParse({ action: "clear", workId: "w", expectedRev: 3 }).success
-    ).toBe(true);
-    expect(
-      ArgumentToolWriteSchema.safeParse({
-        action: "replace",
-        workId: "w",
-        expectedRev: 3,
-        graph: { arguments: [], edges: [] },
-      }).success
-    ).toBe(true);
-    expect(
-      ArgumentToolWriteSchema.safeParse({
-        action: "replace",
-        workId: "w",
-        expectedRev: 3,
-        graph: { arguments: [], edges: [], rev: 9 },
-      }).success
-    ).toBe(false);
-  });
-
-  test("lengths and blank titles are the graph schema's to refuse, so they are not refused as malformed requests", () => {
-    const long = {
-      action: "update",
-      workId: "w",
-      expectedRev: 1,
-      id: "a",
-      patch: { title: "x".repeat(500), claim: "y".repeat(30_000) },
-    };
-    expect(ArgumentToolWriteSchema.safeParse(long).success).toBe(true);
-    expect(ArgumentToolWriteSchema.safeParse({ ...long, patch: { title: " " } }).success).toBe(
+    expect(ArgumentToolWriteSchema.safeParse({ ...ok, expectedFingerprint: null }).success).toBe(
       true
     );
+    // the old optimistic lock is gone
+    expect(ArgumentToolWriteSchema.safeParse({ ...ok, expectedRev: 3 }).success).toBe(false);
+    expect(
+      ArgumentToolWriteSchema.safeParse({ ...ok, expectedFingerprint: undefined }).success
+    ).toBe(false);
+    expect(ArgumentToolWriteSchema.safeParse({ ...ok, workId: undefined }).success).toBe(false);
+    expect(ArgumentToolWriteSchema.safeParse({ ...ok, confirmed: true }).success).toBe(false);
+    expect(
+      ArgumentToolWriteSchema.safeParse({ action: "clear", workId: "w", expectedFingerprint: null })
+        .success
+    ).toBe(true);
   });
 
-  test("read takes offsets and ids within bounds", () => {
+  test("a card draft names its kind; the fields are typed here and judged by the shared schema afterwards", () => {
+    const create = (argument: unknown) =>
+      ArgumentToolWriteSchema.safeParse({
+        action: "create",
+        workId: "w",
+        expectedFingerprint: null,
+        argument,
+      }).success;
+    expect(create(card)).toBe(true);
+    expect(create({ kind: "end", rank: "main", sentence: "s", reader: "r" })).toBe(true);
+    expect(create({ title: "no kind" })).toBe(false);
+    expect(create({ kind: "huge" })).toBe(false);
+    // grounds is a list of {text, source?}, sources a list of texts: the old shapes are not accepted
+    expect(create({ ...card, grounds: "text" })).toBe(false);
+    expect(create({ ...card, sources: [{ text: "Section 3" }] })).toBe(false);
+    expect(create({ ...card, grounds: [{ text: "g", target: 1 }] })).toBe(false);
+    // a missing Claim or a blank title is not a malformed request: the schema reports it as a problem
+    expect(create({ kind: "result", title: " " })).toBe(true);
+  });
+
+  test("update takes a patch that can remove the End-only fields and set a figure's own", () => {
+    const update = (patch: unknown) =>
+      ArgumentToolWriteSchema.safeParse({
+        action: "update",
+        workId: "w",
+        expectedFingerprint: "x",
+        id: "r-a",
+        patch,
+      }).success;
+    expect(update({ rank: null, sentence: null, reader: null })).toBe(true);
+    expect(update({ file: null, shows: "a plot" })).toBe(true);
+    expect(update({ id: "r-b" })).toBe(false);
+    expect(update({ title: 3 })).toBe(false);
+  });
+
+  test("replace takes the file's own shape: paper, arguments, figures, edges", () => {
+    const replace = (graph: unknown) =>
+      ArgumentToolWriteSchema.safeParse({
+        action: "replace",
+        workId: "w",
+        expectedFingerprint: null,
+        graph,
+      }).success;
+    expect(replace({ arguments: [], edges: [] })).toBe(true);
+    expect(replace({ paper: { title: "T" }, arguments: [{}], figures: [], edges: [] })).toBe(true);
+    expect(replace({ version: 1, arguments: [], edges: [] })).toBe(false);
+    expect(replace({ arguments: [] })).toBe(false);
+  });
+
+  test("write_reading takes an object and the fingerprint of reading.json", () => {
+    expect(
+      ArgumentToolWriteSchema.safeParse({
+        action: "write_reading",
+        workId: "w",
+        expectedFingerprint: null,
+        reading: { paper: { title: "T" } },
+      }).success
+    ).toBe(true);
+    expect(
+      ArgumentToolWriteSchema.safeParse({
+        action: "write_reading",
+        workId: "w",
+        expectedFingerprint: null,
+        reading: "text",
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe("the read schema", () => {
+  test("ids, field and offsets", () => {
     expect(
       ArgumentToolReadSchema.safeParse({
         action: "read",
         workId: "w",
-        offset: 3,
-        edgeOffset: 0,
-        ids: ["a"],
+        ids: ["r-a"],
+        field: "grounds.0.source",
+        offset: 2,
       }).success
     ).toBe(true);
     expect(
@@ -81,24 +120,52 @@ describe("the argument tool's requests", () => {
       false
     );
     expect(
-      ArgumentToolReadSchema.safeParse({
-        action: "read",
-        workId: "w",
-        ids: Array.from({ length: 51 }, (_, i) => `a${i}`),
-      }).success
+      ArgumentToolReadSchema.safeParse({ action: "read", workId: "w", field: "title" }).success
     ).toBe(false);
   });
 
-  test("every page write maps to an operation that exists and is a write", () => {
-    for (const operation of Object.values(ARGUMENT_PAGE_WRITE_TOOL)) {
-      expect(ARGUMENT_TOOL_ACTIONS).toContain(operation);
-      expect(ARGUMENT_TOOL_WRITE_ACTIONS).toContain(operation);
+  test.each([
+    "claim",
+    "warrant",
+    "backing",
+    "qualifier",
+    "rebuttal",
+    "sentence",
+    "reader",
+    "shows",
+    "grounds.0",
+    "grounds.12.text",
+    "grounds.3.source",
+    "sources.5",
+  ])("field %s is readable", (field) => {
+    expect(ARGUMENT_READ_FIELD.test(field)).toBe(true);
+  });
+  test.each(["grounds", "sources", "sources.1.text", "grounds.0.other", "id", "kind"])(
+    "field %s is not",
+    (field) => {
+      expect(ARGUMENT_READ_FIELD.test(field)).toBe(false);
     }
+  );
+});
+
+describe("the action lists", () => {
+  test("the actions are the reads, the writes and the view actions, once each", () => {
+    expect(new Set(ARGUMENT_TOOL_ACTIONS).size).toBe(ARGUMENT_TOOL_ACTIONS.length);
+    expect([...ARGUMENT_TOOL_READ_ACTIONS, ...ARGUMENT_TOOL_WRITE_ACTIONS]).toEqual(
+      expect.arrayContaining([
+        "read",
+        "read_reading",
+        "check",
+        "read_legacy",
+        "write_reading",
+        "clear",
+      ])
+    );
   });
 });
 
-describe("the view actions and the card", () => {
-  test("open, select and exit are view actions of the bound view and nothing else is", () => {
+describe("view actions", () => {
+  test("open, select and exit", () => {
     expect(
       ArgumentViewActionSchema.safeParse({ action: "open_argument_graph", workId: "w" }).success
     ).toBe(true);
@@ -117,54 +184,15 @@ describe("the view actions and the card", () => {
     ).toBe(false);
     expect(isArgumentViewAction({ action: "select_argument" })).toBe(true);
     expect(isArgumentViewAction({ action: "select_work" })).toBe(false);
-    const message = {
-      type: "copilot.view-action",
-      viewId: VIEW,
-      actionId: UUID,
-      action: { action: "open_argument_graph", workId: "w" },
-    };
-    expect(WsCopilotViewActionSchema.safeParse(message).success).toBe(true);
   });
+});
 
-  test("the replace card names the Work and both sizes, and its decision and record are part of the contract", () => {
-    const card = {
-      id: UUID,
-      runId: UUID,
-      toolCallId: "call",
-      baseRev: 4,
-      action: "replace_argument_graph",
-      object: { kind: "work", id: "w", workId: "w" },
-      label: "A paper",
-      mode: "replace",
-      current: { arguments: 11, edges: 13 },
-      next: { arguments: 9, edges: 11 },
-      objectDigest: "d",
-    };
-    expect(CopilotConfirmationSchema.safeParse(card).success).toBe(true);
-    expect(CopilotConfirmationSchema.safeParse({ ...card, mode: "merge" }).success).toBe(false);
-    expect(CopilotConfirmationSchema.safeParse({ ...card, next: { arguments: 9 } }).success).toBe(
-      false
-    );
-    expect(
-      CopilotConfirmationDecisionSchema.safeParse({
-        decision: "approve",
-        viewId: VIEW,
-        action: "replace_argument_graph",
-        objectId: "w",
-        baseRev: 4,
-      }).success
-    ).toBe(true);
-    const record = {
-      version: 1,
-      phase: "requested",
-      confirmationId: UUID,
-      runId: UUID,
-      toolCallId: "call",
-      baseRev: 4,
-      action: "replace_argument_graph",
-      workId: "w",
-    };
-    expect(OperationConfirmationSchema.safeParse(record).success).toBe(true);
-    expect(OperationConfirmationSchema.safeParse({ ...record, workId: "" }).success).toBe(false);
+describe("the citation impact a replace card shows", () => {
+  test("a Work outside the library, a member with a count, or not known", () => {
+    expect(CitationImpactSchema.safeParse({ state: "not_member" }).success).toBe(true);
+    expect(CitationImpactSchema.safeParse({ state: "member", broken: 0 }).success).toBe(true);
+    expect(CitationImpactSchema.safeParse({ state: "unknown" }).success).toBe(true);
+    expect(CitationImpactSchema.safeParse({ state: "member" }).success).toBe(false);
+    expect(CitationImpactSchema.safeParse({ state: "member", broken: -1 }).success).toBe(false);
   });
 });

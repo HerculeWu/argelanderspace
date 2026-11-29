@@ -458,6 +458,9 @@ export function createServer(opts: ServerOptions): RunningServer {
           });
         }
       }
+      // A pending Copilot replace/clear card may no longer match the file it showed (an outside tool or a hand edit
+      // wrote it; click time stays the authority).
+      if (keys.length > 0) void copilot.revalidate("argument").catch(() => {});
     },
     // Sci-skills alignment ticket 08: `library.json`, the link list, `shorts/` or `writing/` of the argument library
     // changed (the server's own write re-arrives here too: the page's reread is idempotent).

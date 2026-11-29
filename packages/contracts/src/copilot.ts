@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { ArgumentGraphSizeSchema, ArgumentViewActionSchema } from "./argument-copilot.js";
+import {
+  ArgumentGraphSizeSchema,
+  ArgumentViewActionSchema,
+  CitationImpactSchema,
+} from "./argument-copilot.js";
 import { ReferenceCountSchema } from "./argument-library-ops.js";
 import {
   type ArgumentContextSummary,
@@ -476,10 +480,12 @@ export const CopilotMailMoveConfirmationSchema = z
   })
   .strict();
 /**
- * Replacing the whole argument graph of a Work, or clearing it, while it holds arguments (argument graph ticket 09): the
- * page's "Clear" dialog, widened to the whole-graph write. Bound to the stored graph's rev and to the digest of the
- * stored graph (rev, arguments, edges), so a change to it expires the card. The proposed graph is not bound: it is the
- * model's own request, checked before the card is shown and written as given. The counts are what the card shows.
+ * Replacing the whole argument graph of a Work, or clearing it (removing its `argument.json`), while it has one (argument
+ * graph ticket 09; moved to the shared schema by sci-skills alignment ticket 05): the page's "Clear" dialog, widened to
+ * the whole-graph write. Bound to a digest of the stored file's content fingerprint (`baseRev` is always 0: the file has
+ * no rev), so a change to it expires the card. The proposed graph is not bound: it is the model's own request, checked
+ * before the card is shown and written as given. The counts are what the card shows (`arguments` counts argument cards, `figures` figure cards; a clear removes both and every edge),
+ * `citations` how many references of an argument library would stop resolving.
  */
 export const CopilotArgumentReplaceConfirmationSchema = z
   .object({
@@ -496,6 +502,8 @@ export const CopilotArgumentReplaceConfirmationSchema = z
     current: ArgumentGraphSizeSchema,
     /** What it holds after (0 and 0 for a clear). */
     next: ArgumentGraphSizeSchema,
+    /** How many references of an argument library stop resolving (Q32); `unknown` until the library data layer says. */
+    citations: CitationImpactSchema,
     objectDigest: z.string().min(1),
   })
   .strict();

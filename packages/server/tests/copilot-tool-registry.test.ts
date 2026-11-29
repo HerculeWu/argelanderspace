@@ -107,7 +107,6 @@ function fakeDeps(): Deps {
     taskUndo: {} as never,
     taskDeleted: vi.fn(() => "undo-1"),
     sourceCoverage: vi.fn(async () => null),
-    wrote: vi.fn(),
     fileAllow: vi.fn(() => false),
     fileLifecycle: { started: vi.fn(), ended: vi.fn() },
     subsession: vi.fn(async () => ({ kind: "refused" as const, reason: "nested" as const })),
@@ -572,7 +571,6 @@ describe("what each tool is given", () => {
     const argument = of("argument");
     expect(argument.argument).toBe(wb.argument);
     expect(argument.budget).toBe(deps.budget);
-    expect(argument.wrote).toBe(deps.wrote);
     await argument.viewAction({ action: "open_argument" });
     expect(viewAction).toHaveBeenLastCalledWith({ action: "open_argument" });
 

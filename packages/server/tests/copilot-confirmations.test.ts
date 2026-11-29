@@ -190,8 +190,9 @@ const requests: { [A in ConfirmationAction]: Extract<ConfirmationRequest, { acti
     workId: "doi:10.1/x",
     label: "A paper",
     mode: "replace",
-    current: { arguments: 4, edges: 3 },
-    next: { arguments: 6, edges: 7 },
+    current: { arguments: 4, figures: 2, edges: 3 },
+    next: { arguments: 6, figures: 1, edges: 7 },
+    citations: { state: "unknown" },
     baseRev: 5,
     objectDigest: "graph-digest",
   },
@@ -412,14 +413,12 @@ test("delete_plan: valid when rev and content digest match, changed otherwise, a
   expect(await checkOf("delete_plan")).toEqual({ error: "plans.json: Unexpected token" });
 });
 
-test("replace_argument_graph: valid on the same rev and stored content, changed otherwise, an error when the graph cannot be read", async () => {
-  reads.describeArgumentTarget.mockReturnValue({ rev: 5, objectDigest: "graph-digest" });
+test("replace_argument_graph: valid on the same stored file (its fingerprint digest), changed otherwise, an error when the file cannot be read", async () => {
+  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "graph-digest" });
   expect(await checkOf("replace_argument_graph")).toBe("valid");
   expect(reads.describeArgumentTarget).toHaveBeenCalledWith({}, "doi:10.1/x");
-  // a hand edit that leaves the rev alone also ends the card
-  reads.describeArgumentTarget.mockReturnValue({ rev: 5, objectDigest: "edited by hand" });
-  expect(await checkOf("replace_argument_graph")).toBe("changed");
-  reads.describeArgumentTarget.mockReturnValue({ rev: 6, objectDigest: "graph-digest" });
+  // a change of the file's content (any writer, by hand too) ends the card
+  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "edited by hand" });
   expect(await checkOf("replace_argument_graph")).toBe("changed");
   // the Work left the library
   reads.describeArgumentTarget.mockReturnValue(null);

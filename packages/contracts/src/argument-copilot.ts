@@ -1,35 +1,33 @@
 /**
- * The Copilot's argument-graph tool (argument graph ticket 09, ADR 0005): the operations the model may ask for, the
- * view actions the browser performs, and the table that ties every write the argument graph page offers to the tool
- * operation that does the same. The pure edits are `argument-edit.ts`'s (the page calls the same functions); this file
- * is only the shape of a request.
+ * The Copilot's argument tool (ADR 0005, ADR 0017; sci-skills alignment ticket 05): the operations the model may ask for
+ * on a Work's argument file in the shared schema, the view actions the browser performs, and the shapes of the requests.
+ * The pure edits are `argument-library-edit.ts`'s; this file is only the shape of a request.
  *
  * Reading is bounded, and measured with the one ruler the host's window uses: UTF-8 bytes of the result as the history
  * holds it (the result text JSON-escaped once more, `historyCost`), never UTF-16 characters. One `read` result is never
  * larger than {@link argumentReadLimit} bytes (a ceiling that shrinks with the room the model's window has left), and
  * when the room cannot hold even the smallest part the result is an honest `rejected` gap saying so, never a result the
- * host would have to withdraw. The arguments, the edges and the audit lists share the ceiling and each comes in parts,
- * saying what is delivered (`batch`, `edgesBatch`) and what is cut (`batch.clipped`, `audit.capped`). One protocol for
- * every form: `offset` / `edgeOffset` index the list being read (all arguments, or the `ids` named, in the order given;
- * the edges of the graph, or the edges touching the named arguments), and a continuing call passes BOTH (a list that is
- * already complete is passed its total and returns nothing); `ids` fetches particular arguments (what a partial page
- * context leaves out); an argument too big for one result comes alone with its long texts cut, and `field` (with one
- * id and `offset` as a character offset) reads the rest of a cut text. Writes carry the `expectedRev` of the model's
- * latest read.
+ * host would have to withdraw. The cards and the edges share the ceiling and each comes in parts, saying what is
+ * delivered (`batch`, `edgesBatch`) and what is cut (`batch.clipped`). One protocol for every form: `offset` /
+ * `edgeOffset` index the list being read (all cards, or the `ids` named, in the order given; the edges of the file, or
+ * the edges touching the named cards), and a continuing call passes BOTH (a list that is already complete is passed its
+ * total and returns nothing); `ids` fetches particular cards; a card too big for one result comes alone with its long
+ * texts cut, and `field` (with one id and `offset` as a character offset) reads the rest of a cut text. Writes carry the
+ * content `expectedFingerprint` of the model's latest read (`null`: the Work had no argument file then).
  */
 import { z } from "zod";
-import {
-  ARGUMENT_GRAPH_LIMITS,
-  ArgumentEdgeRoleSchema,
-  ArgumentKindSchema,
-} from "./argument-graph.js";
+import { ARGUMENT_GRAPH_LIMITS, ArgumentEdgeRoleSchema } from "./argument-graph.js";
 
 const L = ARGUMENT_GRAPH_LIMITS;
 const WorkId = z.string().min(1).max(500);
-const ArgumentId = z.string().min(1).max(L.idChars);
-const Rev = z.number().int().nonnegative();
+const CardId = z.string().min(1).max(L.idChars);
+/**
+ * What a write presents back: the SHA-256 of the exact bytes of `argument.json` (or of `reading.json`) it read, `null`
+ * when there was no such file. A different current content is a conflict and nothing is written.
+ */
+const Fingerprint = z.string().min(1).max(200).nullable();
 
-/** The most bytes (as the history counts them) of argument JSON one `read` call returns (a larger graph comes in parts). */
+/** The most bytes (as the history counts them) of card JSON one `read` call returns (a larger file comes in parts). */
 export const ARGUMENT_READ_MAX_BYTES = 60_000;
 /** The most edges one `read` call returns. */
 export const ARGUMENT_READ_MAX_EDGES = 800;
@@ -47,15 +45,22 @@ export function argumentReadLimit(room?: number): number {
   return Math.max(ARGUMENT_READ_MIN_TOTAL, Math.min(ARGUMENT_READ_MAX_TOTAL, half));
 }
 /**
- * What `field` may name: a text field of an argument, or `sources.N` (the N-th source, zero-based; `sources.N.text` is
- * the same, the spelling the page's `reduction.truncated` uses).
+ * What `field` may name: a text field of a card, `grounds.N` (the text of the N-th Grounds item, zero-based;
+ * `grounds.N.text` is the same, `grounds.N.source` its source), `sources.N` (the N-th source string) or a figure's
+ * `shows`.
  */
 export const ARGUMENT_READ_FIELD =
-  /^(claim|grounds|warrant|backing|qualifier|rebuttal|sources\.\d{1,2}(\.text)?)$/;
-/** The most arguments one `read` call may name by id. */
+  /^(claim|warrant|backing|qualifier|rebuttal|sentence|reader|shows|grounds\.\d{1,3}(\.(text|source))?|sources\.\d{1,3})$/;
+/** The most cards one `read` call may name by id. */
 export const ARGUMENT_READ_MAX_IDS = 50;
 
-export const ARGUMENT_TOOL_READ_ACTIONS = ["read", "guide"] as const;
+export const ARGUMENT_TOOL_READ_ACTIONS = [
+  "read",
+  "guide",
+  "read_reading",
+  "read_legacy",
+  "check",
+] as const;
 export const ARGUMENT_TOOL_WRITE_ACTIONS = [
   "create",
   "update",
@@ -65,6 +70,7 @@ export const ARGUMENT_TOOL_WRITE_ACTIONS = [
   "remove_edge",
   "replace",
   "clear",
+  "write_reading",
 ] as const;
 export const ARGUMENT_TOOL_VIEW_ACTIONS = ["open", "select", "exit"] as const;
 export const ARGUMENT_TOOL_ACTIONS = [
@@ -74,99 +80,110 @@ export const ARGUMENT_TOOL_ACTIONS = [
 ] as const;
 export type ArgumentToolAction = (typeof ARGUMENT_TOOL_ACTIONS)[number];
 
+const KindEnum = z.enum(["native", "intro", "method", "result", "discussion", "end"]);
+const RankEnum = z.enum(["main", "secondary", "side"]);
+const GroundItem = z.strictObject({ text: z.string(), source: z.string().optional() });
 /**
- * Every write the argument graph page offers (ticket 05) and the tool operation that does the same through the same pure
- * edit and the same write path. A page write without an entry here, or an entry whose operation does not exist, fails a
- * test.
+ * The fields of a card a request may set. Only types are checked here: lengths, blank texts, the id prefix of a kind,
+ * a Grounds item that states a number without a source and the End-only fields are the shared schema's to refuse (the
+ * pure edits check every result against it), so they come back as the same readable problems `library check` words,
+ * not as a malformed request.
  */
-export const ARGUMENT_PAGE_WRITE_TOOL = {
-  "new argument": "create",
-  "save argument form": "update",
-  delete: "delete",
-  "undo delete": "undo_delete",
-  "connect (drag or picker)": "add_edge",
-  "remove relation": "remove_edge",
-  "clear graph": "clear",
-} as const;
-
-/**
- * The fields of an argument a request may set. Only types are checked here: lengths, blank titles and malformed sources
- * are the graph schema's to refuse (the pure edits check every result against it), so they come back as the same
- * readable issues the page shows, not as a malformed request.
- */
-const ArgumentFields = {
+const CardFields = {
   title: z.string(),
   claim: z.string(),
-  grounds: z.string(),
+  grounds: z.array(GroundItem),
   warrant: z.string(),
+  warrant_implicit: z.boolean(),
   backing: z.string(),
   qualifier: z.string(),
   rebuttal: z.string(),
-  warrant_implicit: z.boolean(),
-  kind: ArgumentKindSchema,
-  sources: z.array(z.unknown()),
+  sources: z.array(z.string()),
+  cites: z.array(z.string()),
+  rank: RankEnum,
+  sentence: z.string(),
+  reader: z.string(),
 };
-/** A new argument: only the short title is required. */
-export const ArgumentToolDraftSchema = z
-  .strictObject({ ...ArgumentFields })
+/** A new argument card: only the kind is required here (it names the id); the schema refuses what is missing. */
+export const ArgumentToolCardDraftSchema = z
+  .strictObject({ kind: KindEnum, ...CardFields })
   .partial()
-  .required({ title: true });
-/** Some fields of an existing argument; the others stay as they are. */
-export const ArgumentToolPatchSchema = z.strictObject({ ...ArgumentFields }).partial();
+  .required({ kind: true });
+/** A new figure or table card. */
+export const ArgumentToolFigureDraftSchema = z.strictObject({
+  kind: z.enum(["figure", "table"]),
+  file: z.string().nullable().optional(),
+  shows: z.string().optional(),
+});
+/** Some fields of an existing card (an argument or a figure); the others stay. `null` removes rank, sentence or reader. */
+export const ArgumentToolPatchSchema = z
+  .strictObject({
+    ...CardFields,
+    kind: z.string(),
+    rank: RankEnum.nullable(),
+    sentence: z.string().nullable(),
+    reader: z.string().nullable(),
+    file: z.string().nullable(),
+    shows: z.string(),
+  })
+  .partial();
 /**
- * The whole body of a replacement: the same shape `argument put` takes, without the bookkeeping keys. The entries are
- * checked by the graph's own schema afterwards, so a blank title or a dangling edge is reported as the same readable
- * issue every write gets, not as a malformed request.
+ * The whole body of a replacement: the file's own shape without `version`; `paper.id` (when given) must be the Work's
+ * cite key, `paper.title` and `figures` default to the Work's title and none. The cards are checked by the shared schema
+ * afterwards, so a missing Claim is reported as the same readable problem every write gets, not as a malformed request.
  */
 export const ArgumentToolGraphBodySchema = z.strictObject({
+  paper: z.strictObject({ id: z.string().optional(), title: z.string().optional() }).optional(),
   arguments: z.array(z.unknown()).max(L.arguments),
+  figures: z.array(z.unknown()).max(L.arguments).optional(),
   edges: z.array(z.unknown()).max(L.edges),
 });
 
-const Write = { workId: WorkId, expectedRev: Rev };
+const Write = { workId: WorkId, expectedFingerprint: Fingerprint };
 export const ArgumentToolReadSchema = z.strictObject({
   action: z.literal("read"),
   workId: WorkId,
   offset: z.number().int().nonnegative().optional(),
   edgeOffset: z.number().int().nonnegative().optional(),
-  ids: z.array(ArgumentId).min(1).max(ARGUMENT_READ_MAX_IDS).optional(),
+  ids: z.array(CardId).min(1).max(ARGUMENT_READ_MAX_IDS).optional(),
   field: z.string().regex(ARGUMENT_READ_FIELD).optional(),
 });
 /** The write actions one by one: each is also the parameter schema of a catalog entry (`argument-catalog.ts`). */
 export const ArgumentToolCreateSchema = z.strictObject({
   action: z.literal("create"),
   ...Write,
-  argument: ArgumentToolDraftSchema,
-  id: ArgumentId.optional(),
+  argument: ArgumentToolCardDraftSchema.optional(),
+  figure: ArgumentToolFigureDraftSchema.optional(),
+  id: CardId.optional(),
 });
 export const ArgumentToolUpdateSchema = z.strictObject({
   action: z.literal("update"),
   ...Write,
-  id: ArgumentId,
+  id: CardId,
   patch: ArgumentToolPatchSchema,
 });
 export const ArgumentToolDeleteSchema = z.strictObject({
   action: z.literal("delete"),
   ...Write,
-  id: ArgumentId,
+  id: CardId,
 });
 export const ArgumentToolUndoDeleteSchema = z.strictObject({
   action: z.literal("undo_delete"),
   ...Write,
-  id: ArgumentId,
+  id: CardId,
 });
 export const ArgumentToolAddEdgeSchema = z.strictObject({
   action: z.literal("add_edge"),
   ...Write,
-  from: ArgumentId,
-  to: ArgumentId,
+  from: CardId,
+  to: CardId,
   role: ArgumentEdgeRoleSchema,
 });
 export const ArgumentToolRemoveEdgeSchema = z.strictObject({
   action: z.literal("remove_edge"),
   ...Write,
-  from: ArgumentId,
-  to: ArgumentId,
+  from: CardId,
+  to: CardId,
   role: ArgumentEdgeRoleSchema,
 });
 export const ArgumentToolReplaceSchema = z.strictObject({
@@ -175,6 +192,24 @@ export const ArgumentToolReplaceSchema = z.strictObject({
   graph: ArgumentToolGraphBodySchema,
 });
 export const ArgumentToolClearSchema = z.strictObject({ action: z.literal("clear"), ...Write });
+export const ArgumentToolReadReadingSchema = z.strictObject({
+  action: z.literal("read_reading"),
+  workId: WorkId,
+});
+/** `reading.json` is checked by `ReadingFileSchema` (and by `library check` against the cards); only its type is asked here. */
+export const ArgumentToolWriteReadingSchema = z.strictObject({
+  action: z.literal("write_reading"),
+  ...Write,
+  reading: z.record(z.string(), z.unknown()),
+});
+export const ArgumentToolCheckSchema = z.strictObject({
+  action: z.literal("check"),
+  workId: WorkId,
+});
+export const ArgumentToolReadLegacySchema = z.strictObject({
+  action: z.literal("read_legacy"),
+  workId: WorkId,
+});
 export const ArgumentToolWriteSchema = z.discriminatedUnion("action", [
   ArgumentToolCreateSchema,
   ArgumentToolUpdateSchema,
@@ -184,6 +219,7 @@ export const ArgumentToolWriteSchema = z.discriminatedUnion("action", [
   ArgumentToolRemoveEdgeSchema,
   ArgumentToolReplaceSchema,
   ArgumentToolClearSchema,
+  ArgumentToolWriteReadingSchema,
 ]);
 export type ArgumentToolWrite = z.infer<typeof ArgumentToolWriteSchema>;
 export type ArgumentToolRead = z.infer<typeof ArgumentToolReadSchema>;
@@ -200,15 +236,16 @@ export const ArgumentViewActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("select_argument"),
     workId: WorkId,
-    argumentId: ArgumentId.nullable(),
+    argumentId: CardId.nullable(),
   }),
   z.strictObject({ action: z.literal("exit_argument_graph") }),
 ]);
 export type ArgumentViewAction = z.infer<typeof ArgumentViewActionSchema>;
 
-/** The counts a replacement card shows. */
+/** The counts a replacement card shows: argument cards, figure cards (figures and tables) and edges, all of which a clear removes. */
 export const ArgumentGraphSizeSchema = z.strictObject({
   arguments: z.number().int().nonnegative(),
+  figures: z.number().int().nonnegative(),
   edges: z.number().int().nonnegative(),
 });
 export type ArgumentGraphSize = z.infer<typeof ArgumentGraphSizeSchema>;
@@ -221,3 +258,15 @@ export const ARGUMENT_VIEW_ACTIONS = [
 export function isArgumentViewAction(action: { action: string }): action is ArgumentViewAction {
   return (ARGUMENT_VIEW_ACTIONS as readonly string[]).includes(action.action);
 }
+
+/**
+ * How many references of an argument library would stop resolving if a Work's argument file is replaced or removed
+ * (sci-skills alignment Q32: told before the action, never repaired). The source of membership and citation counts is the
+ * argument-library data layer (ticket 08); until it answers, `unknown` is what the card says.
+ */
+export const CitationImpactSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("not_member") }),
+  z.strictObject({ state: z.literal("member"), broken: z.number().int().nonnegative() }),
+  z.strictObject({ state: z.literal("unknown") }),
+]);
+export type CitationImpact = z.infer<typeof CitationImpactSchema>;

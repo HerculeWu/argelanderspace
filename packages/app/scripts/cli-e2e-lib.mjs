@@ -5,7 +5,7 @@
 //
 // What it proves, on isolated data only (a temp HOME/XDG, a copy of the packaged tutorial sample as the data
 // directory, a synthetic PDF and a synthetic .bib; nothing of the real HOME, credential store or library is read):
-//   1. Every catalog command (the 46 of OPERATION_CATALOG, derived by the same `operationCliPath` the CLI uses) is run
+//   1. Every catalog command (all of OPERATION_CATALOG, derived by the same `operationCliPath` the CLI uses) is run
 //      on the two paths: no workbench running (the operation runs in the command's own process) and a workbench
 //      running for the data directory (the command is handed to it). A confirmation card is decided over the page
 //      interface (`POST /api/external-requests/:id/decision`, with the Origin a page sends): approve, deny, Ctrl-C
@@ -13,7 +13,7 @@
 //      to a scripted page on `/ws` that names itself and answers `workbench.navigate`. A coverage check fails when a
 //      catalog command did not run on both paths.
 //   2. The 16 commands that exist since before the catalog (`ingest`, `library build`, `acquire`, `serve`, `tutorial`,
-//      `search`, `read`, `show`, `ref`, `note`, `label`, `list`, `annot`, `argument get`, `argument put`, `pdf-path`)
+//      `search`, `read`, `show`, `ref`, `note`, `label`, `list`, `annot`, `argument get`, `argument put` (retired: one fixed stderr line, exit 1), `pdf-path`)
 //      run once each, plus `agent-plugin`.
 //   3. Every command the seven bundled operation guides (and their README) tell an agent to run is extracted with the
 //      CLI's own `extractSkillCommands` (the drift test's module), its placeholders are filled from the fixture, and it
@@ -37,6 +37,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -393,8 +394,29 @@ export async function runCliE2E(o) {
     };
 
     // ---- the catalog scenario, once per path ----
-    /** Argument draft the catalog accepts. */
-    const draft = (title) => ({ title, claim: `claim of ${title}`, grounds: "g", warrant: "w" });
+    /** A card draft the catalog accepts (shared schema): the id is the call's own. */
+    const draft = (title) => ({
+      kind: "result",
+      title,
+      claim: `claim of ${title}`,
+      grounds: [{ text: `grounds of ${title}`, source: "Section 1" }],
+      warrant: `warrant of ${title}`,
+    });
+    /** A whole card with its id; an `e-` card is an End (the schema wants exactly one, ranked main). */
+    const cardOf = (id) => ({
+      id,
+      ...draft(id),
+      kind: id.startsWith("e-") ? "end" : "result",
+      warrant_implicit: false,
+      backing: "",
+      qualifier: "",
+      rebuttal: "",
+      sources: [],
+      cites: [],
+      ...(id.startsWith("e-")
+        ? { rank: "main", sentence: `line of ${id}`, reader: `reader of ${id}` }
+        : {}),
+    });
     const ctxOf = {};
     async function catalogScenario(mode, dataDir) {
       const running = mode === "running";
@@ -974,28 +996,37 @@ export async function runCliE2E(o) {
           tag("the approved removal took the member out of the link list")
         );
       }
+      // the argument commands below start from a Work with no argument file: take the member's folder away again
+      rmSync(memberDir, { recursive: true, force: true });
 
-      // argument graph on the new Work (empty graph: no card), then the Work with a graph (cards)
+      // argument graph on the new Work (no file: no card), then the Work with a graph (cards)
       const ag = await c(
         ["argument", "read", "--work-id", bibWork],
-        "argument read (empty graph, rev 0)",
+        "argument read (no argument file: fingerprint none)",
         { code: 0, status: "ok" }
       );
-      let rev = ag.json?.rev ?? 0;
+      check(
+        ag.json?.fingerprint === "none",
+        tag("the Work has no argument file yet"),
+        String(ag.json?.fingerprint)
+      );
+      let bibFp = ag.json?.fingerprint ?? "none";
       const step = async (what, argv) => {
         const r = await c(argv, what, { code: 0, status: "ok" });
-        rev = r.json?.rev ?? rev;
+        bibFp = r.json?.fingerprint ?? bibFp;
         return r;
       };
-      await step("argument create (a)", [
+      await step("argument replace (a Work with no graph is written at once, no card)", [
         "argument",
-        "create",
+        "replace",
         "--json",
-        jsonFile(`${mode}-c1.json`, {
+        jsonFile(`${mode}-c0.json`, {
           workId: bibWork,
-          expectedRev: rev,
-          id: "a",
-          argument: draft("A"),
+          expectedFingerprint: null,
+          graph: {
+            arguments: [cardOf("r-a"), cardOf("e-top")],
+            edges: [{ from: "r-a", to: "e-top", role: "grounds" }],
+          },
         }),
       ]);
       await step("argument create (b)", [
@@ -1004,8 +1035,8 @@ export async function runCliE2E(o) {
         "--json",
         jsonFile(`${mode}-c2.json`, {
           workId: bibWork,
-          expectedRev: rev,
-          id: "b",
+          expectedFingerprint: bibFp,
+          id: "r-b",
           argument: draft("B"),
         }),
       ]);
@@ -1014,12 +1045,12 @@ export async function runCliE2E(o) {
         "add-edge",
         "--work-id",
         bibWork,
-        "--expected-rev",
-        String(rev),
+        "--expected-fingerprint",
+        bibFp,
         "--from",
-        "a",
+        "r-b",
         "--to",
-        "b",
+        "r-a",
         "--role",
         "grounds",
       ]);
@@ -1029,8 +1060,8 @@ export async function runCliE2E(o) {
         "--json",
         jsonFile(`${mode}-u.json`, {
           workId: bibWork,
-          expectedRev: rev,
-          id: "a",
+          expectedFingerprint: bibFp,
+          id: "r-a",
           patch: { claim: "claim of A, changed" },
         }),
       ]);
@@ -1039,12 +1070,12 @@ export async function runCliE2E(o) {
         "remove-edge",
         "--work-id",
         bibWork,
-        "--expected-rev",
-        String(rev),
+        "--expected-fingerprint",
+        bibFp,
         "--from",
-        "a",
+        "r-b",
         "--to",
-        "b",
+        "r-a",
         "--role",
         "grounds",
       ]);
@@ -1053,10 +1084,10 @@ export async function runCliE2E(o) {
         "delete",
         "--work-id",
         bibWork,
-        "--expected-rev",
-        String(rev),
+        "--expected-fingerprint",
+        bibFp,
         "--id",
-        "b",
+        "r-b",
       ]);
       if (running)
         await step("argument undo-delete (the workbench remembers the delete)", [
@@ -1064,10 +1095,10 @@ export async function runCliE2E(o) {
           "undo-delete",
           "--work-id",
           bibWork,
-          "--expected-rev",
-          String(del.json?.rev),
+          "--expected-fingerprint",
+          String(del.json?.fingerprint),
           "--id",
-          "b",
+          "r-b",
         ]);
       else
         await c(
@@ -1076,10 +1107,10 @@ export async function runCliE2E(o) {
             "undo-delete",
             "--work-id",
             bibWork,
-            "--expected-rev",
-            String(del.json?.rev),
+            "--expected-fingerprint",
+            String(del.json?.fingerprint),
             "--id",
-            "b",
+            "r-b",
           ],
           "argument undo-delete has no memory in a one-shot process: not_found",
           { code: 1, status: "not_found" }
@@ -1088,32 +1119,86 @@ export async function runCliE2E(o) {
         code: 0,
         status: "ok",
       });
-      const wholeGraph = (await cli(["argument", "get", WORK], { dataDir })).json;
-      check(
-        Array.isArray(wholeGraph?.arguments) && wholeGraph.arguments.length > 0,
-        tag("the sample Work has an argument graph to replace"),
-        String(wholeGraph?.arguments?.length)
+      // reading.json (Audit Notes), the check and the old-format graph
+      const readingRead = await c(
+        ["argument", "read-reading", "--work-id", bibWork],
+        "argument read-reading (no reading.json: fingerprint none)",
+        { code: 0, status: "ok" }
       );
-      const newGraph = (id) => ({ arguments: [{ id, ...draft(id) }], edges: [] });
-      const replaceParams = (expectedRev, id) =>
-        jsonFile(`${mode}-r-${id}.json`, { workId: WORK, expectedRev, graph: newGraph(id) });
+      await c(
+        [
+          "argument",
+          "write-reading",
+          "--json",
+          jsonFile(`${mode}-reading.json`, {
+            workId: bibWork,
+            expectedFingerprint:
+              readingRead.json?.fingerprint === "none" ? null : readingRead.json?.fingerprint,
+            reading: { paper: { title: "An e2e paper" } },
+          }),
+        ],
+        "argument write-reading",
+        { code: 0, status: "ok" }
+      );
+      const checked = await c(
+        ["argument", "check", "--work-id", bibWork],
+        "argument check runs the bundled library check",
+        { code: 0, status: "ok" }
+      );
+      // the one thing the check may find: in the running workbench the delete was undone, which put back a card nothing uses
+      const errors = (checked.json?.findings ?? []).filter((f) => f.severity === "error");
+      check(
+        Array.isArray(checked.json?.findings) &&
+          errors.every((f) => running && f.cards?.length === 1 && f.cards[0] === "r-b"),
+        tag(
+          "the check of the written folder finds no error (but the card the undo put back, which nothing uses)"
+        ),
+        JSON.stringify(errors).slice(0, 300)
+      );
+      await c(["argument", "read-legacy", "--work-id", WORK], "argument read-legacy (read only)", {
+        code: 0,
+        status: "ok",
+      });
+      // the sample Work has no graph in the shared schema yet: a first one is written without a card
+      const seeded = await c(
+        [
+          "argument",
+          "replace",
+          "--json",
+          jsonFile(`${mode}-seed.json`, {
+            workId: WORK,
+            expectedFingerprint: null,
+            graph: {
+              arguments: [cardOf("r-s1"), cardOf("r-s2"), cardOf("e-sample")],
+              edges: [
+                { from: "r-s1", to: "r-s2", role: "grounds" },
+                { from: "r-s2", to: "e-sample", role: "grounds" },
+              ],
+            },
+          }),
+        ],
+        "argument replace on the sample Work (no graph yet: no card)",
+        { code: 0, status: "ok" }
+      );
+      const wholeFp = seeded.json?.fingerprint;
+      check(
+        typeof wholeFp === "string" && wholeFp.length === 64,
+        tag("the sample Work has an argument graph to replace"),
+        String(wholeFp)
+      );
+      const newGraph = (id) => ({ arguments: [cardOf(`e-${id}`)], edges: [] });
+      const replaceParams = (expectedFingerprint, id) =>
+        jsonFile(`${mode}-r-${id}.json`, {
+          workId: WORK,
+          expectedFingerprint,
+          graph: newGraph(id),
+        });
+      const sampleFp = async () =>
+        (await cli(["argument", "read", "--work-id", WORK], { dataDir })).json?.fingerprint;
 
       // cards: delete-doc, attach-arxiv (refresh), argument replace / clear
-      const sampleHash = () =>
-        JSON.stringify(
-          parseJson(
-            readFileSync(
-              join(
-                dataDir,
-                "argument-graphs",
-                `${encodeURIComponent(WORK).replace(/\./g, "%2E")}.json`
-              ),
-              "utf8"
-            )
-          )
-        );
       if (!running) {
-        const before = sampleHash();
+        const before = await sampleFp();
         await c(
           ["library", "delete-doc", "--doc-id", PDF2],
           "library delete-doc without a workbench: workbench_required",
@@ -1129,16 +1214,16 @@ export async function runCliE2E(o) {
           wbRequired
         );
         await c(
-          ["argument", "replace", "--json", replaceParams(wholeGraph.rev, "z")],
+          ["argument", "replace", "--json", replaceParams(wholeFp, "z")],
           "argument replace of a graph with arguments without a workbench: workbench_required",
           wbRequired
         );
         await c(
-          ["argument", "clear", "--work-id", WORK, "--expected-rev", String(wholeGraph.rev)],
+          ["argument", "clear", "--work-id", WORK, "--expected-fingerprint", wholeFp],
           "argument clear of a graph with arguments without a workbench: workbench_required",
           wbRequired
         );
-        check(sampleHash() === before, tag("nothing was written to the sample Work's graph"));
+        check((await sampleFp()) === before, tag("nothing was written to the sample Work's graph"));
         for (const [argv, what] of [
           [["open", "doc", "--doc-id", DOC, "--anchor", "sec-2"], "open doc"],
           [["open", "work", "--ref-id", WORK], "open work"],
@@ -1238,29 +1323,29 @@ export async function runCliE2E(o) {
       });
 
       // argument replace / clear
-      const REPLACE = (id, expectedRev) => [
+      const REPLACE = (id, expectedFingerprint) => [
         "argument",
         "replace",
         "--json",
-        replaceParams(expectedRev, id),
+        replaceParams(expectedFingerprint, id),
       ];
-      pending = start(REPLACE("z", wholeGraph.rev), { dataDir });
+      pending = start(REPLACE("z", wholeFp), { dataDir });
       card = await wb.waitCard();
       await wb.decide(card.id, "deny");
       r = await pending.done;
       r.json = parseJson(r.stdout);
       mark(mode, REPLACE("z", 0), r);
       expect(tag("argument replace denied: exit 3"), r, { code: 3, status: "denied" });
-      pending = start(REPLACE("z2", wholeGraph.rev), { dataDir });
+      pending = start(REPLACE("z2", wholeFp), { dataDir });
       card = await wb.waitCard();
       await wb.decide(card.id, "approve");
       r = await pending.done;
       r.json = parseJson(r.stdout);
       mark(mode, REPLACE("z2", 0), r);
       expect(tag("argument replace approved: exit 0"), r, { code: 0, status: "ok" });
-      const afterReplace = (await cli(["argument", "get", WORK], { dataDir })).json;
+      const afterReplace = (await cli(["argument", "read", "--work-id", WORK], { dataDir })).json;
       check(
-        afterReplace?.arguments?.length === 1 && afterReplace.arguments[0].id === "z2",
+        afterReplace?.arguments?.length === 1 && afterReplace.arguments[0].id === "e-z2",
         tag("the approved replace wrote the new graph"),
         JSON.stringify(afterReplace?.arguments?.map((a) => a.id))
       );
@@ -1269,8 +1354,8 @@ export async function runCliE2E(o) {
         "clear",
         "--work-id",
         WORK,
-        "--expected-rev",
-        String(afterReplace?.rev),
+        "--expected-fingerprint",
+        String(afterReplace?.fingerprint),
       ];
       pending = start(CLEAR, { dataDir });
       card = await wb.waitCard();
@@ -1286,6 +1371,11 @@ export async function runCliE2E(o) {
       r.json = parseJson(r.stdout);
       mark(mode, CLEAR, r);
       expect(tag("argument clear approved: exit 0"), r, { code: 0, status: "ok" });
+      check(
+        (await cli(["argument", "read", "--work-id", WORK], { dataDir })).json?.fingerprint ===
+          "none",
+        tag("the approved clear removed the argument file")
+      );
 
       // navigation: no window, then a scripted page
       for (const [argv, what] of [
@@ -1472,14 +1562,25 @@ export async function runCliE2E(o) {
         "[legacy] the note reads back"
       );
       await L(["label", WORK, "--star", "true", "--tags", "e2e,synthetic"], "label", { code: 0 });
-      const g = await L(["argument", "get", WORK], "argument get", { code: 0 });
+      // `argument get` and `argument put` are retired: nothing is read or written, one line on stderr points at the new command
+      const g = await L(["argument", "get", WORK], "argument get (retired: one line, exit 1)", {
+        code: 1,
+        stderr:
+          /^error: "argument get" is retired and no longer reads any graph; use "argelanderspace argument read" instead\n$/,
+      });
+      check(g.stdout === "", "[legacy] argument get printed nothing on stdout");
       const gFile = join(files, "legacy-graph.json");
-      writeFileSync(gFile, g.stdout);
-      await L(
-        ["argument", "put", WORK, gFile, "--rev", String(g.json?.rev), "--replace"],
-        "argument put --replace",
-        { code: 0 }
+      writeFileSync(gFile, "{}");
+      const p = await L(
+        ["argument", "put", WORK, gFile, "--rev", "1", "--replace"],
+        "argument put (retired: one line, exit 1)",
+        {
+          code: 1,
+          stderr:
+            /^error: "argument put" is retired and no longer writes any graph; use "argelanderspace argument replace" instead\n$/,
+        }
       );
+      check(p.stdout === "", "[legacy] argument put printed nothing on stdout");
       const att = await L(
         ["library", "attach-local-pdf", "--ref-id", WORK_PDF, "--path", pdfs[2]],
         "library attach-local-pdf (for pdf-path)",
@@ -1596,13 +1697,15 @@ export async function runCliE2E(o) {
           parts.includes("pdf")
             ? cli(["reader", "read", "--doc-id", pdfDoc], { dataDir: data })
             : null,
-          parts.includes("graph") ? cli(["argument", "get", WORK], { dataDir: data }) : null,
+          parts.includes("graph")
+            ? cli(["argument", "read", "--work-id", WORK], { dataDir: data })
+            : null,
         ]);
         return {
           fp: rd?.json?.reading?.epoch?.fingerprint,
           rev: rd?.json?.reading?.epoch?.annotationsRev ?? 0,
           prev: prd?.json?.reading?.annotationsRev ?? 0,
-          graphRev: ag?.json?.rev ?? 0,
+          fingerprint: ag?.json?.fingerprint ?? "none",
           ids: (ag?.json?.arguments ?? []).map((a) => a.id),
           graph: ag?.json,
         };
@@ -1644,27 +1747,45 @@ export async function runCliE2E(o) {
         const r = await cli(create, { dataDir: data });
         return { id: r.json?.annotation?.id, updatedAt: r.json?.annotation?.updated_at };
       };
-      // two argument ids to point at
+      // two card ids to point at, in a graph that has its one main End (the shared schema wants it)
       const withArguments = async () => {
         let s = await state(["graph"]);
-        for (const id of ["g1", "g2"].filter((x) => !s.ids.includes(x))) {
+        if (s.fingerprint === "none")
           await cli(
             [
               "argument",
-              "create",
+              "replace",
               "--json",
               jsonFile("guide-fixture.json", {
                 workId: WORK,
-                expectedRev: s.graphRev,
-                id,
-                argument: draft(id),
+                expectedFingerprint: null,
+                graph: {
+                  arguments: [cardOf("r-g1"), cardOf("r-g2"), cardOf("e-guide")],
+                  edges: [{ from: "r-g2", to: "e-guide", role: "grounds" }],
+                },
               }),
             ],
             { dataDir: data }
           );
-          s = await state(["graph"]);
-        }
-        return s;
+        else
+          for (const id of ["r-g1", "r-g2"].filter((x) => !s.ids.includes(x))) {
+            await cli(
+              [
+                "argument",
+                "create",
+                "--json",
+                jsonFile("guide-fixture.json", {
+                  workId: WORK,
+                  expectedFingerprint: s.fingerprint,
+                  id,
+                  argument: draft(id),
+                }),
+              ],
+              { dataDir: data }
+            );
+            s = await state(["graph"]);
+          }
+        return await state(["graph"]);
       };
       let jsonCount = 0;
       /** The --json file a guide command stands for. */
@@ -1690,22 +1811,28 @@ export async function runCliE2E(o) {
           sub === "create"
             ? {
                 workId: WORK,
-                expectedRev: s.graphRev,
-                id: `g-json-${jsonCount}`,
+                expectedFingerprint: s.fingerprint,
+                id: `r-json-${jsonCount}`,
                 argument: draft("J"),
               }
             : sub === "update"
               ? {
                   workId: WORK,
-                  expectedRev: s.graphRev,
+                  expectedFingerprint: s.fingerprint,
                   id: s.ids[0],
                   patch: { claim: "changed by a guide command" },
                 }
-              : {
-                  workId: WORK,
-                  expectedRev: s.graphRev,
-                  graph: { arguments: [{ id: "q", ...draft("Q") }], edges: [] },
-                };
+              : sub === "write-reading"
+                ? {
+                    workId: WORK,
+                    expectedFingerprint: null,
+                    reading: { paper: { title: "A guide fixture" } },
+                  }
+                : {
+                    workId: WORK,
+                    expectedFingerprint: s.fingerprint,
+                    graph: { arguments: [cardOf("e-q")], edges: [] },
+                  };
         return jsonFile(`guide-${sub}-${jsonCount}.json`, params);
       };
 
@@ -1737,13 +1864,13 @@ export async function runCliE2E(o) {
           "--sha256": isPdf ? pdfSha : (fig?.sha256 ?? "0".repeat(64)),
           "--sha": pdfSha,
           "--fingerprint": s?.fp ?? "0".repeat(64),
-          "--rev": String(first === "annotation" ? (isPdf ? s.prev : s.rev) : (s?.graphRev ?? 0)),
+          "--rev": String(first === "annotation" ? (isPdf ? s.prev : s.rev) : 0),
           "--annotation-id": ann?.id ?? "a_none",
           "--expected-updated-at": ann?.updatedAt ?? "2026-01-01T00:00:00.000Z",
-          "--expected-rev": String(s?.graphRev ?? 0),
-          "--id": s?.ids?.[0] ?? "g1",
-          "--from": s?.ids?.[0] ?? "g1",
-          "--to": s?.ids?.[1] ?? "g2",
+          "--expected-fingerprint": s?.fingerprint ?? "none",
+          "--id": s?.ids?.[0] ?? "r-g1",
+          "--from": s?.ids?.[0] ?? "r-g1",
+          "--to": s?.ids?.[1] ?? "r-g2",
           "--text": "e2e synthetic text",
           "--label": "red",
           "--read": "true",
@@ -1793,7 +1920,7 @@ export async function runCliE2E(o) {
             );
           else if (first === "argument" && sub === "put" && /^<file\|->$/.test(t)) {
             const f = join(files, "guide-put.json");
-            writeFileSync(f, JSON.stringify(s.graph));
+            writeFileSync(f, "{}");
             out.push(f);
           } else if (t.startsWith("arXiv:") && t.includes("<")) out.push("arXiv:2607.17040");
           else if (!isPlaceholderToken(t)) out.push(t);

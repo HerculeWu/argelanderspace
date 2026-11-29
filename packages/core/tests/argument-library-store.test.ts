@@ -111,6 +111,7 @@ describe("reading", () => {
       folder: KEY,
       argument: null,
       reading: { state: "absent" },
+      readingFingerprint: null,
       figures: [],
     });
     expect(existsSync(argumentLibraryDir(dataDir))).toBe(false);
@@ -148,6 +149,32 @@ describe("reading", () => {
     writeFileSync(rf, JSON.stringify({ paper: {} }));
     const r = readArgumentFolder(dataDir, KEY).reading;
     expect(r.state).toBe("invalid");
+  });
+
+  it("a reading.json that exists but cannot be read is reported unreadable with no fingerprint, never as 'none'; a readable one carries the fingerprint of the bytes parsed", () => {
+    const dataDir = tmpDataDir();
+    writeOk(dataDir, sample());
+    const rf = join(argumentFolderPath(dataDir, KEY), "reading.json");
+    // a directory where the file should be (EISDIR) and a file with no read permission (EACCES)
+    mkdirSync(rf);
+    expect(readArgumentFolder(dataDir, KEY)).toMatchObject({
+      reading: { state: "unreadable", code: "EISDIR" },
+      readingFingerprint: null,
+    });
+    rmSync(rf, { recursive: true });
+    writeFileSync(rf, JSON.stringify({ paper: { title: "A paper" } }));
+    chmodSync(rf, 0o000);
+    try {
+      expect(readArgumentFolder(dataDir, KEY)).toMatchObject({
+        reading: { state: "unreadable", code: "EACCES" },
+        readingFingerprint: null,
+      });
+    } finally {
+      chmodSync(rf, 0o644);
+    }
+    const state = readArgumentFolder(dataDir, KEY);
+    expect(state.reading.state).toBe("ok");
+    expect(state.readingFingerprint).toBe(argumentFingerprint(readFileSync(rf)));
   });
 
   it("a file that cannot be used is a system error, never 'no graph', and is not touched", () => {
