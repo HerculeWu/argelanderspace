@@ -65,8 +65,8 @@ test("a request shows the source, the command line, the wait and Copilot's own d
   expect(q("external-request-deny")?.textContent).toBe("Deny");
   expect(q("external-request-approve")?.textContent).toBe("Delete permanently");
   expect(q("external-requests-chip")?.textContent).toContain("External requests 1");
-  // the tab title carries the count
-  expect(document.title).toBe("(1) ArgelanderSpace");
+  // the tab title carries the count; it is set by a passive effect, which can land after the commit that shows the card
+  await waitFor(() => expect(document.title).toBe("(1) ArgelanderSpace"));
 });
 
 test("approve: the page guard is asked first (a refusal keeps the card and sends nothing), then the decision and the Shell's Doc update", async () => {
@@ -130,7 +130,8 @@ test("a queue: only the first card is operable, the others are listed in arrival
   expect(queued).toHaveLength(2);
   expect(queued[0]?.textContent).toContain("doc-2");
   expect(queued[1]?.className).toContain("gone");
-  expect(document.title).toBe("(2) ArgelanderSpace");
+  // the title is set by a passive effect after the commit that shows the cards
+  await waitFor(() => expect(document.title).toBe("(2) ArgelanderSpace"));
 });
 
 test("a withdrawn first card stays, disabled, until the user closes it", async () => {

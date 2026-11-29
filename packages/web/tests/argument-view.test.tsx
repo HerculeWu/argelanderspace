@@ -643,7 +643,8 @@ describe("review fixes (round A)", () => {
     const onEmpty = vi.fn();
     const { container: empty } = mount({ onPage: onEmpty });
     await ready(empty);
-    expect(onEmpty.mock.calls.slice(-1)[0]![0]).toMatchObject({ phase: "empty", counts: { arguments: 0, edges: 0 } });
+    // the page is published by a passive effect, which can land after the commit that `ready` saw
+    await waitFor(() => expect(onEmpty.mock.calls.slice(-1)[0]![0]).toMatchObject({ phase: "empty", counts: { arguments: 0, edges: 0 } }));
     for (const [status, body, phase] of [[404, { detail: "x" }, "not-found"], [500, { detail: "argument graph file is unreadable (corrupt)" }, "corrupt"], [503, {}, "error"]] as const) {
       cleanup();
       reply = () => ({ status, body });
