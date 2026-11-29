@@ -1,0 +1,1778 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argument viewer</title>
+<!--
+  A viewer for Argument DAGs. One file, no build step, no server: open it in a browser, then pick or drop
+  - a paper's argument.json (schema/argument.schema.json), with the reading.json read-a-paper writes beside it;
+  - an Argument Library's library.json (build-argument-library): first its papers and the citations between them,
+    then one paper with the cards of other papers it links to, or one card with everything it rests on and everything
+    that uses it;
+  - a proposal's round-N.json (research-proposal), with its round-N.progress.md to colour each Conjecture by its
+    judgement, and the library.json beside it to read the library cards it names in full;
+  - and optionally a version's outline.md, to see which entries write each card of a paper's own graph.
+  The visual design, the layered layout and the label placement follow ArgelanderSpace's argument graph view
+  (bibgraph packages/web/src: argelander.css, graph/LayeredGraphCanvas.tsx, graph/layered/, argument/).
+  IBM Plex comes from Google Fonts and KaTeX from cdnjs when online; offline the system fonts and a Unicode rendering of TeX stand in.
+  Figures sit inside the cards whose Grounds cite them; image files opened with the JSON show there, matched by name.
+  A paper folder, picked with Folder or dropped whole, opens its JSON and figures at once.
+-->
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Serif:wght@400;500;600&display=swap');
+
+:root {
+  --accent-h: 235; --accent-c: 0.13;
+  --radius: 7px; --radius-sm: 5px; --radius-lg: 11px;
+  --fs: 13.5px; --fs-sm: 12px; --fs-xs: 11px;
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --font-serif: 'IBM Plex Serif', Georgia, serif;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.18), 0 1px 1px rgba(0,0,0,.10);
+  --shadow-pop: 0 18px 50px -12px rgba(0,0,0,.55), 0 4px 12px -4px rgba(0,0,0,.35);
+}
+[data-theme="dark"] {
+  --bg: oklch(0.165 0.006 260); --bg-deep: oklch(0.135 0.006 260);
+  --surface: oklch(0.196 0.006 260); --surface-2: oklch(0.225 0.007 260);
+  --panel: oklch(0.185 0.006 260); --hover: oklch(0.255 0.008 260); --active: oklch(0.295 0.010 260);
+  --border: oklch(0.285 0.008 260); --border-soft: oklch(0.245 0.007 260);
+  --text: oklch(0.93 0.005 260); --text-dim: oklch(0.70 0.008 260); --text-faint: oklch(0.54 0.008 260);
+  --accent: oklch(0.72 var(--accent-c) var(--accent-h)); --accent-fg: oklch(0.18 0.02 var(--accent-h));
+  --accent-soft: oklch(0.40 0.07 var(--accent-h) / 0.30); --accent-line: oklch(0.62 0.10 var(--accent-h));
+  --warn: oklch(0.80 0.12 78); --danger: oklch(0.70 0.15 25);
+  --cg-l: 0.70; --cg-c: 0.135; --cg-border: oklch(0.90 0.015 260);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: oklch(0.975 0.003 260); --bg-deep: oklch(0.945 0.004 260);
+  --surface: oklch(1 0 0); --surface-2: oklch(0.985 0.003 260);
+  --panel: oklch(0.99 0.002 260); --hover: oklch(0.955 0.004 260); --active: oklch(0.925 0.006 260);
+  --border: oklch(0.895 0.005 260); --border-soft: oklch(0.93 0.004 260);
+  --text: oklch(0.26 0.012 260); --text-dim: oklch(0.48 0.010 260); --text-faint: oklch(0.64 0.008 260);
+  --accent: oklch(0.55 var(--accent-c) var(--accent-h)); --accent-fg: oklch(0.99 0.01 var(--accent-h));
+  --accent-soft: oklch(0.90 0.05 var(--accent-h) / 0.7); --accent-line: oklch(0.60 0.11 var(--accent-h));
+  --warn: oklch(0.62 0.13 70); --danger: oklch(0.56 0.18 25);
+  --cg-l: 0.62; --cg-c: 0.15; --cg-border: oklch(0.32 0.01 260);
+  color-scheme: light;
+}
+/* kinds: Native and End as in ArgelanderSpace; the paper's other kinds take their own hue at the same lightness */
+:root {
+  --k-native: oklch(var(--cg-l) var(--cg-c) 168);
+  --k-intro: oklch(var(--cg-l) 0.025 260);
+  --k-method: oklch(var(--cg-l) var(--cg-c) 75);
+  --k-result: oklch(var(--cg-l) 0.06 250);
+  --k-discussion: oklch(var(--cg-l) var(--cg-c) 350);
+  --k-end: oklch(var(--cg-l) var(--cg-c) var(--accent-h));
+  --k-figure: oklch(var(--cg-l) 0.09 110);
+  --k-paper: oklch(var(--cg-l) 0.08 200);
+  --k-library: oklch(var(--cg-l) 0.02 260);
+  --k-goal: oklch(var(--cg-l) var(--cg-c) 205);
+  --k-motivation: oklch(var(--cg-l) var(--cg-c) 150);
+  --k-benchmark: oklch(var(--cg-l) 0.10 130);
+  --k-costly: oklch(var(--cg-l) calc(var(--cg-c) + 0.03) 50);
+  --k-cheap: oklch(var(--cg-l) var(--cg-c) 95);
+  --k-conjecture: oklch(var(--cg-l) var(--cg-c) 95);
+  --k-outlook: oklch(var(--cg-l) var(--cg-c) 300);
+  --r-outcome: oklch(var(--cg-l) var(--cg-c) 95);
+  --s-held: oklch(var(--cg-l) 0.15 150);
+  --s-failed: var(--danger);
+  --s-open: var(--text-faint);
+  --s-result: var(--warn);
+  --r-grounds: var(--accent-line);
+  --r-warrant: oklch(var(--cg-l) calc(var(--cg-c) + 0.005) 305);
+  --r-backing: var(--text-faint);
+  --r-cross: oklch(var(--cg-l) calc(var(--cg-c) + 0.03) 55);
+  --r-rebuttal: var(--danger);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font-family: var(--font-sans); font-size: var(--fs); color: var(--text); background: var(--bg-deep); -webkit-font-smoothing: antialiased; overflow: hidden; display: flex; flex-direction: column; }
+button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+::selection { background: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.ico { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+.ico-sm { width: 14px; height: 14px; }
+.mono { font-family: var(--font-mono); }
+
+/* header */
+.head { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-soft); background: var(--panel); }
+.head-title { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.crumb { font-size: 10.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb b { font-weight: 500; color: var(--accent); }
+.head h1 { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.count { font: 10px var(--font-mono); color: var(--text-faint); white-space: nowrap; margin: 0 4px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: var(--radius-sm); font-size: var(--fs-sm); font-weight: 500; color: var(--text-dim); background: var(--surface); border: 1px solid var(--border); white-space: nowrap; transition: background .12s, color .12s; cursor: pointer; }
+.btn:hover { background: var(--hover); color: var(--text); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600; }
+.btn.icon { width: 28px; padding: 0; justify-content: center; }
+.btn.ghost { background: transparent; border-color: transparent; }
+.btn.ghost:hover { background: var(--hover); }
+.btn input { display: none; }
+.search { height: 28px; width: 190px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: var(--fs-sm) var(--font-sans); }
+.search:focus { outline: none; border-color: var(--accent); }
+.warnline { flex: none; padding: 6px 16px; font-size: var(--fs-sm); color: var(--warn); background: color-mix(in oklch, var(--warn) 9%, var(--panel)); border-bottom: 1px solid var(--border-soft); }
+.warnline[hidden] { display: none; }
+
+/* layout */
+.row { flex: 1; min-height: 0; display: flex; position: relative; }
+.side { width: 300px; flex: none; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border-right: 1px solid var(--border-soft); }
+.side.folded { width: 34px; }
+#backBtn[hidden] { display: none; }
+.side.folded .side-body, .side.folded .side-title { display: none; }
+.side-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 14px; }
+.side.folded .side-head { padding: 8px 6px; }
+.side-title { flex: 1; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--text-faint); }
+.side-body { overflow: auto; flex: 1; min-height: 0; padding: 2px 4px 14px; }
+.fold { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: var(--text-faint); }
+.fold:hover { background: var(--hover); color: var(--text); }
+
+/* outline by conclusion */
+.out-row { display: flex; align-items: center; min-height: 28px; border-radius: var(--radius-sm); }
+.out-row:hover { background: var(--hover); }
+.out-row.sel { background: var(--accent-soft); }
+.out-tw { width: 18px; min-width: 18px; height: 22px; display: grid; place-items: center; color: var(--text-faint); flex: none; }
+.out-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; text-align: left; padding: 4px 6px 4px 0; font-size: var(--fs-sm); color: var(--text); }
+.out-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.out-loop { color: var(--danger); font-size: 10px; flex: none; }
+.out-group { margin: 12px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--text-faint); }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.ring { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 2.6px var(--k-end); }
+.dot.square { border-radius: 2px; }
+.chip { font: 500 9.5px var(--font-mono); padding: 1px 5px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; flex: none; color: var(--r-grounds); }
+.chip.warrant { color: var(--r-warrant); }
+.chip.backing { color: var(--text-dim); border-style: dashed; }
+.chip.rebuttal { color: var(--r-rebuttal); border-style: dotted; }
+.rank { font: 500 9.5px var(--font-mono); color: var(--k-end); flex: none; }
+
+/* canvas */
+.canvas { flex: 1; min-width: 0; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 42%, var(--bg) 0%, var(--bg-deep) 78%); user-select: none; }
+.canvas.drop::after { content: ""; position: absolute; inset: 10px; border: 2px dashed var(--accent); border-radius: var(--radius-lg); pointer-events: none; }
+#svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#svg.dragging { cursor: grabbing; }
+.edge-g { transition: opacity .15s; }
+.edge-g.dim { opacity: .22; }
+.edge { fill: none; stroke: var(--border); stroke-width: 1.5; }
+.edge.on { stroke-width: 1.9; }
+.edge.dashed { stroke-dasharray: 6 4; }
+.edge.dotted { stroke-dasharray: 2 4; stroke-linecap: round; }
+.edge-label { font-family: var(--font-mono); font-weight: 500; fill: var(--text); paint-order: stroke; stroke: var(--bg-deep); pointer-events: none; }
+.node { cursor: pointer; transition: opacity .18s; outline: none; }
+.node.dim { opacity: .26; }
+.node-dot { stroke: var(--bg-deep); stroke-width: 1.5; }
+.node:hover .node-dot { filter: brightness(1.12); }
+.node:focus-visible .node-dot { stroke: var(--accent); stroke-width: 2.5; }
+.sel-ring { fill: none; stroke: var(--text); stroke-width: 1.6; opacity: .85; }
+.label { font-family: var(--font-sans); fill: var(--text-dim); paint-order: stroke; stroke: var(--bg-deep); stroke-linejoin: round; }
+.node.sel .label, .node:hover .label { fill: var(--text); }
+.match-ring { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 3 3; }
+.audit-ring { fill: none; stroke: var(--danger); stroke-width: 2; }
+.stub-ring { fill: none; stroke: var(--r-cross); stroke-width: 1.4; stroke-dasharray: 3 2.5; }
+.status-ring { fill: none; stroke-width: 2.6; }
+.crumb button { font: inherit; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.goto { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.status { font: 600 10px var(--font-mono); padding: 2px 7px; border-radius: 5px; }
+.needs li.unmet { color: var(--warn); }
+.extra-label { font: 500 10.5px var(--font-mono); color: var(--text-faint); }
+.audit-ring.on { stroke-width: 3; }
+.audit-badge circle { fill: var(--danger); stroke: var(--bg-deep); stroke-width: 1.5; }
+.audit-badge text { font: 600 8.5px var(--font-mono); fill: #fff; text-anchor: middle; pointer-events: none; }
+.audit { border-left: 2px solid var(--danger); padding-left: 10px; margin-top: 6px; margin-bottom: 8px; }
+.audit-big .md { font-size: 13.5px; }
+.audit-show { display: inline-flex; align-items: center; gap: 5px; font: 500 10.5px var(--font-mono); color: var(--danger); padding: 2px 6px 2px 0; border-radius: 4px; }
+.audit-show:hover { text-decoration: underline; }
+.audit-sec { margin-top: 10px; }
+.audit-group { color: var(--danger); margin-top: 6px; }
+.audit-row { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; padding: 6px 8px; border-radius: var(--radius-sm); }
+.audit-row:hover { background: var(--hover); }
+.audit-row.sel { background: color-mix(in oklch, var(--danger) 14%, transparent); }
+.audit-num { flex: none; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: var(--danger); color: #fff; font: 600 9.5px var(--font-mono); margin-top: 1px; }
+.audit-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.audit-head { font-size: var(--fs-sm); color: var(--text); line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.audit-cards { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font: 10px var(--font-mono); color: var(--text-faint); }
+.audit-cards .dot { width: 7px; height: 7px; margin-left: 2px; }
+.note-nav { display: flex; justify-content: space-between; margin-top: 18px; }
+.tip-audit { color: var(--danger); }
+.fig { margin: 8px 0 0; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface); }
+.fig img { display: block; max-width: 100%; max-height: 320px; margin: 0 auto 6px; border-radius: 3px; background: #fff; }
+.fig-pdf { display: block; width: 100%; height: 300px; border: 0; border-radius: 3px; background: #fff; }
+.fig-open { display: block; font: 10.5px var(--font-mono); color: var(--accent); margin: 4px 0 6px; }
+.fig-label { display: inline-flex; align-items: center; gap: 5px; font: 500 11px var(--font-mono); color: var(--text-dim); margin-bottom: 2px; }
+.fig-also { margin-top: 6px; font: 600 9.5px var(--font-mono); letter-spacing: .6px; text-transform: uppercase; color: var(--text-faint); }
+.ref.uncited .md { color: var(--text-dim); font-style: italic; }
+.paper-tag { font: 500 10.5px var(--font-mono); color: var(--text-2, inherit); opacity: .8; }
+.note { position: absolute; top: 16px; left: 18px; pointer-events: none; max-width: 330px; }
+.note[hidden], .card[hidden] { display: none; }
+.note h3 { font: 500 13px var(--font-sans); color: var(--text-dim); }
+.note p { font-size: 10.5px; line-height: 1.6; color: var(--text-faint); margin-top: 4px; }
+.card { position: absolute; background: color-mix(in oklch, var(--panel) 86%, transparent); backdrop-filter: blur(6px); border: 1px solid var(--border-soft); border-radius: var(--radius); box-shadow: var(--shadow-1); }
+.legend { left: 14px; bottom: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-width: calc(100% - 84px); }
+.leg-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.leg-item { display: inline-flex; align-items: center; gap: 5px; margin-right: 5px; font-size: 9.5px; color: var(--text-faint); }
+.zoom { right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 4px; padding: 4px; }
+.zbtn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 5px; color: var(--text-dim); }
+.zbtn:hover { background: var(--hover); color: var(--text); }
+.zoom-value { font: 9px var(--font-mono); color: var(--text-faint); text-align: center; padding: 2px 0 4px; }
+.tooltip { position: absolute; z-index: 25; width: 300px; max-height: 260px; overflow: hidden; padding: 12px 13px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-pop); pointer-events: none; }
+.tooltip[hidden] { display: none; }
+.tooltip strong { font: 500 12px/1.5 var(--font-sans); display: block; }
+.tip-body { font-size: 11px; line-height: 1.55; color: var(--text-dim); margin-top: 6px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+.tip-body .md { font-size: 11px; line-height: 1.55; color: var(--text-dim); }
+.tip-body p { margin: 0; }
+.tip-kind { margin-top: 8px; font: 10px var(--font-mono); color: var(--accent); }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; }
+.empty[hidden] { display: none; }
+.empty-card { width: 400px; max-width: calc(100% - 32px); padding: 26px 26px 22px; text-align: center; background: var(--panel); border: 1px solid var(--border-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
+.empty-card h2 { font: 600 15px var(--font-sans); margin-bottom: 8px; }
+.empty-card p { font-size: var(--fs-sm); color: var(--text-dim); line-height: 1.6; margin-bottom: 16px; }
+.empty-card .btns { display: flex; gap: 8px; justify-content: center; }
+
+/* reading panel */
+.panel { width: 392px; max-width: 100%; flex: none; border-left: 1px solid var(--border-soft); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.panel[hidden] { display: none; }
+.panel-scroll { padding: 16px 18px 28px; overflow-y: auto; flex: 1; min-height: 0; }
+.panel-head { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.badge { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 5px; white-space: nowrap; }
+.idtag { font: 10.5px var(--font-mono); color: var(--text-faint); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { font: 600 19px/1.35 var(--font-serif); overflow-wrap: anywhere; }
+.sec { margin-top: 16px; }
+.sec-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.sec-head h4 { font: 600 10.5px var(--font-mono); letter-spacing: .7px; text-transform: uppercase; color: var(--text-faint); }
+.tag { font: var(--fs-xs) var(--font-mono); color: var(--text-faint); background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 6px; }
+.md { color: var(--text); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.md p { margin: 3px 0; }
+.md ul { margin: 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.md code { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border-soft); color: var(--text-dim); overflow-wrap: anywhere; }
+.md strong { font-weight: 600; }
+.math { font-family: var(--font-serif); }
+.math.display { display: block; text-align: center; margin: 4px 0; }
+.md sub, .md sup { font-size: 75%; line-height: 0; }
+.md ol { margin: 4px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; }
+.md a { color: var(--accent); }
+.katex { font-size: 1.05em; }
+.title .katex { font-size: 1em; }
+.sentence { border-left: 2px solid var(--k-end); padding-left: 10px; }
+.sentence .md { font-family: var(--font-serif); font-size: 14px; }
+.ground { margin-top: 6px; padding: 4px 0 4px 10px; border-left: 2px solid var(--border); }
+.ground .src-line { margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-faint); font-family: var(--font-mono); }
+.src { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font: 11px var(--font-mono); padding: 2px 7px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border-soft); color: var(--text-dim); overflow-wrap: anywhere; text-align: left; }
+.src.link { color: var(--accent); cursor: pointer; }
+.src.link:hover { background: var(--hover); }
+a.src { text-decoration: none; }
+.src-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.links { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.link-row { display: flex; align-items: center; gap: 6px; padding-left: 2px; border-left: 2px solid var(--border); }
+.link-title { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; text-align: left; padding: 5px 6px; border-radius: var(--radius-sm); font-size: var(--fs-sm); color: var(--accent); }
+.link-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-title:hover { background: var(--hover); }
+.link-title .ico { color: var(--text-faint); }
+.hint { font-size: var(--fs-sm); color: var(--text-faint); line-height: 1.6; }
+.hint.warn { color: var(--warn); }
+.entry { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface); }
+.entry-id { font: 500 11px var(--font-mono); color: var(--text); }
+.entry-meta { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
+.entry-take { font-size: var(--fs-sm); color: var(--text-dim); margin-top: 4px; line-height: 1.5; }
+
+#sideBtn { display: none; }
+@media (max-width: 900px) {
+  /* narrow: the outline and the Audit Notes open over the graph from a header button */
+  #sideBtn { display: inline-flex; }
+  .side { display: none; }
+  .side.open { display: flex; position: absolute; left: 0; top: 0; bottom: 0; z-index: 31; width: min(320px, 88vw); box-shadow: var(--shadow-pop); }
+  .side.open .fold { display: none; }
+  .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow-pop); }
+  .search { width: 120px; }
+  .count { display: none; }
+}
+@media (max-width: 600px) {
+  .head { gap: 6px; padding: 0 10px; }
+  .head label.btn, .search { display: none; }
+  .crumb { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="head">
+  <button class="btn icon ghost" id="sideBtn" title="Audit Notes and outline" aria-label="Show the Audit Notes and the outline"></button>
+  <button class="btn icon ghost" id="backBtn" title="Back to the previous view" aria-label="Back" hidden></button>
+  <div class="head-title">
+    <div class="crumb" id="crumb">Argument viewer</div>
+    <h1 id="paperTitle">No graph open</h1>
+  </div>
+  <span class="count" id="count"></span>
+  <input class="search" id="find" type="search" placeholder="Find an id or words…" aria-label="Find an argument">
+  <label class="btn" title="Open argument.json (with reading.json and any figure images), library.json, or a proposal's round-N.json (with its progress record)"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>JSON<input id="pickGraph" type="file" accept=".json,application/json,image/*,.pdf,application/pdf" multiple></label>
+  <label class="btn" id="folderBtn" title="Open a paper folder: argument.json, reading.json and its figures"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>Folder<input id="pickFolder" type="file" webkitdirectory multiple></label>
+  <label class="btn" title="Open a version's outline.md, or a proposal's round-N.progress.md"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></svg>outline.md<input id="pickOutline" type="file" accept=".md,text/markdown"></label>
+  <button class="btn icon ghost" id="theme" title="Light or dark" aria-label="Switch between light and dark"></button>
+</header>
+<div class="warnline" id="warnline" hidden></div>
+<div class="row">
+  <nav class="side" id="side" aria-label="Outline by conclusion">
+    <div class="side-head">
+      <span class="side-title">By conclusion</span>
+      <button class="fold" id="fold" title="Fold the outline" aria-label="Fold the outline"></button>
+    </div>
+    <div class="side-body"><div id="auditList"></div><div id="outlineTree"></div></div>
+  </nav>
+  <div class="canvas" id="stage">
+    <svg id="svg" role="img" aria-label="Argument graph"><defs id="defs"></defs><g id="world"></g></svg>
+    <div class="note" id="note" hidden>
+      <h3>Argument graph</h3>
+      <p>Bottom up: Natives at the bottom, each End where its chain closes. Pick an argument to light the chain that supports it, coloured by role.</p>
+    </div>
+    <div class="card legend" id="legend" hidden></div>
+    <div class="card zoom" id="zoom" hidden>
+      <button class="zbtn" id="zin" title="Zoom in" aria-label="Zoom in"></button>
+      <span class="zoom-value" id="zval">100%</span>
+      <button class="zbtn" id="zout" title="Zoom out" aria-label="Zoom out"></button>
+      <button class="zbtn" id="zfit" title="Fit to window" aria-label="Fit to window"></button>
+    </div>
+    <div class="tooltip" id="tip" hidden></div>
+    <div class="empty" id="empty">
+      <div class="empty-card">
+        <h2>Open an argument graph</h2>
+        <p>Pick or drop a paper's folder, or its <code class="mono">argument.json</code> (with the <code class="mono">reading.json</code> beside it, for a paper read by <code class="mono">read-a-paper</code>), or a library's <code class="mono">library.json</code>, or a proposal's <code class="mono">round-N.json</code> (with its <code class="mono">round-N.progress.md</code> and the <code class="mono">library.json</code>). Drop a version's <code class="mono">outline.md</code> too, to see which entries write each card.</p>
+        <div class="btns"><label class="btn primary">Open folder<input id="pickFolder2" type="file" webkitdirectory multiple></label><label class="btn">Open JSON<input id="pickGraph2" type="file" accept=".json,application/json,image/*,.pdf,application/pdf" multiple></label></div>
+      </div>
+    </div>
+  </div>
+  <aside class="panel" id="panel" hidden aria-label="Argument"></aside>
+</div>
+<script>
+"use strict";
+
+// ---------------------------------------------------------------- icons (lucide paths)
+
+const ICON = {
+  "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+  "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+  "panel-left": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
+  expand: '<path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8M3 16.2V21m0 0h4.8M3 21l6-6M21 7.8V3m0 0h-4.8M21 3l-6 6M3 7.8V3m0 0h4.8M3 3l6 6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  "corner-down-right": '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
+  "corner-up-right": '<path d="m15 14 5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>',
+  "file-text": '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/>',
+  "external-link": '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+  "arrow-left": '<path d="m12 19-7-7 7-7M19 12H5"/>',
+  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/>',
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+};
+const icon = (name, cls = "ico ico-sm") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+document.getElementById("zin").innerHTML = icon("plus");
+document.getElementById("zout").innerHTML = icon("minus");
+document.getElementById("zfit").innerHTML = icon("expand");
+document.getElementById("fold").innerHTML = icon("panel-left");
+document.getElementById("sideBtn").innerHTML = icon("panel-left");
+document.getElementById("backBtn").innerHTML = icon("arrow-left");
+
+// ---------------------------------------------------------------- the paper's kinds and roles
+
+const KIND = {
+  native: { name: "Native", color: "var(--k-native)" },
+  intro: { name: "Introduction", color: "var(--k-intro)" },
+  method: { name: "Method", color: "var(--k-method)" },
+  result: { name: "Result", color: "var(--k-result)" },
+  discussion: { name: "Discussion", color: "var(--k-discussion)" },
+  end: { name: "End", color: "var(--k-end)", ringed: true },
+  figure: { name: "Figure", color: "var(--k-figure)", square: true },
+  table: { name: "Table", color: "var(--k-figure)", square: true },
+  // a library's overview, and a card of another paper shown beside one paper
+  paper: { name: "Paper", color: "var(--k-paper)", square: true },
+  // a proposal (research-proposal)
+  library: { name: "Library card", color: "var(--k-library)" },
+  motivation: { name: "Motivation", color: "var(--k-motivation)" },
+  benchmark: { name: "Benchmark", color: "var(--k-benchmark)" },
+  costly: { name: "Costly Verification", color: "var(--k-costly)", square: true },
+  cheap: { name: "Cheap Verification", color: "var(--k-cheap)", square: true },
+  conjecture: { name: "Conjecture", color: "var(--k-conjecture)" },
+  outlook: { name: "Outlook", color: "var(--k-outlook)" },
+  goal: { name: "Goal", color: "var(--k-goal)", ringed: true },
+};
+/** How a node is drawn: a Verification by its cost, every other node by its kind. */
+const look = (n) => KIND[n?.kind === "verification" ? (n.cost === "costly" ? "costly" : "cheap") : n?.kind] ?? KIND.intro;
+const lookKey = (n) => (n?.kind === "verification" ? (n.cost === "costly" ? "costly" : "cheap") : n?.kind);
+// a Conjecture's judgement, from the round's progress record
+const STATUS = {
+  held: { name: "held", color: "var(--s-held)" },
+  failed: { name: "failed", color: "var(--s-failed)" },
+  "not done": { name: "not done", color: "var(--s-open)" },
+  "result in": { name: "result in", color: "var(--s-result)" },
+  open: { name: "open", color: "var(--s-open)" },
+};
+const ROLES = ["grounds", "warrant", "backing", "rebuttal"];
+const ROLE_NAME = { grounds: "Grounds", warrant: "Warrant", backing: "Backing", rebuttal: "Rebuttal", cites: "Links between papers" };
+const ROLE_COLOR = { grounds: "var(--r-grounds)", warrant: "var(--r-warrant)", backing: "var(--r-backing)", rebuttal: "var(--r-rebuttal)", cites: "var(--r-cross)" };
+/** An edge's label: its role, an outcome of a Conjecture before it, the number of links between two papers. */
+const edgeLabel = (e) => (e.role === "cites" ? `${e.count} link${e.count > 1 ? "s" : ""}` : `${e.outcome ? `${e.outcome} → ` : ""}${ROLE_NAME[e.role]}`);
+const ROLE_DASH = { backing: "dashed", rebuttal: "dotted" };
+const NEUTRAL = "var(--border)";
+const CROSS = "var(--r-cross)";   // a library's link between two papers
+
+// ---------------------------------------------------------------- text measure and wrap (graph/layered/text.ts)
+
+const LABEL_FONT_MAX = 14;
+const LABEL_ZOOM_FLOOR = 0.75;
+const LABEL_EM = 11;     // a label line, in em; ArgelanderSpace's short titles use 9, a paper's titles run to 80 characters
+const LABEL_LINES = 3;
+const WIDE = /[⺀-￿]/;
+const NARROW = new Set([..."ijl.,:;!'|`´’ "]);
+const THIN = new Set([..."frtIJ()[]{}/\\-–\"*“”‘"]);
+const WIDE_UPPER = new Set([..."CDGHNOQU"]);
+const WIDE_SYMBOL = new Set([..."&@%#~+=<>—…±×"]);
+const charUnits = (ch) => {
+  if (WIDE.test(ch)) return 1;
+  if (NARROW.has(ch)) return 0.34;
+  if (THIN.has(ch)) return 0.45;
+  if (ch === "W") return 1.05;
+  if (ch === "M") return 0.95;
+  if (WIDE_UPPER.has(ch)) return 0.84;
+  if (ch === "m" || ch === "w") return 0.95;
+  if (ch >= "A" && ch <= "Z") return 0.72;
+  if (ch >= "a" && ch <= "z") return 0.6;
+  if (ch >= "0" && ch <= "9") return 0.64;
+  if (WIDE_SYMBOL.has(ch)) return 1;
+  return 0.7;
+};
+const textUnits = (s) => [...s].reduce((n, ch) => n + charUnits(ch), 0);
+const monoUnits = (s) => [...s].reduce((n, ch) => n + (WIDE.test(ch) ? 1 : 0.62), 0);
+const TOKEN = /\s+|[^\s⺀-\u{10FFFF}-]*-+|[^\s⺀-\u{10FFFF}-]+|[⺀-\u{10FFFF}]/gu;
+
+function ellipsize(line, max) {
+  const chars = [...line.trimEnd()];
+  if (chars.length && WIDE.test(chars[chars.length - 1])) chars.pop();
+  while (chars.length && textUnits(chars.join("")) + textUnits("…") > max) chars.pop();
+  return chars.join("").trimEnd() + "…";
+}
+/** A label on at most LABEL_LINES lines of `max` em; the last line ends with an ellipsis when the text did not fit. */
+function wrapLabel(s, max = LABEL_EM, maxLines = LABEL_LINES) {
+  const tokens = [];
+  for (const t of s.match(TOKEN) ?? []) {
+    if (!/^\s/.test(t) && textUnits(t) > max) tokens.push(...t);
+    else tokens.push(t);
+  }
+  const lines = [];
+  let cur = "", w = 0, i = 0;
+  for (; i < tokens.length; i++) {
+    const t = tokens[i];
+    const tw = textUnits(t);
+    if (/^\s/.test(t)) { if (cur) { cur += " "; w += charUnits(" "); } continue; }
+    if (w + tw > max && cur) {
+      lines.push(cur.trimEnd());
+      cur = ""; w = 0;
+      if (lines.length === maxLines) break;
+    }
+    cur += t; w += tw;
+  }
+  if (lines.length < maxLines && cur.trim()) lines.push(cur.trim());
+  else if (i < tokens.length) lines[maxLines - 1] = ellipsize(lines[maxLines - 1], max);
+  return lines.map((l) => l.trim());
+}
+const displayLabel = (s) => (String(s ?? "").trim() ? String(s) : "—");
+const labelWidth = (s) => Math.max(...wrapLabel(displayLabel(s)).map(textUnits), 0) * LABEL_FONT_MAX;
+
+// ---------------------------------------------------------------- layered layout (graph/layered/layout.ts)
+
+const ROW_GAP = 150;
+const MIN_SLOT = 112;
+const SLOT_PAD = 66;
+const CIRCLE_INSET = 31;
+const WAYPOINT_SLOT = 64;
+
+/**
+ * Rows bottom to top: nodes pinned `first` on the bottom row, every other node at its longest chain from the bottom,
+ * so each End sits where its chain closes. A cycle-closing edge is ignored for layering only. An edge spanning several
+ * rows gets a waypoint in each row it crosses, so it runs between nodes. Every slot is as wide as its node's label.
+ */
+function layeredLayout(nodes, edgesIn) {
+  const ids = nodes.map((n) => n.id);
+  const pin = new Map(nodes.map((n) => [n.id, n.pin]));
+  const out = new Map(ids.map((i) => [i, []]));
+  const edges = edgesIn.filter((e) => out.has(e.from) && out.has(e.to) && e.from !== e.to);
+  edges.forEach((e, ei) => out.get(e.from).push({ to: e.to, ei }));
+  const state = new Map();
+  const back = new Set();
+  for (const root of ids) {
+    if (state.get(root)) continue;
+    state.set(root, 1);
+    const work = [{ v: root, next: 0 }];
+    while (work.length) {
+      const frame = work[work.length - 1];
+      const succ = out.get(frame.v);
+      if (frame.next < succ.length) {
+        const { to: w, ei } = succ[frame.next++];
+        const s = state.get(w) ?? 0;
+        if (s === 1) back.add(ei);
+        else if (s === 0) { state.set(w, 1); work.push({ v: w, next: 0 }); }
+      } else { state.set(frame.v, 2); work.pop(); }
+    }
+  }
+  const forward = edges.filter((_, ei) => !back.has(ei));
+  const hasFirst = nodes.some((n) => n.pin === "first");
+  const floor = new Map(nodes.map((n) => [n.id, n.floor ?? 0]));
+  const layer = new Map(ids.map((i) => [i, Math.max(pin.get(i) === "first" || !hasFirst ? 0 : 1, floor.get(i))]));
+  const indeg = new Map(ids.map((i) => [i, 0]));
+  for (const e of forward) indeg.set(e.to, indeg.get(e.to) + 1);
+  const queue = ids.filter((i) => indeg.get(i) === 0);
+  const fwdOut = new Map(ids.map((i) => [i, []]));
+  for (const e of forward) fwdOut.get(e.from).push(e);
+  for (let head = 0; head < queue.length; head++) {
+    const v = queue[head];
+    for (const e of fwdOut.get(v)) {
+      if (pin.get(e.to) !== "first") layer.set(e.to, Math.max(layer.get(e.to), layer.get(v) + 1));
+      indeg.set(e.to, indeg.get(e.to) - 1);
+      if (indeg.get(e.to) === 0) queue.push(e.to);
+    }
+  }
+  const used = [...new Set(ids.map((i) => layer.get(i)))].sort((a, b) => a - b);
+  for (const i of ids) layer.set(i, used.indexOf(layer.get(i)));
+  const layers = Math.max(used.length, 1);
+  const rows = Array.from({ length: layers }, () => []);
+  for (const i of ids) rows[layer.get(i)].push(i);
+  const nb = new Map(ids.map((i) => [i, []]));
+  const rowOf = new Map(ids.map((i) => [i, layer.get(i)]));
+  const link = (a, b) => { nb.get(a).push(b); nb.get(b).push(a); };
+  const chains = new Map();
+  const waypoints = new Set();
+  const taken = new Set(ids);
+  for (const e of edges) {
+    const a = layer.get(e.from), b = layer.get(e.to);
+    const step = Math.sign(b - a);
+    let prev = e.from;
+    const chain = [];
+    for (let k = a + step; step !== 0 && k !== b; k += step) {
+      let d = `~${e.id}~${k}`;
+      while (taken.has(d)) d = `~${d}`;
+      taken.add(d); waypoints.add(d); nb.set(d, []); rowOf.set(d, k); rows[k].push(d); chain.push(d);
+      link(prev, d); prev = d;
+    }
+    link(prev, e.to);
+    if (chain.length) chains.set(e.id, chain);
+  }
+  const order = new Map();
+  const index = () => rows.forEach((r) => r.forEach((id, k) => order.set(id, k - (r.length - 1) / 2)));
+  index();
+  for (let sweep = 0; sweep < 8; sweep++) {
+    const seq = sweep % 2 === 0 ? rows.map((_, k) => k) : rows.map((_, k) => rows.length - 1 - k);
+    for (const k of seq) {
+      const bary = new Map(rows[k].map((id) => {
+        const ns = nb.get(id).filter((n) => rowOf.get(n) !== k);
+        return [id, ns.length ? ns.reduce((s, n) => s + order.get(n), 0) / ns.length : order.get(id)];
+      }));
+      rows[k].sort((a, b) => bary.get(a) - bary.get(b));
+      index();
+    }
+  }
+  const lw = new Map(nodes.map((n) => [n.id, n.labelWidth]));
+  const width = (id) => (waypoints.has(id) ? WAYPOINT_SLOT : Math.max(MIN_SLOT, lw.get(id) + SLOT_PAD));
+  const off = (id) => (waypoints.has(id) ? 0 : CIRCLE_INSET - width(id) / 2);
+  const x = new Map();
+  const cx = (id) => x.get(id) + off(id);
+  for (const r of rows) {
+    let c = 0;
+    const xs = r.map((id, i) => { if (i) c += (width(r[i - 1]) + width(id)) / 2; return c; });
+    r.forEach((id, i) => x.set(id, xs[i] - c / 2));
+  }
+  for (let it = 0; it < 14; it++) {
+    for (const k of it % 2 === 0 ? rows.map((_, j) => j) : rows.map((_, j) => rows.length - 1 - j)) {
+      const r = rows[k];
+      if (!r.length) continue;
+      const want = r.map((id) => {
+        const ns = nb.get(id).filter((n) => rowOf.get(n) !== k);
+        return ns.length ? ns.reduce((sum, n) => sum + cx(n), 0) / ns.length - off(id) : x.get(id);
+      });
+      const sep = (i) => (width(r[i - 1]) + width(r[i])) / 2;
+      const f = [...want], b = [...want];
+      for (let i = 1; i < r.length; i++) f[i] = Math.max(f[i], f[i - 1] + sep(i));
+      for (let i = r.length - 2; i >= 0; i--) b[i] = Math.min(b[i], b[i + 1] - sep(i + 1));
+      r.forEach((id, i) => x.set(id, (f[i] + b[i]) / 2));
+    }
+  }
+  const all = ids.map(cx);
+  const mid = all.length ? (Math.min(...all) + Math.max(...all)) / 2 : 0;
+  const pos = {}, routes = {};
+  for (const i of ids) pos[i] = { x: cx(i) - mid, y: -layer.get(i) * ROW_GAP };
+  for (const [key, chain] of chains) routes[key] = chain.map((d) => ({ x: x.get(d) - mid, y: -rowOf.get(d) * ROW_GAP }));
+  return { pos, routes, layers };
+}
+
+// ---------------------------------------------------------------- edge curves (graph/layered/geometry.ts)
+
+const cubic = (a, c1, c2, b, t) => {
+  const u = 1 - t, k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
+  return { x: k0 * a.x + k1 * c1.x + k2 * c2.x + k3 * b.x, y: k0 * a.y + k1 * c1.y + k2 * c2.y + k3 * b.y };
+};
+const quad = (a, c, b, t) => {
+  const u = 1 - t;
+  return { x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y };
+};
+function edgePath(p, q, r1, r2, way, shift) {
+  const samples = [];
+  if (!way.length && Math.abs(q.y - p.y) < 44) {
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    const a = { x: p.x + ux * r1, y: p.y + uy * r1 }, b = { x: q.x - ux * r2, y: q.y - uy * r2 };
+    const c = { x: (a.x + b.x) / 2 - uy * (30 + shift), y: (a.y + b.y) / 2 + ux * (30 + shift) - 26 };
+    for (let t = 0.05; t < 0.98; t += 0.05) samples.push(quad(a, c, b, t));
+    return { d: `M${a.x},${a.y} Q${c.x},${c.y} ${b.x},${b.y}`, samples };
+  }
+  const s0 = Math.sign((way[0] ?? q).y - p.y) || -1;
+  const sN = Math.sign(q.y - (way[way.length - 1] ?? p).y) || -1;
+  const seq = [{ x: p.x, y: p.y + s0 * r1 }, ...way.map((w) => ({ x: w.x + shift, y: w.y })), { x: q.x, y: q.y - sN * r2 }];
+  const bow = way.length ? 0 : (s0 > 0 ? 72 : 0) + shift;
+  let d = `M${seq[0].x},${seq[0].y}`;
+  for (let i = 0; i + 1 < seq.length; i++) {
+    const u = seq[i], w = seq[i + 1], my = (u.y + w.y) / 2;
+    const c1 = { x: u.x + bow, y: my }, c2 = { x: w.x + bow, y: my };
+    d += ` C${c1.x},${c1.y} ${c2.x},${c2.y} ${w.x},${w.y}`;
+    for (let t = 0.05; t < 0.98; t += 0.05) samples.push(cubic(u, c1, c2, w, t));
+  }
+  return { d, samples };
+}
+function pairFan(edges) {
+  const key = (e) => `${e.from}\u0001${e.to}`;
+  const total = new Map();
+  for (const e of edges) total.set(key(e), (total.get(key(e)) ?? 0) + 1);
+  const seen = new Map();
+  return edges.map((e) => {
+    const k = key(e), index = seen.get(k) ?? 0;
+    seen.set(k, index + 1);
+    return { index, total: total.get(k) };
+  });
+}
+
+// ---------------------------------------------------------------- label placement (graph/layered/placement.ts)
+
+const boxesHit = (a, o) => a.l < o.r && a.r > o.l && a.t < o.b && a.b > o.t;
+const SIDES = ["right", "below", "left", "above"];
+const BIAS = { right: 0, below: 1.5, left: 2.5, above: 3.5 };
+function labelBox(at, lines, side, fs, radius) {
+  const w = Math.max(...lines.map(textUnits), 0) * fs, h = lines.length * fs * 1.22, gx = radius + 9, gy = radius + 5;
+  const l = side === "right" ? at.x + gx : side === "left" ? at.x - gx - w : at.x - w / 2;
+  const t = side === "below" ? at.y + gy : side === "above" ? at.y - gy - h : at.y - h / 2;
+  return { l, r: l + w, t, b: t + h };
+}
+function placeNodeLabels(nodes, { fs, radius, edgePoints }) {
+  const nodeBoxes = new Map();
+  const placed = new Map();
+  for (const n of nodes) {
+    nodeBoxes.set(n.id, { l: n.at.x - radius - 5, r: n.at.x + radius + 5, t: n.at.y - radius - 5, b: n.at.y + radius + 5 });
+    placed.set(n.id, { side: "right", box: labelBox(n.at, n.lines, "right", fs, radius) });
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const n of nodes) {
+      let best = "right", bestCost = Infinity;
+      for (const side of SIDES) {
+        const k = labelBox(n.at, n.lines, side, fs, radius);
+        let cost = BIAS[side];
+        for (const [id, o] of nodeBoxes) if (id !== n.id && boxesHit(k, o)) cost += 60;
+        for (const [id, o] of placed) if (id !== n.id && boxesHit(k, o.box)) cost += 40;
+        for (const q of edgePoints) if (q.x > k.l && q.x < k.r && q.y > k.t && q.y < k.b) cost += 2;
+        if (cost < bestCost) { bestCost = cost; best = side; }
+      }
+      placed.set(n.id, { side: best, box: labelBox(n.at, n.lines, best, fs, radius) });
+    }
+  }
+  return placed;
+}
+const SPOTS = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
+function placeEdgeLabels(wanted, obstacles, fs) {
+  const boxes = [...obstacles];
+  const at = new Map();
+  for (const g of wanted) {
+    if (!g.samples.length) continue;
+    const w = monoUnits(g.text) * fs + 4, h = fs * 1.3;
+    const box = (c) => ({ l: c.x - w / 2, r: c.x + w / 2, t: c.y - h / 2, b: c.y + h / 2 });
+    const cands = SPOTS.map((f) => g.samples[Math.min(g.samples.length - 1, Math.floor(f * g.samples.length))]);
+    const pick = cands.find((c) => !boxes.some((o) => boxesHit(box(c), o))) ?? cands[0];
+    at.set(g.id, pick);
+    boxes.push(box(pick));
+  }
+  return at;
+}
+
+// ---------------------------------------------------------------- state
+
+const S = {
+  graph: null,        // what the current view draws from: an argument.json, a library.json or a round-N.json
+  mode: null,         // "paper" | "overview" | "libpaper" | "neighbourhood" | "proposal"
+  library: false,     // the view draws from a library.json
+  current: null,      // the view shown: { mode, key?, id? }
+  history: [],        // the views before it, for Back
+  lib: null,          // a library.json opened: { data, cards: id → card, papers: key → paper }
+  proposal: null,     // a round-N.json opened
+  progress: null,     // its round-N.progress.md: id → status
+  progressName: "",
+  reading: null,      // reading.json of a paper read by read-a-paper
+  nodes: new Map(),   // id → what the graph draws: the arguments, and a figure only when an edge names it (isFigure)
+  figs: new Map(),    // id → every figure and table, shown inside the cards that cite it
+  images: new Map(),  // figKey of a dropped image → its object URL
+  pdfs: new Set(),    // the object URLs that are PDFs
+  notes: [],          // Audit Notes: { cards, note }
+  note: null,         // the index of the note shown on the graph
+  hoverNote: null,
+  edges: [],          // with id
+  layout: null,
+  pos: {},
+  outline: null,      // outline.md entries
+  outlineName: "",
+  selected: null,
+  hover: null,
+  view: null,         // { tx, ty, k }
+  auto: true,         // the view is still the automatic fit
+  open: new Map(),    // outline rows the user toggled
+  find: "",
+};
+const R = 10;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const titleOf = (id) => { const n = S.nodes.get(id) ?? S.figs.get(id); return n ? (n.isFigure ? n.shows : n.title) : id; };
+/** A title as plain text, for the SVG labels, the outline and the link rows: its TeX turned into Unicode. */
+const titleText = (id) => plainMath(titleOf(id));
+const refsOf = (id) => S.nodes.get(id)?.references ?? (S.reading?.references ?? []).filter((r) => r.card === id).map((r) => (r.uncited ? `Uncited, taken as standard: ${r.entry}` : r.entry));
+const paperOf = (key) => (S.graph?.papers ?? []).find((p) => p.key === key);
+
+// ---------------------------------------------------------------- Audit Notes
+// One list of notes, each naming its cards: from reading.json for one paper; a library carries the notes on each
+// card, so the cards sharing a note's text within a paper are joined back into that note.
+function collectNotes() {
+  if (S.mode === "paper") return (S.reading?.audit ?? []).filter((a) => String(a?.note ?? "").trim()).map((a) => ({ cards: (a.cards ?? []).filter((c) => S.nodes.has(c)), note: a.note }));
+  const byText = new Map();
+  for (const n of S.nodes.values()) for (const t of n.audit ?? []) {
+    const key = `${n.paper}\u0000${t}`;
+    if (!byText.has(key)) byText.set(key, { cards: [], note: t });
+    byText.get(key).cards.push(n.id);
+  }
+  return [...byText.values()];
+}
+const notesOf = (id) => S.notes.map((a, i) => (a.cards.includes(id) ? i : -1)).filter((i) => i >= 0);
+const auditOf = (id) => notesOf(id).map((i) => S.notes[i].note);
+/** The note as one line of plain text, for its row in the list (clamped there to three lines). */
+const noteHead = (t) => plainMath(String(t).replace(/\s+/g, " ").trim());
+
+// ---------------------------------------------------------------- TeX and markdown
+// $…$ and $$…$$ render with KaTeX when it has loaded (from cdnjs); offline, a Unicode rendering stands in.
+const MATH = /\$\$([^$]+)\$\$|\$([^$\n]+)\$/g;
+const TEX_SYM = {
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ϵ", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "ϕ", varphi: "φ", chi: "χ", psi: "ψ", omega: "ω",
+  Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Phi: "Φ", Psi: "Ψ", Omega: "Ω",
+  odot: "⊙", sun: "☉", times: "×", cdot: "·", pm: "±", mp: "∓", approx: "≈", sim: "∼", simeq: "≃", propto: "∝", le: "≤", leq: "≤", ge: "≥", geq: "≥", lesssim: "≲", gtrsim: "≳", ll: "≪", gg: "≫", neq: "≠", ne: "≠", equiv: "≡",
+  infty: "∞", partial: "∂", nabla: "∇", langle: "⟨", rangle: "⟩", to: "→", rightarrow: "→", leftarrow: "←", Rightarrow: "⇒", circ: "∘", degree: "°", prime: "′", sum: "Σ", prod: "Π", int: "∫",
+  ldots: "…", dots: "…", cdots: "⋯", star: "⋆", ast: "∗", in: "∈", perp: "⊥", parallel: "∥", quad: " ", qquad: "  ", ",": " ", ";": " ", ":": " ", "!": "", " ": " ",
+};
+const SUB = Object.fromEntries([..."0123456789+-=()aehijklmnoprstuvx"].map((c, i) => [c, "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"[i]]));
+const SUP = Object.fromEntries([..."0123456789+-=()in"].map((c, i) => [c, "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ"[i]]));
+const FONT = /\\(?:mathrm|mathit|mathbf|mathsf|mathcal|mathbb|boldsymbol|text|textrm|textit|textbf|operatorname|rm|it|bf)\s*\{([^{}]*)\}/g;
+/** TeX as text: Unicode scripts in plain mode, <sub>/<sup> in html mode (the result is then escaped HTML). */
+function texPlain(tex, html = false) {
+  let s = String(tex);
+  for (let i = 0; i < 4; i++) {
+    s = s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "$1/$2").replace(/\\sqrt\s*\{([^{}]*)\}/g, "√($1)").replace(FONT, "{$1}");
+  }
+  s = s.replace(/\\(?:left|right|big|Big|bigg|Bigg)\b/g, "").replace(/\\(?:rm|it|bf)\b\s*/g, "");
+  s = s.replace(/\\([A-Za-z]+|[^A-Za-z])/g, (m, n) => TEX_SYM[n] ?? n).replace(/~/g, " ");
+  const strip = (t) => t.replace(/[{}]/g, "");
+  let out = "", last = 0;
+  for (const m of s.matchAll(/([_^])(?:\{([^{}]*)\}|(\S))/g)) {
+    const before = strip(s.slice(last, m.index));
+    const body = strip(m[2] ?? m[3]);
+    const map = m[1] === "_" ? SUB : SUP;
+    out += html ? esc(before) : before;
+    if (html) out += `<${m[1] === "_" ? "sub" : "sup"}>${esc(body)}</${m[1] === "_" ? "sub" : "sup"}>`;
+    else if ([...body].every((c) => map[c])) out += [...body].map((c) => map[c]).join("");
+    // a symbol joins as it is (M⊙); letters keep their marker (R_G, E_kin), in brackets when they hold more than letters
+    else out += /^[^\p{L}\p{N}]$/u.test(body) ? body : /^[\p{L}\p{N}]+$/u.test(body) ? `${m[1]}${body}` : `${m[1]}(${body})`;
+    last = m.index + m[0].length;
+  }
+  const rest = strip(s.slice(last));
+  return (out + (html ? esc(rest) : rest)).replace(/\s+/g, " ").trim();
+}
+const plainMath = (s) => String(s ?? "").replace(MATH, (_, d, i) => texPlain(d ?? i));
+function mathHTML(tex, display) {
+  if (window.katex) {
+    try { return katex.renderToString(tex, { throwOnError: false, displayMode: display, output: "html" }); } catch {}
+  }
+  return `<span class="math${display ? " display" : ""}">${texPlain(tex, true)}</span>`;
+}
+
+/** Markdown enough for card text: paragraphs, `- ` and `1. ` lists, `code`, **bold**, *italic*, [links](https://…), $math$ and $$math$$. */
+function mdInline(s) {
+  const maths = [];
+  // math first, so that its _ * and \ are not read as markdown
+  const held = String(s ?? "").replace(MATH, (_, d, i) => `\u0001${maths.push([d ?? i, d !== undefined]) - 1}\u0001`);
+  return esc(held)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\u0001(\d+)\u0001/g, (_, k) => mathHTML(...maths[k]));
+}
+function md(text) {
+  const blocks = [];
+  let list = null, para = [];
+  const flush = () => { if (para.length) blocks.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; };
+  for (const line of String(text ?? "").split("\n")) {
+    const item = /^\s*(?:([-*])|\d+[.)])\s+(.*)$/.exec(line);
+    if (item) {
+      flush();
+      const tag = item[1] ? "ul" : "ol";
+      if (!list || list.tag !== tag) { list = { tag, items: [] }; blocks.push(list); }
+      list.items.push(item[2]);
+      continue;
+    }
+    if (!line.trim()) { flush(); list = null; continue; }
+    if (list && /^\s+/.test(line)) { list.items[list.items.length - 1] += ` ${line.trim()}`; continue; }
+    list = null;
+    para.push(line.trim());
+  }
+  flush();
+  return `<div class="md">${blocks.map((b) => (typeof b === "string" ? b : `<${b.tag}>${b.items.map((i) => `<li>${mdInline(i)}</li>`).join("")}</${b.tag}>`)).join("")}</div>`;
+}
+
+// ---------------------------------------------------------------- figures
+// A figure sits inside the cards whose Grounds cite it. Its image shows when one dropped beside the JSON matches its
+// `file` (by name, or `fig4.png` for "Fig. 4"; a PDF figure shows in the browser's PDF viewer), or when `file` is a web address.
+const figKey = (s) => String(s ?? "").split(/[\\/]/).pop().replace(/\.(png|jpe?g|gif|svg|webp|avif|pdf)$/i, "").toLowerCase().replace(/figure/g, "fig").replace(/[^a-z0-9]/g, "");
+function figOf(source, card) {
+  if (S.figs.has(source)) return S.figs.get(source);
+  return card?.paper ? S.figs.get(`${card.paper}:${source}`) : undefined;
+}
+/** A figure's printed label: its `file` when that is a label, else the label `shows` starts with, else its id. */
+function figLabel(f) {
+  if (f.file && !/[\/]|\.[a-z0-9]{2,4}$/i.test(f.file)) return f.file;
+  return String(f.shows ?? "").match(/^\s*((?:Fig(?:ure)?s?\.?|Tables?|Tab\.)\s*[A-Z]?\d+[a-z]?)/i)?.[1] ?? f.id.split(":").pop();
+}
+function imageOf(f) {
+  if (/^https?:\/\//.test(f.file ?? "")) return f.file;
+  for (const k of [figKey(f.file), figKey(f.id.split(":").pop()), figKey(f.id.split(":").pop().replace(/^[ft]-/, ""))]) if (k && S.images.has(k)) return S.images.get(k);
+  return null;
+}
+/** The cards whose Grounds cite a figure. */
+const citersOf = (f) => [...S.nodes.values()].filter((n) => !n.isFigure && (n.grounds ?? []).some((g) => figOf(g.source, n) === f));
+
+// ---------------------------------------------------------------- opening files
+
+function warn(text) {
+  const el = $("warnline");
+  el.hidden = !text;
+  el.textContent = text ?? "";
+}
+const counts = () => {
+  const args = [...S.nodes.values()].filter((n) => !n.isFigure).length;
+  const tail = `${S.edges.length} edges${S.outline ? ` · ${S.outline.length} outline entries` : ""}`;
+  if (S.mode === "overview") return `${S.nodes.size} papers · ${S.lib.data.arguments.length} arguments · ${S.lib.data.edges.filter((e) => e.cross).length} links across papers`;
+  if (S.mode === "proposal") return `${S.nodes.size} cards · ${tail}${S.progress ? ` · ${S.progressName}` : ""}`;
+  if (S.mode === "libpaper" || S.mode === "neighbourhood") return `${args} arguments · ${tail}`;
+  return `${args} arguments · ${S.graph.figures.length} figures · ${tail}`;
+};
+
+const edgeId = (e) => JSON.stringify([e.from, e.to, e.role, e.outcome ?? ""]);
+
+/** Show a view: the nodes and edges it draws, laid out bottom up. `push` keeps the view before it for Back. */
+function setView(view, { nodes, edges, graph, name, push = true }) {
+  if (push && S.current) S.history.push({ view: S.current, selected: S.selected });
+  S.current = view;
+  S.mode = view.mode;
+  S.library = ["overview", "libpaper", "neighbourhood"].includes(view.mode);
+  S.graph = graph;
+  S.nodes = new Map(nodes.map((n) => [n.id, n]));
+  S.edges = edges.filter((e) => S.nodes.has(e.from) && S.nodes.has(e.to)).map((e) => ({ ...e, id: edgeId(e) }));
+  S.notes = collectNotes(); S.note = null; S.hoverNote = null;
+  S.layout = layeredLayout(
+    [...S.nodes.values()].map((n) => ({ id: n.id, pin: n.kind === "native" || n.isFigure || n.kind === "library" ? "first" : undefined, floor: n.floor, labelWidth: labelWidth(titleText(n.id)) })),
+    S.edges,
+  );
+  S.pos = S.layout.pos;
+  S.selected = null; S.hover = null; S.open = new Map(); S.auto = true;
+  S.graphName = name ?? S.graphName;
+  $("backBtn").hidden = S.history.length === 0;
+  showTitle(S.graphName);
+  $("count").textContent = counts();
+  $("empty").hidden = true;
+  for (const id of ["note", "legend", "zoom"]) $(id).hidden = false;
+  $("note").innerHTML = NOTE[S.mode];
+  renderLegend();
+  renderOutline();
+  renderAudit();
+  renderPanel();
+  fit();
+}
+const NOTE = {
+  paper: "<h3>Argument graph</h3><p>Bottom up: Natives at the bottom, each End where its chain closes. Pick an argument to light the chain that supports it, coloured by role.</p>",
+  overview: "<h3>Argument Library</h3><p>One square per paper; an arrow runs from a paper to the papers whose cards rest on it. Pick a paper to open it, or find a card by its id or words.</p>",
+  libpaper: "<h3>One paper of the library</h3><p>Its arguments, and the cards of other papers it links to, ringed. Pick one of those to go to its paper or its neighbourhood.</p>",
+  neighbourhood: "<h3>A card's neighbourhood</h3><p>Below it, what it rests on; above it, what uses it. Chains are followed to their end inside a paper and into one more paper each way; other papers' cards are ringed.</p>",
+  proposal: "<h3>Proposal</h3><p>Bottom up: library cards, the proposal's arguments and Verifications, Conjectures, outlook, the goal. Drop the round's progress record to colour each Conjecture by its judgement.</p>",
+};
+function back() {
+  const prev = S.history.pop();
+  if (!prev) return;
+  showStored(prev.view, false);
+  if (prev.selected && S.nodes.has(prev.selected)) select(prev.selected);
+}
+$("backBtn").addEventListener("click", back);
+/** Rebuild a view from what is open. */
+function showStored(view, push = true) {
+  if (view.mode === "overview") return showOverview(push);
+  if (view.mode === "libpaper") return showLibPaper(view.key, push);
+  if (view.mode === "neighbourhood") return showNeighbourhood(view.id, push);
+  if (view.mode === "proposal") return showProposal(push);
+  if (view.mode === "paper") return showPaper(push);
+}
+
+// ---------------------------------------------------------------- one paper (argument.json)
+
+function loadGraph(text, name) {
+  let g;
+  try { g = JSON.parse(text); } catch { return warn(`${name}: not valid JSON.`); }
+  if (!g || !Array.isArray(g.arguments)) return warn(`${name}: no "arguments" array; is this an argument.json or a library.json?`);
+  g.figures = Array.isArray(g.figures) ? g.figures : [];
+  g.edges = Array.isArray(g.edges) ? g.edges : [];
+  if (Array.isArray(g.papers)) return loadLibrary(g, name);
+  S.reading = null;
+  S.paper = g;
+  S.history = []; S.current = null;
+  const notes = [];
+  if (g.version !== 1) notes.push(`version ${g.version}; this viewer reads version 1`);
+  warn(notes.length ? `${name}: ${notes.join("; ")}.` : null);
+  S.graphName = name;
+  showPaper(false);
+}
+function showPaper(push = true) {
+  const g = S.paper;
+  S.figs = new Map(g.figures.map((f) => [f.id, { ...f, isFigure: true }]));
+  // the graph holds arguments; a figure joins it only where an edge names it, as older files do
+  const onEdge = new Set(g.edges.flatMap((e) => [e.from, e.to]));
+  const nodes = [...g.arguments.map((a) => ({ ...a })), ...[...S.figs.values()].filter((f) => onEdge.has(f.id))];
+  setView({ mode: "paper" }, { nodes, edges: g.edges, graph: g, push });
+  const lost = g.edges.length - S.edges.length;
+  if (lost) warn(`${S.graphName}: ${lost} edge${lost > 1 ? "s name" : " names"} no argument or figure.`);
+}
+
+// ---------------------------------------------------------------- a library (library.json)
+// 1500 cards cannot be read at once: the library opens on its papers, one paper opens with the cards of other papers
+// it links to, and one card opens with its chain down and its users up.
+
+function loadLibrary(g, name) {
+  S.lib = { data: g, name, cards: new Map(g.arguments.map((a) => [a.id, a])), papers: new Map(g.papers.map((p) => [p.key, p])) };
+  S.figs = new Map(g.figures.map((f) => [f.id, { ...f, isFigure: true }]));
+  // beside an open proposal, a library only lends its cards
+  if (S.proposal && S.mode === "proposal") { showTitle(S.graphName); renderPanel(); $("count").textContent = counts(); return; }
+  S.history = []; S.current = null;
+  S.graphName = name;
+  warn(g.version !== 1 ? `${name}: version ${g.version}; this viewer reads version 1.` : null);
+  showOverview(false);
+}
+const paperLabel = (p) => `${p.label ?? p.key}${p.year ? ` (${p.year})` : ""}`;
+function showOverview(push = true) {
+  const g = S.lib.data;
+  const count = new Map();
+  for (const e of g.edges.filter((e) => e.cross)) {
+    const [a, b] = [S.lib.cards.get(e.from)?.paper ?? e.from.split(":")[0], S.lib.cards.get(e.to)?.paper ?? e.to.split(":")[0]];
+    const k = `${a}\u0000${b}`;
+    count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  const nodes = g.papers.map((p) => ({ id: p.key, kind: "paper", title: paperLabel(p), paperInfo: p }));
+  const edges = [...count].map(([k, n]) => { const [from, to] = k.split("\u0000"); return { from, to, role: "cites", count: n }; });
+  setView({ mode: "overview" }, { nodes, edges, graph: g, name: S.lib.name, push });
+}
+function showLibPaper(key, push = true) {
+  const g = S.lib.data;
+  const own = g.arguments.filter((a) => a.paper === key);
+  const ids = new Set(own.map((a) => a.id));
+  const cross = g.edges.filter((e) => e.cross && (ids.has(e.from) || ids.has(e.to)));
+  const stubs = [...new Set(cross.flatMap((e) => [e.from, e.to]).filter((id) => !ids.has(id)))].map((id) => ({ ...S.lib.cards.get(id), stub: true }));
+  const edges = [...g.edges.filter((e) => !e.cross && ids.has(e.from) && ids.has(e.to)), ...cross];
+  setView({ mode: "libpaper", key }, { nodes: [...own.map((a) => ({ ...a })), ...stubs], edges, graph: g, push });
+}
+/**
+ * A card, what it rests on (down) and what uses it (up). Inside a paper a chain is followed to its end; it crosses
+ * into another paper once at most in each direction, since every use followed across papers reaches most of a library.
+ */
+function showNeighbourhood(id, push = true) {
+  const g = S.lib.data;
+  const into = new Map(), outOf = new Map();
+  for (const e of g.edges) {
+    if (!into.has(e.to)) into.set(e.to, []);
+    into.get(e.to).push(e);
+    if (!outOf.has(e.from)) outOf.set(e.from, []);
+    outOf.get(e.from).push(e);
+  }
+  const keep = new Set([id]);
+  const home = S.lib.cards.get(id)?.paper;
+  const walk = (next, end) => {
+    const crossed = new Map([[id, 0]]);
+    const stack = [id];
+    while (stack.length) {
+      const v = stack.pop();
+      for (const e of next.get(v) ?? []) {
+        const w = e[end];
+        const c = crossed.get(v) + (e.cross ? 1 : 0);
+        if (c > 1 || !S.lib.cards.has(w) || (crossed.has(w) && crossed.get(w) <= c)) continue;
+        crossed.set(w, c); keep.add(w); stack.push(w);
+      }
+    }
+  };
+  walk(into, "from");
+  walk(outOf, "to");
+  const nodes = [...keep].map((k) => ({ ...S.lib.cards.get(k), stub: S.lib.cards.get(k).paper !== home }));
+  const edges = g.edges.filter((e) => keep.has(e.from) && keep.has(e.to));
+  setView({ mode: "neighbourhood", id }, { nodes, edges, graph: g, push });
+  select(id);
+}
+
+// ---------------------------------------------------------------- a proposal (round-N.json)
+
+const ZONE = { library: 0, motivation: 1, discussion: 1, benchmark: 1, result: 1, verification: 1, conjecture: 2, outlook: 3, goal: 99 };
+const clip = (t, n = 90) => { const s = plainMath(String(t ?? "")).replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+function proposalTitle(c) {
+  if (c.kind === "library") return `${c.id}: ${clip(c.summary, 70)}`;
+  const body = c.title || (c.kind === "verification" ? c.design : c.kind === "outlook" ? c.text : c.claim);
+  return `${c.id} · ${clip(body, 80)}`;
+}
+function loadProposal(text, name) {
+  let p;
+  try { p = JSON.parse(text); } catch { return warn(`${name}: not valid JSON.`); }
+  if (!Array.isArray(p?.cards) || !p.goal) return warn(`${name}: no "cards" and "goal"; is this a proposal's round-N.json?`);
+  p.edges = Array.isArray(p.edges) ? p.edges : [];
+  S.proposal = p;
+  S.history = []; S.current = null;
+  S.graphName = name;
+  warn(p.version !== 1 ? `${name}: version ${p.version}; this viewer reads version 1.` : null);
+  showProposal(false);
+}
+function showProposal(push = true) {
+  const p = S.proposal;
+  const goal = { id: "goal", kind: "goal", title: `Goal · ${clip(p.goal.question, 80)}`, floor: ZONE.goal, ...p.goal };
+  const nodes = [goal, ...p.cards.map((c) => ({ ...c, title: proposalTitle(c), floor: ZONE[c.kind] ?? 1 }))];
+  setView({ mode: "proposal" }, { nodes, edges: p.edges, graph: p, push });
+}
+
+/** round-N.progress.md: the status in each `### <id> · <status>` heading. */
+function loadProgress(text, name) {
+  S.progress = new Map([...text.matchAll(/^###\s+([VC]\d+)\s+·\s+(.+?)\s*$/gm)].map((m) => [m[1], m[2]]));
+  S.progressName = name;
+  if (S.graph) { $("count").textContent = counts(); renderLegend(); renderPanel(); draw(); }
+}
+
+function showTitle(name) {
+  const g = S.graph;
+  if (S.mode === "proposal") {
+    $("crumb").innerHTML = `${esc(name)} · <b>Proposal</b> · ${esc(g.name ?? "")} · round ${esc(g.round ?? "")}${S.lib ? ` · <button data-view="overview">${esc(S.lib.name)}</button>` : ""}`;
+    $("paperTitle").textContent = plainMath(g.goal?.question ?? name);
+    document.title = `${g.name ?? "Proposal"} round ${g.round ?? ""} · argument viewer`;
+    return;
+  }
+  if (S.library) {
+    const back = S.proposal ? ` · <button data-view="proposal">${esc(S.proposal.name)} round ${esc(S.proposal.round)}</button>` : "";
+    const home = S.mode === "overview" ? "<b>Argument Library</b>" : `<button data-view="overview">Argument Library</button>`;
+    $("crumb").innerHTML = `${esc(S.lib.name)} · ${home}${back}`;
+    const p = S.lib.papers.get(S.current.key ?? S.lib.cards.get(S.current.id)?.paper);
+    $("paperTitle").textContent = S.mode === "overview" ? `${g.papers.length} papers` : S.mode === "libpaper" ? `${paperLabel(p)} · ${p.title ?? ""}` : `${titleText(S.current.id)}`;
+    document.title = "Argument Library · argument viewer";
+    return;
+  }
+  const p = S.reading?.paper;
+  const by = p ? [p.authors, p.year].filter(Boolean).join(" ") : "";
+  $("crumb").innerHTML = `${esc(name)} · <b>${esc(g.paper?.id ?? "")}</b>${by ? ` · ${esc(by)}` : ""}`;
+  $("paperTitle").textContent = g.paper?.title ?? name;
+  document.title = `${g.paper?.id ?? "Argument"} · argument viewer`;
+}
+
+/** reading.json: the paper's identity as printed, its reference entries and the reader's Audit Notes. */
+function loadReading(text, name) {
+  let r;
+  try { r = JSON.parse(text); } catch { return warn(`${name}: not valid JSON.`); }
+  S.reading = r;
+  if (S.mode === "paper") { S.notes = collectNotes(); S.note = null; showTitle(S.graphName); renderLegend(); renderAudit(); renderPanel(); draw(); }
+}
+
+function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  if (/\.pdf$/i.test(file.name)) S.pdfs.add(url);
+  S.images.set(figKey(file.name), url);
+  if (S.graph) renderPanel();
+}
+
+function loadOutline(text, name) {
+  S.outline = parseOutline(text);
+  S.outlineName = name;
+  if (S.graph) $("count").textContent = counts();
+  renderPanel();
+}
+
+/** The outline's entries: `## Title · Group` sections and `#### id` entries with their `name: value` fields. */
+function parseOutline(text) {
+  const entries = [];
+  let sec = null, entry = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    if (/^##\s/.test(line) && !/^###/.test(line)) {
+      const head = line.replace(/^##\s+/, ""), at = head.lastIndexOf(" · ");
+      sec = { title: at === -1 ? head : head.slice(0, at), group: at === -1 ? "" : head.slice(at + 3) };
+      entry = null;
+    } else if (/^####\s/.test(line)) {
+      entry = { id: line.replace(/^####\s+/, "").trim(), section: sec, fields: {}, instructions: [] };
+      entries.push(entry);
+    } else if (/^###\s/.test(line)) entry = null;
+    else if (entry && /^-\s/.test(line)) entry.instructions.push(line.slice(2).trim());
+    else if (entry && !entry.instructions.length && /^[a-z-]+:/.test(line)) {
+      const at = line.indexOf(":");
+      entry.fields[line.slice(0, at)] = line.slice(at + 1).trim();
+    }
+  }
+  for (const e of entries) e.cards = [...(e.fields.cards ?? "").matchAll(/([a-z]-[a-z0-9-]+)\s*(?:\(([^)]*)\))?/g)].map((m) => ({ id: m[1], parts: m[2] ? m[2].split(",").map((p) => p.trim()) : [] }));
+  return entries;
+}
+
+async function openFiles(files) {
+  // a proposal before the library beside it, a graph before its reading.json, whatever order they were picked in
+  const order = (f) => (/^round-\d+\.json$/i.test(f.name) ? 0 : /reading/i.test(f.name) ? 2 : 1);
+  files = [...files].sort((a, b) => order(a) - order(b));
+  if (!files.some((f) => /^round-\d+\.json$/i.test(f.name)) && files.some((f) => /library/i.test(f.name))) S.proposal = null;
+  for (const f of files) {
+    if (/^image\//.test(f.type) || /\.(png|jpe?g|gif|svg|webp|avif|pdf)$/i.test(f.name)) { loadImage(f); continue; }
+    if (/\.(md|markdown)$/i.test(f.name)) {
+      const text = await f.text();
+      if (/^# Progress · /.test(text.trimStart())) loadProgress(text, f.name); else loadOutline(text, f.name);
+      continue;
+    }
+    if (!/\.json$/i.test(f.name)) continue; // a paper folder holds scripts and notes too
+    const text = await f.text();
+    if (/"cards"\s*:/.test(text) && /"goal"\s*:/.test(text)) loadProposal(text, f.name);
+    else if (/"arguments"\s*:/.test(text)) loadGraph(text, f.name);
+    else if (/"(audit|references)"\s*:/.test(text)) loadReading(text, f.name);
+  }
+}
+
+/** Every file under a dropped folder, so a paper folder opens with its figures. */
+async function filesOf(entry) {
+  if (entry.isFile) return [await new Promise((ok, no) => entry.file(ok, no))];
+  const reader = entry.createReader(), out = [];
+  for (let batch; (batch = await new Promise((ok, no) => reader.readEntries(ok, no))).length; ) for (const e of batch) out.push(...(await filesOf(e)));
+  return out;
+}
+
+// ---------------------------------------------------------------- the outline by conclusion (argument/outline.ts)
+
+const OPEN_DEPTH = 2;
+function buildOutline() {
+  const supports = new Map();
+  for (const e of S.edges) {
+    if (!supports.has(e.to)) supports.set(e.to, []);
+    supports.get(e.to).push({ from: e.from, role: e.role });
+  }
+  const walk = (out, id, role, path, depth, parentKey) => {
+    const key = `${parentKey}/${role ?? "-"}:${id}`;
+    const cycle = path.includes(id);
+    const kids = cycle ? [] : supports.get(id) ?? [];
+    const open = kids.length > 0 && (S.open.get(key) ?? depth < OPEN_DEPTH);
+    out.push({ key, id, role, depth, cycle, expandable: kids.length > 0, open });
+    if (open) for (const k of kids) walk(out, k.from, k.role, [...path, id], depth + 1, key);
+  };
+  const rank = { main: 0, secondary: 1, side: 2 };
+  // a paper's chains close at its Ends; any other view's at what nothing in it uses
+  const used = new Set(S.edges.map((e) => e.from));
+  const ends = [...S.nodes.values()].filter((n) => (S.mode === "paper" ? n.kind === "end" : !n.isFigure && !used.has(n.id))).sort((a, b) => (rank[a.rank] ?? 3) - (rank[b.rank] ?? 3));
+  const endRows = [];
+  for (const a of ends) walk(endRows, a.id, null, [], 0, "end");
+  // what reaches no End is its own group
+  const reaches = new Set(ends.map((a) => a.id));
+  for (let grew = true; grew; ) { grew = false; for (const e of S.edges) if (reaches.has(e.to) && !reaches.has(e.from)) grew = reaches.add(e.from); }
+  const orphanRows = [];
+  for (const id of S.nodes.keys()) if (!reaches.has(id)) walk(orphanRows, id, null, [], 0, "orphan");
+  return { endRows, orphanRows };
+}
+
+function kindDot(n) {
+  const k = look(n);
+  return `<span class="dot${k.ringed ? " ring" : ""}${k.square ? " square" : ""}" style="background:${k.color}"></span>`;
+}
+
+function renderOutline() {
+  const { endRows, orphanRows } = buildOutline();
+  const row = (r) => {
+    const n = S.nodes.get(r.id);
+    const title = titleText(r.id);
+    return `<div class="out-row${r.id === S.selected ? " sel" : ""}" style="padding-left:${4 + r.depth * 14}px">
+      ${r.expandable ? `<button class="out-tw" data-toggle="${esc(r.key)}" aria-expanded="${r.open}" aria-label="${r.open ? "Collapse" : "Expand"}">${icon(r.open ? "chevron-down" : "chevron-right")}</button>` : `<span class="out-tw"></span>`}
+      <button class="out-title" data-go="${esc(r.id)}" title="${esc(`${r.id} · ${title}`)}">
+        ${r.role && r.role !== "cites" ? `<span class="chip ${r.role}">${ROLE_NAME[r.role]}</span>` : ""}
+        ${kindDot(n)}
+        <span class="out-text">${esc(title)}</span>
+        ${n.rank && !r.role ? `<span class="rank">${esc(n.rank)}</span>` : ""}
+        ${r.cycle ? `<span class="out-loop">cycle</span>` : ""}
+      </button>
+    </div>`;
+  };
+  $("outlineTree").innerHTML = endRows.map(row).join("") + (orphanRows.length ? `<div class="out-group">No path to an End</div>${orphanRows.map(row).join("")}` : "");
+}
+
+$("outlineTree").addEventListener("click", (ev) => {
+  const t = ev.target.closest("[data-toggle]");
+  if (t) {
+    S.open.set(t.dataset.toggle, t.getAttribute("aria-expanded") !== "true");
+    renderOutline();
+    return;
+  }
+  const go = ev.target.closest("[data-go]");
+  if (go) select(go.dataset.go);
+});
+$("fold").addEventListener("click", () => {
+  const side = $("side");
+  side.classList.toggle("folded");
+  $("fold").title = side.classList.contains("folded") ? "Unfold the outline" : "Fold the outline";
+});
+
+// ---------------------------------------------------------------- the canvas
+
+/** Upstream from `id`: the arguments and figures that support it, transitively, and the edges among them. */
+function supportChain(id) {
+  const nodes = new Set([id]);
+  const edges = new Set();
+  const stack = [id];
+  while (stack.length) {
+    const v = stack.pop();
+    for (const e of S.edges) {
+      if (e.to !== v) continue;
+      edges.add(e.id);
+      if (!nodes.has(e.from)) { nodes.add(e.from); stack.push(e.from); }
+    }
+  }
+  return { nodes, edges };
+}
+const near = (a, b) => a === b || S.edges.some((e) => (e.from === a && e.to === b) || (e.from === b && e.to === a));
+
+function renderLegend() {
+  const kinds = new Set([...S.nodes.values()].map(lookKey));
+  const leg = (k) => `<span class="leg-item"><span class="dot${KIND[k].ringed ? " ring" : ""}${KIND[k].square ? " square" : ""}" style="background:${KIND[k].color}"></span>${KIND[k].name}</span>`;
+  const swatch = (color, dash, name) => `<span class="leg-item"><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="edge${dash ? ` ${dash}` : ""}" style="stroke:${color};stroke-width:1.8"/></svg>${name}</span>`;
+  const roles = [...ROLES, "cites"].filter((r) => S.edges.some((e) => e.role === r && !e.outcome));
+  const ring = (cls, style, name) => `<span class="leg-item"><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5" class="${cls}" style="${style}"/></svg>${name}</span>`;
+  const extra = [
+    S.edges.some((e) => e.cross) ? swatch(CROSS, "", "Across papers") : "",
+    S.edges.some((e) => e.outcome) ? swatch(OUTCOME, "dashed", "If it holds / fails") : "",
+    [...S.nodes.keys()].some((id) => auditOf(id).length) ? ring("audit-ring", "", "Audit Note") : "",
+    [...S.nodes.values()].some((n) => n.stub) ? ring("stub-ring", "", "Another paper's card") : "",
+    [...S.nodes.values()].some(isException) ? ring("audit-ring", "stroke-dasharray:3 2", "⚠ exception") : "",
+    ...(S.mode === "proposal" && S.progress ? ["held", "failed", "not done", "result in"].map((k) => ring("status-ring", `stroke:${STATUS[k].color}`, k)) : []),
+  ].join("");
+  $("legend").innerHTML = `<div class="leg-row">${Object.keys(KIND).filter((k) => kinds.has(k)).map(leg).join("")}</div><div class="leg-row">${roles.map((r) => swatch(ROLE_COLOR[r], ROLE_DASH[r], ROLE_NAME[r])).join("")}${extra}</div>`;
+}
+
+const OUTCOME = "var(--r-outcome)";
+const isException = (n) => (n.tags ?? []).some((t) => String(t).startsWith("⚠"));
+const statusOf = (id) => (S.mode === "proposal" ? S.progress?.get(id) ?? null : null);
+/** The text a card stands for, under its title in the tooltip. */
+const bodyOf = (n) => n.claim ?? n.summary ?? n.design ?? n.text ?? n.question ?? n.paperInfo?.title ?? "";
+
+let frame = 0;
+const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); };
+
+function render() {
+  if (!S.graph || !S.view) return;
+  const v = S.view;
+  const world = $("world");
+  world.setAttribute("transform", `translate(${v.tx} ${v.ty}) scale(${v.k})`);
+  $("zval").textContent = `${Math.round(v.k * 100)}%`;
+  // a note shown (or hovered in the list) lights the cards it names and the edges among them
+  const noteAt = S.hoverNote ?? S.note;
+  const noted = noteAt !== null && S.notes[noteAt] ? new Set(S.notes[noteAt].cards) : null;
+  const chain = noted ? { nodes: noted, edges: new Set(S.edges.filter((e) => noted.has(e.from) && noted.has(e.to)).map((e) => e.id)) }
+    : S.selected && S.nodes.has(S.selected) ? supportChain(S.selected) : null;
+  const hover = noted ? null : S.hover;
+  const lit = (id) => (hover ? near(hover, id) : chain ? chain.nodes.has(id) : true);
+  const dimAll = !!hover || !!chain;
+  const fs = 10.5 / Math.max(v.k, LABEL_ZOOM_FLOOR);
+  const lfs = 9.5 / Math.max(v.k, 0.7);
+  const find = S.find.trim().toLowerCase();
+
+  // edges: neutral at rest, except a Rebuttal, which stays red; lit ones take their role's colour and label
+  const fan = pairFan(S.edges);
+  const geo = S.edges.map((e, i) => {
+    const p = S.pos[e.from], q = S.pos[e.to];
+    const on = (!!hover && (e.from === hover || e.to === hover)) || (chain?.edges.has(e.id) ?? false);
+    const f = fan[i];
+    const path = edgePath(p, q, R + 3, R + 9 / v.k + 2, S.layout.routes[e.id] ?? [], (f.index - (f.total - 1) / 2) * 30);
+    const resting = e.role === "rebuttal" ? ROLE_COLOR.rebuttal : e.cross || e.role === "cites" ? CROSS : e.outcome ? OUTCOME : NEUTRAL;
+    return { e, on, d: path.d, samples: path.samples, stroke: on ? ROLE_COLOR[e.role] : resting };
+  });
+  const lines = new Map([...S.nodes.keys()].map((id) => [id, wrapLabel(displayLabel(titleText(id)))]));
+  const placed = placeNodeLabels([...S.nodes.keys()].map((id) => ({ id, at: S.pos[id], lines: lines.get(id) })), { fs, radius: R, edgePoints: geo.flatMap((g) => g.samples) });
+  const nodeBoxes = [...S.nodes.keys()].map((id) => { const p = S.pos[id]; return { l: p.x - R - 5, r: p.x + R + 5, t: p.y - R - 5, b: p.y + R + 5 }; });
+  const labelAt = placeEdgeLabels(geo.filter((g) => g.on || (g.e.role === "cites" && !dimAll)).map((g) => ({ id: g.e.id, text: edgeLabel(g.e), samples: g.samples })), [...nodeBoxes, ...[...placed.values()].map((s) => s.box)], lfs);
+
+  // one arrow marker per colour, sized to the zoom
+  const colors = [...new Set([NEUTRAL, CROSS, OUTCOME, ...Object.values(ROLE_COLOR)])];
+  const mk = (c) => `arrow-${colors.indexOf(c)}`;
+  $("defs").innerHTML = colors.map((c) => `<marker id="${mk(c)}" markerWidth="${7 / v.k}" markerHeight="${7 / v.k}" refX="${6 / v.k}" refY="${3.5 / v.k}" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L${7 / v.k},${3.5 / v.k} L0,${7 / v.k} z" fill="${c}"/></marker>`).join("");
+
+  let h = "<g>";
+  // lit edges last, so they are drawn over the resting ones
+  for (const g of [...geo.filter((g) => !g.on), ...geo.filter((g) => g.on)]) {
+    const { e } = g;
+    const label = labelAt.get(e.id);
+    const dash = e.outcome ? "dashed" : ROLE_DASH[e.role];
+    const width = e.role === "cites" ? `;stroke-width:${Math.min(1.2 + Math.log2(e.count), 5)}` : "";
+    h += `<g class="edge-g${dimAll && !g.on ? " dim" : ""}"><path d="${g.d}" class="edge${dash ? ` ${dash}` : ""}${g.on ? " on" : ""}" style="stroke:${g.stroke}${width}" marker-end="url(#${mk(g.stroke)})"/>`;
+    if (label) h += `<text class="edge-label" x="${label.x}" y="${label.y + lfs * 0.35}" text-anchor="middle" style="font-size:${lfs}px;stroke-width:${4 / v.k}px${e.role === "rebuttal" ? `;fill:${ROLE_COLOR.rebuttal}` : ""}">${esc(edgeLabel(e))}</text>`;
+    h += "</g>";
+  }
+  h += "</g>";
+  for (const [id, n] of S.nodes) {
+    const p = S.pos[id];
+    const k = look(n);
+    const sel = id === S.selected;
+    const side = placed.get(id)?.side ?? "right";
+    const ls = lines.get(id);
+    const showLabel = !chain || chain.nodes.has(id) || id === hover;
+    const match = find && (id.includes(find) || titleText(id).toLowerCase().includes(find));
+    h += `<g class="node${sel ? " sel" : ""}${lit(id) ? "" : " dim"}" data-id="${esc(id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="${esc(`${titleText(id)}, ${k.name}`)}">`;
+    h += `<circle r="${Math.max(R + 8, 18 / v.k)}" fill="transparent"/>`;
+    if (match) h += `<circle r="${R + 9}" class="match-ring"/>`;
+    if (sel) h += `<circle r="${R + 6}" class="sel-ring"/>`;
+    const nNotes = notesOf(id).length;
+    if (nNotes) h += `<circle r="${R + 3}" class="audit-ring${noted?.has(id) ? " on" : ""}"/>`;
+    if (n.stub) h += `<circle r="${R + 4}" class="stub-ring"/>`;
+    if (isException(n)) h += `<circle r="${R + 3}" class="audit-ring" style="stroke-dasharray:3 2"/>`;
+    const st = statusOf(id);
+    if (st && STATUS[st]) h += `<circle r="${R + 4.5}" class="status-ring" style="stroke:${STATUS[st].color}"/>`;
+    if (k.ringed) h += `<circle r="${R + 3.5}" fill="none" stroke="${k.color}" stroke-width="1.6"/>`;
+    if (k.square) h += `<rect x="${-R + 1}" y="${-R + 1}" width="${2 * R - 2}" height="${2 * R - 2}" rx="3" class="node-dot" style="fill:${k.color}"/>`;
+    else h += `<circle r="${k.ringed ? R - 1 : R}" class="node-dot" style="fill:${k.color};stroke:var(--cg-border)"/>`;
+    // the count of its Audit Notes, at the upper left, away from the label
+    if (nNotes) h += `<g class="audit-badge" transform="translate(${-(R + 2)} ${-(R + 2)}) scale(${1 / Math.max(v.k, 0.6)})"><circle r="6.5"/><text y="3">${nNotes}</text></g>`;
+    if (showLabel) {
+      const lh = fs * 1.22;
+      const y0 = side === "below" ? R + 5 + fs * 0.85 : side === "above" ? -(R + 5) - (ls.length - 1) * lh - fs * 0.2 : -((ls.length - 1) * lh) / 2 + fs * 0.35;
+      const x0 = side === "right" ? R + 9 : side === "left" ? -(R + 9) : 0;
+      h += `<text class="label" text-anchor="${side === "right" ? "start" : side === "left" ? "end" : "middle"}" style="font-size:${fs}px;stroke-width:${4 / v.k}px">${ls.map((l, i) => `<tspan x="${x0}" y="${y0 + i * lh}">${esc(l)}</tspan>`).join("")}</text>`;
+    }
+    h += "</g>";
+  }
+  world.innerHTML = h;
+}
+
+// ---------------------------------------------------------------- view: fit, pan, zoom, hover
+
+const ZOOM_MIN = 0.08, ZOOM_MAX = 4;
+function insets() {
+  const wrap = $("stage").getBoundingClientRect();
+  const note = $("note").getBoundingClientRect();
+  const leg = $("legend").getBoundingClientRect();
+  return { l: 24, r: 64, t: Math.max(78, note.height ? note.bottom - wrap.top + 14 : 0), b: Math.max(60, leg.height ? wrap.bottom - leg.top + 14 : 0) };
+}
+/** Fit the view to the given cards, or to the whole graph. */
+function fit(only) {
+  if (!S.graph) return;
+  const r = $("stage").getBoundingClientRect();
+  if (!r.width) return;
+  const ids = (only ?? [...S.nodes.keys()]).filter((id) => S.pos[id]);
+  if (!ids.length) return;
+  const ps = ids.map((id) => S.pos[id]);
+  const widest = Math.max(...ids.map((id) => labelWidth(titleText(id))), 0);
+  const minX = Math.min(...ps.map((p) => p.x)) - 34, maxX = Math.max(...ps.map((p) => p.x)) + 34 + widest;
+  const minY = Math.min(...ps.map((p) => p.y)) - 30, maxY = Math.max(...ps.map((p) => p.y)) + 30;
+  const inset = insets();
+  const w = Math.max(120, r.width - inset.l - inset.r), h = Math.max(120, r.height - inset.t - inset.b);
+  // a few cards are framed no closer than 1:1, so the chain around them stays in view
+  const k = Math.max(ZOOM_MIN, Math.min(only ? 1 : 1.4, Math.min(w / (maxX - minX || 1), h / (maxY - minY || 1))));
+  S.view = { tx: inset.l + w / 2 - ((minX + maxX) / 2) * k, ty: inset.t + h / 2 - ((minY + maxY) / 2) * k, k };
+  S.auto = !only;
+  draw();
+}
+/** Keep the selected node and its label on screen, panning as little as possible. */
+function keepVisible(id) {
+  const p = S.pos[id], v = S.view;
+  if (!p || !v) return;
+  const r = $("stage").getBoundingClientRect();
+  const sx = p.x * v.k + v.tx, sy = p.y * v.k + v.ty;
+  const m = { l: 64, r: 220, t: 90, b: 110 };
+  const dx = sx < m.l ? m.l - sx : sx > r.width - m.r ? r.width - m.r - sx : 0;
+  const dy = sy < m.t ? m.t - sy : sy > r.height - m.b ? r.height - m.b - sy : 0;
+  if (dx || dy) { v.tx += dx; v.ty += dy; S.auto = false; }
+}
+function zoomAt(factor, cx, cy) {
+  const v = S.view;
+  if (!v) return;
+  const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.k * factor));
+  v.tx = cx - ((cx - v.tx) * k) / v.k;
+  v.ty = cy - ((cy - v.ty) * k) / v.k;
+  v.k = k;
+  S.auto = false;
+  draw();
+}
+const svg = $("svg");
+const centre = () => { const r = svg.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+$("zin").addEventListener("click", () => zoomAt(1.25, ...centre()));
+$("zout").addEventListener("click", () => zoomAt(0.8, ...centre()));
+$("zfit").addEventListener("click", fit);
+svg.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const r = svg.getBoundingClientRect();
+  zoomAt(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+let drag = null;
+svg.addEventListener("pointerdown", (ev) => {
+  if (!S.view) return;
+  drag = { x: ev.clientX, y: ev.clientY, tx: S.view.tx, ty: S.view.ty, node: ev.target.closest(".node")?.dataset.id ?? null, moved: false };
+});
+window.addEventListener("pointermove", (ev) => {
+  if (drag) {
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    svg.classList.add("dragging");
+    S.view.tx = drag.tx + dx; S.view.ty = drag.ty + dy; S.auto = false;
+    hideTip();
+    draw();
+    return;
+  }
+  const node = ev.target.closest?.("#svg .node")?.dataset.id ?? null;
+  if (node !== S.hover) { S.hover = node; draw(); }
+  if (node) showTip(node, ev); else hideTip();
+});
+window.addEventListener("pointerup", () => {
+  if (drag && !drag.moved) select(drag.node);
+  drag = null;
+  svg.classList.remove("dragging");
+});
+svg.addEventListener("pointerleave", () => { if (S.hover) { S.hover = null; draw(); } hideTip(); });
+svg.addEventListener("keydown", (ev) => {
+  const id = ev.target.closest?.(".node")?.dataset.id;
+  if (id && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(id); }
+});
+window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (S.note !== null) selectNote(null); else if (S.selected) select(null); } });
+new ResizeObserver(() => { if (S.graph) (S.auto ? fit() : draw()); }).observe($("stage"));
+
+function showTip(id, ev) {
+  const n = S.nodes.get(id);
+  const tip = $("tip");
+  const k = look(n);
+  const st = statusOf(id);
+  tip.innerHTML = n.isFigure
+    ? `<strong>${esc(n.shows)}</strong><div class="tip-body">${esc(n.file ?? "no file")}</div><div class="tip-kind">${esc(id)} · ${k.name}</div>`
+    : `<strong>${mdInline(n.title)}</strong><div class="tip-body">${md(bodyOf(n))}</div><div class="tip-kind">${esc(id)} · ${k.name}${n.rank ? ` · ${esc(n.rank)}` : ""}${n.stub ? ` · ${esc(S.lib?.papers.get(n.paper)?.label ?? n.paper)}` : ""}${st ? ` · ${esc(st)}` : ""}${notesOf(id).length ? ` · <span class="tip-audit">${notesOf(id).length} Audit Note${notesOf(id).length > 1 ? "s" : ""}</span>` : ""}</div>`;
+  tip.hidden = false;
+  const r = $("stage").getBoundingClientRect();
+  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  tip.style.left = `${Math.max(8, Math.min(x + 18, r.width - tip.offsetWidth - 8))}px`;
+  tip.style.top = `${Math.max(8, Math.min(y + 15, r.height - tip.offsetHeight - 8))}px`;
+}
+const hideTip = () => { $("tip").hidden = true; };
+
+// ---------------------------------------------------------------- selection and the reading panel
+
+const narrow = () => matchMedia("(max-width: 900px)").matches;
+$("sideBtn").addEventListener("click", () => $("side").classList.toggle("open"));
+function select(id) {
+  if (narrow()) $("side").classList.remove("open");
+  S.selected = id && S.nodes.has(id) ? id : null;
+  S.note = null;
+  renderPanel();
+  renderOutline();
+  renderAudit();
+  hideTip();
+  // the panel opening narrows the canvas: keep the selection in view once the layout has settled
+  requestAnimationFrame(() => { if (S.selected) keepVisible(S.selected); draw(); });
+}
+
+/** Show one Audit Note: its cards lit on the graph, the note in the panel. */
+function selectNote(i) {
+  if (narrow()) $("side").classList.remove("open");
+  S.selected = null;
+  S.note = i === null || !S.notes[i] ? null : i;
+  S.hoverNote = null;
+  renderPanel();
+  renderOutline();
+  renderAudit();
+  hideTip();
+  // the panel opening narrows the canvas: frame the note's cards once the layout has settled
+  requestAnimationFrame(() => (S.note === null ? draw() : fit(S.notes[S.note].cards)));
+}
+
+function renderAudit() {
+  const el = $("auditList");
+  if (!el) return;
+  if (!S.notes.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="out-group audit-group">Audit Notes · ${S.notes.length}</div>` + S.notes.map((a, i) => {
+    const on = i === S.note || (S.selected && a.cards.includes(S.selected));
+    return `<button class="audit-row${on ? " sel" : ""}" data-note="${i}" title="Show on the graph">
+      <span class="audit-num">${i + 1}</span>
+      <span class="audit-text"><span class="audit-head">${esc(noteHead(a.note))}</span><span class="audit-cards">${a.cards.map((c) => `${kindDot(S.nodes.get(c) ?? { kind: "intro" })}${esc(c.split(":").pop())}`).join(" ")}</span></span>
+    </button>`;
+  }).join("");
+}
+$("auditList").addEventListener("click", (ev) => {
+  const row = ev.target.closest("[data-note]");
+  if (row) selectNote(Number(row.dataset.note) === S.note ? null : Number(row.dataset.note));
+});
+$("auditList").addEventListener("pointerover", (ev) => {
+  const row = ev.target.closest("[data-note]");
+  const i = row ? Number(row.dataset.note) : null;
+  if (i !== S.hoverNote) { S.hoverNote = i; draw(); }
+});
+$("auditList").addEventListener("pointerleave", () => { if (S.hoverNote !== null) { S.hoverNote = null; draw(); } });
+
+const src = (s, card) => {
+  if (S.nodes.has(s)) return `<button class="src link" data-go="${esc(s)}">${kindDot(S.nodes.get(s))}${esc(s)}</button>`;
+  const f = figOf(s, card);
+  if (f) return `<button class="src link" data-fig="${esc(f.id)}">${icon("image")}${esc(figLabel(f))}</button>`;
+  return `<span class="src">${/\//.test(s) && !/round-\d+:C\d+$/.test(s) ? icon("file-text") : ""}${esc(s)}</span>`;
+};
+const linkRow = (otherId, chip, ic) => `<div class="link-row"><button class="link-title" data-go="${esc(otherId)}">${S.nodes.has(otherId) ? kindDot(S.nodes.get(otherId)) : icon(ic)}<span>${esc(titleText(otherId))}</span></button>${chip}</div>`;
+
+function renderPanel() {
+  const panel = $("panel");
+  if (S.note !== null && S.notes[S.note]) return renderNotePanel(panel, S.note);
+  const n = S.selected ? S.nodes.get(S.selected) : null;
+  if (!n) { panel.hidden = true; return; }
+  panel.hidden = false;
+  if (n.kind === "paper") return renderPaperPanel(panel, n);
+  if (S.mode === "proposal") return renderProposalPanel(panel, n);
+  const outgoing = S.edges.filter((e) => e.from === n.id);
+  let h = panelHead(n);
+  if (n.isFigure) {
+    h += `<h2 class="title">${esc(n.shows)}</h2>`;
+    h += section("File", n.file ? `<div class="src-list">${src(n.file)}</div>` : `<div class="hint">none</div>`);
+  } else {
+    h += `<h2 class="title">${mdInline(n.title)}</h2>`;
+    h += libGoto(n);
+    h += auditSection(n.id);
+    h += cardBody(n, linksFor(n.id));
+  }
+  if (n.isFigure) h += auditSection(n.id);
+  h += section("Used by", outgoing.length ? `<div class="links">${outgoing.map((e) => linkRow(e.to, `<span class="chip ${e.role}">as ${ROLE_NAME[e.role]}</span>`, "corner-up-right")).join("")}</div>` : `<div class="hint">${n.kind === "end" ? `Nothing${S.library ? " shown here" : ""}: an End is used by no argument of its paper.` : "No argument uses it."}</div>`);
+  if (!n.isFigure) {
+    h += section("Sources", n.sources?.length ? `<div class="src-list">${n.sources.map(src).join("")}</div>` : "");
+    const refs = refsOf(n.id);
+    h += section("References", refs.length ? refs.map((r) => `<div class="ref${/^Uncited/.test(r) ? " uncited" : ""}">${md(r)}</div>`).join("") : "");
+    h += section("Cites", n.cites?.length ? `<div class="src-list">${n.cites.map((b) => `<a class="src link" href="https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(b)}" target="_blank" rel="noopener" title="Open in ADS">${esc(b)}${icon("external-link")}</a>`).join("")}</div>` : "");
+  }
+  if (S.outline) {
+    const uses = S.outline.filter((e) => e.cards.some((c) => c.id === n.id));
+    h += section(`In the outline · ${uses.length}`, uses.length
+      ? uses.map((e) => {
+        const parts = e.cards.find((c) => c.id === n.id).parts;
+        return `<div class="entry"><div class="entry-id">${esc(e.id)}</div><div class="entry-meta">${esc(e.section?.title ?? "")}${e.section?.group ? ` · ${esc(e.section.group)}` : ""} · ${parts.length ? esc(parts.join(", ")) : "all parts"}${e.fields.role ? ` · ${esc(e.fields.role)}` : ""}</div>${e.fields["reader-takeaway"] ? `<div class="entry-take">${esc(e.fields["reader-takeaway"])}</div>` : ""}</div>`;
+      }).join("")
+      : `<div class="hint${n.kind === "native" ? "" : " warn"}">${n.kind === "native" ? "No entry lists it; a Native need not be written." : `No entry of ${esc(S.outlineName)} lists it.`}</div>`);
+  }
+  panel.innerHTML = h + "</div>";
+  panel.querySelector(".panel-scroll").scrollTop = 0;
+}
+const section = (name, body, extra = "") => (body ? `<section class="sec"><div class="sec-head"><h4>${name}</h4>${extra}</div>${body}</section>` : "");
+function panelHead(n, badge = "") {
+  const k = look(n);
+  return `<div class="panel-scroll"><div class="panel-head">
+    <span class="badge" style="color:${k.color};background:color-mix(in oklch, ${k.color} 16%, transparent)">${k.name}${n.rank ? ` · ${esc(n.rank)}` : ""}</span>${badge}
+    <span class="idtag">${esc(n.id)}</span>
+    ${n.paper ? `<span class="paper-tag" title="${esc(paperOf(n.paper)?.title ?? "")}">${esc(paperOf(n.paper)?.label ?? n.paper)}</span>` : ""}
+    <button class="btn icon ghost" id="closePanel" title="Close (Esc)" aria-label="Close">${icon("x")}</button>
+  </div>`;
+}
+/** The arguments that feed one element of a card, listed inside the element they serve. */
+const linksFor = (id) => (role) => {
+  const es = S.edges.filter((e) => e.to === id && e.role === role);
+  return es.length ? `<div class="links">${es.map((e) => linkRow(e.from, e.outcome ? `<span class="chip ${role}">if it ${e.outcome}</span>` : "", "corner-down-right")).join("")}</div>` : "";
+};
+/** A Toulmin card's elements, in Toulmin's order; `links` adds the cards that feed an element. */
+function cardBody(n, links = () => "") {
+  let h = "";
+  if (n.kind === "end") {
+    h += section("Sentence", `<div class="sentence">${md(n.sentence)}</div>`);
+    h += section("Reader", md(n.reader));
+  }
+  h += section("Claim", md(n.claim));
+  h += section("Grounds", (n.grounds ?? []).map((g) => `<div class="ground">${md(g.text)}${g.source ? `<div class="src-line">source ${src(g.source, n)}</div>` : ""}</div>`).join("") + links("grounds"));
+  // the figures and tables its Grounds cite, once each, inside the card
+  const figs = [...new Set((n.grounds ?? []).map((g) => figOf(g.source, n)).filter(Boolean))];
+  h += section(`Figures · ${figs.length}`, figs.map((f) => figureBlock(f, n.id)).join(""));
+  h += section("Warrant", (String(n.warrant ?? "").trim() ? md(n.warrant) : "") + links("warrant"), n.warrant_implicit ? `<span class="tag" title="Textbook or unstated in the text">implicit</span>` : "");
+  for (const [name, key] of [["Backing", "backing"], ["Qualifier", "qualifier"], ["Rebuttal", "rebuttal"]]) {
+    const body = (String(n[key] ?? "").trim() ? md(n[key]) : "") + (key === "qualifier" ? "" : links(key));
+    h += section(name, body);
+  }
+  return h;
+}
+/** For a library card: its paper, and its neighbourhood across the library. */
+function libGoto(n) {
+  if (!S.lib || !n.paper || !S.lib.cards.has(n.id)) return "";
+  const b = [];
+  if (!(S.mode === "libpaper" && S.current.key === n.paper)) b.push(`<button class="btn" data-paper="${esc(n.paper)}">${icon("file-text")}Open ${esc(S.lib.papers.get(n.paper)?.label ?? n.paper)}</button>`);
+  if (!(S.mode === "neighbourhood" && S.current.id === n.id)) b.push(`<button class="btn" data-hood="${esc(n.id)}">${icon("network")}Neighbourhood</button>`);
+  return b.length ? `<div class="goto">${b.join("")}</div>` : "";
+}
+
+/** A paper of the library's overview: what it is, its Ends, and the papers it rests on and that use it. */
+function renderPaperPanel(panel, n) {
+  const p = n.paperInfo;
+  const cards = S.lib.data.arguments.filter((a) => a.paper === p.key);
+  const ends = cards.filter((a) => a.kind === "end");
+  const by = [p.authors, p.year].filter(Boolean).join(" · ");
+  const paperRow = (key, e) => `<div class="link-row"><button class="link-title" data-go="${esc(key)}">${kindDot({ kind: "paper" })}<span>${esc(titleText(key))}</span></button><span class="chip">${esc(edgeLabel(e))}</span></div>`;
+  const into = S.edges.filter((e) => e.to === p.key), from = S.edges.filter((e) => e.from === p.key);
+  panel.innerHTML = `${panelHead(n)}<h2 class="title">${esc(p.title ?? p.key)}</h2>
+    ${by ? `<div class="hint">${esc(by)}</div>` : ""}
+    <div class="goto"><button class="btn primary" data-paper="${esc(p.key)}">${icon("file-text")}Open this paper</button></div>
+    ${section(`End Arguments · ${ends.length}`, ends.length ? `<div class="links">${ends.map((a) => `<div class="link-row"><button class="link-title" data-hood="${esc(a.id)}">${kindDot(a)}<span>${esc(plainMath(a.title))}</span></button>${a.rank ? `<span class="rank">${esc(a.rank)}</span>` : ""}</div>`).join("")}</div>` : `<div class="hint">none</div>`)}
+    ${section(`Rests on · ${into.length}`, into.length ? `<div class="links">${into.map((e) => paperRow(e.from, e)).join("")}</div>` : "")}
+    ${section(`Used by · ${from.length}`, from.length ? `<div class="links">${from.map((e) => paperRow(e.to, e)).join("")}</div>` : `<div class="hint">No paper of the library rests on it.</div>`)}
+    ${section("Size", `<div class="hint">${cards.length} arguments · ${S.lib.data.edges.filter((e) => !e.cross && e.from.startsWith(`${p.key}:`)).length} edges inside it</div>`)}
+    ${p.doi || p.arxiv || p.bibcode ? section("Identity", `<div class="src-list">${[p.doi && `<span class="src">doi ${esc(p.doi)}</span>`, p.arxiv && `<span class="src">arXiv ${esc(p.arxiv)}</span>`, p.bibcode && `<a class="src link" href="https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(p.bibcode)}" target="_blank" rel="noopener">${esc(p.bibcode)}${icon("external-link")}</a>`].filter(Boolean).join("")}</div>`) : ""}
+  </div>`;
+  panel.querySelector(".panel-scroll").scrollTop = 0;
+}
+
+/** A card of a proposal, by its kind (research-proposal's proposal-output.md). */
+function renderProposalPanel(panel, n) {
+  const links = linksFor(n.id);
+  const st = statusOf(n.id);
+  const badge = st ? ` <span class="status" style="color:${STATUS[st]?.color ?? "var(--text-dim)"};background:color-mix(in oklch, ${STATUS[st]?.color ?? "var(--text-dim)"} 16%, transparent)">${esc(st)}</span>` : "";
+  let h = panelHead(n, badge);
+  h += `<h2 class="title">${mdInline(n.kind === "goal" ? n.question : n.title)}</h2>`;
+  const tags = [...(n.tags ?? []), ...(n.from_round ? [`from round ${n.from_round}`] : [])];
+  if (tags.length) h += `<div class="src-list">${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>`;
+  const text = (name, v) => section(name, String(v ?? "").trim() ? md(v) : "");
+  if (n.kind === "goal") {
+    h += text("Object", n.object) + text("Levers", n.levers) + text("Quantities to look at", n.quantities) + text("Notes", n.notes);
+  } else if (n.kind === "library") {
+    h += text("Summary", n.summary);
+    if (n.inference) h += `<div class="hint warn">The support the proposal uses is a reader's inference, not the paper's words.</div>`;
+    const full = S.lib?.cards.get(n.id);
+    if (full) {
+      h += `<div class="goto"><button class="btn" data-hood="${esc(n.id)}">${icon("network")}Neighbourhood in the library</button><button class="btn" data-paper="${esc(full.paper)}">${icon("file-text")}Open ${esc(S.lib.papers.get(full.paper)?.label ?? full.paper)}</button></div>`;
+      h += `<section class="sec"><div class="sec-head"><h4>The library card</h4></div><h3 class="title" style="font-size:15px">${mdInline(full.title)}</h3></section>`;
+      h += cardBody(full);
+    } else h += `<div class="hint${S.lib ? " warn" : ""}">${S.lib ? `${esc(S.lib.name)} holds no card ${esc(n.id)}.` : "Drop the library.json beside the proposal to read the library card in full."}</div>`;
+  } else if (n.kind === "verification") {
+    h += text("Design", n.design) + links("grounds") + links("warrant") + links("backing");
+    h += section("Needs", (n.needs ?? []).length ? `<div class="md needs"><ul>${n.needs.map((x) => `<li class="${x.met ? "" : "unmet"}">${x.met ? "✓" : "✗"} ${mdInline(x.text)}</li>`).join("")}</ul></div>` : "");
+    h += text("Yields", n.yields) + text("Scale", n.scale) + text("Yardstick", n.yardstick);
+    h += section("For the user to decide", (n.for_user ?? []).length ? md(n.for_user.map((x) => `- ${x}`).join("\n")) : "");
+    h += section("Rebuttal", links("rebuttal"));
+  } else if (n.kind === "conjecture") {
+    h += text("Claim", n.claim);
+    h += section("Hangs on", links("grounds"));
+    h += section("Warrant", (String(n.warrant ?? "").trim() ? md(n.warrant) : "") + links("warrant"), n.warrant_implicit ? `<span class="tag">implicit</span>` : "");
+    h += section("Backing", (String(n.backing ?? "").trim() ? md(n.backing) : "") + links("backing"));
+    h += text("Qualifier", n.qualifier);
+    h += text("Rebuttal (criterion)", n.criterion) + links("rebuttal");
+    h += text("Effect size", n.effect_size) + text("If it holds", n.holds) + text("If it fails", n.fails) + text("Exception", n.exception);
+  } else if (n.kind === "outlook") {
+    h += text(n.costly ? "Would be a costly Verification" : "Outlook", n.text) + text("Lacks", n.lacks);
+  } else {
+    h += cardBody(n, links);
+  }
+  for (const x of n.extra ?? []) h += section(x.label ? esc(x.label) : "Note", md(x.text));
+  const outgoing = S.edges.filter((e) => e.from === n.id);
+  h += section("Used by", outgoing.length ? `<div class="links">${outgoing.map((e) => linkRow(e.to, `<span class="chip ${e.role}">${e.outcome ? `if it ${e.outcome}, ` : ""}as ${ROLE_NAME[e.role]}</span>`, "corner-up-right")).join("")}</div>` : `<div class="hint">${n.kind === "goal" ? "The goal: the proposal's chains close here." : "Nothing in the proposal uses it."}</div>`);
+  panel.innerHTML = h + "</div>";
+  panel.querySelector(".panel-scroll").scrollTop = 0;
+}
+
+/** The Audit Notes that name a card, at the top of its panel: each with the other cards it names. */
+function auditSection(id) {
+  const is = notesOf(id);
+  if (!is.length) return "";
+  return `<section class="sec audit-sec"><div class="sec-head"><h4>Audit Notes · ${is.length}</h4></div>${is.map((i) => {
+    const others = S.notes[i].cards.filter((c) => c !== id);
+    return `<div class="audit"><button class="audit-show" data-note="${i}" title="Show this note's cards on the graph">${icon("eye")}Note ${i + 1}</button>${md(S.notes[i].note)}${others.length ? `<div class="links">${others.map((c) => linkRow(c, "", "corner-down-right")).join("")}</div>` : ""}</div>`;
+  }).join("")}</section>`;
+}
+
+function renderNotePanel(panel, i) {
+  const a = S.notes[i];
+  panel.hidden = false;
+  panel.innerHTML = `<div class="panel-scroll"><div class="panel-head">
+    <span class="badge" style="color:var(--danger);background:color-mix(in oklch, var(--danger) 16%, transparent)">Audit Note ${i + 1} of ${S.notes.length}</span><span class="idtag"></span>
+    <button class="btn icon ghost" id="closePanel" title="Close (Esc)" aria-label="Close">${icon("x")}</button>
+  </div>
+  <div class="audit audit-big">${md(a.note)}</div>
+  <section class="sec"><div class="sec-head"><h4>Cards it names · ${a.cards.length}</h4></div><div class="links">${a.cards.map((c) => linkRow(c, `<span class="chip">${esc(KIND[S.nodes.get(c)?.kind]?.name ?? "")}</span>`, "corner-down-right")).join("")}</div></section>
+  <div class="note-nav">${i > 0 ? `<button class="btn ghost" data-note="${i - 1}">← Note ${i}</button>` : "<span></span>"}${i < S.notes.length - 1 ? `<button class="btn ghost" data-note="${i + 1}">Note ${i + 2} →</button>` : ""}</div>
+  </div>`;
+}
+
+function figureBlock(f, cardId) {
+  const img = imageOf(f);
+  const others = citersOf(f).filter((c) => c.id !== cardId);
+  return `<figure class="fig" id="fig-${esc(f.id)}">
+    ${!img ? "" : S.pdfs.has(img) ? `<object class="fig-pdf" data="${esc(img)}#toolbar=0&view=FitH" type="application/pdf"></object><a class="fig-open" href="${esc(img)}" target="_blank" rel="noopener">Open full size</a>` : `<a href="${esc(img)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(img)}" alt="${esc(plainMath(f.shows))}"></a>`}
+    <figcaption><span class="fig-label">${icon("image")}${esc(figLabel(f))}</span>${md(f.shows)}${img ? "" : `<div class="hint">Open the paper folder, or drop the image, to see it here.</div>`}</figcaption>
+    ${others.length ? `<div class="fig-also">Also grounds</div><div class="links">${others.map((c) => linkRow(c.id, "", "corner-up-right")).join("")}</div>` : ""}
+  </figure>`;
+}
+
+$("panel").addEventListener("click", (ev) => {
+  if (ev.target.closest("#closePanel")) return S.note !== null ? selectNote(null) : select(null);
+  const note = ev.target.closest("[data-note]");
+  if (note) return selectNote(Number(note.dataset.note));
+  const fig = ev.target.closest("[data-fig]");
+  if (fig) return document.getElementById(`fig-${fig.dataset.fig}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const paper = ev.target.closest("[data-paper]");
+  if (paper) return openLibPaper(paper.dataset.paper, S.selected);
+  const hood = ev.target.closest("[data-hood]");
+  if (hood) return showNeighbourhood(hood.dataset.hood);
+  const go = ev.target.closest("[data-go]");
+  if (go) select(go.dataset.go);
+});
+
+/** Open one paper of the library, with the card selected that led there when it is in it. */
+function openLibPaper(key, cardId) {
+  showLibPaper(key);
+  if (cardId && S.nodes.has(cardId)) select(cardId);
+}
+$("crumb").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-view]");
+  if (b) showStored({ mode: b.dataset.view });
+});
+
+// ---------------------------------------------------------------- find, theme, files
+
+$("find").addEventListener("input", (ev) => { S.find = ev.target.value; draw(); });
+$("find").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || !S.graph) return;
+  const q = ev.target.value.trim().toLowerCase();
+  if (!q) return;
+  const among = (ns) => ns.find((n) => n.id.toLowerCase() === q) ?? ns.find((n) => n.id.toLowerCase().endsWith(`:${q}`)) ?? ns.find((n) => JSON.stringify(n).toLowerCase().includes(q));
+  const hit = among([...S.nodes.values()]);
+  if (hit) return select(hit.id);
+  // in a library, a card outside the view opens with its neighbourhood
+  const card = S.lib && S.library ? among([...S.lib.cards.values()]) : null;
+  if (card) showNeighbourhood(card.id);
+});
+const setTheme = (t) => {
+  document.documentElement.dataset.theme = t;
+  $("theme").innerHTML = icon(t === "dark" ? "sun" : "moon");
+  try { localStorage.setItem("argument-viewer-theme", t); } catch {}
+  draw();
+};
+let savedTheme = null;
+try { savedTheme = localStorage.getItem("argument-viewer-theme"); } catch {}
+setTheme(savedTheme ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+$("theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+for (const id of ["pickGraph", "pickGraph2", "pickOutline", "pickFolder", "pickFolder2"]) $(id).addEventListener("change", (ev) => { openFiles([...ev.target.files]); ev.target.value = ""; });
+const stage = $("stage");
+window.addEventListener("dragover", (ev) => { ev.preventDefault(); stage.classList.add("drop"); });
+window.addEventListener("dragleave", (ev) => { if (!ev.relatedTarget) stage.classList.remove("drop"); });
+window.addEventListener("drop", async (ev) => {
+  ev.preventDefault();
+  stage.classList.remove("drop");
+  const entries = [...ev.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+  openFiles(entries.some((e) => e.isDirectory) ? (await Promise.all(entries.map(filesOf))).flat() : [...ev.dataTransfer.files]);
+});
+function mathLoaded() { if (S.graph) { renderPanel(); } }
+</script>
+<!-- KaTeX renders the cards' $math$ when online; offline the Unicode rendering above stands in -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js" onload="mathLoaded()"></script>
+</body>
+</html>

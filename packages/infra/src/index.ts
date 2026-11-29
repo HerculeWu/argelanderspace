@@ -45,6 +45,7 @@ export {
 export * from "./environment.js";
 export * from "./global-dirs.js";
 export * from "./latex/arxiv-source.js";
+export * from "./lib/bounded-process.js";
 export * from "./lib/http.js";
 export * from "./lib/observe.js";
 export * from "./lib/proc.js";

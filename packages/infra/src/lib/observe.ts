@@ -44,9 +44,52 @@ export interface ExternalServiceCall {
   error?: unknown;
 }
 
+/**
+ * How a run of one of the bundled research skills' scripts ended (sci-skills-alignment ticket 03). `ok` and `failed` are
+ * the script's own exit (0, or not: its own error is an answer, not a fault); `rejected` ran nothing because the call was
+ * not allowed; `integrity_failed` ran nothing because a bundled file is not the pinned one; `unavailable` ran nothing
+ * because the program has no bundled copy; `not_started` is a script the system could not start.
+ */
+export const EXTERNAL_SCRIPT_STATUSES = [
+  "ok",
+  "failed",
+  "timeout",
+  "interrupted",
+  "rejected",
+  "integrity_failed",
+  "unavailable",
+  "not_started",
+] as const;
+export type ExternalScriptStatus = (typeof EXTERNAL_SCRIPT_STATUSES)[number];
+
+/**
+ * One run of a bundled research skills' script. `script` and `command` are the names the caller gave (the receiver
+ * keeps them only when they are in its fixed lists); never an argument, a path, the input or the output.
+ */
+export interface ExternalScriptCall {
+  script: string;
+  command: string;
+  status: ExternalScriptStatus;
+  /** The script's exit code; null when it did not run or was stopped. */
+  exitCode: number | null;
+  durationMs: number;
+}
+
 export interface ExternalObserver {
   program?(call: ExternalProgramCall): void;
   service?(call: ExternalServiceCall): void;
+  script?(call: ExternalScriptCall): void;
+}
+
+export function reportScript(
+  observer: ExternalObserver | undefined,
+  call: ExternalScriptCall
+): void {
+  try {
+    observer?.script?.(call);
+  } catch {
+    /* watching a call never changes it */
+  }
 }
 
 export function reportProgram(

@@ -49,6 +49,7 @@ import {
   READER_UPDATE_ANNOTATION_OPERATION,
   READER_UPDATE_PDF_ANNOTATION_OPERATION,
 } from "./reader-catalog.js";
+import { SCI_RUN_SCRIPT_OPERATION, SCI_RUN_SCRIPT_WRITE_OPERATION } from "./sci-catalog.js";
 import { TEXT_READ_SOURCE_OPERATION } from "./text-catalog.js";
 
 export const OPERATION_CATALOG = [
@@ -87,6 +88,8 @@ export const OPERATION_CATALOG = [
   READER_CREATE_PDF_ANNOTATION_OPERATION,
   READER_UPDATE_PDF_ANNOTATION_OPERATION,
   READER_DELETE_PDF_ANNOTATION_OPERATION,
+  SCI_RUN_SCRIPT_OPERATION,
+  SCI_RUN_SCRIPT_WRITE_OPERATION,
 ] as const;
 export type CatalogOperation = (typeof OPERATION_CATALOG)[number];
 export type OperationId = CatalogOperation["id"];

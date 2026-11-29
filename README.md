@@ -169,7 +169,9 @@ Named after Friedrich Wilhelm Argelander, the Bonn astronomer behind the
 
 ## License
 
-MIT (see `LICENSE`; copyright holder: Wenjie Wu). The screenshots show the
+MIT (see `LICENSE`; copyright holder: Wenjie Wu), except the bundled copy of
+[sci-skills](https://github.com/HerculeWu/sci-skills) (the `sci-skills/` folder, two files in
+`packages/contracts/src/sci-skills/` and three test fixtures under `packages/core/tests/fixtures/sci-skills-46f4b76/`), which is CC BY-NC-SA 4.0; see [NOTICE.md](NOTICE.md). The screenshots show the
 tutorial sample. Its paper is Jerabkova et al. 2021,
 [arXiv:2103.12080](https://arxiv.org/abs/2103.12080), licensed
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see

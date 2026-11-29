@@ -514,7 +514,7 @@ export function uninstallCliLauncher(opts: CliLauncherOptions = {}): CliLauncher
  *
  * Only the layout counts, not what lies three levels up: a local npm install
  * `<project>/node_modules/argelanderspace/dist/bin.js` has the user's project there, and that is not the app's.
- * Shared by the bundled skills and the bundled tutorial sample.
+ * Shared by the bundled skills, the bundled research skills (`sci-skills`) and the bundled tutorial sample.
  */
 function cliEntryLayout(
   cliEntry: string
@@ -561,6 +561,35 @@ export function bundledSkillsDir(cliEntry: string): string | null {
     return basename(bin) === "dist" ? folderWith(join(bin, "skills"), "README.md") : null;
   }
   return folderWith(join(layout.root, "skills"), "README.md");
+}
+
+/**
+ * The name of the marker file of the pinned sci-skills copy (`sci-skills/PINNED.json`: the upstream commit and each
+ * file's SHA-256, written by `scripts/sci-skills-sync.mjs`). Shared with the packaging scripts by name only.
+ */
+export const RESEARCH_SKILLS_MARKER = "PINNED.json";
+
+/**
+ * The pinned copy of sci-skills that ships with the app (sci-skills-alignment ticket 02), found from the CLI entry like
+ * {@link bundledSkillsDir} but a folder of its own, never inside `skills/`: that one holds the application's operation
+ * guides, which the desktop app's "show the skills folder" hands to the user to copy into other agents, and the research
+ * skills are the upstream method, not ours. The folder is upstream's layout as it is (`skills/<name>/SKILL.md`,
+ * `GLOSSARY.md`, `LICENSE`), so the skills' relative paths stay real file paths:
+ * - `packaged`: `<resources>/sci-skills` in the desktop package;
+ * - `development`: `<repo>/sci-skills`;
+ * - `other`, an npm install: `dist/sci-skills` beside the entry (copy-assets puts it there).
+ * It counts only with its {@link RESEARCH_SKILLS_MARKER}, and in the npm form only beside an entry that itself sits in a
+ * `dist` folder. Null when there is none. The skills themselves are in its `skills/` subfolder.
+ */
+export function bundledResearchSkillsDir(cliEntry: string): string | null {
+  const layout = cliEntryLayout(cliEntry);
+  if (layout.form === "other") {
+    const bin = dirname(cliEntry);
+    return basename(bin) === "dist"
+      ? folderWith(join(bin, "sci-skills"), RESEARCH_SKILLS_MARKER)
+      : null;
+  }
+  return folderWith(join(layout.root, "sci-skills"), RESEARCH_SKILLS_MARKER);
 }
 
 /**

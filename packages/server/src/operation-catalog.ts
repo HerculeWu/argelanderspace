@@ -41,6 +41,7 @@ import {
   runTextReadSource,
   type TextSourceReader,
 } from "./reader-operations.js";
+import { runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
 import type { NavigationPort } from "./workbench-windows.js";
 
 /**
@@ -74,6 +75,11 @@ export interface OperationRuntime {
   reader?: ReaderOpDeps;
   /** The text Doc service's source read (release-0.2 ticket 07). */
   text?: TextSourceReader;
+  /**
+   * Runs the bundled research skills' scripts (sci-skills-alignment ticket 03): the workbench's, or the one a CLI command
+   * makes for itself. A runtime without one answers `unavailable`.
+   */
+  sci?: SciScriptRunner;
   /** Cancels a read that is waiting on ADS (the Copilot's Stop); a CLI request's abort comes as `OperationCall.signal`. */
   signal?: AbortSignal | undefined;
   /**
@@ -160,6 +166,10 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     if (!runtime.text) throw new Error("this runtime has no text Doc service");
     return runTextReadSource(runtime.text, params);
   },
+  "sci.run_script": (runtime, params, call) =>
+    runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),
+  "sci.run_script_write": (runtime, params, call) =>
+    runSciOperation(runtime.sci, "run_script_write", params, call.signal ?? runtime.signal),
   "reader.create_annotation": async (runtime, params) =>
     (await runReaderWrite(readerOf(runtime), { action: "create_annotation", ...params })).payload,
   "reader.update_annotation": async (runtime, params) =>

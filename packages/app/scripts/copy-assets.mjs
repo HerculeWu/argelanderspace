@@ -16,6 +16,9 @@
 //    PDF upload, page and text read fails;
 //  - the repository's skills/ is copied to dist/skills (the folder bundledSkillsDir finds in the npm layout,
 //    project-intake ticket 12), without test files;
+//  - the repository's sci-skills/ (the pinned upstream research skills, CC BY-NC-SA 4.0; sci-skills-alignment ticket 02)
+//    is copied whole to dist/sci-skills, a folder apart from dist/skills (infra bundledResearchSkillsDir finds it in the
+//    npm layout), and checked against its own PINNED.json after the copy;
 //  - dist/agent-plugin is the Claude Code Agent plugin built from dist/skills (agent-plugin-lib.mjs);
 //  - the root README.md / LICENSE are copied to the package root because npm
 //    only auto-includes them from there (both are git-ignored here).
@@ -34,6 +37,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentPlugin } from "./agent-plugin-lib.mjs";
+import { pinnedCopyProblems, readPinned } from "./sci-skills-lib.mjs";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -91,12 +95,27 @@ cpSync(skillsSrc, skillsTarget, {
   filter: (src) => !/\.test\.[^/\\]+$/.test(src),
 });
 
+// The pinned sci-skills (sci-skills-alignment ticket 02): copied whole and unchanged, then held to its record. The
+// source is checked first, so a hand-edited copy stops the build instead of being shipped.
+const researchSrc = join(repoRoot, "sci-skills");
+const researchSourceProblems = pinnedCopyProblems(researchSrc);
+if (researchSourceProblems.length > 0)
+  throw new Error(
+    `sci-skills/ is not its PINNED.json (nothing in it may be edited; take a new commit with scripts/sci-skills-sync.mjs): ${researchSourceProblems.join("; ")}`
+  );
+const researchTarget = join(appRoot, "dist", "sci-skills");
+rmSync(researchTarget, { recursive: true, force: true });
+cpSync(researchSrc, researchTarget, { recursive: true });
+const researchCopyProblems = pinnedCopyProblems(researchTarget);
+if (researchCopyProblems.length > 0)
+  throw new Error(`dist/sci-skills differs from sci-skills/: ${researchCopyProblems.join("; ")}`);
+
 // The Agent plugin (release-0.2 ticket 14): dist/agent-plugin, a single-plugin local marketplace for Claude Code whose
 // skills/ is copied from the dist/skills just made (one source), at the package version. See agent-plugin-lib.mjs.
 const appPkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8"));
 buildAgentPlugin(join(appRoot, "dist"), appPkg.version, appPkg.repository?.url);
 
-for (const name of ["README.md", "LICENSE"]) {
+for (const name of ["README.md", "LICENSE", "NOTICE.md"]) {
   copyFileSync(join(repoRoot, name), join(appRoot, name));
 }
 // The editor is bundled into the SPA: ship its complete upstream MIT notices,
@@ -237,6 +256,21 @@ for (const [req, names] of bundledRequires)
     if (!license) throw new Error(`Missing license text for ${key}`);
     bundledNotices.set(key, license);
   }
+// The two verbatim sci-skills files of contracts (CC BY-NC-SA 4.0, not MIT) are inlined into bin.js and the SPA bundle:
+// the license text of that upstream and where the files come from travel with both.
+{
+  const pinnedRecord = readPinned(join(repoRoot, "sci-skills"));
+  const licenseText = readFileSync(join(repoRoot, "sci-skills", "LICENSE"), "utf8");
+  if (!pinnedRecord || !licenseText)
+    throw new Error("sci-skills/PINNED.json or sci-skills/LICENSE is missing");
+  bundledNotices.set(
+    `sci-skills@${pinnedRecord.commit.slice(0, 7)} (verbatim files)`,
+    `License: CC-BY-NC-SA-4.0, NOT MIT. Source: ${pinnedRecord.upstream}, commit ${pinnedRecord.commit}.\n` +
+      "Inlined into dist/bin.js and the web bundle: packages/contracts/src/sci-skills/argument.schema.json and json-schema.mjs (copied byte for byte).\n" +
+      "The whole copy ships as dist/sci-skills/ with its own LICENSE; NOTICE.md says which files are not under the MIT license.\n\n" +
+      licenseText
+  );
+}
 const bundledNoticeText =
   "Third-party libraries bundled into the server (dist/bin.js) and the web app (upstream text; not relicensed by this project).\n" +
   "KaTeX also ships its fonts (dist/web/assets/KaTeX_*): the KaTeX npm package carries this single MIT license file and no separate font license text.\n\n" +
@@ -340,5 +374,5 @@ writeFileSync(join(target, "THIRD-PARTY-EDITOR-NOTICES.txt"), noticeText);
 writeFileSync(join(appRoot, "dist", "THIRD-PARTY-EMBEDPDF-NOTICES.txt"), embedPdfNoticeText);
 writeFileSync(join(target, "THIRD-PARTY-EMBEDPDF-NOTICES.txt"), embedPdfNoticeText);
 console.log(
-  `copied web/sty/tutorial/skills/root assets, ${notices.size} editor notices, ${sdkNotices.size} EmbedPDF notices, ${bundledNotices.size} bundled-library notices and ${mailNotices.size} Mail notices`
+  `copied web/sty/tutorial/skills/sci-skills/root assets, ${notices.size} editor notices, ${sdkNotices.size} EmbedPDF notices, ${bundledNotices.size} bundled-library notices and ${mailNotices.size} Mail notices`
 );

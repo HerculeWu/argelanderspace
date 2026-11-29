@@ -10,4 +10,6 @@ export const ConfirmationBase = {
   runId: z.string().uuid(),
   toolCallId: z.string().min(1),
   baseRev: z.number().int().nonnegative(),
+  /** Set when the call that asked belongs to a sub-session (its id): the card says where it comes from. */
+  subsession: z.string().uuid().optional(),
 };

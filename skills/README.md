@@ -1,6 +1,6 @@
 # ArgelanderSpace operation guides (skills)
 
-Six guides that teach an agent to work a **personal, queryable paper library** with ArgelanderSpace: find papers, bring them in, read them, answer research questions across the library, organise a paper's argument, and move an existing project in.
+Seven guides that teach an agent to work a **personal, queryable paper library** with ArgelanderSpace: find papers, bring them in, read them, answer research questions across the library, organise a paper's argument, move an existing project in, and run the scripts of the bundled research skills.
 
 One guide serves both ways of working. A guide describes its steps with **operations** (`library.import_works`, `reader.read`, `argument.replace`) and says, for each, how the two entries call it:
 
@@ -9,7 +9,7 @@ One guide serves both ways of working. A guide describes its steps with **operat
 | **Copilot** | the assistant inside the workbench | the tool named like the operation's domain, with the action named like the operation: `library.read_jobs` is tool `library`, action `read_jobs` |
 | **External agent** | Claude Code, pi or any agent with a shell | the `argelanderspace` CLI: `library.read_jobs` is `argelanderspace library read-jobs`, options are the parameters in kebab-case (`refId` → `--ref-id`) |
 
-Both reach the same code, so an operation has the same effect and the same protection through either entry: one definition, one result. An external agent needs the CLI and the guides, nothing else (no MCP). The Copilot loads **all six guides** from the folder that ships with the application.
+Both reach the same code, so an operation has the same effect and the same protection through either entry: one definition, one result. An external agent needs the CLI and the guides, nothing else (no MCP). The Copilot loads **all seven guides** from the folder that ships with the application (the research skills are a separate folder, see below).
 
 ## The guides
 
@@ -20,11 +20,26 @@ Both reach the same code, so an operation has the same effect and the same prote
 | `argelander-read-paper/` | Deep-reads one ingested paper (`reader.read`, or the CLI's markdown `read`): resolves cross-references and citations, separates the paper's claims from cited work, cites evidence with deep links; also reads and writes the user's annotations. | a specifically named paper; the hand-off target of query |
 | `argelander-query-paper-library/` | Answers an open question across the library: ranks works by note first, shows a shortlist, hands each pick to read-paper, synthesizes. | "用我文献库回答 ...", "which of my papers cover X" |
 | `argelander-argument-graph/` | Reads one paper and writes its argument graph (论证图): Toulmin arguments, Native and End arguments, edges, sources; ends with `argument.replace`. | "整理这篇的论证结构", "map the argument of this paper" |
+| `argelander-run-research-scripts/` | Runs the checkers of the bundled research skills (`library`, `proposal`, `progress`, `paper-argument`, `paper`) through the `sci` operations (`sci.run_script`, `sci.run_script_write`) instead of `node <skill-dir>/scripts/…`: which scripts and commands, where they run, what comes back. Not `ads` (use `discovery.search_ads`). | a research skill's "run `scripts/…mjs`" step |
 | `argelander-project-intake/` | Moves a half-finished project in by interview: ADS libraries, Zotero/.bib, loose PDFs, servers, Overleaf or local manuscripts and a TODO file become Works, PDFs, and (Copilot) Plans and Tasks; progress lives in `argelanderspace-intake.md`. | "迁入已有项目", "continue the intake" |
 
 Data flow: **find-papers** names what to read → **paper-ingest** (or intake) builds the library → **query** selects from it → **read-paper** reads what query selected → **argument-graph** organises one paper. Read-paper and query never ingest; ingest never answers questions.
 
 Plans, the Writer, Mail and the shelf have no guide in this release: the Copilot uses its tools for them, and the CLI has no commands for them.
+
+## Operation guides and research skills are two things
+
+This folder holds **operation guides**: how to *use ArgelanderSpace's operations* (find, ingest, read and query a library, write an argument graph). They are ours, MIT-licensed, and the folder is what the desktop app's "Show the skills folder" opens, so that you can copy it into another agent.
+
+The **research skills** are a different set, the [sci-skills](https://github.com/HerculeWu/sci-skills) method (read a paper into an Argument DAG, build an Argument Library, write a research proposal, implement it, ...), written upstream by someone else and shipped here as one pinned copy that the application never edits. They live in a folder of their own, **not in this one**, and are CC BY-NC-SA 4.0 (see `NOTICE.md` at the repository root):
+
+| Form | Operation guides (this folder) | Research skills (pinned sci-skills) |
+|---|---|---|
+| repository | `skills/` | `sci-skills/` (its skills in `sci-skills/skills/`) |
+| npm package | `dist/skills/` | `dist/sci-skills/` |
+| desktop package | `<resources>/skills/` | `<resources>/sci-skills/` |
+
+The Copilot reads both and lists them apart in its prompt: the research skills it may start itself, then the guides; a research skill that only the user starts is not listed. "Show the skills folder" and the copy commands below concern the guides only; copy or install sci-skills from its own repository when an external agent should use it. A research skill points to `GLOSSARY.md` and to its neighbours with relative paths, which is why the copy keeps upstream's layout.
 
 ## Operations and commands
 
@@ -128,7 +143,7 @@ pi discovers skills in `~/.pi/agent/skills/` (global) or `.pi/skills/` (project-
 ```bash
 # global, symlinked from this repo
 mkdir -p ~/.pi/agent/skills
-for s in argelander-paper-ingest argelander-read-paper argelander-query-paper-library argelander-find-papers argelander-argument-graph argelander-project-intake; do
+for s in argelander-paper-ingest argelander-read-paper argelander-query-paper-library argelander-find-papers argelander-argument-graph argelander-project-intake argelander-run-research-scripts; do
   ln -sfn "$PWD/skills/$s" ~/.pi/agent/skills/$s
 done
 

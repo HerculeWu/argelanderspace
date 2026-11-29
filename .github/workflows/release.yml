@@ -207,19 +207,19 @@ jobs:
       - name: Shell page guard on the platform's webview (a test build with the probe and the assembled resources)
         run: |
           # desktop-app ticket 30: the debug build with the smoke probe and `packaged` (built with the unit tests above),
-          # with the assembled resources (sidecar/, skills/) put next to it in target/debug, where
+          # with the assembled resources (sidecar/, skills/, sci-skills/) put next to it in target/debug, where
           # a packaged build looks for them when run from cargo's output; so it runs the assembled Node and app build.
           # Not shipped: only release-out/ is uploaded.
           res=packages/desktop/target/package-resources
           dbg=packages/desktop/target/debug
-          rm -rf "$dbg/sidecar" "$dbg/skills"
-          cp -R "$res/sidecar" "$res/skills" "$dbg/"
+          rm -rf "$dbg/sidecar" "$dbg/skills" "$dbg/sci-skills"
+          cp -R "$res/sidecar" "$res/skills" "$res/sci-skills" "$dbg/"
           ext=""; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
           run=(node packages/app/scripts/smoke-shell-probe.mjs --shell "$dbg/argelanderspace-desktop$ext" \
             --label "$TARGET" --evidence "$EVIDENCE")
           if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a "${run[@]}"); fi
           "${run[@]}"
-          rm -rf "$dbg/sidecar" "$dbg/skills"
+          rm -rf "$dbg/sidecar" "$dbg/skills" "$dbg/sci-skills"
 
       - name: Desktop package smoke (deb and AppImage, shell on a virtual display; the AppImage's through its AppRun)
         if: runner.os == 'Linux'
@@ -288,6 +288,7 @@ jobs:
           test "$got" = "$version"
           test -f "$res/THIRD-PARTY-SHELL-NOTICES.txt"
           test -d "$res/skills"
+          test -f "$res/sci-skills/PINNED.json"
           {
             echo "UNTESTED on $RUNNER_OS from the package itself: the host, the page, PDFium, the keychain, Copilot, the ingest (the probe step runs them from a test build)"
           } | tee -a "$out" >> "$GITHUB_STEP_SUMMARY"
@@ -309,8 +310,9 @@ jobs:
           test ! -e "$res/argelanderspace-desktop.exe"
           test ! -e "$res/sidecar"
           test ! -e "$res/skills"
+          test ! -e "$res/sci-skills"
           test ! -e "$res/THIRD-PARTY-SHELL-NOTICES.txt"
-          echo "NSIS uninstall /S: shell, sidecar, skills and notices removed" | tee -a "$out" >> "$GITHUB_STEP_SUMMARY"
+          echo "NSIS uninstall /S: shell, sidecar, skills, sci-skills and notices removed" | tee -a "$out" >> "$GITHUB_STEP_SUMMARY"
 
       - name: macOS icon (iconutil's 16/32 px of the dmg's ICNS, pixel for pixel against the source rendering)
         if: runner.os == 'macOS'

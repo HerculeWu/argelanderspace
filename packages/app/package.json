@@ -2,7 +2,7 @@
   "name": "argelanderspace",
   "version": "0.2.1",
   "description": "A local research workspace you share with your AI agent: read and annotate papers (PDF and arXiv LaTeX), a citation-graph library with NASA ADS discovery, argument graphs, plans and a LaTeX writer, with a Copilot and a CLI for agents such as Claude Code.",
-  "license": "MIT",
+  "license": "MIT AND CC-BY-NC-SA-4.0",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -33,7 +33,8 @@
   },
   "files": [
     "dist",
-    "licenses"
+    "licenses",
+    "NOTICE.md"
   ],
   "scripts": {
     "build": "tsup && node scripts/copy-assets.mjs",

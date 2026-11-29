@@ -6,12 +6,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ConversationSnapshot, PageContext } from "@argelanderspace/contracts";
-import { bundledSkillsDir } from "@argelanderspace/infra";
+import { bundledResearchSkillsDir, bundledSkillsDir } from "@argelanderspace/infra";
 import {
   getCurrentTools,
   getSystemMessageText,
@@ -20,14 +20,23 @@ import {
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { basePrompt, DATA_RULES_PROMPT, filePrompt, localDateOf } from "../src/copilot.js";
-import { createApplicationResourceLoader, loadBundledSkills } from "../src/copilot-resources.js";
+import {
+  createApplicationResourceLoader,
+  formatResearchSkillsForPrompt,
+  loadBundledSkills,
+  loadResearchSkills,
+} from "../src/copilot-resources.js";
+import { createSciTool } from "../src/copilot-sci-tool.js";
 import { fileToolsDefault } from "../src/file-tools-default.js";
+import { createSciScriptRunner } from "../src/sci-scripts.js";
 import { type CopilotFixture, openCopilotFixture } from "./copilot-host-fixture.js";
 
 let fx: CopilotFixture;
 const here = dirname(fileURLToPath(import.meta.url));
 // The repository's skills folder, found the way the program finds its own: three levels up from the bundle's entry.
 const BUNDLED = bundledSkillsDir(join(here, "..", "..", "app", "dist", "bin.js"));
+// The pinned sci-skills copy, a folder of its own beside it (sci-skills-alignment ticket 02).
+const RESEARCH = bundledResearchSkillsDir(join(here, "..", "..", "app", "dist", "bin.js"));
 
 let project: string;
 let configPath: string;
@@ -261,7 +270,7 @@ test("the file tools' budget: ask counts the tools' schemas, the closing paragra
 // Skills: one source
 // ---------------------------------------------------------------------------------------------- //
 
-/** The six operation guides that ship in `skills/` (release-0.2 ticket 12). */
+/** The seven operation guides that ship in `skills/` (release-0.2 ticket 12). */
 const SHIPPED = [
   "argelander-argument-graph",
   "argelander-find-papers",
@@ -269,6 +278,7 @@ const SHIPPED = [
   "argelander-project-intake",
   "argelander-query-paper-library",
   "argelander-read-paper",
+  "argelander-run-research-scripts",
 ];
 
 const skillFile = (dir: string, name: string, marker: string) => {
@@ -321,8 +331,231 @@ test("the loader lists exactly what the host gives it and discovers nothing", ()
   expect(bare.getAgentsFiles().agentsFiles).toEqual([]);
 });
 
+/** The eight sci-skills of the pinned copy. */
+const RESEARCH_ALL = [
+  "build-argument-library",
+  "build-paper-argument",
+  "calibrate-to-library",
+  "find-papers",
+  "implement-proposal",
+  "read-a-paper",
+  "research-proposal",
+  "write-paper",
+];
+/**
+ * The ones the model is told about: Pi leaves out a skill whose front matter says `disable-model-invocation: true`.
+ * Upstream writes `false` for `research-proposal` and `implement-proposal` at the pinned commit (an upstream item to
+ * change, not ours to patch in the copy), so they are listed until the pin moves.
+ */
+const MODEL_INVOCABLE_RESEARCH = [
+  "find-papers",
+  "implement-proposal",
+  "read-a-paper",
+  "research-proposal",
+];
+
+test("the pinned sci-skills copy is found beside the guides, not inside them, and loads all eight skills", () => {
+  expect(RESEARCH).not.toBeNull();
+  expect(RESEARCH).not.toBe(BUNDLED);
+  expect(RESEARCH as string).not.toContain(`${BUNDLED as string}/`);
+  const loaded = loadResearchSkills(RESEARCH);
+  expect(loaded.skills.map((skill) => skill.name).sort()).toEqual(RESEARCH_ALL);
+  expect(loaded.diagnostics).toEqual([]);
+  // none of the guides is a research skill, and none of them is in the guides' folder
+  const guides = loadBundledSkills(BUNDLED).skills.map((skill) => skill.name);
+  for (const name of guides) expect(RESEARCH_ALL).not.toContain(name);
+  expect(loadResearchSkills(null).skills).toEqual([]);
+  expect(loadResearchSkills(undefined).skills).toEqual([]);
+  // a folder without skills/ lists none
+  expect(loadResearchSkills(join(fx.root, "nothing")).skills).toEqual([]);
+});
+
+test("the research listing leaves out what only the user starts, and every location is a real file with its neighbours in place", () => {
+  const { skills } = loadResearchSkills(RESEARCH);
+  const hidden = skills.filter((skill) => skill.disableModelInvocation).map((skill) => skill.name);
+  expect(hidden.sort()).toEqual([
+    "build-argument-library",
+    "build-paper-argument",
+    "calibrate-to-library",
+    "write-paper",
+  ]);
+  const listing = formatResearchSkillsForPrompt(skills);
+  expect([...listing.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1]).sort()).toEqual(
+    MODEL_INVOCABLE_RESEARCH
+  );
+  for (const name of hidden) expect(listing).not.toContain(`<name>${name}</name>`);
+  expect(listing).not.toContain("<available_skills>");
+  // every skill's file is a path the read tool can open, and the relative references of its text resolve
+  for (const skill of skills) {
+    expect(existsSync(skill.filePath), skill.filePath).toBe(true);
+    const text = readFileSync(skill.filePath, "utf8");
+    for (const m of text.matchAll(/\]\((\.\.\/[^)#\s]+)\)|`(\.\.\/[^`\s]+)`/g)) {
+      const reference = (m[1] ?? m[2]) as string;
+      expect(existsSync(join(skill.baseDir, reference)), `${skill.name}: ${reference}`).toBe(true);
+    }
+  }
+  expect(existsSync(join(RESEARCH as string, "GLOSSARY.md"))).toBe(true);
+  // nothing to list: no text at all
+  expect(formatResearchSkillsForPrompt([])).toBe("");
+  expect(
+    formatResearchSkillsForPrompt(skills.filter((skill) => skill.disableModelInvocation))
+  ).toBe("");
+});
+
+test("a run's prompt carries the research listing apart from the guides, only with the file tools on, and without the glossary", async () => {
+  fx.host.useSkillsDir(BUNDLED);
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const glossary = readFileSync(join(RESEARCH as string, "GLOSSARY.md"), "utf8");
+  const ask = await runOnce();
+  expect(blockOf(ask.prompt, "research_skills")).toContain("<name>read-a-paper</name>");
+  expect(blockOf(ask.prompt, "available_skills")).not.toContain("read-a-paper</name>");
+  expect(blockOf(ask.prompt, "research_skills")).not.toContain("argelander-");
+  expect(ask.prompt).not.toContain(glossary.slice(0, 200));
+  expect(ask.prompt).not.toContain("Argument DAG:");
+  setPermission("off");
+  const off = await runOnce();
+  expect(off.prompt).not.toContain("research_skills");
+});
+
+test("the guides' sentence follows the operation guides alone; the research block stands with its own paragraph, and a program without the copy lists none", async () => {
+  const guidesSentence = "The bundled skills listed below teach";
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const alone = await runOnce();
+  expect(alone.prompt).toContain("<research_skills>");
+  expect(alone.prompt).toContain("The research skills below are the sci-skills method");
+  expect(alone.prompt).not.toContain("<available_skills>");
+  expect(alone.prompt).not.toContain(guidesSentence);
+  // the research paragraph names no other skill to go looking for (Q18: user-only skills are not hinted at)
+  expect(alone.prompt).not.toContain("and the other skills");
+  fx.host.useSkillsDir(BUNDLED);
+  const both = await runOnce();
+  expect(both.prompt).toContain(guidesSentence);
+  expect(both.prompt).toContain("<research_skills>");
+  fx.host.useResearchSkillsDir(null);
+  const guidesOnly = await runOnce();
+  expect(guidesOnly.prompt).toContain(guidesSentence);
+  expect(guidesOnly.prompt).not.toContain("research_skills");
+  fx.host.useSkillsDir(null);
+  const none = await runOnce();
+  expect(none.prompt).not.toContain("research_skills");
+  expect(none.prompt).not.toContain(guidesSentence);
+});
+
+test("the budget counts the research listing: the footprint grows by the listing's bytes, and by nothing when the copy is absent", () => {
+  const host = fx.host as unknown as { fileToolsFootprint(): number; fileFootprint?: number };
+  // measured once per host and kept: forget the figure between the measurements
+  const measure = () => {
+    host.fileFootprint = undefined;
+    return host.fileToolsFootprint();
+  };
+  setPermission("ask");
+  fx.host.useSkillsDir(BUNDLED);
+  fx.host.useResearchSkillsDir(null);
+  const guides = measure();
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const both = measure();
+  const listing = Buffer.byteLength(
+    formatResearchSkillsForPrompt(loadResearchSkills(RESEARCH).skills)
+  );
+  expect(listing).toBeGreaterThan(1_000);
+  expect(both - guides).toBe(listing);
+  fx.host.useResearchSkillsDir(null);
+  expect(measure()).toBe(guides);
+  setPermission("off");
+  fx.host.useResearchSkillsDir(RESEARCH);
+  expect(measure()).toBe(0);
+});
+
+/** Give the running host's workbench the research scripts' runner, as the app does when the program has the copy. */
+function giveSciRunner(): void {
+  const host = fx.host as unknown as { workbench: Record<string, unknown> };
+  host.workbench = {
+    ...host.workbench,
+    sci: createSciScriptRunner({
+      researchSkillsDir: RESEARCH as string,
+      projectRoot: project,
+      dataDir: fx.dataDir,
+    }),
+  };
+}
+
+test("the research block says how their scripts run: through the sci tool when it is offered, not run at all when it is not", async () => {
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const without = await runOnce();
+  expect(without.tools).not.toContain("sci");
+  expect(blockOf(without.prompt, "research_skills")).toContain("<name>read-a-paper</name>");
+  expect(without.prompt).toContain("Their scripts are not run from the Copilot in this version");
+  expect(without.prompt).not.toContain("Run a skill's scripts with the sci tool");
+
+  giveSciRunner();
+  const withSci = await runOnce();
+  expect(withSci.tools).toContain("sci");
+  expect(withSci.descriptions).toContain("never run `node <skill-dir>/scripts/");
+  expect(withSci.prompt).toContain("Run a skill's scripts with the sci tool");
+  expect(withSci.prompt).toContain(
+    "run_script_write for library merge, progress init and proposal convert"
+  );
+  expect(withSci.prompt).toContain("never node <skill-dir>/scripts/…");
+  // find-papers' ads.mjs is not behind the tool: the prompt sends the model to the ADS search
+  expect(withSci.prompt).toContain("ads.mjs is not run");
+  expect(withSci.prompt).not.toContain("not run from the Copilot in this version");
+  // `auto` runs it too; with the file tools off there is no research block and no sci tool (it runs programs and writes
+  // files in the Project folder, which that setting is about)
+  setPermission("auto");
+  expect((await runOnce()).tools).toContain("sci");
+  setPermission("off");
+  const off = await runOnce();
+  expect(off.prompt).not.toContain("research_skills");
+  expect(off.prompt).not.toContain("Run a skill's scripts with the sci tool");
+  expect(off.tools).not.toContain("sci");
+});
+
+test("the budget counts the sci tool: the system footprint grows by the tool's schema, the file tools' by the sentence's difference", () => {
+  const host = fx.host as unknown as {
+    footprints: Map<boolean, number>;
+    systemFootprint(mounted: boolean): number;
+    fileFootprint?: number;
+    fileToolsFootprint(): number;
+  };
+  setPermission("ask");
+  fx.host.useSkillsDir(BUNDLED);
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const measure = () => {
+    host.footprints.clear();
+    host.fileFootprint = undefined;
+    return { system: host.systemFootprint(false), files: host.fileToolsFootprint() };
+  };
+  const before = measure();
+  giveSciRunner();
+  const after = measure();
+  const tool = createSciTool({} as never);
+  const schema = Buffer.byteLength(
+    JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters })
+  );
+  expect(after.system - before.system).toBe(schema);
+  const skills = loadResearchSkills(RESEARCH).skills;
+  expect(after.files - before.files).toBe(
+    Buffer.byteLength(formatResearchSkillsForPrompt(skills, true)) -
+      Buffer.byteLength(formatResearchSkillsForPrompt(skills, false))
+  );
+});
+
+test("the model list's fits mark with both skill folders on: the 8K model still does not fit, the large one still does", async () => {
+  setPermission("ask");
+  fx.host.useSkillsDir(BUNDLED);
+  fx.host.useResearchSkillsDir(RESEARCH);
+  const body = (await (await fx.app.request("/api/copilot/providers")).json()) as {
+    providers: { id: string; models: { id: string; contextWindow: number; fits?: boolean }[] }[];
+  };
+  const models = body.providers.find((item) => item.id === "openai")?.models ?? [];
+  expect(models.find((model) => model.id === "gpt-4")?.contextWindow).toBe(8192);
+  expect(models.find((model) => model.id === "gpt-4")?.fits).toBe(false);
+  expect(models.find((model) => model.id === "gpt-4.1")?.fits).toBe(true);
+});
+
 test("a run lists the bundled skills and none from ~/.pi, the project's .pi, AGENTS.md or the agent folder", async () => {
   fx.host.useSkillsDir(BUNDLED);
+  fx.host.useResearchSkillsDir(RESEARCH);
   // decoys in every place Pi would discover from: the user's home, the Project, the session's own cwd and agent folder
   // (the real home of this process is the throwaway one the test isolation set: engineering.md, test isolation)
   expect(homedir().startsWith(tmpdir())).toBe(true);
@@ -364,21 +597,38 @@ async function decoyRun(): Promise<void> {
   expect(ask.prompt).not.toContain("decoy-skill");
   expect(ask.prompt).not.toContain("DECOY");
   expect(ask.prompt).not.toContain("project_instructions");
-  // all six bundled skills, and nothing else
-  const listed = [...ask.prompt.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1]).sort();
+  // all seven bundled skills in Pi's block, and nothing else there; the research skills are a block of their own
+  const operations = blockOf(ask.prompt, "available_skills");
+  const listed = [...operations.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1]).sort();
   expect(listed).toEqual(SHIPPED);
-  // every skill location in the prompt is inside the bundled folder
-  const locations = [...ask.prompt.matchAll(/<location>([^<]+)<\/location>/g)].map((m) => m[1]);
+  // every skill location in the prompt is inside one of the two shipped folders, and each block keeps to its own
+  const locations = [...operations.matchAll(/<location>([^<]+)<\/location>/g)].map((m) => m[1]);
   expect(locations.length).toBeGreaterThan(0);
   for (const location of locations)
     expect((location as string).startsWith(`${BUNDLED as string}/`)).toBe(true);
+  const research = blockOf(ask.prompt, "research_skills");
+  expect([...research.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1]).sort()).toEqual(
+    MODEL_INVOCABLE_RESEARCH
+  );
+  for (const m of research.matchAll(/<location>([^<]+)<\/location>/g))
+    expect((m[1] as string).startsWith(`${RESEARCH as string}/skills/`)).toBe(true);
+  // the glossary is not in the base prompt: a skill sends the model to read it
+  expect(ask.prompt).not.toContain("Toulmin model of argumentation");
 
   // with the tools off a skill could not be read: none are listed, and none are claimed
   setPermission("off");
   const off = await runOnce();
   expect(off.prompt).not.toContain("<available_skills>");
+  expect(off.prompt).not.toContain("<research_skills>");
   expect(off.prompt).not.toContain("The bundled skills listed below");
   expect(off.prompt).not.toContain("DECOY");
+}
+
+/** The text between `<tag>` and `</tag>` of a prompt, or "" when it has none. */
+function blockOf(prompt: string, tag: string): string {
+  const start = prompt.indexOf(`<${tag}>`);
+  const end = prompt.indexOf(`</${tag}>`);
+  return start === -1 || end === -1 ? "" : prompt.slice(start, end);
 }
 
 test("a program without a skills folder lists no skill and still does not discover any", async () => {

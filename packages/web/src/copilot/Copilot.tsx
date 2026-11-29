@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { ContextCoverage, Conversation, CopilotFileToolsSetting, ConversationModel, CopilotConfirmation, ConversationSnapshot, CopilotOperation, CopilotProvider, CopilotViewAction, PageContext, ThinkingLevel, WsCopilotEvent } from "@argelanderspace/contracts";
+import type { ContextCoverage, Conversation, CopilotFileToolsSetting, ConversationModel, CopilotConfirmation, ConversationSnapshot, CopilotOperation, CopilotProvider, CopilotViewAction, PageContext, SubsessionSummary, ThinkingLevel, WsCopilotEvent } from "@argelanderspace/contracts";
 import { type ArgumentContextSummary, type PdfContextSummary, summarizeArgumentPage, summarizeDiscoveryPage, summarizeMailPage, summarizePdfPage, summarizeReaderPage, summarizeWriterPage } from "@argelanderspace/contracts";
 import { FileToolCard } from "./FileToolCard";
-import { MailSendUndo, MailSummary } from "./MailConfirmation";
+import { SubsessionBlock } from "./Subsession";
+import { MailSendUndo, MailSummary, sortByUndoStart } from "./MailConfirmation";
 import { type ConfirmationGuards, type ConfirmationProblemScope, kindOf } from "./confirmations";
 import { CopilotApiError, createConversation, decideConfirmation, fetchConversation, listConversations, postViewActionResult, publishPageContext, resumeConversation, selectConversationModel, sendCopilotMessage, compactConversation, stopConversation, undoOperation } from "../api/copilot";
 import { fmtDate } from "../plan/model";
@@ -72,6 +73,8 @@ export function operationActionLabel(t: TFunction, tool: string, action: string 
   if (tool === "mail") return t(`copilot.operations.mail.${action}`, { defaultValue: action });
   if (tool === "argument") return t(`copilot.operations.argument.${action}`, { defaultValue: action });
   if (tool === "shelf") return t(`copilot.operations.shelf.${action}`, { defaultValue: action });
+  if (tool === "sci") return t(`copilot.operations.sci.${action}`, { defaultValue: action });
+  if (tool === "subsession") return t(`copilot.operations.subsession.${action}`, { defaultValue: action });
   return tool === "library" && action === "read" ? t("copilot.operations.actions.read_library") : tool === "reader" && action === "read" ? t("copilot.operations.actions.read_reader") : tool === "writer" && action === "read" ? t("copilot.operations.actions.read_writer") : action in OPERATION_ACTION_KEYS ? t(OPERATION_ACTION_KEYS[action as keyof typeof OPERATION_ACTION_KEYS]) : action;
 }
 const OPERATION_STATUS_KEYS = {
@@ -366,6 +369,12 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     if (following.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     else setNewContent(true);
   }, [snapshot?.stream, snapshot?.live?.thinking, snapshot?.live?.phase, snapshot?.messages.length, open]);
+  // A sub-session's block grew by itself (a card came, its steps were read): the same follow-or-notice as new messages.
+  const contentGrew = useCallback(() => {
+    if (!open) return;
+    if (following.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    else setNewContent(true);
+  }, [open]);
   const viewName = (view: string) => view === "plan" ? t("shell.nav.plan") : view === "library" ? t("shell.nav.library") : view === "doc" ? t("shell.nav.doc") : view === "write" ? t("shell.nav.write") : view === "mail" ? t("shell.nav.mail") : t("copilot.unavailable");
   const choice = snapshot?.conversation.model ?? draftModel;
   const provider = providers.find((item) => item.id === choice?.provider);
@@ -400,18 +409,22 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   // The toolCallIds of this conversation's deletes the service can still undo; null while unknown. A task already restored
   // elsewhere (the Plan page, the Copilot's own tool) stops being offered here.
   const [live, setLive] = useState<Set<string> | null>(null);
-  const undoable = (snapshot?.messages ?? []).flatMap((message) => message.operations ?? []).reverse().find((operation) => operation.undo && !operation.mailSend && !undone.has(operation.id) && Date.parse(operation.undo.until) > Date.now() && (live === null || live.has(operation.id)));
-  const pendingUndoId = (snapshot?.messages ?? []).flatMap((message) => message.operations ?? []).reverse().find((operation) => operation.undo && !operation.mailSend && !undone.has(operation.id) && Date.parse(operation.undo.until) > Date.now())?.id;
+  // The operations that may carry an undo: the conversation's own and the sub-sessions' (their blocks may be folded, the undo is still the user's).
+  // Oldest first, by when each window opened (the windows differ in length, so `until` alone would misorder them); the newest is the last.
+  const undoCandidates = sortByUndoStart([...(snapshot?.messages ?? []).flatMap((message) => message.operations ?? []), ...(snapshot?.subsessionUndo ?? [])]);
+  // Every task delete still inside its window keeps its own undo, whichever run made it.
+  const undoables = undoCandidates.filter((operation) => operation.undo && !operation.mailSend && !undone.has(operation.id) && Date.parse(operation.undo.until) > Date.now() && (live === null || live.has(operation.id)));
+  const pendingUndoIds = undoCandidates.filter((operation) => operation.undo && !operation.mailSend && !undone.has(operation.id) && Date.parse(operation.undo.until) > Date.now()).map((operation) => operation.id).join("\n");
   const refreshLive = useCallback(async () => {
     const state = await fetchUndoableState();
     setLive(state ? new Set(state.flatMap((entry) => (entry.conversationId === id && entry.toolCallId ? [entry.toolCallId] : []))) : null);
   }, [id]);
   useEffect(() => {
-    if (!pendingUndoId) return;
+    if (!pendingUndoIds) return;
     void refreshLive();
     return onPlanChanged(() => void refreshLive());
-  }, [pendingUndoId, refreshLive]);
-  const undoUntil = undoable?.undo ? Date.parse(undoable.undo.until) : 0;
+  }, [pendingUndoIds, refreshLive]);
+  const undoUntil = undoables.length ? Math.min(...undoables.map((operation) => Date.parse(operation.undo!.until))) : 0;
   useEffect(() => {
     if (!undoUntil) return;
     const timer = window.setTimeout(() => setClock((value) => value + 1), Math.max(0, undoUntil - Date.now()) + 50);
@@ -435,9 +448,9 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     problemRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [decisionProblem, confirmationCount, open]);
-  const undo = async () => {
-    if (!id || !undoable) return;
-    const target = undoable.id, label = undoable.label ?? "";
+  const undo = async (operation: CopilotOperation) => {
+    if (!id) return;
+    const target = operation.id, label = operation.label ?? "";
     try { await undoOperation(id, target, context.viewId); setUndoResult({ kind: "restored", label }); }
     catch (reason) { setUndoResult({ kind: "failed", label }); if (!(reason instanceof CopilotApiError && (reason.code === "stale" || reason.code === "not_found"))) setError(reason instanceof CopilotApiError ? reason.code : "unavailable"); }
     finally { setUndone((previous) => new Set(previous).add(target)); }
@@ -592,16 +605,16 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     }}>
       {!snapshot?.messages.length && <div className="copilot-empty"><Icon name="sparkles" /><h2>{t("copilot.emptyTitle")}</h2><p>{t("copilot.empty")}</p></div>}
       {snapshot?.messages.map((message, index) => { const continued = message.role === "assistant" && snapshot.messages[index - 1]?.role === "assistant" && !snapshot.compactions?.some((mark) => mark.beforeMessageId === message.id); return <Fragment key={message.id}>{snapshot.compactions?.filter((mark) => mark.beforeMessageId === message.id).map((mark) => <CompactionMarker key={mark.id} compaction={mark} open={openMarkers.has(mark.id)} onToggle={() => setOpenMarkers((previous) => { const next = new Set(previous); if (!next.delete(mark.id)) next.add(mark.id); return next; })} />)}<article className={`copilot-message copilot-message-${message.role}${continued ? " copilot-message-continued" : ""}`} data-ui="copilot-message" data-ui-key={message.id}>
-        {message.role === "user" ? <><div className={message.kind === "resume" ? "copilot-user copilot-user-resume" : "copilot-user"} data-ui={message.kind === "resume" ? "copilot-resume-marker" : undefined}>{message.kind === "resume" ? t("copilot.resumed") : message.text}</div>{!!message.attachments?.length && <div className="copilot-attachments sent" data-ui="copilot-message-attachments">{message.attachments.map((item, at) => <span key={at} className="copilot-attachment" data-ui="copilot-message-attachment" title={item.filename}><Icon name="paperclip" /><span className="copilot-attachment-name">{item.filename}</span></span>)}</div>}{message.pending && <div className="copilot-queued" data-ui="copilot-queued" role="status">{t("copilot.queued")}</div>}</> : <>{!continued && <div className="copilot-assistant-label">{t("copilot.title")}</div>}{message.thinking && <ThinkingBlock text={message.thinking} />}{message.operations && message.operations.length > 0 && <MessageOperations operations={message.operations} confirmations={snapshot.confirmations ?? []} renderConfirmation={(confirmation) => <ConfirmationCard key={confirmation.id} confirmation={confirmation} viewId={context.viewId} connected={connected} guards={cardGuards} onProblem={setDecisionProblem} onSettled={() => void refreshCurrent.current?.()} />} />}{message.text && <><div className="copilot-markdown" dangerouslySetInnerHTML={{ __html: copilotMarkdown(message.text) }} /><ActionButton unstyled mode="icon" iconName="copy" label={t("copilot.copy")} data-ui="copilot-copy" className="btn icon ghost" onClick={() => void failCopy(message.text)} /></>}</>}
+        {message.role === "user" ? <><div className={message.kind === "resume" ? "copilot-user copilot-user-resume" : "copilot-user"} data-ui={message.kind === "resume" ? "copilot-resume-marker" : undefined}>{message.kind === "resume" ? t("copilot.resumed") : message.text}</div>{!!message.attachments?.length && <div className="copilot-attachments sent" data-ui="copilot-message-attachments">{message.attachments.map((item, at) => <span key={at} className="copilot-attachment" data-ui="copilot-message-attachment" title={item.filename}><Icon name="paperclip" /><span className="copilot-attachment-name">{item.filename}</span></span>)}</div>}{message.pending && <div className="copilot-queued" data-ui="copilot-queued" role="status">{t("copilot.queued")}</div>}</> : <>{!continued && <div className="copilot-assistant-label">{t("copilot.title")}</div>}{message.thinking && <ThinkingBlock text={message.thinking} />}{message.operations && message.operations.length > 0 && <MessageOperations operations={message.operations} confirmations={snapshot.confirmations ?? []} renderConfirmation={(confirmation) => <ConfirmationCard key={confirmation.id} confirmation={confirmation} viewId={context.viewId} connected={connected} guards={cardGuards} onProblem={setDecisionProblem} onSettled={() => void refreshCurrent.current?.()} />} subsessions={{ conversationId: snapshot.conversation.id, list: snapshot.subsessions ?? [], onGrow: contentGrew, errorCopy }} />}{message.text && <><div className="copilot-markdown" dangerouslySetInnerHTML={{ __html: copilotMarkdown(message.text) }} /><ActionButton unstyled mode="icon" iconName="copy" label={t("copilot.copy")} data-ui="copilot-copy" className="btn icon ghost" onClick={() => void failCopy(message.text)} /></>}</>}
         {message.context && <details className="copilot-message-context" data-ui="copilot-message-context"><summary>{message.context.objects[0]?.name ?? viewName(message.context?.view ?? "")}</summary><p>{t(`copilot.${messageContextStatus(message.context)}`)}</p>{message.context.library && <LibrarySummary summary={message.context.library} />}{message.context.discovery && <DiscoverySummary summary={message.context.discovery} />}{message.context.argument && <ArgumentSummary summary={message.context.argument} />}{message.context.coverage && <CoverageSummary coverage={message.context.coverage} />}{message.context.reader && <ReaderSummary summary={message.context.reader} title={message.context.objects[0]?.name} sent={!message.context.coverage || message.context.coverage.status === "complete"} />}{message.context.pdf && <PdfSummary summary={message.context.pdf} title={message.context.objects[0]?.name} />}{message.context.writer && <WriterSummary summary={message.context.writer} title={message.context.objects[0]?.name} />}{message.context.mail && <MailSummary summary={message.context.mail} />}{message.context.view !== "mail" && message.context.objects.map((object) => <p key={object.id}>{message.context?.view === "library" || message.context?.view === "doc" ? (object.name ?? object.id) : t("copilot.objectVersion", { name: object.name ?? viewName(message.context?.view ?? ""), rev: object.rev })}</p>)}</details>}
       </article></Fragment>; })}
       {snapshot?.compactions?.filter((mark) => mark.beforeMessageId === null).map((mark) => <CompactionMarker key={mark.id} compaction={mark} open={openMarkers.has(mark.id)} onToggle={() => setOpenMarkers((previous) => { const next = new Set(previous); if (!next.delete(mark.id)) next.add(mark.id); return next; })} />)}
       {(snapshot?.stream || snapshot?.live?.thinking) && <article className="copilot-message" data-ui="copilot-stream"><div className="copilot-assistant-label">{t("copilot.title")}</div>{snapshot.live?.thinking && <ThinkingBlock text={snapshot.live.thinking} live={snapshot.live.phase === "thinking"} />}{snapshot.stream && <div className="copilot-markdown" dangerouslySetInnerHTML={{ __html: copilotMarkdown(snapshot.stream) }} />}</article>}
-      {snapshot?.confirmations?.filter((confirmation) => !inlineConfirmation(snapshot, confirmation)).map((confirmation) => <ConfirmationCard key={confirmation.id} confirmation={confirmation} viewId={context.viewId} connected={connected} guards={cardGuards} onProblem={setDecisionProblem} onSettled={() => void refreshCurrent.current?.()} />)}
+      {snapshot?.confirmations?.filter((confirmation) => !inlineConfirmation(snapshot, confirmation) && !inSubsessionBlock(snapshot, confirmation)).map((confirmation) => <ConfirmationCard key={confirmation.id} confirmation={confirmation} viewId={context.viewId} connected={connected} guards={cardGuards} onProblem={setDecisionProblem} onSettled={() => void refreshCurrent.current?.()} />)}
       {decisionProblem && <div ref={problemRef} className="copilot-notice error" data-ui="copilot-confirmation-problem" role="alert"><span>{decisionProblem.kind === "unreadable" ? t(UNREADABLE_COPY[decisionProblem.scope]) : t(`copilot.confirmation.${decisionProblem.kind}${decisionProblem.scope === "plan" ? "" : decisionProblem.scope === "deleteDoc" ? "DeleteDoc" : decisionProblem.scope === "manuscript" ? "Manuscript" : decisionProblem.scope === "mail" ? "Mail" : decisionProblem.scope === "argument" ? "Argument" : decisionProblem.scope === "file" ? "File" : decisionProblem.scope === "shelf" ? "Shelf" : "Doc"}`)}</span><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-confirmation-problem-dismiss" className="btn icon ghost" onClick={() => setDecisionProblem(null)} /></div>}
       <div className="copilot-run-live" role="status" aria-atomic="false" data-ui="copilot-run-live">{compacting && <CompactionRunning origin={compactionOrigin} startedAt={compactionSince} />}{!compacting && ((running && !waiting) || stopping) && <div className="copilot-run-card" data-ui="copilot-running"><span className="copilot-pulse" aria-hidden="true" /><LiveRunStatus live={stopping ? null : snapshot?.live ?? null} stopping={stopping} actionLabel={(operation) => operation.action && operation.action in OPERATION_ACTION_KEYS ? operationActionLabel(t, operation.tool, operation.action) : null} />{elsewhere && <small data-ui="copilot-work-continues">{workObject?.name ? t("copilot.workContinues", { name: workObject.name }) : t("copilot.workContinuesOriginal")}</small>}</div>}</div>
-      <MailSendUndo operations={(snapshot?.messages ?? []).flatMap((message) => message.operations ?? [])} />
-      {undoable && <div className="copilot-notice" data-ui="copilot-undo" role="status"><span>{t("plan.undo.deleted", { title: undoable.label ?? "" })}</span><Button data-ui="copilot-undo-delete" onClick={() => void undo()}>{t("plan.undo.action")}</Button><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-dismiss" className="btn icon ghost" onClick={() => setUndone((previous) => new Set(previous).add(undoable.id))} /></div>}
+      <MailSendUndo operations={undoCandidates} />
+      {undoables.map((undoable) => <div key={undoable.id} className="copilot-notice" data-ui="copilot-undo" role="status"><span>{t("plan.undo.deleted", { title: undoable.label ?? "" })}</span><Button data-ui="copilot-undo-delete" onClick={() => void undo(undoable)}>{t("plan.undo.action")}</Button><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-dismiss" className="btn icon ghost" onClick={() => setUndone((previous) => new Set(previous).add(undoable.id))} /></div>)}
       {undoResult && <div className={undoResult.kind === "failed" ? "copilot-notice error" : "copilot-notice"} data-ui="copilot-undo-result" data-status={undoResult.kind} role={undoResult.kind === "failed" ? "alert" : "status"}><span>{t(undoResult.kind === "restored" ? "copilot.undo.restored" : "copilot.undo.failed", { title: undoResult.label })}</span><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-result-dismiss" className="btn icon ghost" onClick={() => setUndoResult(null)} /></div>}
       {runStatus === "interrupted" && <div className="copilot-notice" data-ui="copilot-run-result" role="status" data-status="interrupted"><span data-ui="copilot-interrupted">{t("copilot.interrupted")}</span></div>}
       {intake?.setup && <div ref={intakeCard} className="copilot-notice" data-ui={{ "catalog-failed": "copilot-intake-catalog-failed", "no-provider": "copilot-no-provider", "window-small": "copilot-window-small-card", "chosen-small": "copilot-chosen-small-card", "file-tools-off": "copilot-file-tools-off", ready: "copilot-provider-ready" }[intakeCardKind]} role="status">
@@ -703,7 +716,7 @@ function ConfirmationCard({ confirmation, viewId, connected, onSettled, onProble
     finally { guard.current = false; setBusy(false); onSettled(); }
   };
   return <section className="copilot-confirmation" data-ui="copilot-confirmation" data-action={confirmation.action} aria-label={t("copilot.confirmation.needed")}>
-    <div className="copilot-confirmation-warn" role="status"><Icon name="triangle-alert" />{t("copilot.confirmation.needed")}</div>
+    <div className="copilot-confirmation-warn" role="status"><Icon name="triangle-alert" />{t("copilot.confirmation.needed")}{confirmation.subsession && <span className="copilot-confirmation-from" data-ui="copilot-confirmation-subsession"><Badge>{t("copilot.subsession.fromSubsession")}</Badge></span>}</div>
     <kind.Body card={confirmation} />
     {kind.session
       ? <div className="copilot-confirmation-actions copilot-tool-actions">
@@ -715,6 +728,7 @@ function ConfirmationCard({ confirmation, viewId, connected, onSettled, onProble
         <Button data-ui="copilot-confirmation-cancel" disabled={busy || !connected} onClick={() => void decide("decline")}>{t("common.cancel")}</Button>
         <Button appearance="primary" tone={kind.toneOf ? kind.toneOf(confirmation) : kind.tone} data-ui="copilot-confirmation-confirm" disabled={busy || !connected} onClick={() => void decide("approve")}>{kind.confirmLabel(t, confirmation)}</Button>
       </div>}
+    {kind.session && confirmation.subsession && <p className="copilot-confirmation-scope" data-ui="copilot-confirmation-subsession-scope">{t("copilot.subsession.allowScope")}</p>}
   </section>;
 }
 
@@ -725,11 +739,25 @@ const FILE_TOOL_ACTIONS: ReadonlySet<string> = new Set(["run_command", "edit_fil
 function inlineConfirmation(snapshot: ConversationSnapshot, confirmation: CopilotConfirmation): boolean {
   return FILE_TOOL_ACTIONS.has(confirmation.action) && snapshot.messages.some((message) => message.operations?.some((operation) => operation.id === confirmation.toolCallId && isFileToolOperation(operation)));
 }
-function MessageOperations({ operations, confirmations, renderConfirmation }: { operations: CopilotOperation[]; confirmations: CopilotConfirmation[]; renderConfirmation: (confirmation: CopilotConfirmation) => JSX.Element }) {
+/** A sub-session's card is drawn inside its block (where the conversation called it): the loose list leaves it out while that block is on the page. */
+function inSubsessionBlock(snapshot: ConversationSnapshot, confirmation: CopilotConfirmation): boolean {
+  const sub = confirmation.subsession && snapshot.subsessions?.find((item) => item.id === confirmation.subsession);
+  return !!sub && snapshot.messages.some((message) => message.operations?.some((operation) => operation.tool === "subsession" && operation.id === sub.toolCallId));
+}
+/** What a message's operations need to show a sub-session as its block: the conversation's list of them, and what an opened block reads. */
+type SubsessionProps = { conversationId: string; list: SubsessionSummary[]; onGrow: () => void; errorCopy: (code: string | null) => string };
+function MessageOperations({ operations, confirmations, renderConfirmation, subsessions }: { operations: CopilotOperation[]; confirmations: CopilotConfirmation[]; renderConfirmation: (confirmation: CopilotConfirmation) => JSX.Element; subsessions?: SubsessionProps }) {
   const parts: JSX.Element[] = [];
   let group: CopilotOperation[] = [];
   const flush = () => { if (group.length) parts.push(<OperationRecord key={`group-${group[0]?.id}`} operations={group} />); group = []; };
   for (const operation of operations) {
+    const sub = operation.tool === "subsession" && subsessions ? subsessions.list.find((item) => item.toolCallId === operation.id) : undefined;
+    if (sub && subsessions) {
+      flush();
+      parts.push(<SubsessionBlock key={operation.id} conversationId={subsessions.conversationId} summary={sub} operation={operation} confirmations={confirmations} onGrow={subsessions.onGrow} errorCopy={subsessions.errorCopy}
+        renderOperations={(inner, cards) => <MessageOperations operations={inner} confirmations={cards} renderConfirmation={renderConfirmation} />} renderConfirmation={renderConfirmation} />);
+      continue;
+    }
     if (!isFileToolOperation(operation)) { group.push(operation); continue; }
     flush();
     // The waiting call is its confirmation card; once decided, the same place shows the tool card.

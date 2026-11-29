@@ -304,6 +304,7 @@ test("the library tool is registered beside plan and workspace and nothing else"
     "text",
     "argument",
     "shelf",
+    "subsession",
   ]);
 });
 

@@ -11,6 +11,7 @@
  * Order rule this module keeps: an undo outcome is told to the model through a custom message entry, best effort. A
  * failure to write it never changes or hides the undo's own outcome.
  */
+import { subsessionOfCall } from "@argelanderspace/contracts";
 
 import type { PlanOpDeps, RemovedTask } from "./plans-actions.js";
 import type { TaskUndoRegistry, UndoResult } from "./plans-undo.js";
@@ -77,17 +78,20 @@ export class TaskDeleteUndo<L extends UndoSubject> {
   private noteUndo(loaded: L, toolCallId: string, result: "restored" | "failed", why?: string) {
     try {
       this.host.guard();
+      // A delete a sub-session made carries a scoped call id the model never saw: it is told which delete in words instead.
+      const inSubsession = subsessionOfCall(toolCallId) !== null;
+      const thisDelete = inSubsession ? "the task delete the sub-session made" : "this task delete";
       loaded.manager.appendCustomMessageEntry(
         UNDO_NOTE_TYPE,
         JSON.stringify({
           version: 1,
-          toolCallId,
+          ...(inSubsession ? { inSubsession: true } : { toolCallId }),
           undo: result,
           ...(why ? { reason: why } : {}),
           note:
             result === "restored"
-              ? "The user undid this task delete: the task is back at its original position. Read the plans before further edits."
-              : "The user tried to undo this task delete but it could not be restored; the task stays deleted.",
+              ? `The user undid ${thisDelete}: the task is back at its original position. Read the plans before further edits.`
+              : `The user tried to undo ${thisDelete} but it could not be restored; the task stays deleted.`,
         }),
         false
       );

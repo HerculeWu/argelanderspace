@@ -106,4 +106,4 @@ ArgelanderSpace 目前处于预览阶段（0.2 版本），定位为单人配合
 
 ## 开源协议
 
-基于 MIT 协议分发（详见 `LICENSE`；版权所有：Wenjie Wu）。界面演示截图取自教程示例项目，所涉论文为 Jerabkova 等人于 2021 年发表的 [arXiv:2103.12080](https://arxiv.org/abs/2103.12080)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 协议分发；详情参见 [tutorial-sample/NOTICE.md](tutorial-sample/NOTICE.md)。
+基于 MIT 协议分发（详见 `LICENSE`；版权所有：Wenjie Wu），但随包的 [sci-skills](https://github.com/HerculeWu/sci-skills) 副本（`sci-skills/` 目录、`packages/contracts/src/sci-skills/` 里的两个文件，以及 `packages/core/tests/fixtures/sci-skills-46f4b76/` 下的三份测试夹具）遵循 CC BY-NC-SA 4.0，详见 [NOTICE.md](NOTICE.md)。界面演示截图取自教程示例项目，所涉论文为 Jerabkova 等人于 2021 年发表的 [arXiv:2103.12080](https://arxiv.org/abs/2103.12080)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 协议分发；详情参见 [tutorial-sample/NOTICE.md](tutorial-sample/NOTICE.md)。

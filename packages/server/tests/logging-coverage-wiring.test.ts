@@ -408,6 +408,42 @@ describe("external programs", () => {
     expectNoMarkers(sink);
   });
 
+  test("a research script's run: names, status and exit code only; the faults are warnings, a script's own exit 1 is not", () => {
+    const { sink, log } = memoryLog();
+    const observer = externalObserver(log);
+    const run = (
+      status: Parameters<NonNullable<typeof observer>["script"] & object>[0]["status"],
+      exitCode: number | null,
+      script = "library",
+      command = "check"
+    ) => observer?.script?.({ script, command, status, exitCode, durationMs: 4 });
+    run("ok", 0);
+    run("failed", 1);
+    run("rejected", null, MARK.jobKind, MARK.message);
+    run("interrupted", null);
+    run("timeout", null);
+    run("integrity_failed", null);
+    run("not_started", null);
+    run("unavailable", null);
+    const records = named(sink, "sci_script.finished");
+    expect(records.map((r) => [r.level, r.status, r.exit_code ?? null])).toEqual([
+      ["debug", "ok", 0],
+      ["info", "failed", 1],
+      ["info", "rejected", null],
+      ["info", "interrupted", null],
+      ["warn", "timeout", null],
+      ["warn", "integrity_failed", null],
+      ["warn", "not_started", null],
+      ["warn", "unavailable", null],
+    ]);
+    // a script or command that is not in the table is not written
+    expect(records[2]).toMatchObject({ script: "<invalid-enum>", command: "<invalid-enum>" });
+    expect(Object.keys(records[0] ?? {}).sort()).toEqual(
+      ["command", "duration_ms", "event", "exit_code", "level", "script", "status", "t"].sort()
+    );
+    expectNoMarkers(sink);
+  });
+
   test("the sandbox probe: no bwrap is said once at info, a probe that fails once as a warning; repeats are debug", () => {
     const { sink, log } = memoryLog();
     const observer = externalObserver(log);

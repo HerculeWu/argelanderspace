@@ -28,7 +28,7 @@ import {
   type SettingsValues,
   type StartupLocations,
 } from "@argelanderspace/contracts";
-import { type LibraryPaths, libraryPaths } from "@argelanderspace/core";
+import { type LibraryPaths, LibraryStore, libraryPaths } from "@argelanderspace/core";
 import {
   type AppConfig,
   type CredentialStore,
@@ -159,6 +159,12 @@ export interface ServerOptions {
    */
   skillsDir?: string;
   /**
+   * The pinned sci-skills copy that ships with the program (infra `bundledResearchSkillsDir`, a folder of its own beside
+   * the skills folder): the Copilot's research skills, listed apart from the operation guides (sci-skills-alignment
+   * ticket 02). Absent: it has none.
+   */
+  researchSkillsDir?: string;
+  /**
    * The tutorial sample that ships with the program (infra `bundledTutorialDir`), whose marker `GET /api/tutorial`
    * reads (in-app-tutorial ticket 18). Absent: this installation has none.
    */
@@ -288,6 +294,7 @@ export function createServer(opts: ServerOptions): RunningServer {
   const copilot = new CopilotHost(opts.dataDir, providerSettings, (event) => hub.broadcast(event));
   copilot.useLog(log);
   copilot.useSkillsDir(opts.skillsDir);
+  copilot.useResearchSkillsDir(opts.researchSkillsDir);
   // The language a compaction summary is written in is the interface's, read when it is made.
   copilot.useLanguage(
     () =>
@@ -334,6 +341,7 @@ export function createServer(opts: ServerOptions): RunningServer {
     boundPort: () => listeningPort(server),
     providerSettings,
     copilot,
+    ...(opts.researchSkillsDir === undefined ? {} : { researchSkillsDir: opts.researchSkillsDir }),
     log,
     pageErrors: {
       ...opts.pageErrors,
@@ -423,6 +431,33 @@ export function createServer(opts: ServerOptions): RunningServer {
       }
       // A CLI write or a hand edit may make a pending Copilot replace/clear card obsolete (click time stays the authority).
       void copilot.revalidate("argument").catch(() => {});
+    },
+    // ADR 0017: a paper folder of the argument library changed on disk (the server's own PUT re-arrives here as
+    // "external" too — the page's refetch is idempotent). The folder is named by cite key; the Works that carry it are
+    // looked up now, `work_id: null` when none does (a stray folder) or the library cannot be read.
+    onArgumentLibraryChange: (keys) => {
+      const at = new Date().toISOString();
+      let works: ReturnType<typeof LibraryStore.load> | null = null;
+      try {
+        works = LibraryStore.load(paths);
+      } catch {
+        works = null;
+      }
+      for (const key of keys) {
+        const owners = works?.works.filter((w) => w.cite_key === key) ?? [];
+        if (owners.length === 0) {
+          hub.broadcast({ type: "argument.changed", cause: "external", work_id: null, key, at });
+        }
+        for (const owner of owners) {
+          hub.broadcast({
+            type: "argument.changed",
+            cause: "external",
+            work_id: owner.id,
+            key,
+            at,
+          });
+        }
+      }
     },
     // Stage 10: writer manuscripts/templates re-broadcast as writer.changed;
     // a templates-dir change carries cause:"template" without an id. The
@@ -577,6 +612,8 @@ export interface StartOptions {
   keychainProbe?: () => Promise<KeychainProbe>;
   /** The folder of the skills that ship with the program, found from the CLI entry (infra `bundledSkillsDir`); absent: none. */
   skillsDir?: string;
+  /** The pinned sci-skills copy that ships with the program, found from the CLI entry (infra `bundledResearchSkillsDir`); absent: none. */
+  researchSkillsDir?: string;
   /** The tutorial sample that ships with the program, found from the CLI entry (infra `bundledTutorialDir`); absent: none. */
   tutorialSampleDir?: string;
   /**
@@ -625,6 +662,9 @@ export async function startServer(
       mailWatch: true,
       ...(start.desktop === undefined ? {} : { host: start.desktop.host }),
       ...(start.skillsDir === undefined ? {} : { skillsDir: start.skillsDir }),
+      ...(start.researchSkillsDir === undefined
+        ? {}
+        : { researchSkillsDir: start.researchSkillsDir }),
       ...(start.tutorialSampleDir === undefined
         ? {}
         : { tutorialSampleDir: start.tutorialSampleDir }),

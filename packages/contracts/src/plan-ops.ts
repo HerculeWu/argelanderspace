@@ -247,7 +247,11 @@ export const CopilotOperationSchema = z
     label: z.string().optional(),
     warnings: z.array(z.string()).optional(),
     /** A deleted task can be restored until this instant (the Plan page's eight-second undo window). */
-    undo: z.object({ until: z.string() }).strict().optional(),
+    /**
+     * `startedAt` is when the window opened: the two windows differ in length (a task delete 6 s, a mail send 8 s), so the
+     * order of `until` is not the order the operations happened in.
+     */
+    undo: z.object({ until: z.string(), startedAt: z.string().optional() }).strict().optional(),
     /** A mail send in its undo window (Mail ticket 09): the panel offers the Mail page's own undo for it. */
     mailSend: z
       .object({ accountId: z.string().min(1).max(100), sendId: z.string().min(8).max(64) })

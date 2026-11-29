@@ -3,7 +3,7 @@
 // run that skips lifecycle scripts, so it cannot recurse into itself, and writes nothing.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkAgentPluginIn, checkPackContents } from "./pack-contents.mjs";
+import { checkAgentPluginIn, checkPackContents, checkSciSkillsIn } from "./pack-contents.mjs";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const r = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
@@ -18,6 +18,7 @@ if (r.error || r.status !== 0) {
 const problems = [
   ...checkPackContents(JSON.parse(r.stdout)[0].files.map((f) => f.path)),
   ...checkAgentPluginIn(appRoot.replace(/[\\/]$/, "")),
+  ...checkSciSkillsIn(appRoot.replace(/[\\/]$/, "")),
 ];
 if (problems.length > 0) {
   console.error(

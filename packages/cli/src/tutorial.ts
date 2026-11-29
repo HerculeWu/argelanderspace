@@ -25,6 +25,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_PORT, type TutorialProgress } from "@argelanderspace/contracts";
 import {
+  bundledResearchSkillsDir,
   bundledSkillsDir,
   bundledTutorialDir,
   configFilePath,
@@ -152,10 +153,12 @@ async function runTutorial(opts: TutorialOpts): Promise<void> {
   if (opts.port !== undefined) argv.push("--port", opts.port);
   if (webDist !== null) argv.push("--web-dist", webDist);
   const skillsDir = entry === null ? null : bundledSkillsDir(entry);
+  const researchSkillsDir = entry === null ? null : bundledResearchSkillsDir(entry);
   process.chdir(bound);
   const srv = await startServer(argv, {
     version: APP_VERSION,
     ...(skillsDir === null ? {} : { skillsDir }),
+    ...(researchSkillsDir === null ? {} : { researchSkillsDir }),
     tutorialSampleDir: sampleDir,
   });
   const shutdown = () => {

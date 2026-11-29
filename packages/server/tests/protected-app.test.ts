@@ -321,6 +321,7 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["POST", "/api/plans/undo"],
   ["PUT", "/api/plans"],
   ["PUT", "/api/works/:workId/argument-graph"],
+  ["PUT", "/api/works/:workId/argument"],
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],
   ["POST", "/api/writer/manuscripts/:id/numbering/refresh"],

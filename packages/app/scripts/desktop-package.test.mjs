@@ -12,7 +12,13 @@ import {
   SHELL_CRATE_LICENSE_ALLOWED,
   WITH_LICENSE_ALLOWED,
 } from "../../../scripts/license-allowlist.mjs";
-import { bundledTutorialDir, TUTORIAL_MARKER_FILE } from "../../infra/dist/index.js";
+import {
+  bundledResearchSkillsDir,
+  bundledSkillsDir,
+  bundledTutorialDir,
+  RESEARCH_SKILLS_MARKER,
+  TUTORIAL_MARKER_FILE,
+} from "../../infra/dist/index.js";
 import {
   cargoLicenseExpression,
   crateLicenseFiles,
@@ -34,6 +40,7 @@ import {
   nodeSignaturePlan,
   parseStrictArgs,
   preflightProblems,
+  RESEARCH_SKILLS_RESOURCE_DIR,
   RUNTIME_LICENSE_ALLOWED,
   releaseTagFor,
   releaseTagProblem,
@@ -115,6 +122,31 @@ test("the tutorial sample is a required resource: its marker and its notice (in-
     const files = sidecarRequiredFiles(target);
     assert.ok(files.includes("tutorial/argelanderspace-tutorial.json"), target);
     assert.ok(files.includes("tutorial/NOTICE.md"), target);
+  }
+});
+
+test("the pinned sci-skills are a required resource beside skills/, never in it, and infra finds them at RESEARCH_SKILLS_RESOURCE_DIR by its marker name (sci-skills-alignment ticket 02)", () => {
+  assert.equal(RESEARCH_SKILLS_RESOURCE_DIR, "sci-skills");
+  for (const target of ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"]) {
+    const files = sidecarRequiredFiles(target);
+    for (const f of ["PINNED.json", "LICENSE", "GLOSSARY.md", "skills/read-a-paper/SKILL.md"])
+      assert.ok(files.includes(`${RESEARCH_SKILLS_RESOURCE_DIR}/${f}`), `${target} ${f}`);
+    assert.ok(files.includes("sidecar/app/NOTICE.md"), target);
+    assert.ok(files.includes("skills/README.md"), target);
+  }
+  const res = mkdtempSync(join(tmpdir(), "aspace-desktop-research-res-"));
+  try {
+    const entry = join(res, "sidecar", "app", "dist", "bin.js");
+    const dir = join(res, RESEARCH_SKILLS_RESOURCE_DIR);
+    mkdirSync(join(res, "skills"), { recursive: true });
+    writeFileSync(join(res, "skills", "README.md"), "# guides\n");
+    mkdirSync(dir, { recursive: true });
+    assert.equal(bundledResearchSkillsDir(entry), null); // no marker
+    writeFileSync(join(dir, RESEARCH_SKILLS_MARKER), "{}");
+    assert.equal(bundledResearchSkillsDir(entry), dir);
+    assert.equal(bundledSkillsDir(entry), join(res, "skills"));
+  } finally {
+    rmSync(res, { recursive: true, force: true });
   }
 });
 
@@ -249,6 +281,14 @@ test("the sidecar's app dist leaves out dist/skills too: the package carries the
     assert.equal(keep(p), false, p);
   // Windows separators are folded the same way.
   assert.equal(sidecarAppDistFilter("C:\\r\\dist")("C:\\r\\dist\\skills\\README.md"), false);
+  // the npm build's dist/sci-skills is left out too: the package carries it once, at <resources>/sci-skills
+  for (const p of [
+    `${dist}/sci-skills`,
+    `${dist}/sci-skills/PINNED.json`,
+    `${dist}/sci-skills/skills/x`,
+  ])
+    assert.equal(keep(p), false, p);
+  assert.equal(keep(`${dist}/sci-skills-notes.txt`), true);
 });
 
 test("SPDX expressions: OR takes an allowed branch, AND needs both, WITH and unknown ids are not allowed", () => {

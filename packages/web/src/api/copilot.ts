@@ -1,4 +1,4 @@
-import type { CopilotConfirmationDecision, CopilotConversationList, CopilotResumeRequest, CopilotViewActionResult, ConversationModel, ConversationSnapshot, CopilotMessageRequest, PageContext } from "@argelanderspace/contracts";
+import type { SubsessionTranscript, CopilotConfirmationDecision, CopilotConversationList, CopilotResumeRequest, CopilotViewActionResult, ConversationModel, ConversationSnapshot, CopilotMessageRequest, PageContext } from "@argelanderspace/contracts";
 import { apiRequest, HttpError } from "./request";
 export class CopilotApiError extends HttpError { constructor(code: string, status = 0, body: unknown = null) { super(code, status, body); } }
 /** A failed answer is its body's `code` or `unavailable`, and so is an answer that is not JSON; a network failure or an abort passes through as is. */
@@ -27,3 +27,6 @@ export const compactConversation = (id: string) => request<{ status: "compacted"
 export const resumeConversation = (id: string, input: CopilotResumeRequest) => request<{ messageId: string; runId: string }>(`/conversations/${id}/resume`, "POST", input);
 export const decideConfirmation = (id: string, decision: CopilotConfirmationDecision) => request<{ status: "approved" | "declined" }>(`/confirmations/${id}`, "POST", decision);
 export const undoOperation = (conversationId: string, toolCallId: string, viewId: string) => request<{ status: "ok" | "noop"; rev: number }>(`/conversations/${conversationId}/operations/${encodeURIComponent(toolCallId)}/undo`, "POST", { viewId });
+
+/** One sub-session in full: its steps and the operations they made (read when the user opens its block). */
+export const fetchSubsession = (conversationId: string, subsessionId: string) => request<SubsessionTranscript>(`/conversations/${conversationId}/subsessions/${subsessionId}`);

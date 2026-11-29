@@ -52,6 +52,34 @@ function harness() {
 }
 const bytes = (entry: Entry | undefined) => JSON.stringify(entry?.data);
 
+describe("a sub-session's calls (sci-skills-alignment ticket 10)", () => {
+  const SUB = "44444444-4444-4444-8444-444444444444";
+  it("are written into the same journal, marked by the sub-session and with the call id it scopes; the conversation's own are not", () => {
+    const h = harness();
+    h.journal.port(h.loaded, "run-1", { id: SUB }).begin(begin("op-sub"));
+    h.journal.port(h.loaded, "run-1").begin(begin("op-main"));
+    const [sub, main] = h.journal.entries(h.loaded);
+    expect(sub).toMatchObject({
+      phase: "begin",
+      runId: "run-1",
+      subsession: SUB,
+      toolCallId: `sub:${SUB}:call-1`,
+    });
+    expect(main).not.toHaveProperty("subsession");
+    expect(main?.toolCallId).toBe("call-1");
+  });
+
+  it("keep the mark through their result", () => {
+    const h = harness();
+    const port = h.journal.port(h.loaded, "run-1", { id: SUB });
+    port.begin(begin("op-sub"));
+    port.done("op-sub", { ok: true }, operation);
+    const done = h.journal.entries(h.loaded).find((entry) => entry.phase === "done");
+    expect(done).toMatchObject({ subsession: SUB, toolCallId: `sub:${SUB}:call-1` });
+    expect(port.lookup("op-sub")).toMatchObject({ state: "done" });
+  });
+});
+
 describe("journal", () => {
   it("begin is saved durably before it returns, and a failed save leaves no entry and throws", () => {
     const h = harness();

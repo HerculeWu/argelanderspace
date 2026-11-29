@@ -1644,7 +1644,42 @@
         "add": "Add to the Shelf",
         "delete": "Delete a Shelf entry",
         "take": "Take from the Shelf"
+      },
+      "sci": {
+        "run_script": "Run a research script",
+        "run_script_write": "Run a research script that writes a file"
+      },
+      "subsession": {
+        "run": "Sub-session"
       }
+    },
+    "subsession": {
+      "title": "Sub-session",
+      "status": {
+        "running": "Running",
+        "waiting": "Waiting for you",
+        "completed": "Done",
+        "stopped": "Stopped",
+        "failed": "Failed",
+        "interrupted": "Interrupted"
+      },
+      "steps_one": "{{count}} step",
+      "steps_other": "{{count}} steps",
+      "brief": "Brief",
+      "process": "Steps",
+      "report": "Report",
+      "loading": "Reading the steps…",
+      "unavailable": "The steps of this sub-session could not be read.",
+      "noSteps": "No steps yet.",
+      "fromSubsession": "From the sub-session",
+      "failedNote": "The sub-session did not finish: {{reason}}",
+      "interruptedNote": "The service ended while it ran, so its result is unknown. It was not run again.",
+      "stoppedNote": "You stopped it before it finished.",
+      "lastText": "What it had written last",
+      "noReport": "It finished without writing a report.",
+      "noText": "It had written nothing.",
+      "paths": "Files named in the brief (only written into it; it reads them itself):",
+      "allowScope": "“Allow this session” applies to the whole Copilot session, including the main conversation's later runs."
     },
     "undo": {
       "restored": "Restored “{{title}}”",
@@ -3138,9 +3173,9 @@
         },
         "agent": {
           "title": "Give your agent the skills",
-          "intro": "Under “Command line & agents”, install the command-line tool, open the skills folder, and copy the six skills to your agent. The same guides serve the Copilot: your agent uses the command line, the Copilot uses its tools, and both do the same operations.",
+          "intro": "Under “Command line & agents”, install the command-line tool, open the skills folder, and copy the seven skills to your agent. The same guides serve the Copilot: your agent uses the command line, the Copilot uses its tools, and both do the same operations.",
           "prompt": "Read through the ArgelanderSpace skills folder and tell me what each skill can do",
-          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake",
+          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake · argelander-run-research-scripts",
           "introBrowser": "You already use the command-line tool: `argelanderspace tutorial` is it. The skills are in the repository; clone or download it, then copy them into your agent's skills folder. The same guides serve the Copilot: your agent uses the command line, the Copilot uses its tools, and both do the same operations.",
           "promptBrowser": "https://github.com/HerculeWu/argelanderspace/tree/main/skills"
         }
@@ -3373,9 +3408,9 @@
         },
         "agent": {
           "title": "The Copilot and external agents",
-          "intro": "The Copilot has all six skills built in: finding papers, ingesting, reading, searching across the library, argument graphs, and moving an existing project in. An external agent with the bundled skills (through the command line) does the same operations; in a move-in it can bring all the literature in, and the Plans and Tasks stay with the Copilot. “File and command permission” in the “Copilot” group of Settings decides whether the Copilot may read and write files and run commands.",
+          "intro": "The Copilot has all seven skills built in: finding papers, ingesting, reading, searching across the library, argument graphs, moving an existing project in, and running the research skills' scripts. An external agent with the bundled skills (through the command line) does the same operations; in a move-in it can bring all the literature in, and the Plans and Tasks stay with the Copilot. “File and command permission” in the “Copilot” group of Settings decides whether the Copilot may read and write files and run commands.",
           "prompt": "Read the current paper and summarize its End arguments",
-          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake"
+          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake · argelander-run-research-scripts"
         }
       },
       "intake": {

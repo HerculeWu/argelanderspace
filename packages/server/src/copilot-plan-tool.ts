@@ -356,7 +356,10 @@ async function requestDelete(
         const { removed, ...payload } = outcome as typeof outcome & { removed?: RemovedTask };
         const undo =
           outcome.ok && removed && context.taskDeleted
-            ? { until: context.taskDeleted({ toolCallId, planId: request.planId, removed }) }
+            ? {
+                startedAt: new Date().toISOString(),
+                until: context.taskDeleted({ toolCallId, planId: request.planId, removed }),
+              }
             : undefined;
         // A confirmed delete whose target changed under the user's click is an expired confirmation;
         // a direct task delete behaves like every other write (conflict: read again).

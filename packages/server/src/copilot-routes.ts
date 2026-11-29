@@ -74,6 +74,10 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
     return c.json(await copilot.create(model === null ? null : model.data), 201);
   });
   app.get("/conversations/:id", async (c) => c.json(await copilot.snapshot(c.req.param("id"))));
+  // One sub-session in full (its replies and their operations): read when the user opens it, never part of the snapshot.
+  app.get("/conversations/:id/subsessions/:subId", async (c) =>
+    c.json(await copilot.subsession(c.req.param("id"), c.req.param("subId")))
+  );
   app.put("/conversations/:id/model", async (c) => {
     const choice = ConversationModelSchema.safeParse(await c.req.json().catch(() => null));
     if (!choice.success) return c.json({ code: "invalid_input" }, 400);

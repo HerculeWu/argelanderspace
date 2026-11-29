@@ -1,0 +1,273 @@
+{
+  "upstream": "https://github.com/HerculeWu/sci-skills",
+  "commit": "46f4b764d11210612d61f95de9a911a776d15efb",
+  "plugin_version": "0.1.1",
+  "license": "CC-BY-NC-SA-4.0",
+  "note": "Verbatim copy of the upstream files listed here, from this commit; the workbench edits none of them. AGENTS.md is stored as UPSTREAM-AGENTS.md. This file is ours, not upstream's.",
+  "files": [
+    {
+      "path": "UPSTREAM-AGENTS.md",
+      "upstream_path": "AGENTS.md",
+      "bytes": 3407,
+      "sha256": "aa3ad1a6fe22795046ca3d7b0ed4fd9397353b00e5ddbef6d488c9769e09fba3"
+    },
+    {
+      "path": "GLOSSARY.md",
+      "upstream_path": "GLOSSARY.md",
+      "bytes": 6249,
+      "sha256": "787a2d6d245e97daf65bf7c3b22aaf5a38bbc27834f6028c3426d9cce3d45ac3"
+    },
+    {
+      "path": "LICENSE",
+      "upstream_path": "LICENSE",
+      "bytes": 20850,
+      "sha256": "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd"
+    },
+    {
+      "path": "docs/adr/0001-recompile-each-version.md",
+      "upstream_path": "docs/adr/0001-recompile-each-version.md",
+      "bytes": 747,
+      "sha256": "85810ed34b48d65662622e2cd13db7ae11dcccfdfecfc9ef431965d5179ff4b4"
+    },
+    {
+      "path": "docs/adr/0002-paper-argument-as-shared-json.md",
+      "upstream_path": "docs/adr/0002-paper-argument-as-shared-json.md",
+      "bytes": 863,
+      "sha256": "75079930a3d9b390913873a833721f94cc5d2fccee4a661df9f1a6d3357f030c"
+    },
+    {
+      "path": "docs/adr/0003-one-argument-per-defended-claim.md",
+      "upstream_path": "docs/adr/0003-one-argument-per-defended-claim.md",
+      "bytes": 1570,
+      "sha256": "95c0985c0a7e0ca748160c41147a9b6460c451b9c141ace81ba049aa7d8e6b56"
+    },
+    {
+      "path": "docs/adr/0004-read-papers-as-shared-json.md",
+      "upstream_path": "docs/adr/0004-read-papers-as-shared-json.md",
+      "bytes": 1271,
+      "sha256": "bf414a3d227efa5774e643b36a475a8867ae1e6669c096faf4da03e92a06ea36"
+    },
+    {
+      "path": "docs/adr/0005-proposals-as-own-json.md",
+      "upstream_path": "docs/adr/0005-proposals-as-own-json.md",
+      "bytes": 1542,
+      "sha256": "595bf45e444e1a3ed98ffb933e86a0c8cb35b41b350dba22bd7c9b65f5fef346"
+    },
+    {
+      "path": "skills/build-argument-library/SKILL.md",
+      "upstream_path": "skills/build-argument-library/SKILL.md",
+      "bytes": 3909,
+      "sha256": "67089d5981d466590b63862256a2642341961a0b6df91bd4098cdf5acc81eaa6"
+    },
+    {
+      "path": "skills/build-argument-library/merging.md",
+      "upstream_path": "skills/build-argument-library/merging.md",
+      "bytes": 3948,
+      "sha256": "10a8943325afdd0f4e943f6496e6adca72800b5512d1bf000035353093b0c941"
+    },
+    {
+      "path": "skills/build-argument-library/scripts/library.mjs",
+      "upstream_path": "skills/build-argument-library/scripts/library.mjs",
+      "bytes": 29125,
+      "sha256": "30695f6dd857fcc5795772193dc75631a07ad948c0640033537cc616a57cb8f3"
+    },
+    {
+      "path": "skills/build-paper-argument/SKILL.md",
+      "upstream_path": "skills/build-paper-argument/SKILL.md",
+      "bytes": 8472,
+      "sha256": "031cc7c33def9f8020b7040a9ed3edbec97540dc62ed36288713ad74a781222c"
+    },
+    {
+      "path": "skills/build-paper-argument/argument-output.md",
+      "upstream_path": "skills/build-paper-argument/argument-output.md",
+      "bytes": 7821,
+      "sha256": "033215723b7b2fed2f0fd4da023e2d256b79a5df3e13c5de096e7bc63292344e"
+    },
+    {
+      "path": "skills/build-paper-argument/schema/README.md",
+      "upstream_path": "skills/build-paper-argument/schema/README.md",
+      "bytes": 5339,
+      "sha256": "d263e36f70f1df509ea656a16b48b7295944a9fc8974e177b84b6fab409e8c7a"
+    },
+    {
+      "path": "skills/build-paper-argument/schema/argument.schema.json",
+      "upstream_path": "skills/build-paper-argument/schema/argument.schema.json",
+      "bytes": 5545,
+      "sha256": "36e68e11ebf8cb2bfdaf7abe859a0051a655b0855d3ef9c38bb3e4192e3e97a6"
+    },
+    {
+      "path": "skills/build-paper-argument/scripts/json-schema.mjs",
+      "upstream_path": "skills/build-paper-argument/scripts/json-schema.mjs",
+      "bytes": 4961,
+      "sha256": "8f374cc9e8e80da9b52c2b7646a5784a9dd0a9ac969080ca78d86cd5dc9ad716"
+    },
+    {
+      "path": "skills/build-paper-argument/scripts/paper-argument.mjs",
+      "upstream_path": "skills/build-paper-argument/scripts/paper-argument.mjs",
+      "bytes": 25020,
+      "sha256": "742ab3c1220a40394d8dea6f0b4301b5a78f8cc10962d1deddd57ce804b5081d"
+    },
+    {
+      "path": "skills/build-paper-argument/viewer.html",
+      "upstream_path": "skills/build-paper-argument/viewer.html",
+      "bytes": 109891,
+      "sha256": "5bd7226be27297a2edfdd993af48f0ee47e81ad46c5f9e234835183a7a12ad77"
+    },
+    {
+      "path": "skills/calibrate-to-library/SKILL.md",
+      "upstream_path": "skills/calibrate-to-library/SKILL.md",
+      "bytes": 6781,
+      "sha256": "31656ec5d20d67ba287fbe0ede6e6ebf5dd82e6f1ae7be50760ccf598010100f"
+    },
+    {
+      "path": "skills/calibrate-to-library/examples.md",
+      "upstream_path": "skills/calibrate-to-library/examples.md",
+      "bytes": 4314,
+      "sha256": "321fcee0c46ad156c8aa617dab06f0d8e508dd6537ebc29a9df6ed2125042b91"
+    },
+    {
+      "path": "skills/calibrate-to-library/outputs.md",
+      "upstream_path": "skills/calibrate-to-library/outputs.md",
+      "bytes": 2915,
+      "sha256": "4a86f6d7d25b964f687214e899b0d4fc279dbd7ee13595e3c5024a7dcb68b142"
+    },
+    {
+      "path": "skills/find-papers/SKILL.md",
+      "upstream_path": "skills/find-papers/SKILL.md",
+      "bytes": 5508,
+      "sha256": "5423197703af10b56910b9d93270166981c707e7c941b9103f7daeb8d6411c73"
+    },
+    {
+      "path": "skills/find-papers/scripts/ads.mjs",
+      "upstream_path": "skills/find-papers/scripts/ads.mjs",
+      "bytes": 10479,
+      "sha256": "1b53ab7c66057cc493de8d565cdc53b8c0b20e41d61c4f554ffcb6fbd601d4ee"
+    },
+    {
+      "path": "skills/implement-proposal/SKILL.md",
+      "upstream_path": "skills/implement-proposal/SKILL.md",
+      "bytes": 11736,
+      "sha256": "74bbe6ca7ce9ce3a6f511635f7ca5ef8e2e62fe5d355fbf886b6931b8cdaf621"
+    },
+    {
+      "path": "skills/implement-proposal/progress-format.md",
+      "upstream_path": "skills/implement-proposal/progress-format.md",
+      "bytes": 7633,
+      "sha256": "1f3d17c03e90ce9fe69dc6b18133352a14d4b47f490ddf19dbdd2c79d8135065"
+    },
+    {
+      "path": "skills/implement-proposal/scripts/progress.mjs",
+      "upstream_path": "skills/implement-proposal/scripts/progress.mjs",
+      "bytes": 18663,
+      "sha256": "5db37dc93b43f45f0bee36c86aadf699487b9255f1f34cb16f196d337ab55781"
+    },
+    {
+      "path": "skills/read-a-paper/SKILL.md",
+      "upstream_path": "skills/read-a-paper/SKILL.md",
+      "bytes": 7101,
+      "sha256": "b1241697de8ff3ee8e64d94eff8d56ecec01d871326cbf6adaf1da0a354fe64a"
+    },
+    {
+      "path": "skills/read-a-paper/argument-output.md",
+      "upstream_path": "skills/read-a-paper/argument-output.md",
+      "bytes": 7374,
+      "sha256": "d64d4824ba9855581dee1a62cd39ebb4bbf932660da06793f86a685cf7945b4a"
+    },
+    {
+      "path": "skills/read-a-paper/elements.md",
+      "upstream_path": "skills/read-a-paper/elements.md",
+      "bytes": 4020,
+      "sha256": "6ebfdf4b9602f5d7a7a9b7811f9cbe7281a59ea6d063f8bb860ed57dfbadf056"
+    },
+    {
+      "path": "skills/research-proposal/SKILL.md",
+      "upstream_path": "skills/research-proposal/SKILL.md",
+      "bytes": 11011,
+      "sha256": "99df8fbd414c93af3a60c7d0fc9cf5581f3e6ed8bcf880b93f5696021ac1ea9c"
+    },
+    {
+      "path": "skills/research-proposal/opening.md",
+      "upstream_path": "skills/research-proposal/opening.md",
+      "bytes": 2523,
+      "sha256": "c9bde7c98980cd18a7e4ff74d4e9e999923962a6d20ba174c3e4701d52d5d204"
+    },
+    {
+      "path": "skills/research-proposal/proposal-output.md",
+      "upstream_path": "skills/research-proposal/proposal-output.md",
+      "bytes": 8784,
+      "sha256": "d339d8dc8f70f961a058df79435b95e90f05502d8ed2bfbc89ffccf84c1f4988"
+    },
+    {
+      "path": "skills/research-proposal/schema/proposal.schema.json",
+      "upstream_path": "skills/research-proposal/schema/proposal.schema.json",
+      "bytes": 5833,
+      "sha256": "303a59d035f654c9c6aa12cae5d83009f8eb91a1200dc080ea0ce2ac69c56f36"
+    },
+    {
+      "path": "skills/research-proposal/scripts/proposal.mjs",
+      "upstream_path": "skills/research-proposal/scripts/proposal.mjs",
+      "bytes": 18929,
+      "sha256": "68fb99b8ee137bfae20797f245bd41ce9c550a21ecd191a08f3dceda9d4c8507"
+    },
+    {
+      "path": "skills/research-proposal/short.md",
+      "upstream_path": "skills/research-proposal/short.md",
+      "bytes": 1834,
+      "sha256": "789f6822886053b57ade494d2ba9397f71547384e7559e6397d5f70e11aa6a99"
+    },
+    {
+      "path": "skills/research-proposal/table.md",
+      "upstream_path": "skills/research-proposal/table.md",
+      "bytes": 2471,
+      "sha256": "87c7ac43d0ac294e4a57cc77bd807b537b132b583888713517a63cd9f61b2727"
+    },
+    {
+      "path": "skills/write-paper/SKILL.md",
+      "upstream_path": "skills/write-paper/SKILL.md",
+      "bytes": 7109,
+      "sha256": "f1dbd1194b2ea59fabb6eb89935196ae1f222c66591dba79c2ace6b0ca559ae5"
+    },
+    {
+      "path": "skills/write-paper/calibrator-brief.md",
+      "upstream_path": "skills/write-paper/calibrator-brief.md",
+      "bytes": 4703,
+      "sha256": "153c93b11868c3515b4da2773550bbac379ee0f3e41eb2758a33e6828c2606bd"
+    },
+    {
+      "path": "skills/write-paper/outline-brief.md",
+      "upstream_path": "skills/write-paper/outline-brief.md",
+      "bytes": 8002,
+      "sha256": "b83d8bbc5e55daa4ea051f3bf88fa4e5b7db1d2cdab5b80a32c2cd3d9dc5619f"
+    },
+    {
+      "path": "skills/write-paper/paper-md.md",
+      "upstream_path": "skills/write-paper/paper-md.md",
+      "bytes": 2113,
+      "sha256": "1284d4fb051cdf86e5a1ca2e9fafdc35af2d8136467b3cec1b7cb62b3e041272"
+    },
+    {
+      "path": "skills/write-paper/referee-brief.md",
+      "upstream_path": "skills/write-paper/referee-brief.md",
+      "bytes": 1647,
+      "sha256": "4bd2d8e8f0bc25834eec366a8c9a6befe5d5f13d2603cef6370b9cabd25d631b"
+    },
+    {
+      "path": "skills/write-paper/scripts/paper.mjs",
+      "upstream_path": "skills/write-paper/scripts/paper.mjs",
+      "bytes": 29531,
+      "sha256": "aa319e82bf63220a9e60f856a4238d6f0d146cffd91c0fbd62e6e7172ad5f0d4"
+    },
+    {
+      "path": "skills/write-paper/sources.md",
+      "upstream_path": "skills/write-paper/sources.md",
+      "bytes": 4608,
+      "sha256": "942a91d9189147545f376f22ca12f88346f20a1f098a0b56a12bcdddb9bcc856"
+    },
+    {
+      "path": "skills/write-paper/text-brief.md",
+      "upstream_path": "skills/write-paper/text-brief.md",
+      "bytes": 5672,
+      "sha256": "c5deb3772b407c196d539d08cb544a54ef8b16cfa9ee1eae66baa5c357341783"
+    }
+  ]
+}

@@ -29,7 +29,7 @@ import type {
   FileToolAllowClass,
   OperationConfirmation,
 } from "@argelanderspace/contracts";
-import { OPERATION_CONFIRMATION_TYPE } from "@argelanderspace/contracts";
+import { OPERATION_CONFIRMATION_TYPE, subsessionCallId } from "@argelanderspace/contracts";
 import {
   type ConfirmationKind,
   type ConfirmationKinds,
@@ -138,15 +138,26 @@ export class ConfirmationLifecycle<L extends ConfirmationSubject> {
     return began ? null : "expired";
   }
 
-  /** The port the `plan` tool asks. The tool gets only the user's decision back; it holds no id and no way to answer. */
-  port(loaded: L, state: ConfirmationRun): ConfirmationPort {
+  /**
+   * The port the `plan` tool asks. The tool gets only the user's decision back; it holds no id and no way to answer.
+   * A sub-session's port (`sub` given) is the same port of the same run: its cards are the conversation's cards, shown to
+   * the real user, ended by the same Stop, and marked with the sub-session they come from; the call ids they carry are
+   * scoped by it.
+   */
+  port(loaded: L, state: ConfirmationRun, sub?: { id: string }): ConfirmationPort {
     return {
-      request: (entry) => {
+      request: (asked) => {
         if (state.stopRequested || this.host.isClosed())
           return Promise.resolve({ outcome: "expired", reason: "stopped" } as const);
+        const entry = sub
+          ? { ...asked, toolCallId: subsessionCallId(sub.id, asked.toolCallId) }
+          : asked;
         const kind = this.kindOf(entry.action);
         // Made in memory only: the card is registered and shown after its record is saved.
-        const confirmation = confirmationCard(kind, randomUUID(), state.runId, entry);
+        const confirmation = {
+          ...confirmationCard(kind, randomUUID(), state.runId, entry),
+          ...(sub ? { subsession: sub.id } : {}),
+        } as CopilotConfirmation;
         // Saved before the card exists: whatever the user sees can be explained by the record after a restart.
         this.host.durableAppend(
           loaded,

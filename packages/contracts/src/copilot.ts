@@ -13,6 +13,7 @@ import {
   CopilotWriteFileConfirmationSchema,
   FILE_TOOL_CONFIRMATION_ACTIONS,
 } from "./copilot-file-tools.js";
+import type { SubsessionSummary } from "./copilot-subsession.js";
 import {
   type DiscoveryContextSummary,
   DiscoveryContextSummarySchema,
@@ -796,6 +797,14 @@ export interface ConversationSnapshot {
   live?: CopilotLive | null;
   /** Confirmations the user can act on now (this service instance only; a restart revives none). */
   confirmations: CopilotConfirmation[];
+  /** The conversation's sub-sessions, oldest first (absent in a snapshot of a service that predates them). */
+  subsessions?: SubsessionSummary[];
+  /**
+   * The operations of the sub-sessions that can still be undone (a task delete inside its window, a mail send inside its
+   * 8 seconds and a minute after for what became of it), with their scoped ids: the panel offers them beside the
+   * conversation's own, however the sub-session's block is folded.
+   */
+  subsessionUndo?: CopilotOperation[];
   stream: string;
   eventCursor: EventCursor;
 }
@@ -931,6 +940,8 @@ export const OperationJournalSchema = z
     operationId: z.string().min(1).max(200),
     toolCallId: z.string().min(1),
     runId: CopilotIdSchema,
+    /** Set for a call made inside a sub-session of this run (its id); its `toolCallId` is scoped by it. */
+    subsession: z.string().uuid().optional(),
     action: z.string(),
     hash: z.string(),
     object: z

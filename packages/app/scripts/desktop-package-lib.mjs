@@ -160,6 +160,15 @@ export const SHELL_NOTICES_FILE = "THIRD-PARTY-SHELL-NOTICES.txt";
 export const TUTORIAL_RESOURCE_DIR = "tutorial";
 
 /**
+ * The pinned sci-skills copy in the resource directory (sci-skills-alignment ticket 02): desktop-sidecar.mjs copies the
+ * repository's sci-skills/ here whole, beside skills/ (never inside it: skills/ is the operation guides, the folder
+ * "show the skills folder" opens), and infra `bundledResearchSkillsDir` finds it from the packaged CLI entry
+ * (`<resources>/sci-skills`). Kept here for the same reason as the tutorial's name; desktop-package.test.mjs checks that
+ * infra finds the folder at exactly this resource directory.
+ */
+export const RESEARCH_SKILLS_RESOURCE_DIR = "sci-skills";
+
+/**
  * The files a sidecar must have, relative to the bundle's resource directory: the Node runtime and its license; the
  * app's build (CLI bundle, PDFium worker, page resources, argelander.sty, notices) with its package.json (version, module type) and
  * license; PDFium's WASM and the keychain module's native file in the dependency directory with its notices; the skills;
@@ -172,6 +181,7 @@ export function sidecarRequiredFiles(target) {
     "sidecar/node/LICENSE",
     "sidecar/app/package.json",
     "sidecar/app/LICENSE",
+    "sidecar/app/NOTICE.md",
     "sidecar/app/dist/bin.js",
     "sidecar/app/dist/argelander.sty",
     "sidecar/app/dist/pdfium-worker.js",
@@ -191,6 +201,13 @@ export function sidecarRequiredFiles(target) {
     "sidecar/app/licenses/runtime-licenses.json",
     "sidecar/sidecar-manifest.json",
     "skills/README.md",
+    // The pinned sci-skills (CC BY-NC-SA 4.0): its marker (what bundledResearchSkillsDir looks for), its license, the
+    // glossary and one skill and its schema, so a copy that lost its folders fails the assembly.
+    `${RESEARCH_SKILLS_RESOURCE_DIR}/PINNED.json`,
+    `${RESEARCH_SKILLS_RESOURCE_DIR}/LICENSE`,
+    `${RESEARCH_SKILLS_RESOURCE_DIR}/GLOSSARY.md`,
+    `${RESEARCH_SKILLS_RESOURCE_DIR}/skills/read-a-paper/SKILL.md`,
+    `${RESEARCH_SKILLS_RESOURCE_DIR}/skills/build-paper-argument/schema/argument.schema.json`,
     SHELL_NOTICES_FILE,
     `${TUTORIAL_RESOURCE_DIR}/argelanderspace-tutorial.json`,
     `${TUTORIAL_RESOURCE_DIR}/NOTICE.md`,
@@ -224,15 +241,18 @@ export function tutorialCacheEntries(root, list) {
 }
 
 /**
- * The cpSync filter for packages/app/dist → sidecar/app/dist: everything but dist/tutorial and dist/skills (the npm
- * build's copies of the sample, ticket 16, and of the skills, project-intake ticket 12). The desktop package carries
- * each once, at the resource directory's tutorial/ and skills/, which is where bundledTutorialDir and bundledSkillsDir
+ * The cpSync filter for packages/app/dist → sidecar/app/dist: everything but dist/tutorial, dist/skills and
+ * dist/sci-skills (the npm build's copies of the sample, ticket 16, of the skills, project-intake ticket 12, and of the
+ * pinned sci-skills, sci-skills-alignment ticket 02). The desktop package carries each once, at the resource directory's
+ * tutorial/, skills/ and sci-skills/, which is where bundledTutorialDir, bundledSkillsDir and bundledResearchSkillsDir
  * look in the packaged layout; a second copy under dist/ would only be dead weight.
  */
 export function sidecarAppDistFilter(distRoot) {
   const slash = (p) => p.replaceAll("\\", "/");
   const root = slash(distRoot).replace(/\/+$/, "");
-  const skips = [TUTORIAL_RESOURCE_DIR, "skills"].map((d) => `${root}/${d}`);
+  const skips = [TUTORIAL_RESOURCE_DIR, "skills", RESEARCH_SKILLS_RESOURCE_DIR].map(
+    (d) => `${root}/${d}`
+  );
   return (src) => {
     const p = slash(src);
     return !skips.some((skip) => p === skip || p.startsWith(`${skip}/`));

@@ -34,7 +34,7 @@ type Registry = typeof import("../src/copilot-tool-registry.js");
 type Gates = Parameters<Registry["promptSwitches"]>[0];
 type Deps = Parameters<Registry["assembleRunTools"]>[0]["deps"];
 
-const CAPS = ["library", "reader", "writer", "text", "mail", "argument", "shelf"] as const;
+const CAPS = ["library", "reader", "writer", "text", "mail", "argument", "shelf", "sci"] as const;
 type Cap = (typeof CAPS)[number];
 type Permission = "off" | "ask" | "auto";
 const SHARED = ["admitting", "track", "runId", "journal", "confirm"] as const;
@@ -48,6 +48,8 @@ const BUSINESS = [
   "mail",
   "argument",
   "shelf",
+  "sci",
+  "subsession",
 ] as const;
 
 const subsets = (): Cap[][] =>
@@ -97,6 +99,7 @@ function fakeDeps(): Deps {
     wrote: vi.fn(),
     fileAllow: vi.fn(() => false),
     fileLifecycle: { started: vi.fn(), ended: vi.fn() },
+    subsession: vi.fn(async () => ({ kind: "refused" as const, reason: "nested" as const })),
   };
 }
 function fakeLoader() {
@@ -129,6 +132,10 @@ function expectedNames(
     ...(mail === "on" && has("mail") ? ["mail"] : []),
     ...(has("argument") ? ["argument"] : []),
     ...(has("shelf") ? ["shelf"] : []),
+    // the sci tool follows the file tools' permission: no file tools, or `off`, and it is not offered either
+    ...(has("sci") && files && files.permission !== "off" ? ["sci"] : []),
+    // the sub-session tool is offered wherever the conversation has its tools (never inside a sub-session)
+    "subsession",
     ...(files ? fileToolNames(files.permission, files.platform ?? process.platform) : []),
   ];
 }
@@ -209,7 +216,7 @@ describe("the matrix: capability × mail state × file permission × platform", 
           loader: fakeLoader().loader,
           hasSkills: () => true,
         });
-        expect(run.toolNames.slice(3)).toEqual(fileToolNames(permission, platform));
+        expect(run.toolNames.slice(4)).toEqual(fileToolNames(permission, platform));
         // read once while building (createFileTools); the prompt has not been asked for yet
         expect(read).toHaveBeenCalledTimes(1);
       }
@@ -231,6 +238,7 @@ describe("the matrix: capability × mail state × file permission × platform", 
       text: false,
       mail: false,
       argument: false,
+      subsession: false,
     });
     expect(calls[0]?.files()).toBeUndefined();
     expect(footprintTools({ workbench: undefined, mailMount: "off" })).toEqual({
@@ -246,12 +254,72 @@ describe("the matrix: capability × mail state × file permission × platform", 
       text: false,
       mail: true,
       argument: false,
+      subsession: true,
     });
     for (const mailMount of ["off", "unavailable"] as const)
       expect(promptSwitches({ workbench: wb, mailMount }).mail).toBe(false);
     expect(
       promptSwitches({ workbench: workbench(["text", "argument"]).wb, mailMount: "off" })
-    ).toEqual({ writer: false, text: true, mail: false, argument: true });
+    ).toEqual({ writer: false, text: true, mail: false, argument: true, subsession: true });
+  });
+});
+
+describe("the tools of a sub-session", () => {
+  test("are the conversation's tools without the tool that starts a sub-session: nesting does not exist at the tool level", () => {
+    for (const permission of [undefined, "off", "ask", "auto"] as const) {
+      const files = permission ? { permission } : undefined;
+      const { wb } = workbench([...CAPS], files);
+      const main = assembleRunTools({
+        gates: { workbench: wb, mailMount: "on" },
+        host: sharedHost(),
+        deps: fakeDeps(),
+        loader: fakeLoader().loader,
+        hasSkills: () => true,
+      });
+      const { loader, calls } = fakeLoader();
+      const sub = assembleRunTools({
+        gates: { workbench: wb, mailMount: "on", inSubsession: true },
+        host: sharedHost(),
+        deps: fakeDeps(),
+        loader,
+        hasSkills: () => true,
+      });
+      expect(main.toolNames).toContain("subsession");
+      expect(sub.toolNames).not.toContain("subsession");
+      expect(sub.toolNames).toEqual(main.toolNames.filter((name) => name !== "subsession"));
+      expect(sub.session.customTools.map(nameOf)).toEqual(sub.toolNames);
+      // the instruction of a sub-session does not describe a tool it does not have
+      expect(calls[0]?.switches).toMatchObject({ subsession: false });
+      expect(
+        footprintTools({ workbench: wb, mailMount: "on", inSubsession: true }).tools.map(nameOf)
+      ).not.toContain("subsession");
+    }
+  });
+
+  test("the tool's own entry refuses when asked from inside a sub-session (the second lock)", async () => {
+    const { wb } = workbench([]);
+    const entry = TOOL_TABLE.find((candidate) => candidate.id === "subsession");
+    if (!entry) throw new Error("no subsession entry");
+    const deps = fakeDeps();
+    const start = (deps.subsession as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      kind: "refused",
+      reason: "nested",
+    });
+    const tool = entry.create(
+      contextOf(entry, sharedHost(), deps, { workbench: wb, loader: fakeLoader().made as never })
+    ).tools[0];
+    const result = await tool?.execute(
+      "call-1",
+      { action: "run", brief: "read the paper" } as never,
+      undefined as never,
+      undefined as never,
+      undefined as never
+    );
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(((result?.content ?? [])[0] as { text: string }).text)).toMatchObject({
+      ok: false,
+      status: "rejected",
+    });
   });
 });
 
@@ -365,6 +433,8 @@ describe("what each tool is given", () => {
     mail: SHARED,
     argument: SHARED,
     shelf: SHARED,
+    sci: SHARED,
+    subsession: SHARED,
     files: ["admitting", "track", "confirm"],
   };
 
@@ -390,7 +460,7 @@ describe("what each tool is given", () => {
       expect(typeof context.admitting, entry.id).toBe("function");
       if (context.track === host.track) tracked.push(entry.id);
     }
-    // the seven tools whose work a terminal run state waits for all hand it to the one track (one state.inflight)
+    // the tools whose work a terminal run state waits for all hand it to the one track (one state.inflight)
     expect(tracked).toEqual([
       "plan",
       "library",
@@ -399,6 +469,8 @@ describe("what each tool is given", () => {
       "mail",
       "argument",
       "shelf",
+      "sci",
+      "subsession",
       "files",
     ]);
   });
@@ -494,6 +566,10 @@ describe("what each tool is given", () => {
     expect(shelf.shelf).toBe(wb.shelf);
     expect("viewAction" in shelf).toBe(false);
 
+    const sci = of("sci");
+    expect(sci.sci).toBe(wb.sci);
+    expect("viewAction" in sci).toBe(false);
+
     const files = of("files");
     expect(files.cwd).toBe("/work/project");
     expect(files.permission).toBe(permission);
@@ -527,7 +603,7 @@ describe("the shelf tool is the same in every project (shelf ticket 07, tutorial
         loader: fakeLoader().loader,
         hasSkills: () => false,
       }).toolNames;
-    expect(names()).toEqual(["plan", "workspace", "library", "shelf"]);
+    expect(names()).toEqual(["plan", "workspace", "library", "shelf", "subsession"]);
     expect(footprintTools({ workbench: wb, mailMount: "off" }).tools.map(nameOf)).toContain(
       "shelf"
     );

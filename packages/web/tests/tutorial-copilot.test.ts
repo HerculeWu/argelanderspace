@@ -184,10 +184,10 @@ describe("the agent cards name the skills the repository ships", () => {
         for (const m of prompt.matchAll(/argelander-[a-z-]+/g)) expect(skill, id).toContain(m[0]);
       }
     });
-    it(`0.A lists all six shipped skills; 8.A the Copilot's, which is all six (${locale})`, () => {
+    it(`0.A lists all seven shipped skills; 8.A the Copilot's, which is all seven (${locale})`, () => {
       const steps = stepsOf(locale);
       expect(new Set(card(steps, "prepare.agent").skill?.match(/argelander-[a-z-]+/g))).toEqual(SHIPPED);
-      // The Copilot loads every bundled skill (no allow-list since release-0.2 ticket 12), so its card lists the same six.
+      // The Copilot loads every bundled skill (no allow-list since release-0.2 ticket 12), so its card lists the same seven.
       expect(new Set(card(steps, "copilot.agent").skill?.match(/argelander-[a-z-]+/g))).toEqual(SHIPPED);
     });
   }

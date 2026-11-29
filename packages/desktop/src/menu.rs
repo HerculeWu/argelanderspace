@@ -29,6 +29,8 @@ pub struct MenuText {
     pub about: &'static str,
     pub about_title: &'static str,
     pub version: &'static str,
+    /// The licence sentence under the version in the about dialog (display text only; the facts are in NOTICE.md).
+    pub license_note: &'static str,
     pub ok: &'static str,
 }
 
@@ -49,6 +51,8 @@ impl MenuText {
                 about: "关于 ArgelanderSpace",
                 about_title: "关于 ArgelanderSpace",
                 version: "版本",
+                license_note:
+                    "以 MIT 协议分发；随包的 sci-skills 副本遵循 CC BY-NC-SA 4.0（见 NOTICE.md）。",
                 ok: "好",
             },
             Language::English => MenuText {
@@ -65,15 +69,21 @@ impl MenuText {
                 about: "About ArgelanderSpace",
                 about_title: "About ArgelanderSpace",
                 version: "Version",
+                license_note:
+                    "MIT license; the bundled sci-skills copy is CC BY-NC-SA 4.0 (see NOTICE.md).",
                 ok: "OK",
             },
         }
     }
 
-    /// The about dialog's body: the name, then the version (packages/app/package.json, as the CLI's `--version`). The
-    /// dialog's title ("About ArgelanderSpace") is not repeated in it (user ruling 2, desktop-app ticket 21).
+    /// The about dialog's body: the name, then the version (packages/app/package.json, as the CLI's `--version`) and
+    /// a licence sentence below it (sci-skills-alignment ticket 02). The dialog's title ("About ArgelanderSpace") is
+    /// not repeated in it (user ruling 2, desktop-app ticket 21).
     pub fn about_body(&self, version: &str) -> (&'static str, String) {
-        ("ArgelanderSpace", format!("{} {version}", self.version))
+        (
+            "ArgelanderSpace",
+            format!("{} {version}\n\n{}", self.version, self.license_note),
+        )
     }
 }
 
@@ -270,16 +280,24 @@ mod tests {
     #[test]
     fn labels_are_literal_and_both_languages_say_the_version() {
         assert_eq!(literal("R&D — ~/p/R&D"), "R&&D — ~/p/R&&D");
-        // The body is the name and the version only: the title is not repeated in it.
+        // The body is the name, the version and a licence sentence: the title is not repeated in it.
         let zh = MenuText::of(Language::Chinese);
         assert_eq!(
             zh.about_body("0.1.0"),
-            ("ArgelanderSpace", "版本 0.1.0".to_string())
+            (
+                "ArgelanderSpace",
+                "版本 0.1.0\n\n以 MIT 协议分发；随包的 sci-skills 副本遵循 CC BY-NC-SA 4.0（见 NOTICE.md）。"
+                    .to_string()
+            )
         );
         assert!(!zh.about_body("0.1.0").1.contains(zh.about_title));
         assert_eq!(
             MenuText::of(Language::English).about_body("0.1.0"),
-            ("ArgelanderSpace", "Version 0.1.0".to_string())
+            (
+                "ArgelanderSpace",
+                "Version 0.1.0\n\nMIT license; the bundled sci-skills copy is CC BY-NC-SA 4.0 (see NOTICE.md)."
+                    .to_string()
+            )
         );
         assert_eq!(
             (zh.quit, MenuText::of(Language::English).quit),

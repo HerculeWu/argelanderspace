@@ -7,11 +7,15 @@
  * system prompt: they cost the window nothing until the model asks for one (the `text` tool's `load_instruction`),
  * and then the loader hands over exactly the version this application ships. Nothing is discovered from a file system, the
  * environment or the working directory, so no `.pi`, AGENTS file or skill directory of the machine can reach a
- * session (spec §8.1), and the instruction is part of the bundle rather than a loose asset. The ONE place a skill
- * comes from is the bundled skills folder (`bundledSkillsDir`, the folder the desktop app's "show the skills folder"
- * opens); it is read only here, and only when the file tools are on (a skill is read with the `read` tool).
+ * session (spec §8.1), and the instruction is part of the bundle rather than a loose asset. Two places a skill comes
+ * from, both shipped with the application and both read only here, and only when the file tools are on (a skill is read
+ * with the `read` tool): the bundled skills folder (`bundledSkillsDir`, the operation guides; the folder the desktop
+ * app's "show the skills folder" opens) and the pinned sci-skills copy (`bundledResearchSkillsDir`, the research
+ * method, sci-skills-alignment ticket 02). They are listed apart in the prompt.
  */
 
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type LoadSkillsResult,
   loadSkillsFromDir,
@@ -28,6 +32,92 @@ import { PDF_TRANSCRIPTION_INSTRUCTION } from "./copilot-transcription-instructi
 export function loadBundledSkills(dir: string | null | undefined): LoadSkillsResult {
   if (!dir) return { skills: [], diagnostics: [] };
   return loadSkillsFromDir({ dir, source: "bundled" });
+}
+
+/**
+ * The research skills (sci-skills, pinned: sci-skills-alignment ticket 02, ADR 0016) of the copy that ships with the
+ * application, `root` being its folder (infra `bundledResearchSkillsDir`: upstream's layout, the skills in `skills/`).
+ * Nothing else is looked at; no folder, no skills. Pi marks a skill whose front matter says
+ * `disable-model-invocation: true` and leaves it out of the model's list: only the user starts those.
+ */
+export function loadResearchSkills(root: string | null | undefined): LoadSkillsResult {
+  if (!root) return { skills: [], diagnostics: [] };
+  return loadSkillsFromDir({ dir: join(root, "skills"), source: "research" });
+}
+
+/** The file of the pinned copy that holds the method's vocabulary, beside its `skills/` folder. */
+export const RESEARCH_GLOSSARY_FILE = "GLOSSARY.md";
+/** The most bytes of the vocabulary taken; the pinned file is a few kilobytes. */
+const GLOSSARY_MAX_BYTES = 200 * 1024;
+
+/**
+ * The research method's vocabulary (`sci-skills/GLOSSARY.md` of the pinned copy, `root` being its folder) as a block of
+ * text to put into a context, or null when the copy or the file is not there or cannot be read. The text is the file
+ * as shipped, never edited; the block says where it comes from. A sub-session starts with it (sci-skills-alignment
+ * ticket 10, spec Q17); a conversation that starts a research skill gets it through this same function.
+ */
+export function researchGlossaryBlock(root: string | null | undefined): string | null {
+  if (!root) return null;
+  try {
+    const file = join(root, RESEARCH_GLOSSARY_FILE);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > GLOSSARY_MAX_BYTES) return null;
+    const text = readFileSync(file, "utf8").trim();
+    if (!text) return null;
+    return `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${text}\n</research_glossary>`;
+  } catch {
+    return null;
+  }
+}
+
+const escapeXml = (text: string) =>
+  text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
+/**
+ * How the model is told to run a research skill's scripts. With the `sci` tool (offered where the program has the bundled
+ * copy) it gives the script's name and command; the skills' own `node <skill-dir>/scripts/…` lines are not run from
+ * `bash`, because the desktop package's Node is not on `PATH` and the application does not change it (sci-skills-alignment
+ * ticket 03). Without the tool, nothing can run them and the model is told to say so.
+ */
+const RESEARCH_SCRIPTS_SENTENCE = {
+  runnable:
+    "Run a skill's scripts with the sci tool (action run_script, or run_script_write for library merge, progress init and proposal convert): give the script's name (the file name without .mjs, e.g. `library`), its command, and the rest of the line as args, e.g. library check papers/x; never node <skill-dir>/scripts/…, which cannot be run here. find-papers' ads.mjs is not run: search ADS with the library tool's search_ads.",
+  not_runnable:
+    "Their scripts are not run from the Copilot in this version: say so when a step needs one.",
+} as const;
+
+/**
+ * The listing of the research skills in the system prompt, apart from Pi's own `<available_skills>` block (the
+ * operation guides): the model-invocable ones only, as name, description and file location, under a short paragraph.
+ * Empty when there is none to list. The glossary is not in it: a skill points the model to `GLOSSARY.md` itself.
+ */
+export function formatResearchSkillsForPrompt(
+  skills: LoadSkillsResult["skills"],
+  scriptsRunnable = false
+): string {
+  const visible = skills.filter((skill) => !skill.disableModelInvocation);
+  if (visible.length === 0) return "";
+  const lines = [
+    "",
+    "",
+    `The research skills below are the sci-skills method, one fixed copy that ships with the application and is never edited; they are apart from the application's own skills, which are listed separately. Read a skill's file with the read tool when the task matches its description, and resolve its relative paths against the skill's folder (the folder above them holds GLOSSARY.md). ${RESEARCH_SCRIPTS_SENTENCE[scriptsRunnable ? "runnable" : "not_runnable"]} Skills that only the user starts are not listed.`,
+    "",
+    "<research_skills>",
+  ];
+  for (const skill of visible) {
+    lines.push("  <skill>");
+    lines.push(`    <name>${escapeXml(skill.name)}</name>`);
+    lines.push(`    <description>${escapeXml(skill.description)}</description>`);
+    lines.push(`    <location>${escapeXml(skill.filePath)}</location>`);
+    lines.push("  </skill>");
+  }
+  lines.push("</research_skills>");
+  return lines.join("\n");
 }
 
 export interface AppInstruction {
@@ -60,6 +150,10 @@ export function createApplicationResourceLoader(options: {
   systemPrompt: () => string;
   /** The bundled skills this session lists (`loadBundledSkills`); none when absent. */
   skills?: () => LoadSkillsResult;
+  /** The research skills this session lists (`loadResearchSkills`), in a block of their own after the base prompt. */
+  researchSkills?: () => LoadSkillsResult;
+  /** Whether the `sci` tool is offered to this session: what the research skills' block says about their scripts. */
+  researchScripts?: boolean;
   /** Throws what a session would when asked to extend its resources (nothing may add any). */
   refuseExtension: () => never;
 }): ApplicationResourceLoader {
@@ -71,7 +165,12 @@ export function createApplicationResourceLoader(options: {
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: options.systemPrompt,
+    getSystemPrompt: () =>
+      options.systemPrompt() +
+      formatResearchSkillsForPrompt(
+        options.researchSkills?.().skills ?? [],
+        options.researchScripts === true
+      ),
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [],
     getAppendSystemPromptSources: () => [],

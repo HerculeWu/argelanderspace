@@ -22,8 +22,19 @@ export function MailSummary({ summary }: { summary: MailContextSummary }) {
  * shown as not sent.
  */
 export function MailSendUndo({ operations }: { operations: CopilotOperation[] }) {
+  // Every send still inside its window (or a minute after it) keeps its own bar, oldest first: sends from the conversation and its sub-sessions can overlap.
+  const shown = sortByUndoStart(operations).filter((o) => o.mailSend && o.undo && Date.parse(o.undo.until) > Date.now() - 60_000);
+  return <>{shown.map((op) => <MailSendUndoItem key={op.id} op={op} />)}</>;
+}
+
+/** The order the undo windows opened in (oldest first); `until` alone is not that order, as a send's window (8 s) and a task delete's (6 s) differ. */
+export function sortByUndoStart(operations: CopilotOperation[]): CopilotOperation[] {
+  const start = (o: CopilotOperation) => Date.parse(o.undo?.startedAt ?? o.undo?.until ?? "") || 0;
+  return operations.map((o, index) => ({ o, index })).sort((a, b) => start(a.o) - start(b.o) || a.index - b.index).map(({ o }) => o);
+}
+
+function MailSendUndoItem({ op }: { op: CopilotOperation }) {
   const { t } = useTranslation();
-  const op = [...operations].reverse().find((o) => o.mailSend && o.undo && Date.parse(o.undo.until) > Date.now() - 60_000);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const [views, setViews] = useState<SendView[]>([]);
   const [busy, setBusy] = useState(false);

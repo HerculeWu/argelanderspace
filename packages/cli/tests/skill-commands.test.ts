@@ -45,6 +45,7 @@ test("the guides carry real commands, so the check above is not vacuous", () => 
     "argelander-find-papers",
     "argelander-argument-graph",
     "argelander-project-intake",
+    "argelander-run-research-scripts",
   ]) {
     const file = join(SKILLS, name, "SKILL.md");
     expect(existsSync(file), name).toBe(true);

@@ -29,6 +29,7 @@ import { dirname, join, win32 } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   bundledAgentPluginDir,
+  bundledResearchSkillsDir,
   bundledSkillsDir,
   bundledTutorialDir,
   CLI_COMMAND,
@@ -671,6 +672,58 @@ function shownByEcho(rest: string): string {
   }
   return out;
 }
+
+describe("the bundled research skills (sci-skills-alignment ticket 02)", () => {
+  const research = (dir: string) => {
+    mkdirSync(join(dir, "sci-skills", "skills"), { recursive: true });
+    writeFileSync(join(dir, "sci-skills", "PINNED.json"), "{}\n");
+    return join(dir, "sci-skills");
+  };
+
+  test("found where the operation guides are looked for, but in a folder of their own: packaged, development and npm", () => {
+    const home = tempHome();
+    const resources = join(home, "usr", "lib", "argelanderspace");
+    mkdirSync(join(resources, "sidecar", "app", "dist"), { recursive: true });
+    const packaged = research(resources);
+    expect(bundledResearchSkillsDir(join(resources, "sidecar", "app", "dist", "bin.js"))).toBe(
+      packaged
+    );
+    // The repository's own, three levels up from packages/app/dist: the real folder of this checkout.
+    const repoBin = join(__dirname, "..", "..", "app", "dist", "bin.js");
+    expect(bundledResearchSkillsDir(repoBin)).toBe(join(__dirname, "..", "..", "..", "sci-skills"));
+    // An npm install: dist/sci-skills beside the entry.
+    const dist = join(home, "lib", "node_modules", "argelanderspace", "dist");
+    mkdirSync(dist, { recursive: true });
+    const npm = research(dist);
+    expect(bundledResearchSkillsDir(join(dist, "bin.js"))).toBe(npm);
+  });
+
+  test("never the operation guides' folder, and not found without the marker, beside a non-dist entry, or in a project", () => {
+    const home = tempHome();
+    const dist = join(home, "node_modules", "argelanderspace", "dist");
+    mkdirSync(join(dist, "sci-skills", "skills"), { recursive: true });
+    mkdirSync(join(dist, "skills"), { recursive: true });
+    writeFileSync(join(dist, "skills", "README.md"), "# guides\n");
+    // no marker
+    expect(bundledResearchSkillsDir(join(dist, "bin.js"))).toBeNull();
+    expect(bundledSkillsDir(join(dist, "bin.js"))).toBe(join(dist, "skills"));
+    writeFileSync(join(dist, "sci-skills", "PINNED.json"), "{}\n");
+    expect(bundledResearchSkillsDir(join(dist, "bin.js"))).toBe(join(dist, "sci-skills"));
+    expect(bundledSkillsDir(join(dist, "bin.js"))).not.toBe(
+      bundledResearchSkillsDir(join(dist, "bin.js"))
+    );
+    // an entry not in a dist folder takes none
+    research(join(home, "plain"));
+    expect(bundledResearchSkillsDir(join(home, "plain", "bin.js"))).toBeNull();
+    // a local npm install in a project that has its own sci-skills/ gets the package's or none, never the project's
+    const project = tempHome();
+    mkdirSync(join(project, "node_modules", "argelanderspace", "dist"), { recursive: true });
+    research(project);
+    expect(
+      bundledResearchSkillsDir(join(project, "node_modules", "argelanderspace", "dist", "bin.js"))
+    ).toBeNull();
+  });
+});
 
 describe("the bundled skills", () => {
   test("found three levels up from the CLI, as in the package (sidecar/app/dist) and the repository (packages/app/dist)", () => {

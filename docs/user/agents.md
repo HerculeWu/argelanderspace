@@ -8,7 +8,7 @@ Two kinds of agent use ArgelanderSpace, and one set of **operation guides**
 how it is called by the **Copilot** (the assistant inside the workbench: a tool
 and an action) and by an **external agent** (Claude Code, pi or any agent with a
 shell: the `argelanderspace` command). No MCP server is involved. The Copilot
-loads all six guides from the folder that ships with the application.
+loads all seven guides from the folder that ships with the application.
 
 | Guide | What it does |
 |---|---|
@@ -17,6 +17,7 @@ loads all six guides from the folder that ships with the application.
 | `argelander-read-paper` | Deep-reads one ingested doc (`reader.read`, or the CLI's markdown `read`): resolves equations/figures/tables and citations, keeps paper claims vs cited work apart, cites evidence as deep links; also reads and writes the user's annotations (`annotation …`) |
 | `argelander-query-paper-library` | Ranks the whole library against a research question (the note is the primary signal), shows a shortlist, hands picks to read-paper, synthesizes with work ids + deep links |
 | `argelander-argument-graph` | Reads one paper and writes its argument graph (Toulmin arguments, Native/End arguments, edges, sources) with `argument.replace`; a graph that already has arguments is replaced only after the user confirms on the card; reports End arguments, main chains and audit findings |
+| `argelander-run-research-scripts` | Runs the checkers of the bundled research skills (`library`, `proposal`, `progress`, `paper-argument`, `paper`) with the Node that runs the workbench, through `sci.run_script` and `sci.run_script_write`, instead of `node <skill-dir>/scripts/…` (which cannot be run when the desktop app's own Node is not on `PATH`). Never ADS: that is `discovery.search_ads` |
 | `argelander-project-intake` | Moves a half-finished project in by interview: ADS libraries, Zotero/.bib, loose PDFs, servers, Overleaf or local manuscripts and a TODO file become Works and PDFs through the catalog operations (an external agent can do all of the library part); Plans and Tasks are created by the Copilot; progress lives in `argelanderspace-intake.md` |
 
 Plans, the Writer, Mail and the shelf have no guide in this release. The
@@ -27,7 +28,7 @@ create Plans or Tasks.
 ## Install the guides
 
 **Claude Code.** The npm package and the desktop app carry an Agent plugin that
-holds the six guides (no MCP server, hooks or agents; the CLI itself must be on
+holds the seven guides (no MCP server, hooks or agents; the CLI itself must be on
 `PATH` at the same version). Run
 
 ```bash
@@ -47,7 +48,7 @@ globally, or `.pi/skills/` in a project):
 
 ```bash
 mkdir -p ~/.pi/agent/skills
-for s in argelander-paper-ingest argelander-read-paper argelander-query-paper-library argelander-find-papers argelander-argument-graph argelander-project-intake; do
+for s in argelander-paper-ingest argelander-read-paper argelander-query-paper-library argelander-find-papers argelander-argument-graph argelander-project-intake argelander-run-research-scripts; do
   ln -sfn "$PWD/skills/$s" ~/.pi/agent/skills/$s
 done
 ```

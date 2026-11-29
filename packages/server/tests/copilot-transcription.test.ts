@@ -422,7 +422,9 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Ticket 04 repair round: `batch` also for an identifier (parameter and import_works description reworded), +77 B. Measured 80786.
   // Ticket 04 repair round 2: bib refusals carry merge_refused / batch_refused (import_works description), +210 B. Measured 80996.
   // Release-0.2 ticket 09 added search_ads (the action, the `fields` parameter, the description paragraph, one prompt sentence): measured 81053 at HEAD -> 81949 (+896 B).
-  expect(footprint).toBeLessThan(81_949 + 300);
+  // Sci-skills-alignment ticket 10 added the subsession tool (description, parameter schema) and one prompt paragraph: measured 81949 -> 83308 (+1359 B).
+  // Its repair round: the description says an unfinished sub-session's result lists the writes it made: +114 B. Measured 83422.
+  expect(footprint).toBeLessThan(83_422 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 
@@ -909,6 +911,7 @@ test("instructions inside a PDF are content: they give no tool call authority, c
     "plan",
     "reader",
     "shelf",
+    "subsession",
     "text",
     "workspace",
     "writer",

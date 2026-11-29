@@ -233,6 +233,7 @@ test("actual Pi HTTP loop supplies the final offscreen task, only the plan tool,
     "text",
     "argument",
     "shelf",
+    "subsession",
   ]);
   const bytes = readFileSync(historyPath(snapshot));
   expect(bytes.toString()).toContain("argelander.context.v1");
@@ -428,8 +429,9 @@ test("request output reservation permits a model whose maximum output equals its
   // + 44 for the ticket 04 repair round (`batch` also for an identifier: footprint +77 B)
   // + 120 for the ticket 04 repair round 2 (bib refusal reasons in the import_works description: footprint +210 B)
   // + 512 for search_ads (release-0.2 ticket 09: footprint +896 B)
-  model.contextWindow = 48_269;
-  model.maxTokens = 48_269;
+  // + 777 for the subsession tool (sci-skills-alignment ticket 10: footprint +1359 B) and + 65 for its repair round (the description says the unfinished report lists the writes: footprint +114 B, final footprint 83422 B): +842 in all
+  model.contextWindow = 49_111;
+  model.maxTokens = 49_111;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();

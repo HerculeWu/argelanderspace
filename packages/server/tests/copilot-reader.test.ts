@@ -429,6 +429,7 @@ test("the reader tool is registered beside plan, workspace and library and nothi
     "text",
     "argument",
     "shelf",
+    "subsession",
   ]);
 });
 

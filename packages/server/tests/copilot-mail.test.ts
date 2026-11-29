@@ -582,6 +582,11 @@ test("the card shows exactly what is sent: account, recipients, subject, whole b
   expect(operations(snapshot)).toEqual(["create_draft:ok", "send:pending"]);
   const op = snapshot.messages.flatMap((m) => m.operations ?? []).find((o) => o.action === "send");
   expect(op?.undo?.until).toBeTruthy();
+  // when the window opened is recorded: the windows of a send and a task delete differ in length, so `until` does not order them
+  expect(Date.parse(op?.undo?.startedAt ?? "")).toBeLessThanOrEqual(
+    Date.parse(op?.undo?.until ?? "")
+  );
+  expect(Date.now() - Date.parse(op?.undo?.startedAt ?? "")).toBeLessThan(60_000);
   expect(op?.mailSend?.accountId).toBe(ACC);
   // not sent while the undo window is open
   expect(smtp.messages).toHaveLength(0);
@@ -1196,4 +1201,79 @@ test("when the account store cannot be read the run has no mail: no tool, no Mai
   } finally {
     warn.mockRestore();
   }
+});
+
+// ---------------------------------------------------------------------------------------------- //
+// Mail inside a sub-session (sci-skills-alignment ticket 10, repair round): the same card, the same window, the undo
+// in the panel whatever the block's fold.
+// ---------------------------------------------------------------------------------------------- //
+
+const inSub = (call: Record<string, unknown>) => ({ tool: "mail", call });
+const runInSub = (brief: string) => ({ tool: "subsession", call: { action: "run", brief } });
+
+test("a sub-session's send is a card marked as from it: nothing goes before the click, declining reaches the sub-session as declined", async () => {
+  const view = mailPage();
+  fx.script = [
+    () => runInSub("Draft and send a mail to Ada."),
+    () => inSub(newDraft),
+    (ctx) =>
+      inSub({ action: "send", accountId: ACC, messageId: fx.lastResult(ctx).draft.messageId }),
+    (ctx) => {
+      expect(fx.lastResult(ctx).status).toBe("declined");
+      return { text: "The user declined the send; nothing was sent." };
+    },
+    () => ({ text: "main: not sent" }),
+  ];
+  const id = await start(view);
+  const c = await fx.card(id);
+  expect(c.action).toBe("send_mail");
+  expect(c.subsession).toBeDefined();
+  expect((await fx.host.snapshot(id)).subsessions?.[0]?.status).toBe("waiting-for-user");
+  await sleep(UNDO * 3);
+  expect(smtp.messages).toHaveLength(0);
+  expect(smtp.dataStarted.count).toBe(0);
+  expect((await answer(c, view, "decline")).status).toBe(200);
+  const snapshot = await settled(id);
+  expect(snapshot.subsessions?.[0]?.status).toBe("completed");
+  expect(snapshot.subsessionUndo ?? []).toEqual([]);
+  await sleep(UNDO * 3);
+  expect(smtp.messages).toHaveLength(0);
+});
+
+test("an approved send of a sub-session enters the 8 second window, the snapshot offers its undo, and the undo means it is never sent", async () => {
+  (send as unknown as { undoMs: number }).undoMs = 30_000;
+  const view = mailPage();
+  fx.script = [
+    () => runInSub("Draft and send a mail to Ada."),
+    () => inSub(newDraft),
+    (ctx) =>
+      inSub({ action: "send", accountId: ACC, messageId: fx.lastResult(ctx).draft.messageId }),
+    (ctx) => {
+      expect(fx.lastResult(ctx).status).toBe("pending");
+      return { text: "Send started; the user may still undo it." };
+    },
+    () => ({ text: "main done" }),
+  ];
+  const id = await start(view);
+  const c = await fx.card(id);
+  expect((await answer(c, view, "approve")).status).toBe(200);
+  const snapshot = await settled(id);
+  // the sub-session has ended, its block may be folded: the panel still has the send's undo from the snapshot
+  expect(snapshot.subsessions?.[0]?.status).toBe("completed");
+  const offered = snapshot.subsessionUndo?.find((operation) => operation.mailSend);
+  expect(offered).toMatchObject({ tool: "mail", action: "send", status: "pending" });
+  expect(offered?.id.startsWith(`sub:${snapshot.subsessions?.[0]?.id}:`)).toBe(true);
+  expect(offered?.undo?.until).toBeDefined();
+  const target = offered?.mailSend as { accountId: string; sendId: string };
+  expect(target.accountId).toBe(ACC);
+  // not among the conversation's own operations
+  expect(snapshot.messages.flatMap((m) => m.operations ?? []).some((o) => o.mailSend)).toBe(false);
+  // the undo the panel's tracker makes reaches this very send
+  expect(
+    send.list().some((entry) => entry.sendId === target.sendId && entry.state === "pending")
+  ).toBe(true);
+  expect(send.cancel(ACC, target.sendId).state).toBe("cancelled");
+  await sleep(500);
+  expect(smtp.messages).toHaveLength(0);
+  expect(smtp.dataStarted.count).toBe(0);
 });

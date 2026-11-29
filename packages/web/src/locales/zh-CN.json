@@ -1644,7 +1644,42 @@
         "add": "加入文献仓",
         "delete": "删除文献仓条目",
         "take": "从文献仓取入"
+      },
+      "sci": {
+        "run_script": "运行研究技能的脚本",
+        "run_script_write": "运行会写文件的研究技能脚本"
+      },
+      "subsession": {
+        "run": "子会话"
       }
+    },
+    "subsession": {
+      "title": "子会话",
+      "status": {
+        "running": "进行中",
+        "waiting": "等你确认",
+        "completed": "已完成",
+        "stopped": "已停止",
+        "failed": "失败",
+        "interrupted": "已中断"
+      },
+      "steps_one": "{{count}} 步",
+      "steps_other": "{{count}} 步",
+      "brief": "简报",
+      "process": "过程",
+      "report": "报告",
+      "loading": "正在读取过程…",
+      "unavailable": "读不到这个子会话的过程。",
+      "noSteps": "还没有步骤。",
+      "fromSubsession": "来自子会话",
+      "failedNote": "子会话没有完成：{{reason}}",
+      "interruptedNote": "服务在它运行时结束了，结果未知，没有自动重跑。",
+      "stoppedNote": "你停止了它，它没有做完。",
+      "lastText": "它最后写下的文字",
+      "noReport": "它做完了，但没有写报告。",
+      "noText": "它没有写下任何文字。",
+      "paths": "简报里点名的文件（只写入简报，由它自己去读）：",
+      "allowScope": "「本会话内允许」对整个 Copilot 会话生效，包括主会话之后的运行。"
     },
     "undo": {
       "restored": "已恢复「{{title}}」",
@@ -3138,9 +3173,9 @@
         },
         "agent": {
           "title": "给你的 agent 装上 skills",
-          "intro": "在「命令行与 agent」里装命令行工具、打开 skills 文件夹，把六个 skill 复制给你的 agent。同一份 skill 也是 Copilot 在用的：agent 用命令行，Copilot 用工具，做的是同样的操作。",
+          "intro": "在「命令行与 agent」里装命令行工具、打开 skills 文件夹，把七个 skill 复制给你的 agent。同一份 skill 也是 Copilot 在用的：agent 用命令行，Copilot 用工具，做的是同样的操作。",
           "prompt": "读一遍 ArgelanderSpace 的 skills 目录，告诉我每个 skill 能做什么",
-          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake",
+          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake · argelander-run-research-scripts",
           "introBrowser": "命令行工具你已经在用：`argelanderspace tutorial` 就是它。skills 在仓库里，克隆或下载后复制到你的 agent 的 skills 目录。同一份 skill 也是 Copilot 在用的：agent 用命令行，Copilot 用工具，做的是同样的操作。",
           "promptBrowser": "https://github.com/HerculeWu/argelanderspace/tree/main/skills"
         }
@@ -3373,9 +3408,9 @@
         },
         "agent": {
           "title": "Copilot 与外部 agent",
-          "intro": "Copilot 内置全部六个 skill：找论文、摄入、阅读、跨库检索、整理论证图、迁入已有项目。装了随包 skills 的外部 agent（用命令行）做的是同样的操作；迁入里它能把文献全部带进来，计划和任务仍由 Copilot 创建。设置页「Copilot」组的「文件与命令权限」决定 Copilot 能否读写文件、跑命令。",
+          "intro": "Copilot 内置全部七个 skill：找论文、摄入、阅读、跨库检索、整理论证图、迁入已有项目、运行研究技能的脚本。装了随包 skills 的外部 agent（用命令行）做的是同样的操作；迁入里它能把文献全部带进来，计划和任务仍由 Copilot 创建。设置页「Copilot」组的「文件与命令权限」决定 Copilot 能否读写文件、跑命令。",
           "prompt": "读一下当前这篇，总结它的 End 论证",
-          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake"
+          "skill": "argelander-paper-ingest · argelander-read-paper · argelander-find-papers · argelander-query-paper-library · argelander-argument-graph · argelander-project-intake · argelander-run-research-scripts"
         }
       },
       "intake": {

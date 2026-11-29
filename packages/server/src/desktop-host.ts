@@ -268,6 +268,8 @@ export interface DesktopHostOptions {
    * `bundledSkillsDir`): what `open_skills_folder` opens. Absent: the request is not offered.
    */
   skillsDir?: string;
+  /** The pinned sci-skills copy that ships with the app (infra `bundledResearchSkillsDir`): the Copilot's research skills. Absent: none. */
+  researchSkillsDir?: string;
   /**
    * The tutorial sample that ships with the app (in-app-tutorial ticket 18; the CLI entry finds it next to its own
    * bundle, infra `bundledTutorialDir`): whose marker `GET /api/tutorial` reads. Absent: the installation has none.
@@ -831,6 +833,9 @@ export async function runDesktopHost(options: DesktopHostOptions): Promise<Deskt
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.keychainProbe ? { keychainProbe: options.keychainProbe } : {}),
       ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
+      ...(options.researchSkillsDir === undefined
+        ? {}
+        : { researchSkillsDir: options.researchSkillsDir }),
       ...(options.tutorialSampleDir === undefined
         ? {}
         : { tutorialSampleDir: options.tutorialSampleDir }),

@@ -47,7 +47,9 @@ import type {
 } from "@argelanderspace/contracts";
 import {
   AnnotationsFileSchema,
+  ARGUMENT_FOLDER_UNREADABLE_PREFIX,
   ARGUMENT_GRAPH_UNREADABLE_PREFIX,
+  ArgumentFolderPutRequestSchema,
   ArgumentGraphSchema,
   DEFAULT_COPILOT_FILE_TOOLS,
   DOCUMENT_BUSY,
@@ -62,12 +64,14 @@ import {
   PdfReadingPositionSchema,
   PlansFileSchema,
   SETTINGS_COPILOT_FILE_TOOLS,
+  SHARED_ARGUMENT_PROBLEM_LIMIT,
   TexDocIrSchema,
 } from "@argelanderspace/contracts";
 import {
   type AdsDiscoverySource,
   AnnotationsError,
   ArgumentGraphFileError,
+  ArgumentLibraryFileError,
   buildWriterExport,
   DocumentAssetError,
   discoverLiterature,
@@ -125,6 +129,12 @@ import {
   createAnnotationAccess,
 } from "./annotations-access.js";
 import { readArgumentGraph, writeArgumentGraph } from "./argument-graph-actions.js";
+import {
+  readArgumentFor,
+  readLegacyArgumentGraph,
+  type WorkKey,
+  writeArgumentForWork,
+} from "./argument-library-actions.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
 import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
@@ -166,6 +176,7 @@ import { createProtectedApp, type ProtectedRoutes } from "./protected-app.js";
 import { mountProviderRoutes } from "./provider-routes.js";
 import { ProviderSettings } from "./providers.js";
 import { createReaderOps } from "./reader-ops-deps.js";
+import { createSciScriptRunner } from "./sci-scripts.js";
 import { mountSettingsRoutes, readSettings, shownPath, withAppearance } from "./settings.js";
 import { createShelfWriter, mountShelfWriteRoutes, shelfStoreOf } from "./shelf-add.js";
 import { mountShelfCandidateRoute } from "./shelf-candidates.js";
@@ -283,6 +294,12 @@ export interface AppDeps {
   configPath?: string | undefined;
   /** The Project folder: where Copilot's commands run and relative paths start (copilot ticket 57); default the working directory. */
   projectRoot?: string;
+  /**
+   * The pinned sci-skills copy that ships with the program (infra `bundledResearchSkillsDir`): the `sci` operations, the
+   * Copilot `sci` tool and the CLI route run its scripts from here (sci-skills-alignment ticket 03). Absent: nothing to run,
+   * no `sci` tool.
+   */
+  researchSkillsDir?: string | undefined;
   /**
    * The ADS token's credential store (desktop-app ticket 12), the one the sources read the token from: `createServer`
    * hands in the same store to both. Default: the `ads` purpose over the OS keychain, wrapped for the log.
@@ -483,6 +500,8 @@ export function createApp(deps: AppDeps): Hono {
   const readingPositionLock = new AsyncLock();
   /** Argument-graph writes: own lock too (ADR 0009; mirrors planLock). */
   const argumentGraphLock = new AsyncLock();
+  /** Writes of the shared-schema argument folders (ADR 0017): own lock, beside the old graph's. */
+  const argumentLibraryLock = new AsyncLock();
   /** Writer manuscript writes: own lock (Stage 10; mirrors planLock). */
   const writerLock = new AsyncLock();
   /** The §8 delete↔job lifecycle lock (see doc-mutations.ts). */
@@ -514,6 +533,15 @@ export function createApp(deps: AppDeps): Hono {
     });
     // A pending Copilot replace/clear card may no longer match the graph it showed (click time stays the authority).
     void copilot.revalidate("argument").catch(() => {});
+  };
+  const argumentChanged = (workId: string | null, key: string, cause: "put" | "external"): void => {
+    broadcast({
+      type: "argument.changed",
+      cause,
+      work_id: workId,
+      key,
+      at: new Date().toISOString(),
+    });
   };
   /** Stage 10: `id` names the manuscript; template-dir changes omit it. */
   const writerChanged = (cause: "put" | "create" | "delete" | "numbering", id: string): void => {
@@ -869,6 +897,18 @@ export function createApp(deps: AppDeps): Hono {
     onChanged: () => broadcast({ type: "external-requests.changed", at: new Date().toISOString() }),
   });
   mountExternalRequestRoutes(app, externalRequests);
+  // The research skills' scripts (sci-skills-alignment ticket 03): the Copilot tool and the CLI route share this runner,
+  // which runs in the Project folder. Without a bundled copy there is none, and the tool is not offered.
+  const sciRunner = deps.researchSkillsDir
+    ? createSciScriptRunner({
+        researchSkillsDir: deps.researchSkillsDir,
+        projectRoot,
+        dataDir: paths.dataDir,
+        // `library merge` writes inside the argument library: the page's writes take the same lock
+        libraryLock: argumentLibraryLock,
+        observer,
+      })
+    : undefined;
   if (deps.operations) {
     mountOperationRoutes(app, {
       token: deps.operations.token,
@@ -878,6 +918,7 @@ export function createApp(deps: AppDeps): Hono {
         reader: readerOps,
         text: textDocs,
         confirm: externalRequests,
+        ...(sciRunner ? { sci: sciRunner } : {}),
         // A CLI request outlives Node's default HTTP header timeout (five minutes) if it waits longer than this for a
         // job; past it the command gets `pending` and the job goes on in this workbench.
         jobWaitMs: deps.operations.jobWaitMs ?? CLI_JOB_WAIT_MS,
@@ -920,6 +961,8 @@ export function createApp(deps: AppDeps): Hono {
     mail: mailOps,
     // The argument graph tool (ticket 09): the page's PUT writes through the same store, lock, Work check and broadcast.
     argument: argumentOps,
+    // The sci tool (sci-skills-alignment ticket 03): the bundled research skills' scripts, as the CLI route runs them.
+    ...(sciRunner ? { sci: sciRunner } : {}),
     // The Shelf tool (shelf ticket 07): the routes' own writer, take and list.
     shelf: {
       writer: shelfWriter,
@@ -1705,6 +1748,155 @@ export function createApp(deps: AppDeps): Hono {
         return c.json({ detail: "rev mismatch", rev: outcome.conflictRev }, 409);
       }
       return c.json(outcome.saved);
+    } catch (err) {
+      const e = argumentGraphFailure(err);
+      return c.json(e.body, e.status);
+    }
+  });
+
+  // ---- GET/PUT /api/works/:workId/argument (shared schema, ADR 0017) ------------------ //
+
+  // The Work's argument folder in the shared sci-skills schema, `<dataDir>/argument-library/<cite key>/`. It stands
+  // BESIDE the old `/argument-graph` routes above (untouched until ticket 06). GET: unknown Work 404, a Work without a
+  // cite key 409, a Work without an `argument.json` reads as `argument: null` (nothing is created). PUT: the body is
+  // `{argument, expected_fingerprint}`; an `argument` that does not fit the schema is 400 with the problem list and
+  // nothing written; a fingerprint that is not the file's current one is 409 with the current one and nothing written;
+  // graph-rule problems (cycles, ...) are not refused. An unreadable existing file is a 500 and is never overwritten.
+  // The old-format graph of the same Work is read only, at `/argument/legacy`.
+  const workCiteKey = (workId: string): WorkKey => {
+    try {
+      const work = LibraryStore.load(paths).get(workId);
+      if (work === undefined) return { gone: true };
+      return work.cite_key ? { key: work.cite_key } : { noKey: true };
+    } catch {
+      return { libraryUnreadable: true };
+    }
+  };
+  const workKeyFailure = (resolved: Exclude<WorkKey, { key: string }>, workId: string) => {
+    if ("gone" in resolved) return detail(`work ${pyRepr(workId)} not found`, 404);
+    if ("noKey" in resolved) return detail("work has no cite key yet", 409);
+    return detail("library could not be read", 500);
+  };
+  // Fixed wording, like the old graph's: the store's messages carry absolute data-dir paths.
+  const argumentFolderFailure = (err: unknown) => {
+    if (err instanceof ArgumentLibraryFileError) {
+      // The cite key comes from the library, not the request: this is the Work's state, not a bad request (409).
+      if (err.kind === "unsafe_key")
+        return detail("cite key cannot be used for an argument folder", 409);
+      if (err.kind === "name_collision")
+        return detail(
+          "another argument folder would be taken for this one on this filesystem",
+          409
+        );
+      const body = detail(`${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (${err.kind})`, 500);
+      if (err.problem.reason === "schema") {
+        return {
+          status: body.status,
+          body: { ...body.body, problems: err.problem.problems, more: err.problem.more },
+        };
+      }
+      if (err.problem.reason === "future_version") {
+        return { status: body.status, body: { ...body.body, version: err.problem.version } };
+      }
+      return body;
+    }
+    return detail("argument file could not be accessed", 500);
+  };
+
+  app.get("/api/works/:workId/argument", (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const resolved = workCiteKey(workId);
+    if (!("key" in resolved)) {
+      const e = workKeyFailure(resolved, workId);
+      return c.json(e.body, e.status);
+    }
+    try {
+      const state = readArgumentFor(paths.dataDir, resolved.key);
+      return c.json({
+        work_id: workId,
+        key: state.key,
+        folder: state.folder,
+        argument: state.argument?.file ?? null,
+        fingerprint: state.argument?.fingerprint ?? null,
+        reading: state.reading,
+        figures: state.figures,
+      });
+    } catch (err) {
+      const e = argumentFolderFailure(err);
+      return c.json(e.body, e.status);
+    }
+  });
+
+  app.put("/api/works/:workId/argument", async (c) => {
+    const workId = c.req.param("workId");
+    const first = workCiteKey(workId);
+    if (!("key" in first)) {
+      const e = workKeyFailure(first, workId);
+      return c.json(e.body, e.status);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = ArgumentFolderPutRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      const e = detail(
+        'request body must be {"argument": ..., "expected_fingerprint": string | null}',
+        400
+      );
+      return c.json(e.body, e.status);
+    }
+    try {
+      const outcome = await writeArgumentForWork(
+        paths.dataDir,
+        argumentLibraryLock,
+        () => workCiteKey(workId), // again, inside the lock: the Work may have been merged away meanwhile
+        parsed.data.argument,
+        parsed.data.expected_fingerprint,
+        (key) => argumentChanged(workId, key, "put")
+      );
+      if ("invalid" in outcome) {
+        const shown = outcome.invalid.slice(0, SHARED_ARGUMENT_PROBLEM_LIMIT);
+        return c.json(
+          {
+            detail: "request body is not a valid argument file",
+            problems: shown,
+            more: outcome.invalid.length - shown.length,
+          },
+          400
+        );
+      }
+      if ("conflict" in outcome) {
+        return c.json(
+          { detail: "fingerprint mismatch", fingerprint: outcome.conflict.fingerprint },
+          409
+        );
+      }
+      if ("saved" in outcome)
+        return c.json({ fingerprint: outcome.saved.fingerprint, changed: true });
+      if ("unchanged" in outcome) {
+        return c.json({ fingerprint: outcome.unchanged.fingerprint, changed: false });
+      }
+      const e = workKeyFailure(outcome, workId);
+      return c.json(e.body, e.status);
+    } catch (err) {
+      const e = argumentFolderFailure(err);
+      return c.json(e.body, e.status);
+    }
+  });
+
+  app.get("/api/works/:workId/argument/legacy", (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const known = knownWork(workId);
+    if (known === "error") {
+      const e = detail("library could not be read", 500);
+      return c.json(e.body, e.status);
+    }
+    if (!known) {
+      const e = detail(`work ${pyRepr(workId)} not found`, 404);
+      return c.json(e.body, e.status);
+    }
+    try {
+      return c.json({ work_id: workId, legacy: readLegacyArgumentGraph(paths.dataDir, workId) });
     } catch (err) {
       const e = argumentGraphFailure(err);
       return c.json(e.body, e.status);

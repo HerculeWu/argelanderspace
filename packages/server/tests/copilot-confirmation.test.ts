@@ -489,6 +489,10 @@ test("deleting one Task is immediate like the Plan page (no card), with an eight
   const [deleted] = await operations(id);
   expect(deleted?.status).toBe("ok");
   expect(Date.parse(deleted?.undo?.until ?? "") - Date.now()).toBeLessThanOrEqual(8000);
+  expect(Date.parse(deleted?.undo?.startedAt ?? "")).toBeLessThanOrEqual(
+    Date.parse(deleted?.undo?.until ?? "")
+  );
+  expect(Date.now() - Date.parse(deleted?.undo?.startedAt ?? "")).toBeLessThan(60_000);
   expect(disk().plans[0].tasks.map((t: { id: string }) => t.id)).toEqual([
     "t_00000002",
     "t_00000003",

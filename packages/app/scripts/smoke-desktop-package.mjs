@@ -58,6 +58,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -66,6 +67,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundledResearchSkillsDir } from "../../infra/dist/index.js";
 import { budgetCheck, smokeVerdict } from "./dep-dir-lib.mjs";
 import {
   hostProcess,
@@ -73,10 +75,12 @@ import {
   listInstalledPackages,
   nodeSignatureFromManifest,
   parseStrictArgs,
+  RESEARCH_SKILLS_RESOURCE_DIR,
   sidecarRequiredFiles,
   TUTORIAL_RESOURCE_DIR,
   tutorialCacheEntries,
 } from "./desktop-package-lib.mjs";
+import { pinnedCopyProblems } from "./sci-skills-lib.mjs";
 import { checkTutorialLoadable, tutorialSize } from "./tutorial-smoke-lib.mjs";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -307,6 +311,7 @@ for (const [k, p] of [
   ["node_runtime_bytes", join(sidecar, "node")],
   ["app_dist_bytes", join(sidecar, "app/dist")],
   ["skills_bytes", join(resources, "skills")],
+  ["research_skills_bytes", join(resources, RESEARCH_SKILLS_RESOURCE_DIR)],
   ["tutorial_bytes", join(resources, TUTORIAL_RESOURCE_DIR)],
   ["shell_bytes", shellBin],
 ])
@@ -315,7 +320,7 @@ const duK = spawnSync("du", ["-sk", root], { encoding: "utf8" }).stdout.split(/\
 sizes.unpacked_disk_kib = Number(duK);
 sizes.installed_size_kib = Number(control["Installed-Size"] ?? Number.NaN);
 log(
-  `sizes: ${isAppImage ? "AppImage" : "deb"} ${mb(sizes.deb_bytes)}; unpacked ${mb(sizes.unpacked_bytes)} of file content, ${(sizes.unpacked_disk_kib / 1024).toFixed(1)} MiB on disk here; control Installed-Size ${sizes.installed_size_kib} KiB; node ${mb(sizes.node_runtime_bytes ?? 0)}, app dist ${mb(sizes.app_dist_bytes ?? 0)}, dependency directory ${mb(sizes.dependency_directory_bytes ?? 0)}, skills ${mb(sizes.skills_bytes ?? 0)}, tutorial ${mb(sizes.tutorial_bytes ?? 0)}, shell ${mb(sizes.shell_bytes ?? 0)}`
+  `sizes: ${isAppImage ? "AppImage" : "deb"} ${mb(sizes.deb_bytes)}; unpacked ${mb(sizes.unpacked_bytes)} of file content, ${(sizes.unpacked_disk_kib / 1024).toFixed(1)} MiB on disk here; control Installed-Size ${sizes.installed_size_kib} KiB; node ${mb(sizes.node_runtime_bytes ?? 0)}, app dist ${mb(sizes.app_dist_bytes ?? 0)}, dependency directory ${mb(sizes.dependency_directory_bytes ?? 0)}, skills ${mb(sizes.skills_bytes ?? 0)}, sci-skills ${mb(sizes.research_skills_bytes ?? 0)}, tutorial ${mb(sizes.tutorial_bytes ?? 0)}, shell ${mb(sizes.shell_bytes ?? 0)}`
 );
 
 // ---- isolated environment ------------------------------------------------------------------------------------------- //
@@ -411,6 +416,123 @@ check(
   existsSync(join(resources, "skills/README.md")) && !existsSync(join(sidecar, "app/dist/skills")),
   "the skills are in the package once: <resources>/skills, no sidecar/app/dist/skills"
 );
+
+// ---- the pinned sci-skills (sci-skills-alignment ticket 02) --------------------------------------------------------- //
+// Once, at <resources>/sci-skills, found by infra's bundledResearchSkillsDir from the packaged entry, a folder apart
+// from skills/, and byte for byte what its PINNED.json says (the same check the repository's test makes).
+{
+  const dir = join(resources, RESEARCH_SKILLS_RESOURCE_DIR);
+  check(
+    existsSync(join(dir, "PINNED.json")) &&
+      !existsSync(join(sidecar, "app/dist", RESEARCH_SKILLS_RESOURCE_DIR)) &&
+      !existsSync(join(resources, "skills", RESEARCH_SKILLS_RESOURCE_DIR)),
+    "the pinned sci-skills are in the package once: <resources>/sci-skills, not in skills/ and not in sidecar/app/dist"
+  );
+  if (existsSync(join(dir, "PINNED.json"))) {
+    const found = bundledResearchSkillsDir(join(sidecar, "app/dist/bin.js"));
+    check(
+      found === dir,
+      "infra's bundledResearchSkillsDir finds <resources>/sci-skills from the packaged entry",
+      String(found)
+    );
+    const problems = pinnedCopyProblems(dir);
+    check(
+      problems.length === 0,
+      "the packaged sci-skills equal their PINNED.json",
+      problems.join("; ")
+    );
+  }
+}
+
+// ---- the research skills' scripts run with the package's own Node (sci-skills-alignment ticket 03) ------------------- //
+// `argelanderspace sci run-script` starts the bundled script with `process.execPath`, the package's Node, so it needs no
+// Node on the user's machine: here the command runs with a PATH that holds no `node` at all and must still answer from
+// the script (a synthetic paper folder, exit 0). NOT RUN against a real desktop package on the machine this was
+// written on (no Tauri build there): the check is written and `node --check`ed, and its npm-package twin
+// (cli-e2e-lib.mjs, "no node on PATH") is what has run; the first real package run is the evidence.
+{
+  const dir = join(resources, RESEARCH_SKILLS_RESOURCE_DIR);
+  if (!existsSync(join(dir, "PINNED.json")) || !existsSync(nodeExe) || !existsSync(binJs))
+    check(
+      false,
+      "the package's CLI runs a research script with no node on PATH",
+      "sci-skills, node or bin.js is missing"
+    );
+  else {
+    const project = join(work, "sci-project");
+    const paper = join(project, "papers/aa");
+    mkdirSync(paper, { recursive: true });
+    writeFileSync(
+      join(paper, "argument.json"),
+      JSON.stringify({
+        version: 1,
+        paper: { id: "aa", title: "A Synthetic Paper" },
+        arguments: [
+          {
+            id: "e-main",
+            kind: "end",
+            title: "Synthetic claim holds",
+            claim: "The synthetic quantity scales with the synthetic parameter.",
+            grounds: [{ text: "The synthetic setup is described in the paper." }],
+            warrant: "A scaling law holds across the studied range.",
+            warrant_implicit: false,
+            backing: "",
+            qualifier: "",
+            rebuttal: "",
+            sources: ["Sect. 2"],
+            cites: [],
+            rank: "main",
+            sentence: "The synthetic quantity scales with the parameter.",
+            reader: "Does it scale?",
+          },
+        ],
+        figures: [],
+        edges: [],
+      })
+    );
+    writeFileSync(
+      join(paper, "reading.json"),
+      JSON.stringify({
+        paper: { title: "A Synthetic Paper", year: 2020 },
+        references: [],
+        audit: [],
+      })
+    );
+    const emptyPath = join(work, "sci-empty-path");
+    mkdirSync(emptyPath, { recursive: true });
+    const r = spawnSync(
+      nodeExe,
+      [
+        binJs,
+        "sci",
+        "run-script",
+        "--script",
+        "library",
+        "--command",
+        "check",
+        "--args",
+        '["papers/aa"]',
+        "--data-dir",
+        join(project, "literatures"),
+      ],
+      { cwd: project, env: { ...env, PATH: emptyPath }, encoding: "utf8", timeout: 120000 }
+    );
+    let answer = null;
+    try {
+      answer = JSON.parse(r.stdout);
+    } catch {
+      /* not JSON: reported below */
+    }
+    check(
+      r.status === 0 &&
+        answer?.ok === true &&
+        answer.exitCode === 0 &&
+        answer.stdout === `ok ${realpathSync(paper)}\n`,
+      "the package's CLI runs a research script with the package's Node when no node is on PATH",
+      `exit ${r.status} ${String(r.stdout || r.stderr).slice(0, 200)}`
+    );
+  }
+}
 
 // ---- the tutorial sample (in-app-tutorial ticket 27) --------------------------------------------------------------- //
 {

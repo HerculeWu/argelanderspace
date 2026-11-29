@@ -163,3 +163,21 @@ button.cmp-chip:hover{background:var(--hover);color:var(--text)}
 .cmp-lead{white-space:nowrap}
 .cmp-chip{flex:0 1 auto;justify-content:center}
 .cmp-rule::before,.cmp-rule::after{min-width:0}
+
+/* A sub-session in the conversation (sci-skills-alignment ticket 10): one block, opened for its brief, steps and report. */
+.copilot-subsession{margin-bottom:12px}
+.copilot-subsession .copilot-operation-summary{font-weight:600;color:var(--text)}
+.copilot-subsession-steps{font-size:var(--fs-xs,11px);color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.copilot-subsession-body{margin:6px 0 0 17px;padding:2px 0 2px;border-top:1px solid var(--border-soft);min-width:0}
+.copilot-subsession-body h4{font-size:var(--fs-sm,12px);font-weight:600;color:var(--text);margin:10px 0 5px}
+.copilot-subsession-text{font:var(--fs-sm,12px)/1.6 var(--font-sans);white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;margin:0;color:var(--text)}
+.copilot-subsession-step{margin:6px 0;min-width:0}
+.copilot-subsession-step .copilot-markdown{font-size:12px;line-height:1.7;color:var(--text-dim)}
+.copilot-subsession-step .copilot-operation{margin-bottom:6px}
+.copilot-subsession-report{font-size:13px;color:var(--text)}
+.copilot-subsession-note{font-size:var(--fs-sm,12px);color:var(--text-dim);margin:4px 0;line-height:1.6}
+.copilot-subsession-note.error{color:var(--danger)}
+.copilot-confirmation-from{margin-left:auto;display:inline-flex}
+.copilot-subsession summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.copilot-subsession-paths{margin:0 0 4px;padding-left:18px;font-size:var(--fs-sm,12px);overflow-wrap:anywhere}
+.copilot-confirmation-scope{font-size:var(--fs-sm,12px);color:var(--text-dim);margin:6px 0 0;line-height:1.5}

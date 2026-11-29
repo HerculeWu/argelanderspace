@@ -159,6 +159,13 @@ export const SERVER_LOG_EVENTS = {
     code: f.oneOf,
     duration_ms: f.ms,
   },
+  "sci_script.finished": {
+    script: f.oneOf,
+    command: f.oneOf,
+    status: f.oneOf,
+    exit_code: f.num,
+    duration_ms: f.ms,
+  },
   "external_service.answered": { service: f.oneOf, host: f.url, status: f.num, duration_ms: f.ms },
   "external_service.no_answer": {
     service: f.oneOf,
@@ -190,9 +197,21 @@ export const SERVER_LOG_EVENTS = {
     code: f.oneOf,
     duration_ms: f.ms,
   },
+  // A sub-session (sci-skills-alignment ticket 10): its id, never the brief or the report. Its tool calls are
+  // `copilot.tool_called` with the same fields plus `subsession`.
+  "copilot.subsession_started": { conversation: f.id, run: f.id, subsession: f.id },
+  "copilot.subsession_finished": {
+    conversation: f.id,
+    run: f.id,
+    subsession: f.id,
+    status: f.oneOf,
+    code: f.oneOf,
+    duration_ms: f.ms,
+  },
   "copilot.tool_called": {
     conversation: f.id,
     run: f.id,
+    subsession: f.id,
     tool: f.oneOf,
     result: f.oneOf,
     duration_ms: f.ms,

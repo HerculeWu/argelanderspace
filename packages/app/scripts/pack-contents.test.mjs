@@ -66,19 +66,20 @@ for (const forbidden of [
   });
 }
 
-test("the bundled skills ship in dist/skills: the marker and all six SKILL.md (release-0.2 ticket 12)", () => {
-  const six = [
+test("the bundled skills ship in dist/skills: the marker and all seven SKILL.md (release-0.2 ticket 12)", () => {
+  const seven = [
     "argelander-argument-graph",
     "argelander-find-papers",
     "argelander-paper-ingest",
     "argelander-project-intake",
     "argelander-query-paper-library",
     "argelander-read-paper",
+    "argelander-run-research-scripts",
   ];
-  for (const f of ["dist/skills/README.md", ...six.map((n) => `dist/skills/${n}/SKILL.md`)])
+  for (const f of ["dist/skills/README.md", ...seven.map((n) => `dist/skills/${n}/SKILL.md`)])
     assert.ok(REQUIRED_FILES.includes(f), f);
   // a pack without one of them is refused
-  for (const n of six) {
+  for (const n of seven) {
     const without = good.filter((p) => p !== `dist/skills/${n}/SKILL.md`);
     assert.ok(
       checkPackContents(without).some((p) => p.includes(`dist/skills/${n}/SKILL.md`)),
@@ -91,6 +92,33 @@ test("the bundled skills ship in dist/skills: the marker and all six SKILL.md (r
       p.includes("a test file")
     )
   );
+});
+
+test("the pinned sci-skills ship in dist/sci-skills, whole, with NOTICE.md at the package root (sci-skills-alignment ticket 02)", () => {
+  const pinned = JSON.parse(
+    readFileSync(new URL("../../../sci-skills/PINNED.json", import.meta.url), "utf8")
+  );
+  assert.ok(pinned.files.length > 40);
+  for (const f of ["dist/sci-skills/PINNED.json", "dist/sci-skills/LICENSE", "NOTICE.md"])
+    assert.ok(REQUIRED_FILES.includes(f), f);
+  for (const f of pinned.files) {
+    assert.ok(REQUIRED_FILES.includes(`dist/sci-skills/${f.path}`), f.path);
+    // a pack without one of them is refused
+    assert.ok(
+      checkPackContents(good.filter((p) => p !== `dist/sci-skills/${f.path}`)).some((p) =>
+        p.includes(`dist/sci-skills/${f.path}`)
+      ),
+      f.path
+    );
+  }
+  // upstream's test files and host metadata are not in the copy, and would be refused if they came back
+  assert.ok(
+    checkPackContents([...good, "dist/sci-skills/skills/find-papers/scripts/ads.test.mjs"]).some(
+      (p) => p.includes("a test file")
+    )
+  );
+  // the copy is in a folder of its own: the operation guides' folder holds none of it
+  assert.ok(pinned.files.every((f) => !f.path.startsWith("skills/argelander-")));
 });
 
 test("the vendored license texts ship with the npm package (desktop-app ticket 26)", () => {

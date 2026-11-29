@@ -25,6 +25,9 @@ import {
   MAIL_ACCOUNT_ID_PATTERN,
   MAIL_PRESETS,
   MailPresetIdSchema,
+  SCI_READ_COMMANDS,
+  SCI_SCRIPT_NAMES,
+  SCI_WRITE_COMMANDS,
   TEX_DIR_STATES,
 } from "@argelanderspace/contracts";
 import {
@@ -33,6 +36,7 @@ import {
   type CredentialStore,
   currentToolchain,
   EXTERNAL_PROGRAMS,
+  EXTERNAL_SCRIPT_STATUSES,
   EXTERNAL_SERVICES,
   type ExternalObserver,
   f,
@@ -231,6 +235,8 @@ const SIGNALS = [
   "SIGABRT",
   "SIGPIPE",
 ] as const;
+/** Every command name of the research skills' scripts (the log keeps a command only when it is one of them). */
+const SCI_ALL_COMMANDS = [...new Set([...SCI_READ_COMMANDS, ...SCI_WRITE_COMMANDS])];
 const NO_ANSWER = ["timeout", "aborted", "network"] as const;
 
 /**
@@ -296,6 +302,26 @@ export function externalObserver(log: ServerLog): ExternalObserver | undefined {
       else if (call.program === "pdftocairo" || call.program === "gs")
         log.debug("external_program.exited", record);
       else log.info("external_program.exited", record);
+    },
+    script(call) {
+      // The names the caller gave, kept only when they are in the table; the arguments, paths, input and output never.
+      const record = {
+        script: f.oneOf(SCI_SCRIPT_NAMES, call.script),
+        command: f.oneOf(SCI_ALL_COMMANDS, call.command),
+        status: f.oneOf(EXTERNAL_SCRIPT_STATUSES, call.status),
+        ...(call.exitCode === null ? {} : { exit_code: f.num(call.exitCode) }),
+        duration_ms: f.ms(call.durationMs),
+      };
+      // The script's own success is routine; its own failure and a call that was not allowed are answers; a script that
+      // was stopped, one that could not start and a bundled copy that is not the pinned one are the faults.
+      if (call.status === "ok") log.debug("sci_script.finished", record);
+      else if (
+        call.status === "failed" ||
+        call.status === "rejected" ||
+        call.status === "interrupted"
+      )
+        log.info("sci_script.finished", record);
+      else log.warn("sci_script.finished", record);
     },
     service(call) {
       const fields = {

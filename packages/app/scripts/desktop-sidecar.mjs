@@ -36,9 +36,12 @@
 //   sidecar/app/licenses/                              packages/app/licenses (vendored texts and their manifest)
 //   sidecar/sidecar-manifest.json                      versions, checksums, sizes, the budget
 //   skills/                                            the repository's skills/ (desktop-app ticket 24 opens it)
+//   sci-skills/                                        the repository's sci-skills/: the pinned upstream research
+//                                                      skills, CC BY-NC-SA 4.0 (sci-skills-alignment ticket 02; infra
+//                                                      bundledResearchSkillsDir finds it here), beside skills/, never in it
 //   tutorial/                                          the repository's tutorial-sample/, unpacked (in-app-tutorial
 //                                                      ticket 27; infra bundledTutorialDir finds it here); the npm
-//                                                      build's dist/tutorial and dist/skills are left out of
+//                                                      build's dist/tutorial, dist/skills and dist/sci-skills are left out of
 //                                                      sidecar/app/dist
 //   THIRD-PARTY-SHELL-NOTICES.txt                      the shell's Rust crates (shell-notices.mjs; needs cargo)
 //
@@ -73,6 +76,7 @@ import {
   nodeExtractCommand,
   nodeSignaturePlan,
   parseStrictArgs,
+  RESEARCH_SKILLS_RESOURCE_DIR,
   SHELL_NOTICES_FILE,
   shaFromShasums,
   sidecarAppDistFilter,
@@ -215,14 +219,16 @@ chmodSync(join(sidecar, "node", dist.binary), 0o755);
 copyFileSync(join(work, dist.base, "LICENSE"), join(sidecar, "node/LICENSE"));
 
 // ---- the app build ------------------------------------------------------------------------------------------------ //
-// Without dist/tutorial and dist/skills (the npm build's copies): the sample and the skills go to the resource
-// directory's tutorial/ and skills/ below, once each.
+// Without dist/tutorial, dist/skills and dist/sci-skills (the npm build's copies): the sample and the skills go to the
+// resource directory's tutorial/, skills/ and sci-skills/ below, once each.
 cpSync(join(appRoot, "dist"), join(sidecar, "app/dist"), {
   recursive: true,
   filter: sidecarAppDistFilter(join(appRoot, "dist")),
 });
 copyFileSync(join(appRoot, "package.json"), join(sidecar, "app/package.json"));
 copyFileSync(join(repoRoot, "LICENSE"), join(sidecar, "app/LICENSE"));
+// Which files are not MIT (the pinned sci-skills and what is built from two of its files): the root LICENSE's companion.
+copyFileSync(join(repoRoot, "NOTICE.md"), join(sidecar, "app/NOTICE.md"));
 
 // ---- the dependency directory (ticket 22) ------------------------------------------------------------------------ //
 let deps = opt["--deps"] ? resolve(opt["--deps"]) : null;
@@ -261,6 +267,13 @@ cpSync(join(appRoot, "licenses"), join(sidecar, "app/licenses"), { recursive: tr
 // ---- skills (desktop-app ticket 24 opens this folder) ------------------------------------------------------------- //
 cpSync(join(repoRoot, "skills"), join(out, "skills"), { recursive: true });
 
+// ---- the pinned sci-skills (sci-skills-alignment ticket 02): whole, as it is, in a folder of its own --------------- //
+// Not inside skills/ (the folder the user is shown to copy from) and not changed in any byte; a copy without its
+// marker is caught by the required-files check below.
+cpSync(join(repoRoot, RESEARCH_SKILLS_RESOURCE_DIR), join(out, RESEARCH_SKILLS_RESOURCE_DIR), {
+  recursive: true,
+});
+
 // ---- the tutorial sample (in-app-tutorial ticket 27): unpacked, as committed --------------------------------------- //
 // A sample without its marker or notice is caught by the required-files check below (the assembly then fails).
 if (existsSync(join(repoRoot, "tutorial-sample")))
@@ -294,6 +307,7 @@ const sizes = {
   app_dist_bytes: du(join(sidecar, "app/dist")),
   dependency_directory_bytes: budget.bytes,
   skills_bytes: du(join(out, "skills")),
+  research_skills_bytes: du(join(out, RESEARCH_SKILLS_RESOURCE_DIR)),
   tutorial_bytes: existsSync(join(out, TUTORIAL_RESOURCE_DIR))
     ? du(join(out, TUTORIAL_RESOURCE_DIR))
     : 0,
@@ -342,7 +356,7 @@ if (problems.length) failed = true;
 const mb = (n) => `${(n / 1e6).toFixed(1)} MB`;
 console.log(`desktop package resources for ${target}: ${out}`);
 console.log(
-  `  node ${mb(sizes.node_runtime_bytes)}, app dist ${mb(sizes.app_dist_bytes)}, dependency directory ${mb(sizes.dependency_directory_bytes)}, skills ${mb(sizes.skills_bytes)}, tutorial ${mb(sizes.tutorial_bytes)}`
+  `  node ${mb(sizes.node_runtime_bytes)}, app dist ${mb(sizes.app_dist_bytes)}, dependency directory ${mb(sizes.dependency_directory_bytes)}, skills ${mb(sizes.skills_bytes)}, sci-skills ${mb(sizes.research_skills_bytes)}, tutorial ${mb(sizes.tutorial_bytes)}`
 );
 console.log(
   `  license check: ${problems.length} problem(s); required files missing: ${missing.length}`

@@ -192,6 +192,39 @@ describe("ConfirmationLifecycle", () => {
     });
   });
 
+  describe("a sub-session's card (sci-skills-alignment ticket 10)", () => {
+    const SUB = "44444444-4444-4444-8444-444444444444";
+    it("is the conversation's card of the same run, marked by the sub-session, with the call id it scopes; Stop ends it like any other", async () => {
+      const h = harness();
+      const heard: ConfirmationOutcome[] = [];
+      const state = run();
+      void h.lifecycle
+        .port(h.loaded, state, { id: SUB })
+        .request(request("call-9"))
+        .then((outcome) => heard.push(outcome));
+      const [card] = h.lifecycle.shown(h.loaded);
+      expect(card).toMatchObject({
+        action: "delete_plan",
+        runId: "run-1",
+        subsession: SUB,
+        toolCallId: `sub:${SUB}:call-9`,
+      });
+      // the record that explains the card after a restart carries the scoped call id too
+      expect(h.loaded.entries[0]?.data).toMatchObject({ toolCallId: `sub:${SUB}:call-9` });
+      expect(h.lifecycle.state(h.loaded, `sub:${SUB}:call-9`)).toBe("pending");
+      expect(h.lifecycle.state(h.loaded, "call-9")).toBeNull();
+      h.lifecycle.expireRun(state);
+      await tick();
+      expect(heard).toEqual([{ outcome: "expired", reason: "stopped" }]);
+    });
+
+    it("a conversation's own card carries no sub-session mark", () => {
+      const h = harness();
+      h.ask(run());
+      expect(h.lifecycle.shown(h.loaded)[0]).not.toHaveProperty("subsession");
+    });
+  });
+
   describe("deciding (order 2: decision saved before the tool hears it)", () => {
     it("saves the decision first, then removes the card, tells the tool, moves the run on and announces", async () => {
       const h = harness();

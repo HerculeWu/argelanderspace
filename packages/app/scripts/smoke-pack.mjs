@@ -41,9 +41,13 @@
 //      is the data dir of the installed server (`--data-dir <copy>/literatures`, own temp HOME/XDG), which lists the
 //      five Works and gives Jerabkova's three annotations without archiving them; NOTICE.md and the upload zip are
 //      there; its size is reported, not gated (tutorial-smoke-lib.mjs).
-//   6. the installed package's dist/skills (project-intake ticket 12) is what the Copilot lists: exactly the six
+//   6. the installed package's dist/skills (project-intake ticket 12) is what the Copilot lists: exactly the seven
 //      bundled skills (no allow-list), read from the installed dist/skills, while a decoy <project>/skills beside
 //      node_modules (README marker and a decoy-skill) is not taken for them.
+//      The pinned sci-skills (sci-skills-alignment ticket 02) are in the installed package as dist/sci-skills, a folder
+//      apart from dist/skills, byte for byte what its PINNED.json says, and the Copilot lists exactly the four
+//      model-invocable research skills from it in a block of its own (the real path of every SKILL.md is a file the
+//      read tool can open).
 //   7. every CLI command end to end through the installed bin.js (release-0.2 ticket 15, cli-e2e-lib.mjs): the catalog
 //      commands with the workbench running and not running (confirmation cards approved, denied, Ctrl-C'd, abandoned
 //      by the workbench exiting), the 16 older commands, and every command in the installed operation guides. No
@@ -69,7 +73,8 @@ import { fileURLToPath } from "node:url";
 import { FILE_TOOL_NAMES } from "../../contracts/dist/index.js";
 import { runCliE2E, syntheticPdf } from "./cli-e2e-lib.mjs";
 import { lockfileClosure, pnpmVersion } from "./dep-dir-lib.mjs";
-import { checkAgentPluginIn, checkPackContents } from "./pack-contents.mjs";
+import { checkAgentPluginIn, checkPackContents, checkSciSkillsIn } from "./pack-contents.mjs";
+import { pinnedCopyProblems } from "./sci-skills-lib.mjs";
 import { checkTutorialLoadable, tutorialSize } from "./tutorial-smoke-lib.mjs";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -212,10 +217,13 @@ const extracted = join(work, "extracted");
 mkdirSync(extracted);
 run("tar", ["-xzf", tarball, "-C", extracted]);
 const shipped = JSON.parse(readFileSync(join(extracted, "package/package.json"), "utf8"));
-const pluginProblems = checkAgentPluginIn(join(extracted, "package"));
+const pluginProblems = [
+  ...checkAgentPluginIn(join(extracted, "package")),
+  ...checkSciSkillsIn(join(extracted, "package")),
+];
 check(
   pluginProblems.length === 0,
-  "the Agent plugin in the tarball has its manifests at the package version and the bundled guides",
+  "the Agent plugin in the tarball has its manifests at the package version and the bundled guides, and dist/sci-skills equals its PINNED.json",
   pluginProblems.join("; ")
 );
 check(
@@ -571,8 +579,22 @@ const seen = [];
 // The tools a run of this smoke is offered (copilot-tool-registry.ts TOOL_TABLE; ADR 0011). Application tools: every
 // entry whose gate holds in the smoke's full workbench -- Mail is not mounted (no account), so there is no `mail`. File
 // and command tools: contracts' FILE_TOOL_NAMES minus the other platform's shell, offered unless config.toml says "off"
-// (default "ask": the same tools, each call confirmed). A new tool must be added here on purpose.
-const APP_TOOLS = ["argument", "library", "plan", "reader", "shelf", "text", "workspace", "writer"];
+// (default "ask": the same tools, each call confirmed). A new tool must be added here on purpose (`sci`, sci-skills-alignment
+// ticket 03: offered because the installed package carries the bundled research skills, and only while the file and command
+// permission is not "off": it follows that switch, so the permission-off list below has no `sci`; `subsession`,
+// sci-skills-alignment ticket 10: offered wherever the conversation has its tools, whatever the permission).
+const APP_TOOLS = [
+  "argument",
+  "library",
+  "plan",
+  "reader",
+  "sci",
+  "shelf",
+  "subsession",
+  "text",
+  "workspace",
+  "writer",
+];
 const FILE_TOOLS_ASK = FILE_TOOL_NAMES.filter(
   (n) => n !== (process.platform === "win32" ? "bash" : "powershell")
 );
@@ -1045,7 +1067,7 @@ try {
   );
   const allBodies = JSON.stringify(seen.map((s) => s.body));
   // The bundled skills (project-intake ticket 12): the installed package carries dist/skills, infra's bundledSkillsDir
-  // finds it in the npm layout, and the Copilot lists all six bundled skills (no allow-list since release-0.2 ticket 12),
+  // finds it in the npm layout, and the Copilot lists all seven bundled skills (no allow-list since release-0.2 ticket 12),
   // from that folder.
   {
     const skillsDir = join(pkgDir, "dist/skills");
@@ -1060,6 +1082,7 @@ try {
       "argelander-project-intake",
       "argelander-query-paper-library",
       "argelander-read-paper",
+      "argelander-run-research-scripts",
     ];
     // JSON-escaped backslashes (Windows paths) folded to "/" so one comparison serves both.
     const system = JSON.stringify(
@@ -1070,12 +1093,53 @@ try {
     const listed = (n) =>
       system.includes(`<name>${n}</name>`) && system.includes(`${where}/${n}/SKILL.md`);
     // every request repeats the prompt: the distinct skill names, not the occurrences
-    const skillEntries = new Set([...system.matchAll(/<name>([^<]*)<\/name>/g)].map((m) => m[1]))
-      .size;
+    // the guides' block is Pi's <available_skills>, the research skills' is <research_skills>: told apart by it
+    const blockNames = (tag) => {
+      const names = new Set();
+      for (const block of system.matchAll(new RegExp(`<${tag}>(.*?)</${tag}>`, "g")))
+        for (const m of block[1].matchAll(/<name>([^<]*)<\/name>/g)) names.add(m[1]);
+      return names;
+    };
+    const skillEntries = blockNames("available_skills").size;
     check(
       listedSkills.every(listed) && skillEntries === listedSkills.length,
-      "the Copilot (ask) lists exactly the six bundled skills, read from the installed dist/skills",
+      "the Copilot (ask) lists exactly the seven bundled skills, read from the installed dist/skills",
       `${listedSkills.map((n) => `${n}:${listed(n)}`).join(",")} entries=${skillEntries}`
+    );
+    // The pinned sci-skills: a folder of its own in the installed package, intact, listed apart.
+    const researchDir = join(pkgDir, "dist/sci-skills");
+    const researchProblems = pinnedCopyProblems(researchDir);
+    check(
+      researchProblems.length === 0,
+      "the installed package has dist/sci-skills, byte for byte its PINNED.json",
+      researchProblems.join("; ")
+    );
+    const researchWhere = realpathSync(researchDir).replaceAll("\\", "/");
+    const researchListed = [
+      "find-papers",
+      "implement-proposal",
+      "read-a-paper",
+      "research-proposal",
+    ];
+    const researchNames = blockNames("research_skills");
+    check(
+      researchNames.size === researchListed.length &&
+        researchListed.every(
+          (n) =>
+            researchNames.has(n) &&
+            system.includes(`${researchWhere}/skills/${n}/SKILL.md`) &&
+            existsSync(join(researchDir, "skills", n, "SKILL.md"))
+        ),
+      "the Copilot (ask) lists the four model-invocable research skills in a block of their own, read from the installed dist/sci-skills",
+      [...researchNames].join(",")
+    );
+    check(
+      !system.includes("Toulmin model of argumentation") && !system.includes("write-paper</name>"),
+      "the glossary is not in the prompt, and a skill only the user starts is not listed"
+    );
+    check(
+      existsSync(join(pkgDir, "NOTICE.md")),
+      "the installed package has NOTICE.md (the files that are not MIT)"
     );
     check(
       !system.includes("decoy-skill") && !system.includes("DECOY_PROJECT_SKILL"),
@@ -1157,8 +1221,8 @@ try {
     ...new Set(seen.slice(beforeOff).flatMap((s) => (s.body.tools ?? []).map((t) => t.name))),
   ].sort();
   check(
-    JSON.stringify(offTools) === JSON.stringify([...APP_TOOLS].sort()),
-    "with the permission off the model was offered exactly the application tools and no file or command tool",
+    JSON.stringify(offTools) === JSON.stringify(APP_TOOLS.filter((n) => n !== "sci").sort()),
+    "with the permission off the model was offered exactly the application tools (no sci either) and no file or command tool",
     offTools.join(",")
   );
 

@@ -691,12 +691,16 @@ type Golden = {
 const golden: Golden = JSON.parse(
   readFileSync(new URL("./fixtures/confirmation-golden.json", import.meta.url), "utf8")
 );
-const schemaKeys = (action: string) => {
+/** The keys a card schema allows, and which of them a card may leave out: only `subsession` (set by a sub-session's card, ticket 10). */
+const OPTIONAL_CARD_KEYS = ["subsession"];
+const cardSchema = (action: string) => {
   const schema = CopilotConfirmationSchema.options.find(
     (card) => card.shape.action.value === action
   );
-  return Object.keys(schema?.shape ?? {}).sort();
+  if (!schema) throw new Error(`no card schema for ${action}`);
+  return schema;
 };
+const schemaKeys = (action: string) => Object.keys(cardSchema(action).shape).sort();
 
 test("every card is the golden card by value, with exactly the keys of its card schema", () => {
   expect(Object.keys(golden.requests).sort()).toEqual(Object.keys(kinds).sort());
@@ -706,7 +710,14 @@ test("every card is the golden card by value, with exactly the keys of its card 
   ][]) {
     const card = confirmationCard(kindOf(action), golden.confirmationId, golden.runId, request);
     expect(card, action).toEqual(golden.cards[action]);
-    expect(Object.keys(card).sort(), action).toEqual(schemaKeys(action));
+    // exactly the schema's keys, except the optional ones, which the golden cards (not a sub-session's) do not carry
+    expect(Object.keys(card).sort(), action).toEqual(
+      schemaKeys(action).filter((key) => !OPTIONAL_CARD_KEYS.includes(key))
+    );
+    for (const key of OPTIONAL_CARD_KEYS)
+      expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
+        true
+      );
   }
   // the object, value for value: the mail message's compound id and the tool call as a file or command id
   expect(golden.cards.delete_mail.object).toEqual({

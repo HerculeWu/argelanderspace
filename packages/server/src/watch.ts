@@ -24,7 +24,8 @@
  * mtime+size, PER DOC — the callback carries the changed doc ids so the
  * broadcast can name the doc; the argument-graph one (ADR 0009) is each
  * `argument-graphs/<encoded work id>.json`'s mtime+size, PER WORK, the callback
- * carrying the decoded work ids. `archive/` is deliberately NOT observed
+ * carrying the decoded work ids; the argument-library one (ADR 0017) is per cite key, see
+ * {@link argumentLibraryFingerprint}. `archive/` is deliberately NOT observed
  * (archives are server-produced, immutable, and invisible to readers), and
  * the watcher only notifies — archiving itself happens on the REST access
  * path (roadmap §4), never here. Missing entries are tolerated (a
@@ -35,7 +36,16 @@
 
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { argumentGraphPath, listArgumentGraphWorkIds, plansPath } from "@argelanderspace/core";
+import {
+  ARGUMENT_FILE,
+  argumentGraphPath,
+  argumentLibraryDir,
+  decodeFolderName,
+  FIGURES_DIR,
+  listArgumentGraphWorkIds,
+  plansPath,
+  READING_FILE,
+} from "@argelanderspace/core";
 import { intakeChecklistState } from "./intake-state.js";
 
 export interface WatcherOptions {
@@ -61,6 +71,10 @@ export interface WatcherOptions {
    *  (created/rewritten/deleted), with those Work ids (decoded, sorted).
    *  Optional: pre-argument-graph callers don't observe the domain. */
   onArgumentGraphChange?: (workIds: string[]) => void;
+  /** Called once per poll in which any paper folder of the argument library (`argument-library/<cite key>/`: its
+   *  `argument.json`, `reading.json` or `figures/`) changed (created/rewritten/deleted — by the server's own PUT, a
+   *  research skill or a hand edit), with those cite keys (decoded, sorted). Optional like the other domains. */
+  onArgumentLibraryChange?: (keys: string[]) => void;
   /** The Project root whose intake checklist (`argelanderspace-intake.md`) is watched for appearing, disappearing or
    *  becoming unreadable (project-intake ticket 06): existence only, never the content. Needs `onIntakeChange`. */
   projectRoot?: string;
@@ -79,6 +93,7 @@ export function startWatcher(opts: WatcherOptions): Watcher {
   let lastAnnotations = annotationsFingerprint(opts.dataDir);
   let lastWriter = writerFingerprint(opts.dataDir);
   let lastGraphs = argumentGraphFingerprint(opts.dataDir);
+  let lastLibraryFolders = argumentLibraryFingerprint(opts.dataDir);
   const intakeRoot = opts.onIntakeChange ? opts.projectRoot : undefined;
   let lastIntake = intakeRoot === undefined ? "" : intakeChecklistState(intakeRoot);
   const timer = setInterval(() => {
@@ -109,6 +124,12 @@ export function startWatcher(opts: WatcherOptions): Watcher {
     if (changedGraphs.length > 0) {
       lastGraphs = nextGraphs;
       opts.onArgumentGraphChange?.(changedGraphs);
+    }
+    const nextFolders = argumentLibraryFingerprint(opts.dataDir);
+    const changedFolders = changedKeys(lastLibraryFolders, nextFolders);
+    if (changedFolders.length > 0) {
+      lastLibraryFolders = nextFolders;
+      opts.onArgumentLibraryChange?.(changedFolders);
     }
     if (intakeRoot !== undefined) {
       const nextIntake = intakeChecklistState(intakeRoot);
@@ -257,6 +278,44 @@ function argumentGraphFingerprint(dataDir: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const workId of listArgumentGraphWorkIds(dataDir)) {
     out.set(workId, stamp(argumentGraphPath(dataDir, workId)));
+  }
+  return out;
+}
+
+/**
+ * The argument-library fingerprint (ADR 0017): per cite key, the stamps of its folder's `argument.json` and
+ * `reading.json` and the name+stamp list of the files directly in `figures/`, keyed by the DECODED cite key. A research
+ * skill that writes the folder and a hand edit look the same here as the server's own write. Names the store would not
+ * write, the library's own entries (`library.json`, `shorts/`, `writing/`) and temp files are ignored.
+ */
+function argumentLibraryFingerprint(dataDir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const library = argumentLibraryDir(dataDir);
+  let names: string[];
+  try {
+    names = readdirSync(library);
+  } catch {
+    return out; // no library directory yet
+  }
+  for (const name of names) {
+    const key = decodeFolderName(name);
+    if (key === null) continue;
+    const folder = join(library, name);
+    // One stat per file per poll: a folder with neither file is not a paper folder (what listArgumentKeys decides).
+    const argument = stamp(join(folder, ARGUMENT_FILE));
+    const reading = stamp(join(folder, READING_FILE));
+    if (argument === "-" && reading === "-") continue;
+    let figures = "-";
+    try {
+      figures = readdirSync(join(folder, FIGURES_DIR), { withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => `${e.name}=${stamp(join(folder, FIGURES_DIR, e.name))}`)
+        .sort()
+        .join(",");
+    } catch {
+      figures = "-"; // missing/vanished: still part of the fingerprint
+    }
+    out.set(key, [argument, reading, figures].join("|"));
   }
   return out;
 }

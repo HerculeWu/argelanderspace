@@ -14,7 +14,11 @@
  *  2. `submitted` is best effort; `done` appends, then flushes, and a failed flush is swallowed.
  */
 
-import { OPERATION_JOURNAL_TYPE, type OperationJournal } from "@argelanderspace/contracts";
+import {
+  OPERATION_JOURNAL_TYPE,
+  type OperationJournal,
+  subsessionCallId,
+} from "@argelanderspace/contracts";
 import type { KnownOperation, OperationJournalPort } from "./copilot-tool-kit.js";
 
 /** What this module needs of a conversation held by the host (the host's `Loaded` satisfies it). */
@@ -44,8 +48,11 @@ export class OperationJournalLog<L extends JournalSubject> {
       .map((entry) => entry.data as OperationJournal);
   }
 
-  /** The journal one run's tools write through. */
-  port(loaded: L, runId: string): OperationJournalPort {
+  /**
+   * The journal one run's tools write through. A sub-session's calls (`sub` given) are written into the same journal,
+   * marked with its id, and their tool call ids scoped by it: they cannot be taken for the conversation's own calls.
+   */
+  port(loaded: L, runId: string, sub?: { id: string }): OperationJournalPort {
     return {
       lookup: (operationId): KnownOperation | null => {
         const list = this.entries(loaded).filter((entry) => entry.operationId === operationId);
@@ -78,7 +85,9 @@ export class OperationJournalLog<L extends JournalSubject> {
           version: 1,
           phase: "begin",
           runId,
+          ...(sub ? { subsession: sub.id } : {}),
           ...entry,
+          ...(sub ? { toolCallId: subsessionCallId(sub.id, entry.toolCallId) } : {}),
         } satisfies OperationJournal);
       },
       submitted: (operationId, jobId) => {
@@ -114,4 +123,47 @@ export class OperationJournalLog<L extends JournalSubject> {
       },
     };
   }
+}
+
+/**
+ * The writes a set of journal records shows, one line each, in the words of the resume request: those with a recorded
+ * result (and its status), and those that began without one (unknown: they may or may not have been applied).
+ */
+export function journalWrites(entries: readonly OperationJournal[]): {
+  done: string[];
+  unknown: string[];
+} {
+  const jobOf = (entry: OperationJournal) =>
+    entries.find(
+      (other) =>
+        other.operationId === entry.operationId &&
+        other.phase === "submitted" &&
+        other.object?.jobId
+    )?.object?.jobId;
+  const label = (entry: OperationJournal) =>
+    [
+      entry.action,
+      entry.object?.planId,
+      entry.object?.taskId,
+      entry.object?.workId,
+      entry.object?.manuscriptId,
+      jobOf(entry) ? `(job ${jobOf(entry)})` : undefined,
+      entry.object?.summary,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  return {
+    done: entries
+      .filter((entry) => entry.phase === "done" && entry.result)
+      .map((entry) => `- ${label(entry)}: ${entry.result?.operation.status}`),
+    unknown: entries
+      .filter(
+        (entry) =>
+          entry.phase === "begin" &&
+          !entries.some(
+            (other) => other.operationId === entry.operationId && other.phase === "done"
+          )
+      )
+      .map((entry) => `- ${label(entry)} (operationId ${entry.operationId})`),
+  };
 }

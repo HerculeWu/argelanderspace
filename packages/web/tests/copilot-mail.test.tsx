@@ -156,6 +156,62 @@ test("a send in its undo window offers the Mail page's own undo and reports what
   expect(ui("copilot-mail-undo")?.textContent).toContain("Nothing was sent");
 });
 
+test("a sub-session's send in its undo window is offered in the panel while its block is folded, and the undo reaches that send", async () => {
+  const SUB = "00000000-0000-4000-8000-0000000000bb";
+  const until = new Date(Date.now() + 6000).toISOString();
+  const sub = { version: 1 as const, id: SUB, conversationId: ID, toolCallId: "call_sub", runId: RUN, status: "completed" as const, brief: "Send the mail.", report: "Sent; the user may undo.", startedAt: "2026-11-28T10:00:00.000Z", endedAt: "2026-11-28T10:01:00.000Z", steps: 2 };
+  current = snap("completed", {
+    messages: [{ id: "m1", role: "assistant", text: "", operations: [{ id: "call_sub", tool: "subsession", action: "run", status: "ok" }] }],
+    subsessions: [sub],
+    subsessionUndo: [{ id: `sub:${SUB}:call_9`, tool: "mail", action: "send", status: "pending", undo: { until }, mailSend: { accountId: ACC, sendId: "00000000-0000-4000-8000-0000000000dd" } }],
+  });
+  await open();
+  await waitFor(() => expect(ui("copilot-mail-undo")?.getAttribute("data-state")).toBe("pending"));
+  // the block is still folded, and the bar is not inside it
+  const block = ui("copilot-subsession") as HTMLDetailsElement;
+  expect(block.open).toBe(false);
+  expect(block.contains(ui("copilot-mail-undo"))).toBe(false);
+  fireEvent.click(ui("copilot-mail-undo-action")!);
+  await waitFor(() => expect(calls("/undo").some(([url]) => String(url).includes(`/api/mail/compose/accounts/${ACC}/sends/00000000-0000-4000-8000-0000000000dd`))).toBe(true));
+  await waitFor(() => expect(ui("copilot-mail-undo")?.getAttribute("data-state")).toBe("cancelled"));
+});
+
+test("a sub-session's earlier send and the conversation's later send are both undoable, each undo reaches its own message, newest last", async () => {
+  const SUB = "00000000-0000-4000-8000-0000000000bb";
+  const EARLIER = "00000000-0000-4000-8000-0000000000dd", LATER = "00000000-0000-4000-8000-0000000000ee";
+  const now = Date.now();
+  const iso = (offset: number) => new Date(now + offset).toISOString();
+  const sub = { version: 1 as const, id: SUB, conversationId: ID, toolCallId: "call_sub", runId: RUN, status: "completed" as const, brief: "Send A.", report: "Sent A.", startedAt: "2026-11-28T10:00:00.000Z", endedAt: "2026-11-28T10:01:00.000Z", steps: 2 };
+  current = snap("completed", {
+    messages: [{ id: "m1", role: "assistant", text: "", operations: [
+      { id: "call_sub", tool: "subsession", action: "run", status: "ok" },
+      { id: "call_main", tool: "mail", action: "send", status: "pending", undo: { until: iso(7000), startedAt: iso(-1000) }, mailSend: { accountId: ACC, sendId: LATER } },
+    ] }],
+    subsessions: [sub],
+    // started 4 s ago: its window (8 s) ends before the newer one's, but the conversation's send is the newer
+    subsessionUndo: [{ id: `sub:${SUB}:call_9`, tool: "mail", action: "send", status: "pending", undo: { until: iso(4000), startedAt: iso(-4000) }, mailSend: { accountId: ACC, sendId: EARLIER } }],
+  });
+  const base = fetchMock.getMockImplementation()!;
+  const cancelled = new Set<string>();
+  const sendStatus = (sendId: string) => ({ ...status(), sendId, state: cancelled.has(sendId) ? "cancelled" : "pending", remainingMs: cancelled.has(sendId) ? null : 5000 });
+  fetchMock.mockImplementation(async (url: string, options?: RequestInit) => {
+    const m = /\/sends\/([0-9a-f-]+)(\/undo)?$/.exec(url);
+    if (url.includes("/api/mail/compose/accounts/") && m) { if (m[2]) cancelled.add(m[1]!); return json(sendStatus(m[1]!)); }
+    return base(url, options);
+  });
+  await open();
+  await waitFor(() => expect(document.querySelectorAll('[data-ui="copilot-mail-undo"][data-state="pending"]')).toHaveLength(2));
+  const undoCalls = () => calls("/undo").map(([url]) => String(url));
+  // oldest first, newest last: the later send's bar is the one nearest the composer
+  const buttons = document.querySelectorAll('[data-ui="copilot-mail-undo-action"]');
+  fireEvent.click(buttons[1]!);
+  await waitFor(() => expect(undoCalls().some((url) => url.includes(`/sends/${LATER}/undo`))).toBe(true));
+  expect(undoCalls().some((url) => url.includes(EARLIER))).toBe(false);
+  await waitFor(() => expect(document.querySelectorAll('[data-ui="copilot-mail-undo"][data-state="pending"]')).toHaveLength(1));
+  fireEvent.click(document.querySelector('[data-ui="copilot-mail-undo-action"]')!);
+  await waitFor(() => expect(undoCalls().some((url) => url.includes(`/sends/${EARLIER}/undo`))).toBe(true));
+});
+
 test("a send the application stopped inside the window is shown as not sent", async () => {
   sendState = { state: "interrupted", remainingMs: null };
   const until = new Date(Date.now() + 6000).toISOString();

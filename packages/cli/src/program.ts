@@ -29,6 +29,7 @@ import {
   type Work,
 } from "@argelanderspace/core";
 import {
+  bundledResearchSkillsDir,
   bundledSkillsDir,
   bundledTutorialDir,
   type CliLauncherTarget,
@@ -286,11 +287,13 @@ async function runServe(opts: ServeOpts, globalDataDir: string | undefined): Pro
   // skills from there and nowhere else.
   const entry = process.argv[1] === undefined ? null : realpathOr(resolve(process.argv[1]));
   const skillsDir = entry === null ? null : bundledSkillsDir(entry);
+  const researchSkillsDir = entry === null ? null : bundledResearchSkillsDir(entry);
   // The tutorial sample that ships with the program (in-app-tutorial ticket 18): `GET /api/tutorial` reads its marker.
   const tutorialSampleDir = entry === null ? null : bundledTutorialDir(entry);
   const srv = await startServer(argv, {
     version: APP_VERSION,
     ...(skillsDir === null ? {} : { skillsDir }),
+    ...(researchSkillsDir === null ? {} : { researchSkillsDir }),
     ...(tutorialSampleDir === null ? {} : { tutorialSampleDir }),
   });
   const shutdown = () => {
@@ -316,6 +319,7 @@ async function runDesktopHostCommand(opts: { project?: string; webDist?: string 
   // desktop package the app's Node on the app's CLI — and where the bundled skills are found from (next to it).
   const entry = process.argv[1] === undefined ? null : realpathOr(resolve(process.argv[1]));
   const skillsDir = entry === null ? null : bundledSkillsDir(entry);
+  const researchSkillsDir = entry === null ? null : bundledResearchSkillsDir(entry);
   const tutorialSampleDir = entry === null ? null : bundledTutorialDir(entry);
   if (opts.project !== undefined) {
     const project = resolve(opts.project);
@@ -347,6 +351,7 @@ async function runDesktopHostCommand(opts: { project?: string; webDist?: string 
     stopDeadline: { onExpired: () => process.exit(1) },
     ...(webDist === undefined ? {} : { webDist }),
     ...(skillsDir === null ? {} : { skillsDir }),
+    ...(researchSkillsDir === null ? {} : { researchSkillsDir }),
     ...(tutorialSampleDir === null ? {} : { tutorialSampleDir }),
     ...(entry === null ? {} : cliOffer({ node: process.execPath, cli: entry })),
   });

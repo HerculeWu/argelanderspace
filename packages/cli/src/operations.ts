@@ -24,6 +24,7 @@
  * otherwise it runs in this process. Both give the same output and exit codes.
  */
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   type OperationDef,
   type OperationId,
@@ -34,6 +35,7 @@ import {
   operationsOfCliGroup,
 } from "@argelanderspace/contracts";
 import { libraryPaths } from "@argelanderspace/core";
+import { bundledResearchSkillsDir } from "@argelanderspace/infra";
 import {
   cardWorkbenchRequired,
   createLocalOperationRuntime,
@@ -43,7 +45,7 @@ import {
   runOnWorkbench,
 } from "@argelanderspace/server";
 import type { Command } from "commander";
-import { fail, resolveDataDir, withDataDir } from "./common.js";
+import { fail, realpathOr, resolveDataDir, withDataDir } from "./common.js";
 
 class ParamError extends Error {}
 
@@ -152,13 +154,44 @@ async function runOperationCommand(op: OperationDef, cmd: Command): Promise<void
     process.exitCode = 1;
     return;
   }
-  const runtime = createLocalOperationRuntime(libraryPaths(dataDir));
+  // The research skills' scripts (sci domain) run in this process's working directory, the Project folder, from the copy
+  // that ships beside this program.
+  const entry = process.argv[1] === undefined ? null : realpathOr(resolve(process.argv[1]));
+  const runtime = createLocalOperationRuntime(
+    libraryPaths(dataDir),
+    {},
+    {
+      sciScripts: {
+        researchSkillsDir: entry === null ? null : bundledResearchSkillsDir(entry),
+        projectRoot: process.cwd(),
+      },
+    }
+  );
+  // A script of the research skills is a child of this process: Ctrl-C or a TERM ends it (the answer says `interrupted`)
+  // instead of leaving it running after the command is gone. No other operation here has a signal to pass.
+  const controller = new AbortController();
+  const onSignal = () => controller.abort();
+  const watchesSignals = op.domain === "sci";
+  if (watchesSignals) {
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+  }
   let result: unknown;
   try {
-    result = await runCatalogOperation(runtime, op.id as OperationId, params);
+    result = await runCatalogOperation(
+      runtime,
+      op.id as OperationId,
+      params,
+      watchesSignals ? { signal: controller.signal } : {}
+    );
   } catch (e) {
     fail(e);
     return;
+  } finally {
+    if (watchesSignals) {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+    }
   }
   printResult(result);
   if ((result as { ok?: boolean } | null)?.ok === false) process.exitCode = 1;
@@ -271,6 +304,7 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
   annotation:
     "add, change or delete the annotations of a LaTeX/text Doc or the workbench annotations of a PDF Doc (the Doc's PDF is never changed); `annot` stays the read-only listing",
   text: "read the Markdown source of a text Doc",
+  sci: "run a script of the bundled research skills (sci-skills) with the Node that runs this program, in the Project folder (the working directory)",
 };
 
 /**

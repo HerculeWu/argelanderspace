@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposal of one round, version 1",
+  "description": "proposals/<name>/round-N.json, written by research-proposal and read by implement-proposal, build-paper-argument and viewer.html. This repo's own format, not the shared argument schema: its Toulmin cards use that schema's field names so the same tests and viewer read them. Rules beyond a JSON Schema are in ../proposal-output.md and checked by scripts/proposal.mjs.",
+  "type": "object",
+  "required": ["version", "name", "round", "goal", "cards", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+    "round": { "type": "integer" },
+    "goal": { "$ref": "#/$defs/goal" },
+    "cards": { "type": "array", "items": { "$ref": "#/$defs/card" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "goal": {
+      "type": "object",
+      "required": ["question", "object", "levers", "quantities", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "question": { "$ref": "#/$defs/text", "description": "the goal as a question, with its source" },
+        "object": { "$ref": "#/$defs/text" },
+        "levers": { "$ref": "#/$defs/text" },
+        "quantities": { "type": "string" },
+        "notes": { "type": "string", "description": "readings agreed, the novelty line, when it was aligned and how many papers were opened" }
+      }
+    },
+    "ground": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": false,
+      "properties": { "text": { "$ref": "#/$defs/text" }, "source": { "$ref": "#/$defs/text" } }
+    },
+    "need": {
+      "type": "object",
+      "required": ["met", "text"],
+      "additionalProperties": false,
+      "properties": { "met": { "type": "boolean" }, "text": { "$ref": "#/$defs/text" } }
+    },
+    "extra": {
+      "type": "object",
+      "required": ["label", "text"],
+      "additionalProperties": false,
+      "properties": { "label": { "type": "string" }, "text": { "$ref": "#/$defs/text" } },
+      "description": "a field the user added that the format has no place for, kept with its label"
+    },
+    "card": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["library", "motivation", "discussion", "benchmark", "result", "verification", "conjecture", "outlook"] },
+        "title": { "type": "string" },
+        "tags": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "from_round": { "type": "integer" },
+        "category": { "enum": ["native", "end", "intermediate"] },
+        "summary": { "type": "string" },
+        "inference": { "type": "boolean" },
+        "claim": { "type": "string" },
+        "grounds": { "type": "array", "items": { "$ref": "#/$defs/ground" } },
+        "warrant": { "type": "string" },
+        "warrant_implicit": { "type": "boolean" },
+        "backing": { "type": "string" },
+        "qualifier": { "type": "string" },
+        "rebuttal": { "type": "string" },
+        "cost": { "enum": ["costly", "cheap"] },
+        "design": { "type": "string" },
+        "needs": { "type": "array", "items": { "$ref": "#/$defs/need" } },
+        "yields": { "type": "string" },
+        "scale": { "type": "string" },
+        "yardstick": { "type": "string" },
+        "for_user": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "criterion": { "type": "string" },
+        "effect_size": { "type": "string" },
+        "holds": { "type": "string" },
+        "fails": { "type": "string" },
+        "exception": { "type": "string" },
+        "text": { "type": "string" },
+        "lacks": { "type": "string" },
+        "costly": { "type": "boolean" },
+        "extra": { "type": "array", "items": { "$ref": "#/$defs/extra" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "library" } } },
+          "then": { "required": ["category", "summary"], "properties": { "id": { "pattern": "^[A-Za-z0-9._-]+:[^\\s/]\\S*$" }, "summary": { "$ref": "#/$defs/text" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["motivation", "discussion", "benchmark", "result"] } } },
+          "then": { "required": ["claim", "grounds", "warrant"], "properties": { "id": { "pattern": "^[MDBR][0-9]+$" }, "claim": { "$ref": "#/$defs/text" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "verification" } } },
+          "then": { "required": ["cost", "design", "needs", "yields"], "properties": { "id": { "pattern": "^V[0-9]+$" }, "design": { "$ref": "#/$defs/text" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "conjecture" } } },
+          "then": { "required": ["claim", "warrant", "criterion"], "properties": { "id": { "pattern": "^C[0-9]+$" }, "claim": { "$ref": "#/$defs/text" }, "criterion": { "$ref": "#/$defs/text" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "outlook" } } },
+          "then": { "required": ["text", "lacks"], "properties": { "id": { "pattern": "^O[0-9]+$" } } }
+        }
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "role": { "enum": ["grounds", "warrant", "backing", "rebuttal"] },
+        "outcome": { "enum": ["holds", "fails"], "description": "on an edge from a Conjecture: which outcome feeds the card it points to" }
+      }
+    }
+  }
+}

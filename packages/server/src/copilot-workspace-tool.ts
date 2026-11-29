@@ -33,7 +33,13 @@ export interface ViewActionOutcome {
   /** A Reader `set_panel` unfold folded this other panel to keep the article's minimum width. */
   folded?: "outline" | "right";
   /** Why it was not displayed: `offline` (no browser came back in time), `no_report`, or the view's own reason. */
-  detail?: "offline" | "no_report" | "stopped" | NonNullable<CopilotViewActionResult["detail"]>;
+  detail?:
+    | "offline"
+    | "no_report"
+    | "stopped"
+    /** The call is a sub-session's: it has no page, so nothing was shown. */
+    | "subsession"
+    | NonNullable<CopilotViewActionResult["detail"]>;
 }
 
 /** How a view action's outcome reads as an operation record and as the model's tool result. */
@@ -91,6 +97,8 @@ export function viewOutcomeResult(
       "the user kept unsaved work open, so the view did not change; ask the user to save or discard first",
     unavailable: "the page that can do this is not available right now",
     stopped: "the run was stopped before the browser was asked, so nothing was shown",
+    subsession:
+      "a sub-session has no page: nothing was shown and nothing was changed; navigation belongs to the main conversation",
     cancelled:
       "the user cancelled the exploration request before it finished; no new exploration was opened and nothing was saved",
   };

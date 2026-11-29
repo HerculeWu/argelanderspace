@@ -9,6 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { checkAgentPlugin } from "./agent-plugin-lib.mjs";
+import { pinnedCopyProblems } from "./sci-skills-lib.mjs";
 
 /**
  * The vendored license texts (packages/app/licenses, desktop-app tickets 23 and 26): the runtime packages that ship no
@@ -24,10 +25,24 @@ export const VENDORED_LICENSE_FILES = [
   "licenses/uiw-react-codemirror-4.25.11-LICENSE",
 ];
 
+/**
+ * The pinned sci-skills (sci-skills-alignment ticket 02): the repository's `sci-skills/` is copied whole to
+ * `dist/sci-skills` (CC BY-NC-SA 4.0, a folder apart from the operation guides in `dist/skills`). Every file its own
+ * `PINNED.json` lists is required, so a file added by the next sync is required without editing this list.
+ */
+const pinned = JSON.parse(
+  readFileSync(new URL("../../../sci-skills/PINNED.json", import.meta.url), "utf8")
+);
+export const SCI_SKILLS_FILES = [
+  "dist/sci-skills/PINNED.json",
+  ...pinned.files.map((f) => `dist/sci-skills/${f.path}`),
+];
+
 export const REQUIRED_FILES = [
   "package.json",
   "README.md",
   "LICENSE",
+  "NOTICE.md",
   "dist/bin.js",
   "dist/argelander.sty",
   "dist/pdfium-worker.js",
@@ -49,7 +64,7 @@ export const REQUIRED_FILES = [
   "dist/tutorial/argelanderspace-tutorial.json",
   "dist/tutorial/NOTICE.md",
   // The bundled skills (project-intake ticket 12, release-0.2 ticket 12): the README marker makes infra's
-  // bundledSkillsDir find them; all six SKILL.md are loaded by the Copilot (no allow-list) and by external agents.
+  // bundledSkillsDir find them; all seven SKILL.md are loaded by the Copilot (no allow-list) and by external agents.
   "dist/skills/README.md",
   "dist/skills/argelander-argument-graph/SKILL.md",
   "dist/skills/argelander-find-papers/SKILL.md",
@@ -57,6 +72,8 @@ export const REQUIRED_FILES = [
   "dist/skills/argelander-project-intake/SKILL.md",
   "dist/skills/argelander-query-paper-library/SKILL.md",
   "dist/skills/argelander-read-paper/SKILL.md",
+  "dist/skills/argelander-run-research-scripts/SKILL.md",
+  ...SCI_SKILLS_FILES,
   // The Agent plugin (release-0.2 ticket 14): marketplace and plugin manifests, and the copy of the guides it carries
   // (agent-plugin-lib.mjs checks versions and that skills/ equals dist/skills in the built folder).
   "dist/agent-plugin/.claude-plugin/marketplace.json",
@@ -68,11 +85,12 @@ export const REQUIRED_FILES = [
   "dist/agent-plugin/skills/argelander-project-intake/SKILL.md",
   "dist/agent-plugin/skills/argelander-query-paper-library/SKILL.md",
   "dist/agent-plugin/skills/argelander-read-paper/SKILL.md",
+  "dist/agent-plugin/skills/argelander-run-research-scripts/SKILL.md",
   ...VENDORED_LICENSE_FILES,
 ];
 
 /** Only these top-level entries may exist in the tarball (dist/ includes the tutorial sample, dist/tutorial/…). */
-const ALLOWED_ROOT = /^(?:package\.json|README\.md|LICENSE|dist\/.+|licenses\/[^/]+)$/;
+const ALLOWED_ROOT = /^(?:package\.json|README\.md|LICENSE|NOTICE\.md|dist\/.+|licenses\/[^/]+)$/;
 
 /**
  * The tutorial sample is a project folder by design (in-app-tutorial ticket 16): under dist/tutorial/ its literature
@@ -118,6 +136,14 @@ export function checkAgentPluginIn(packageRoot) {
     `${packageRoot}/dist/skills`,
     version
   );
+}
+
+/**
+ * The content check of the pinned sci-skills in a built package folder (`dist/sci-skills` equal to its PINNED.json, byte
+ * for byte), run by check-pack.mjs (prepack) and on the tarball and the installed package by smoke-pack.mjs.
+ */
+export function checkSciSkillsIn(packageRoot) {
+  return pinnedCopyProblems(`${packageRoot}/dist/sci-skills`).map((p) => `dist/sci-skills: ${p}`);
 }
 
 export function checkPackContents(paths) {

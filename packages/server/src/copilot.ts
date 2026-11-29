@@ -38,7 +38,6 @@ import {
   imageTokens,
   mailKey,
   type OperationConfirmation,
-  type OperationJournal,
   observationArgumentPage,
   observationMailPage,
   observationPage,
@@ -51,6 +50,10 @@ import {
   QueuedSteerSchema,
   readingKey,
   STEER_QUEUE_TYPE,
+  type SubsessionStatus,
+  type SubsessionSummary,
+  type SubsessionTranscript,
+  subsessionCallId,
   summarizeArgumentPage,
   summarizeDiscoveryPage,
   summarizeLibraryPage,
@@ -64,12 +67,7 @@ import {
   writerKey,
 } from "@argelanderspace/contracts";
 import { f } from "@argelanderspace/infra";
-import {
-  type AssistantMessage,
-  clampThinkingLevel,
-  createAssistantMessageEventStream,
-  isRetryableAssistantError,
-} from "@earendil-works/pi-ai";
+import { type Api, clampThinkingLevel, type Model } from "@earendil-works/pi-ai";
 import {
   type AgentSession,
   compact,
@@ -106,7 +104,7 @@ import {
   settledFileToolCall,
 } from "./copilot-file-tools.js";
 import { atomicCopilotFile, readCopilotHistory, saveCopilotHistory } from "./copilot-history.js";
-import { OperationJournalLog } from "./copilot-journal.js";
+import { journalWrites, OperationJournalLog } from "./copilot-journal.js";
 import {
   annotateCoverage,
   deliveriesOf,
@@ -123,13 +121,29 @@ import {
 import { LIBRARY_TOOL_NAME } from "./copilot-library-tool.js";
 import { MAIL_PROMPT } from "./copilot-mail-tool.js";
 import { recordableObservation } from "./copilot-observation.js";
+import {
+  openProviderStream,
+  type ProviderRunErrorCode,
+  providerErrorCode,
+} from "./copilot-provider-stream.js";
 import { READER_TOOL_NAME, type ReaderOpDeps } from "./copilot-reader-tool.js";
 import {
   type ApplicationResourceLoader,
   createApplicationResourceLoader,
+  formatResearchSkillsForPrompt,
   loadBundledSkills,
+  loadResearchSkills,
+  researchGlossaryBlock,
 } from "./copilot-resources.js";
 import type { ShelfOpDeps } from "./copilot-shelf-tool.js";
+import {
+  briefText,
+  SUBSESSION_BRIEF_PROMPT,
+  SUBSESSION_PROMPT,
+  SUBSESSION_TOOL_NAME,
+  type SubsessionOutcome,
+  SubsessionStore,
+} from "./copilot-subsession.js";
 import { TaskDeleteUndo } from "./copilot-task-undo.js";
 import { TEXT_TOOL_NAME, type TextOpDeps } from "./copilot-text-tool.js";
 import type { ToolHostContext } from "./copilot-tool-kit.js";
@@ -138,8 +152,10 @@ import {
   COPILOT_TOOL_NAMES,
   fileFootprintTools,
   footprintTools,
+  type PromptSwitches,
   promptSwitches,
   type RunToolDeps,
+  type RunTools,
   type ToolGates,
 } from "./copilot-tool-registry.js";
 import {
@@ -158,6 +174,7 @@ import { accountsOf, type MailOpDeps } from "./mail-copilot.js";
 import type { PlanOpDeps } from "./plans-actions.js";
 import { TaskUndoRegistry, type UndoResult } from "./plans-undo.js";
 import { ProviderSettings, ProviderSettingsError } from "./providers.js";
+import type { SciScriptRunner } from "./sci-scripts.js";
 import type { TextDocService } from "./text-docs.js";
 import type { WriterOpDeps } from "./writer-actions.js";
 
@@ -216,6 +233,30 @@ interface RunState {
   /** Whether the mail tool is mounted for this run, decided once when it started (never changes mid-run). */
   mailMount: "on" | "off" | "unavailable";
 }
+type PiEntry = ReturnType<SessionManager["getEntries"]>[number];
+type PiAssistant = Extract<Extract<PiEntry, { type: "message" }>["message"], { role: "assistant" }>;
+/**
+ * What the window measure and the delivery ledger need of a history: a conversation's `Loaded`, or a sub-session's own
+ * in-memory one (`subsession`: nothing of it is written to the conversation's history file).
+ */
+type HistoryOwner = Loaded | SubHistory;
+interface SubHistory {
+  manager: SessionManager;
+  subsession: true;
+}
+/** The one sub-session a conversation's run has going (at most one), and what the host keeps of it. */
+interface SubRun {
+  id: string;
+  toolCallId: string;
+  runId: string;
+  owner: HistoryOwner;
+  session?: AgentSession;
+  summary: SubsessionSummary;
+  /** Calls this sub-session has submitted and not yet saved a result for, and of those the ones that started. */
+  inflight: Set<string>;
+  started: Set<string>;
+  lastWrite: number;
+}
 interface Loaded {
   recordBytes: string;
   historyBytes: string;
@@ -237,6 +278,14 @@ interface Loaded {
    * click on a card (`decide`), never by a tool; in memory only, so a restart asks again.
    */
   fileAllow: Record<FileToolAllowClass, boolean>;
+  /** The sub-sessions of this conversation (the saved records' summaries, oldest first). */
+  subsessions: Map<string, SubsessionSummary>;
+  /** The sub-session going now, if any: at most one. */
+  sub?: SubRun;
+  /** What tells a conversation's own history from a sub-session's (see {@link HistoryOwner}). */
+  subsession?: undefined;
+  /** The operations of this conversation's sub-sessions that may still be undone, by sub-session (kept as each one ends). */
+  subUndo: Map<string, CopilotOperation[]>;
 }
 interface LiveState {
   /** Calls this run has submitted and not yet saved a result for: shown as pending, never as unknown. */
@@ -332,6 +381,32 @@ function measureForWindow(value: unknown): { size: number; imageBytes: number } 
   return { size: Buffer.byteLength(text) + images, imageBytes };
 }
 
+/**
+ * No room is left for any part of the document the last tool result read: the model is told so (an honest gap) instead
+ * of the run failing.
+ */
+function withoutRoomForRead<T>(messages: T[]): T[] {
+  const last = messages.at(-1) as { role?: string; toolName?: string } | undefined;
+  if (last?.role !== "toolResult" || last.toolName !== READER_TOOL_NAME) return messages;
+  return [
+    ...messages.slice(0, -1),
+    {
+      ...last,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: false,
+            status: "rejected",
+            detail:
+              "capacity: no room is left in this model's window for any part of the document, so nothing was returned and none of it is read; tell the user, or continue in a new conversation",
+          }),
+        },
+      ],
+    } as never,
+  ];
+}
+
 /** One line of a resume request for a confirmation that was asked and never answered. */
 function askedLine(kinds: ConfirmationKinds, entry: OperationConfirmation): string {
   // Own keys only: a record's action never reaches Object.prototype (`constructor` and the like).
@@ -411,7 +486,8 @@ export const basePrompt = (
   mail = false,
   argument = false,
   files?: FilePromptContext,
-  today?: string
+  today?: string,
+  subsession = false
 ): string => {
   let base = writer ? SYSTEM_PROMPT + WRITER_PROMPT : SYSTEM_PROMPT;
   if (mail) {
@@ -439,6 +515,7 @@ export const basePrompt = (
     (text ? TEXT_PROMPT : "") +
     (mail ? MAIL_PROMPT : "") +
     (argument ? ARGUMENT_PROMPT : "") +
+    (subsession ? SUBSESSION_PROMPT : "") +
     (today ? ` Today's date on this machine (local time) is ${today}.` : "") +
     filePrompt(files)
   );
@@ -463,6 +540,11 @@ export interface Workbench {
    * The Shelf (文献仓, shelf ticket 07): the app's own writer, take and list; absent in headless hosts.
    */
   shelf?: ShelfOpDeps;
+  /**
+   * Runs the bundled research skills' scripts (sci-skills-alignment ticket 03), the same runner the CLI route uses; absent
+   * where the program has no bundled copy: then the `sci` tool is not offered.
+   */
+  sci?: SciScriptRunner;
   /**
    * Copilot's file and command tools (copilot ticket 57, ADR 0011): where commands run (the Project folder), the
    * permission setting as it is now, and the folders an edit or write may not reach. Absent in headless hosts: then
@@ -534,11 +616,17 @@ export class CopilotHost {
   /** The language the interface speaks (config.toml): the language a compaction summary is written in. */
   private language: () => "zh-CN" | "en" = () => "zh-CN";
   /** A message being admitted on the assumption that the history will be compacted for it (see `admitMessage`). */
-  private readonly assumed = new WeakMap<Loaded, { firstKeptEntryId: string; reserve: number }>();
+  private readonly assumed = new WeakMap<
+    HistoryOwner,
+    { firstKeptEntryId: string; reserve: number }
+  >();
   private readonly root: string;
   private readonly cwd: string;
   private readonly sessionsDir: string;
   private readonly recordsDir: string;
+  private readonly subsessionsDir: string;
+  /** The sub-sessions' own records, one file each (never part of a conversation's history). */
+  private readonly subStore: SubsessionStore;
   constructor(
     dataDir: string,
     settings: ProviderSettings | undefined,
@@ -551,6 +639,8 @@ export class CopilotHost {
     this.cwd = join(this.root, "runtime");
     this.sessionsDir = join(this.root, "sessions");
     this.recordsDir = join(this.root, "conversations");
+    this.subsessionsDir = join(this.root, "subsessions");
+    this.subStore = new SubsessionStore(this.subsessionsDir);
   }
   useWorkbench(workbench: Workbench): void {
     // Whatever changes the plans (a UI save, an agent write) may make a pending confirmation obsolete.
@@ -577,11 +667,20 @@ export class CopilotHost {
   }
   /**
    * The folder of the skills that ship with the application (infra `bundledSkillsDir`, the one the desktop app's "show
-   * the skills folder" opens); absent when the program has none (a layout without the folder). The only place a Copilot skill is read.
+   * the skills folder" opens); absent when the program has none (a layout without the folder). One of the two places a Copilot skill is read from; the other is the pinned research skills below.
    */
   private skillsDir: string | null = null;
   useSkillsDir(dir: string | null | undefined): void {
     this.skillsDir = dir ?? null;
+  }
+  /**
+   * The pinned sci-skills copy that ships with the application (infra `bundledResearchSkillsDir`, a folder of its own
+   * beside the operation guides'; sci-skills-alignment ticket 02): its `skills/` is the second and last place a Copilot
+   * skill is read from, listed apart from the guides. Absent: the program has none.
+   */
+  private researchSkillsDir: string | null = null;
+  useResearchSkillsDir(dir: string | null | undefined): void {
+    this.researchSkillsDir = dir ?? null;
   }
   /** The clock the system prompt's date sentence reads; tests inject a fixed one. */
   private now: () => Date = () => new Date();
@@ -690,6 +789,7 @@ export class CopilotHost {
       this.cwd,
       this.sessionsDir,
       this.recordsDir,
+      this.subsessionsDir,
       join(this.root, "agent"),
     ]) {
       if (existsSync(path) && (!lstatSync(path).isDirectory() || lstatSync(path).isSymbolicLink()))
@@ -727,7 +827,13 @@ export class CopilotHost {
    * Append a custom entry so that it is on disk before it exists in memory. A failed write changes nothing
    * (no entry to roll back), so "refused" really means "left no trace".
    */
-  private durableAppend(loaded: Loaded, customType: string, data: unknown): void {
+  private durableAppend(owner: HistoryOwner, customType: string, data: unknown): void {
+    // A sub-session's history is in memory only (its own record is written apart): nothing of it reaches the file.
+    if (owner.subsession) {
+      owner.manager.appendCustomEntry(customType, data);
+      return;
+    }
+    const loaded = owner;
     this.guard();
     const path = this.history(loaded.record);
     if (readFileSync(path, "utf8") !== loaded.historyBytes) throw new CopilotError("storage");
@@ -748,7 +854,7 @@ export class CopilotHost {
     loaded.historyBytes = bytes;
     loaded.manager.appendCustomEntry(customType, data);
   }
-  private queuedSteers(loaded: Loaded): QueuedSteer[] {
+  private queuedSteers(loaded: HistoryOwner): QueuedSteer[] {
     const entries = loaded.manager.getEntries();
     const delivered = new Set<string>();
     for (const entry of entries)
@@ -876,6 +982,8 @@ export class CopilotHost {
     this.save(record);
     this.loaded.set(id, {
       fileAllow: { command: false, write: false },
+      subsessions: new Map(),
+      subUndo: new Map(),
       record,
       manager,
       stream: "",
@@ -915,6 +1023,8 @@ export class CopilotHost {
       }
       const loaded: Loaded = {
         fileAllow: { command: false, write: false },
+        subsessions: this.loadSubsessions(id),
+        subUndo: new Map(),
         record,
         manager,
         stream: "",
@@ -1026,100 +1136,16 @@ export class CopilotHost {
           throw new CopilotError("storage");
         }
       } else {
-        const operations: CopilotOperation[] = [];
-        if (typeof message.content !== "string")
-          for (const part of message.content) {
-            if (part.type !== "toolCall") continue;
-            // The journal's recorded result is as good as the tool result when only one of them reached disk.
-            const journaled = this.journal
-              .entries(loaded)
-              .find((item) => item.toolCallId === part.id && item.phase === "done");
-            const confirmation =
-              outcomes.has(part.id) || journaled ? null : this.confirmations.state(loaded, part.id);
-            const stored = CopilotOperationSchema.safeParse(
-              outcomes.has(part.id) ? outcomes.get(part.id) : journaled?.result?.operation
-            );
-            const action = ledger.gone.get(deliveryKey("tool", part.id));
-            const fileRow = stored.success
-              ? null
-              : fileToolRowFor(
-                  part.name,
-                  part.arguments,
-                  this.workbench?.fileTools?.cwd ?? this.cwd
-                );
-            operations.push(
-              stored.success
-                ? this.withLiveJob(
-                    action && stored.data.batch
-                      ? { ...stored.data, batch: annotateCoverage(stored.data.batch, action) }
-                      : stored.data
-                  )
-                : {
-                    id: part.id,
-                    tool: part.name,
-                    action: fileRow
-                      ? fileRow.kind
-                      : typeof part.arguments?.action === "string"
-                        ? part.arguments.action
-                        : "unknown",
-                    ...(fileRow
-                      ? {
-                          fileTool: {
-                            ...fileRow,
-                            ...(this.fileToolStarts.has(`${loaded.record.id}:${part.id}`)
-                              ? {
-                                  startedAt: this.fileToolStarts.get(
-                                    `${loaded.record.id}:${part.id}`
-                                  ),
-                                }
-                              : {}),
-                          },
-                        }
-                      : {}),
-                    // No result at all: the outcome is unknown, unless the saved record proves the call
-                    // is only waiting for the user (or its confirmation ended without any write). A result
-                    // the SDK produced itself (for example schema validation) carries no details and wrote nothing.
-                    status: outcomes.has(part.id)
-                      ? "error"
-                      : confirmation === "pending"
-                        ? "confirmation_required"
-                        : confirmation === "expired"
-                          ? "expired"
-                          : confirmation === "declined"
-                            ? "declined"
-                            : loaded.run &&
-                                loaded.live?.inflight.has(part.id) &&
-                                // Once Stop is requested the SDK starts no further call: only a started one can still run.
-                                (!loaded.run.stopRequested || loaded.live.started.has(part.id))
-                              ? "pending"
-                              : "unknown",
-                  }
-            );
-          }
-        const thinking =
-          typeof message.content === "string"
-            ? ""
-            : message.content
-                .filter((part) => part.type === "thinking" && !part.redacted)
-                .map((part) => ("thinking" in part ? part.thinking : ""))
-                .filter(Boolean)
-                .join("\n\n");
-        // The full text stays in the saved history; a snapshot carries a bounded part of a very long one.
-        const shownThinking =
-          thinking.length > SNAPSHOT_THINKING_MAX
-            ? `…${thinking.slice(-SNAPSHOT_THINKING_MAX)}`
-            : thinking;
-        // The empty tail the SDK leaves after an abort or a failed request says nothing to the user:
-        // the run state and the operation records already do.
-        if (!text && !operations.length && ["aborted", "error"].includes(message.stopReason))
-          continue;
-        messages.push({
-          id: entry.id,
-          role: "assistant",
-          text,
-          ...(shownThinking ? { thinking: shownThinking } : {}),
-          ...(operations.length ? { operations } : {}),
+        const row = this.assistantRow(loaded, message, text, outcomes, ledger, {
+          key: (id) => id,
+          pending: (id) =>
+            !!loaded.run &&
+            !!loaded.live?.inflight.has(id) &&
+            // Once Stop is requested the SDK starts no further call: only a started one can still run.
+            (!loaded.run.stopRequested || loaded.live.started.has(id)),
         });
+        if (!row) continue;
+        messages.push({ ...row, id: entry.id });
         places.push({ id: entry.id, index: entryIndex });
       }
     }
@@ -1159,6 +1185,106 @@ export class CopilotHost {
       }
     }
     return { messages, compactions };
+  }
+  /**
+   * One assistant reply as the user's record shows it: its text, its reasoning and the operations it requested with
+   * what became of each. `calls` maps a call id to the id the journal and the cards know it by (the conversation's own
+   * calls: the same; a sub-session's: scoped by it) and says which calls are still running. Null: the empty tail an
+   * aborted or failed request leaves.
+   */
+  private assistantRow(
+    loaded: Loaded,
+    message: PiAssistant,
+    text: string,
+    outcomes: Map<string, unknown>,
+    ledger: { gone: Map<string, LedgerAction> },
+    calls: { key(id: string): string; pending(id: string): boolean }
+  ): CopilotMessage | null {
+    const operations: CopilotOperation[] = [];
+    if (typeof message.content !== "string")
+      for (const part of message.content) {
+        if (part.type !== "toolCall") continue;
+        // The journal's recorded result is as good as the tool result when only one of them reached disk.
+        const key = calls.key(part.id);
+        const journaled = this.journal
+          .entries(loaded)
+          .find((item) => item.toolCallId === key && item.phase === "done");
+        const confirmation =
+          outcomes.has(part.id) || journaled ? null : this.confirmations.state(loaded, key);
+        const stored = CopilotOperationSchema.safeParse(
+          outcomes.has(part.id) ? outcomes.get(part.id) : journaled?.result?.operation
+        );
+        const action = ledger.gone.get(deliveryKey("tool", part.id));
+        const fileRow = stored.success
+          ? null
+          : fileToolRowFor(part.name, part.arguments, this.workbench?.fileTools?.cwd ?? this.cwd);
+        operations.push(
+          stored.success
+            ? this.withLiveJob({
+                ...(action && stored.data.batch
+                  ? { ...stored.data, batch: annotateCoverage(stored.data.batch, action) }
+                  : stored.data),
+                id: key,
+              })
+            : {
+                id: key,
+                tool: part.name,
+                action: fileRow
+                  ? fileRow.kind
+                  : typeof part.arguments?.action === "string"
+                    ? part.arguments.action
+                    : "unknown",
+                ...(fileRow
+                  ? {
+                      fileTool: {
+                        ...fileRow,
+                        ...(this.fileToolStarts.has(`${loaded.record.id}:${key}`)
+                          ? { startedAt: this.fileToolStarts.get(`${loaded.record.id}:${key}`) }
+                          : {}),
+                      },
+                    }
+                  : {}),
+                // No result at all: the outcome is unknown, unless the saved record proves the call
+                // is only waiting for the user (or its confirmation ended without any write). A result
+                // the SDK produced itself (for example schema validation) carries no details and wrote nothing.
+                status: outcomes.has(part.id)
+                  ? "error"
+                  : confirmation === "pending"
+                    ? "confirmation_required"
+                    : confirmation === "expired"
+                      ? "expired"
+                      : confirmation === "declined"
+                        ? "declined"
+                        : calls.pending(part.id)
+                          ? "pending"
+                          : "unknown",
+              }
+        );
+      }
+    const thinking =
+      typeof message.content === "string"
+        ? ""
+        : message.content
+            .filter((part) => part.type === "thinking" && !part.redacted)
+            .map((part) => ("thinking" in part ? part.thinking : ""))
+            .filter(Boolean)
+            .join("\n\n");
+    // The full text stays in the saved history; a snapshot carries a bounded part of a very long one.
+    const shownThinking =
+      thinking.length > SNAPSHOT_THINKING_MAX
+        ? `…${thinking.slice(-SNAPSHOT_THINKING_MAX)}`
+        : thinking;
+    // The empty tail the SDK leaves after an abort or a failed request says nothing to the user:
+    // the run state and the operation records already do.
+    if (!text && !operations.length && ["aborted", "error"].includes(message.stopReason))
+      return null;
+    return {
+      id: "",
+      role: "assistant",
+      text,
+      ...(shownThinking ? { thinking: shownThinking } : {}),
+      ...(operations.length ? { operations } : {}),
+    };
   }
   /**
    * A `pending` acquisition (the run ended, or Stop released it, while its job was still going) shows what the Job
@@ -1213,6 +1339,16 @@ export class CopilotHost {
         loaded.record.run?.status !== "stopping" &&
         canCompact(loaded.manager.getBranch(), compactionSettings(Number.POSITIVE_INFINITY)),
       confirmations: this.confirmations.shown(loaded),
+      ...(this.subsessionUndo(loaded).length
+        ? { subsessionUndo: this.subsessionUndo(loaded) }
+        : {}),
+      ...(loaded.subsessions.size
+        ? {
+            subsessions: [...loaded.subsessions.values()]
+              .map((summary) => this.subsessionSummary(loaded, summary))
+              .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+          }
+        : {}),
       stream: loaded.stream,
       live: this.liveOf(loaded),
       eventCursor: { instanceId: this.instanceId, seq: this.seq },
@@ -1426,6 +1562,8 @@ export class CopilotHost {
     // the page's "Delete permanently") and finishes: Stop does not undo it, the tool call tracks it.
     this.confirmations.expireRun(state);
     void state.session.abort().catch(() => {});
+    // A sub-session of the run is part of what Stop ends: it does not wait for the tool call to hear the abort.
+    void loaded.sub?.session?.abort().catch(() => {});
     return this.snapshot(id);
   }
   private cancelViewActions(runId: string): void {
@@ -1467,7 +1605,7 @@ export class CopilotHost {
    * `admitting` is asked at every call, never a snapshot; `track` is the only way work enters `state.inflight`, which
    * the terminal state waits for; the journal and the confirmation port are made once for the run.
    */
-  private runHost(loaded: Loaded, state: RunState): ToolHostContext {
+  private runHost(loaded: Loaded, state: RunState, sub?: SubRun): ToolHostContext {
     return {
       admitting: () => !this.closed && !state.stopRequested,
       track: (work) => {
@@ -1476,46 +1614,18 @@ export class CopilotHost {
         work.then(forget, forget);
         return work;
       },
-      runId: state.runId,
-      journal: this.journal.port(loaded, state.runId),
-      confirm: this.confirmations.port(loaded, state),
+      // A sub-session's default operation ids are scoped by it: its call ids may repeat the conversation's own.
+      runId: sub ? `${state.runId}:${sub.id}` : state.runId,
+      // The same journal and the same confirmation port of the same run: the sub-session's calls are marked, not apart.
+      journal: this.journal.port(loaded, state.runId, sub),
+      confirm: this.confirmations.port(loaded, state, sub),
     };
   }
   /** What the user-visible record proves about the last run; written for the model, not shown as user text. */
   private resumeText(loaded: Loaded): string {
     const runId = loaded.record.run?.id;
     const entries = this.journal.entries(loaded).filter((entry) => entry.runId === runId);
-    const jobOf = (entry: OperationJournal) =>
-      entries.find(
-        (other) =>
-          other.operationId === entry.operationId &&
-          other.phase === "submitted" &&
-          other.object?.jobId
-      )?.object?.jobId;
-    const label = (entry: OperationJournal) =>
-      [
-        entry.action,
-        entry.object?.planId,
-        entry.object?.taskId,
-        entry.object?.workId,
-        entry.object?.manuscriptId,
-        jobOf(entry) ? `(job ${jobOf(entry)})` : undefined,
-        entry.object?.summary,
-      ]
-        .filter(Boolean)
-        .join(" ");
-    const known = entries
-      .filter((entry) => entry.phase === "done" && entry.result)
-      .map((entry) => `- ${label(entry)}: ${entry.result?.operation.status}`);
-    const unknown = entries
-      .filter(
-        (entry) =>
-          entry.phase === "begin" &&
-          !entries.some(
-            (other) => other.operationId === entry.operationId && other.phase === "done"
-          )
-      )
-      .map((entry) => `- ${label(entry)} (operationId ${entry.operationId})`);
+    const { done: known, unknown } = journalWrites(entries);
     const askedToDelete = this.confirmations
       .entries(loaded)
       .filter(
@@ -1568,16 +1678,20 @@ export class CopilotHost {
               this.workbench?.fileTools?.cwd ?? this.cwd,
               declined ? "declined" : expired ? "not_started" : "interrupted"
             );
+        // A sub-session that was running when the service ended: its result is unknown, and it is never rerun.
+        const subInterrupted = !done && part.name === SUBSESSION_TOOL_NAME;
         const operation = interruptedFile?.operation ??
           done?.result?.operation ?? {
             id: part.id,
             tool: part.name,
             action: typeof part.arguments?.action === "string" ? part.arguments.action : "unknown",
-            status: expired
-              ? ("expired" as const)
-              : declined
-                ? ("declined" as const)
-                : ("unknown" as const),
+            status: subInterrupted
+              ? ("interrupted" as const)
+              : expired
+                ? ("expired" as const)
+                : declined
+                  ? ("declined" as const)
+                  : ("unknown" as const),
           };
         // A Doc replacement or upload (library tool) is not a delete; a Doc delete and a Plan delete are.
         const outcomeWord =
@@ -1591,28 +1705,35 @@ export class CopilotHost {
         const payload =
           interruptedFile?.payload ??
           done?.result?.payload ??
-          (declined
+          (subInterrupted
             ? {
                 ok: false,
-                status: "declined",
-                detail: `the user declined; nothing was ${outcomeWord}`,
+                status: "interrupted",
+                detail:
+                  "the service ended while this sub-session ran: it did not finish, its result is unknown and it was not rerun; what it wrote, if anything, is in the operation record. Read what it was meant to change, and start another only if the user still wants it",
               }
-            : expired
+            : declined
               ? {
                   ok: false,
-                  status: "expired",
-                  detail: `the run was interrupted before the user confirmed; nothing was ${outcomeWord} and the request is no longer valid. Ask again only if the user still wants it`,
+                  status: "declined",
+                  detail: `the user declined; nothing was ${outcomeWord}`,
                 }
-              : {
-                  ok: false,
-                  status: "unknown",
-                  detail:
-                    part.name === TEXT_TOOL_NAME
-                      ? "interrupted before a result was recorded; read_source and the reading (reader read) to find out whether it was written or published, and do not repeat it blindly"
-                      : part.name === ARGUMENT_TOOL_NAME
-                        ? "interrupted before a result was recorded; argument read the graph to find out what happened, and do not repeat the write blindly"
-                        : "interrupted before a result was recorded; read the plans (or, for a library call, the work and read_jobs; for a writer call, the manuscript) to find out what happened",
-                });
+              : expired
+                ? {
+                    ok: false,
+                    status: "expired",
+                    detail: `the run was interrupted before the user confirmed; nothing was ${outcomeWord} and the request is no longer valid. Ask again only if the user still wants it`,
+                  }
+                : {
+                    ok: false,
+                    status: "unknown",
+                    detail:
+                      part.name === TEXT_TOOL_NAME
+                        ? "interrupted before a result was recorded; read_source and the reading (reader read) to find out whether it was written or published, and do not repeat it blindly"
+                        : part.name === ARGUMENT_TOOL_NAME
+                          ? "interrupted before a result was recorded; argument read the graph to find out what happened, and do not repeat the write blindly"
+                          : "interrupted before a result was recorded; read the plans (or, for a library call, the work and read_jobs; for a writer call, the manuscript) to find out what happened",
+                  });
         loaded.manager.appendMessage({
           role: "toolResult",
           toolCallId: part.id,
@@ -1884,7 +2005,7 @@ export class CopilotHost {
    * `ledger` is what is present of each reading version; `stats` is the window size of the projected history (an image
    * block counted by what a model is charged for it, never by its base64 text; an evicted part by its stand-in).
    */
-  private ledgerState(loaded: Loaded, pending: ReadonlySet<string> = new Set()) {
+  private ledgerState(loaded: HistoryOwner, pending: ReadonlySet<string> = new Set()) {
     const raw = loaded.manager.getEntries() as unknown as RawEntry[];
     const { gone: recorded, ceiling } = recordsOf(raw);
     const gone = new Map<string, LedgerAction>(recorded);
@@ -1898,7 +2019,7 @@ export class CopilotHost {
     }
     return { raw, gone, deliveries, ledger, ceiling };
   }
-  private view(loaded: Loaded, pending: ReadonlySet<string> = new Set()) {
+  private view(loaded: HistoryOwner, pending: ReadonlySet<string> = new Set()) {
     const state = this.ledgerState(loaded, pending);
     const projected = projectEntries(state.raw, state.gone, state.deliveries, state.ledger);
     // After a compaction the window holds its summary and what it kept; the entries before the cut are history only.
@@ -1906,17 +2027,16 @@ export class CopilotHost {
     return { ...state, stats: measureForWindow([loaded.manager.getHeader(), ...active]) };
   }
   /** `size` as the window budget counts it, `imageBytes` the decoded bytes of every image in the history. */
-  private historyStats(loaded: Loaded): { size: number; imageBytes: number } {
+  private historyStats(loaded: HistoryOwner): { size: number; imageBytes: number } {
     return this.view(loaded).stats;
   }
   /** Bytes the window can hold once the model's output and its framing are reserved (the budget `fits` applies). */
   private windowBytes(model: { maxTokens: number; contextWindow: number }): number {
-    const maxTokens = Math.min(
-      model.maxTokens,
-      4096,
-      Math.max(256, Math.floor(model.contextWindow / 4))
-    );
-    return Math.max(0, model.contextWindow - maxTokens - 2048) * 2;
+    return Math.max(0, model.contextWindow - this.outputLimit(model) - 2048) * 2;
+  }
+  /** The most tokens one reply may be (the model's, and at most 4096 or a quarter of its window). */
+  private outputLimit(model: { maxTokens: number; contextWindow: number }): number {
+    return Math.min(model.maxTokens, 4096, Math.max(256, Math.floor(model.contextWindow / 4)));
   }
   /**
    * Whether a new conversation on this model has room to work: its window, after the output reservation, holds the
@@ -1944,22 +2064,41 @@ export class CopilotHost {
     if (raw.some((entry) => entry.type === "message" && entry.message.role === "system")) return 0;
     return this.systemFootprint(mailOn) + this.fileToolsFootprint();
   }
-  /** The one application resource loader (copilot-resources.ts) for a session with these tools. */
+  /**
+   * The one application resource loader (copilot-resources.ts) for a session with these tools. `extra` is added to the
+   * base instruction (a sub-session's paragraph), after everything else it says.
+   */
   private resources(
     extensions: Parameters<typeof createApplicationResourceLoader>[0]["extensions"],
-    writer: boolean,
-    text: boolean,
-    mail = false,
-    argument = false,
-    files?: () => FilePromptContext | undefined
+    switches: PromptSwitches,
+    sci = false,
+    files?: () => FilePromptContext | undefined,
+    extra = ""
   ): ApplicationResourceLoader {
     return createApplicationResourceLoader({
       extensions,
       systemPrompt: () =>
-        basePrompt(writer, text, mail, argument, files?.(), localDateOf(this.now())),
+        basePrompt(
+          switches.writer,
+          switches.text,
+          switches.mail,
+          switches.argument,
+          files?.(),
+          localDateOf(this.now()),
+          switches.subsession
+        ) + extra,
       // Skills are read with the read tool: with the file tools off there is nothing to list.
       skills: () =>
         files?.()?.skills ? loadBundledSkills(this.skillsDir) : loadBundledSkills(null),
+      // The research block carries its own paragraph, so it does not wait for the operation guides: it is listed
+      // whenever the file tools are on (a permission other than `off`).
+      researchScripts: sci,
+      researchSkills: () => {
+        const context = files?.();
+        return context && context.permission !== "off"
+          ? loadResearchSkills(this.researchSkillsDir)
+          : loadResearchSkills(null);
+      },
       refuseExtension: () => {
         throw new CopilotError("unavailable");
       },
@@ -1970,7 +2109,7 @@ export class CopilotHost {
    * history and the verified original's page material; null when the Doc has no source PDF.
    */
   private async sourceCoverageOf(
-    loaded: Loaded,
+    loaded: HistoryOwner,
     workbench: Workbench,
     textDocId: string
   ): Promise<SourceCoverage | SourceCoverageUnavailable | null> {
@@ -2033,13 +2172,16 @@ export class CopilotHost {
           bytes += Buffer.byteLength(JSON.stringify({ name, description, parameters }));
         // The closing paragraph of the instruction and the listing of the bundled skills that Pi adds to the prompt.
         const skills = loadBundledSkills(this.skillsDir).skills;
+        const research = loadResearchSkills(this.researchSkillsDir).skills;
         bytes += Buffer.byteLength(
           filePrompt({
             permission: "ask",
             cwd: config.cwd,
             shell: (config.platform ?? process.platform) === "win32" ? "powershell" : "bash",
             skills: skills.length > 0,
-          }) + formatSkillsForPrompt(skills, "read")
+          }) +
+            formatSkillsForPrompt(skills, "read") +
+            formatResearchSkillsForPrompt(research, this.workbench?.sci !== undefined)
         );
       } catch {
         bytes = 12 * 1024;
@@ -2056,13 +2198,7 @@ export class CopilotHost {
     const gates: ToolGates = { workbench: this.workbench, mailMount: mounted ? "on" : "off" };
     const switches = promptSwitches(gates);
     // the base instruction exactly as a session's loader hands it over (one loader builds both)
-    const loader = this.resources(
-      { extensions: [], errors: [], runtime: {} as never },
-      switches.writer,
-      switches.text,
-      switches.mail,
-      switches.argument
-    );
+    const loader = this.resources({ extensions: [], errors: [], runtime: {} as never }, switches);
     let bytes = Buffer.byteLength(loader.getSystemPrompt() ?? "");
     // The tool schemas are built the way a run builds them; the closures are never called.
     const { tools, threw } = footprintTools(gates);
@@ -2080,14 +2216,14 @@ export class CopilotHost {
    * its result as the history will hold it (JSON-escaped, with its operation record). A ceiling learned from a
    * provider rejection caps one delivery.
    */
-  private room(loaded: Loaded, model: { maxTokens: number; contextWindow: number }): number {
+  private room(loaded: HistoryOwner, model: { maxTokens: number; contextWindow: number }): number {
     const window = this.windowBytes(model);
     const view = this.view(loaded);
     const room = window - view.stats.size - Math.max(8 * 1024, Math.floor(window / 8));
     return Math.max(0, Math.min(room, view.ceiling ?? Number.POSITIVE_INFINITY));
   }
   private fits(
-    loaded: Loaded,
+    loaded: HistoryOwner,
     extra: string,
     model: { maxTokens: number; contextWindow: number },
     pending: ReadonlySet<string> = new Set()
@@ -2294,7 +2430,7 @@ export class CopilotHost {
   }
   /** Append the ledger record for `keys` (atomic: a failed write changes nothing) and forget what is no longer present. */
   private persistLedger(
-    loaded: Loaded,
+    loaded: HistoryOwner,
     records: { action: LedgerAction; key: string }[],
     ceiling?: number
   ): void {
@@ -2315,8 +2451,8 @@ export class CopilotHost {
     this.refreshReadings(loaded);
   }
   /** The run's held-reading keys follow the ledger: a reading that left the conversation is no longer "in the task's context". */
-  private refreshReadings(loaded: Loaded): void {
-    const state = loaded.run;
+  private refreshReadings(loaded: HistoryOwner): void {
+    const state = loaded.subsession ? undefined : loaded.run;
     if (!state) return;
     const present = new Set(
       this.ledgerState(loaded)
@@ -2334,7 +2470,7 @@ export class CopilotHost {
         state.readings.delete(key);
   }
   /** Take every present reading delivery (any run) out of the conversation; how many went. */
-  private shedAll(loaded: Loaded): number {
+  private shedAll(loaded: HistoryOwner): number {
     const view = this.view(loaded);
     const candidates = shedCandidates(view.deliveries, view.gone);
     this.persistLedger(
@@ -2393,6 +2529,639 @@ export class CopilotHost {
         timestamp: Date.now(),
       });
     }
+  }
+  /**
+   * What a run's tools are given of the host. A sub-session's deps (`sub` given) differ in exactly the places it has no
+   * page: it navigates nothing (view actions are refused, nothing is shown), sees no page and cannot choose the model;
+   * its window is its own history's; it starts nothing (nesting is refused); what it writes does not touch the run's
+   * page bookkeeping. The conversation's permission settings and standing "allow for this session" are the same.
+   */
+  private runDeps(
+    loaded: Loaded,
+    state: RunState,
+    frozenModel: Model<Api>,
+    sub?: SubRun
+  ): RunToolDeps {
+    const workbench = this.workbench;
+    const owner: HistoryOwner = sub ? sub.owner : loaded;
+    const scoped = (id: string) => (sub ? subsessionCallId(sub.id, id) : id);
+    return {
+      conversationId: loaded.record.id,
+      viewAction: sub
+        ? async () => ({ status: "not_displayed", detail: "subsession" })
+        : (action, options = {}) =>
+            this.dispatchViewAction(state.navViewId, action, state.runId, options),
+      // State sync after a delete or a candidate save, not navigation: no runId, so a later Stop does not cancel it.
+      // Both kinds it carries (a Doc deleted, a candidate saved) are state sync, not navigation, so a sub-session sends
+      // them too: the page it updates is the user's, and what changed is real whoever changed it.
+      shellSync: (action) => {
+        void this.dispatchViewAction(state.navViewId, action).catch(() => {});
+      },
+      page: sub ? () => undefined : () => this.views.get(state.navViewId),
+      providerStatus: () => this.agentProviderStatus(loaded),
+      selectModel: sub
+        ? async () => {
+            throw new CopilotError("unavailable");
+          }
+        : (choice) => this.agentSelectModel(loaded, choice),
+      modelAcceptsImages: () => frozenModel.input.includes("image"),
+      budget: () => this.room(owner, frozenModel),
+      reclaim: () => {
+        this.shedAll(owner);
+        return this.room(owner, frozenModel);
+      },
+      imageBytesUsed: () => this.historyStats(owner).imageBytes,
+      taskUndo: this.taskUndo,
+      taskDeleted: ({ toolCallId, planId, removed }) =>
+        this.taskDeleteUndo.registerUndo(loaded.record.id, scoped(toolCallId), planId, removed),
+      // (only a run with a workbench builds the text tool)
+      sourceCoverage: (textDocId) =>
+        workbench ? this.sourceCoverageOf(owner, workbench, textDocId) : Promise.resolve(null),
+      wrote: (workId, rev) => {
+        // The page's held graph is the conversation's own context: a sub-session's write is not in it.
+        if (!sub) state.readings.add(argumentKey(workId, rev));
+      },
+      fileAllow: (kind) => loaded.fileAllow[kind],
+      fileLifecycle: {
+        started: (id, at) => this.fileToolStarts.set(`${loaded.record.id}:${scoped(id)}`, at),
+        ended: (id) => this.fileToolStarts.delete(`${loaded.record.id}:${scoped(id)}`),
+      },
+      subsession: sub
+        ? async () => ({ kind: "refused", reason: "nested" })
+        : (input) => this.runSubsession(loaded, state, input),
+    };
+  }
+  /** The sub-session records of a conversation, as saved; one the service ended while it ran shows as interrupted (never rerun). */
+  private loadSubsessions(conversationId: string): Map<string, SubsessionSummary> {
+    const out = new Map<string, SubsessionSummary>();
+    for (const summary of this.subStore.list(conversationId)) {
+      let shown = summary;
+      if (summary.status === "running" || summary.status === "waiting-for-user") {
+        shown = {
+          ...summary,
+          status: "interrupted",
+          endedAt: summary.endedAt ?? new Date().toISOString(),
+        };
+        try {
+          const full = this.subStore.read(conversationId, summary.id);
+          if (full) this.subStore.write({ ...full, status: shown.status, endedAt: shown.endedAt });
+        } catch {
+          /* it shows as interrupted either way */
+        }
+      }
+      out.set(shown.id, shown);
+    }
+    return out;
+  }
+  /** A sub-session's summary now: running, or waiting while one of its cards waits for the user. */
+  private subsessionSummary(loaded: Loaded, summary: SubsessionSummary): SubsessionSummary {
+    if (loaded.sub?.id !== summary.id || summary.status !== "running") return summary;
+    return this.confirmations.shown(loaded).some((card) => card.subsession === summary.id)
+      ? { ...summary, status: "waiting-for-user" }
+      : summary;
+  }
+  /** One sub-session in full, from its own history (while it runs, and as it ends). */
+  private subsessionView(loaded: Loaded, sub: SubRun): SubsessionTranscript {
+    const entries = sub.owner.manager.getEntries();
+    const outcomes = new Map<string, unknown>();
+    for (const entry of entries)
+      if (entry.type === "message" && entry.message.role === "toolResult")
+        outcomes.set(entry.message.toolCallId, entry.message.details ?? null);
+    const ledger = this.ledgerState(sub.owner);
+    const messages: CopilotMessage[] = [];
+    for (const entry of entries) {
+      if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+      const message = entry.message;
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content
+              .filter((part) => part.type === "text")
+              .map((part) => ("text" in part ? part.text : ""))
+              .join("");
+      const row = this.assistantRow(loaded, message, text, outcomes, ledger, {
+        key: (id) => subsessionCallId(sub.id, id),
+        pending: (id) => sub.inflight.has(id) && sub.started.has(id),
+      });
+      if (row) messages.push({ ...row, id: entry.id });
+    }
+    return { ...this.subsessionSummary(loaded, sub.summary), messages };
+  }
+  /** Writes the sub-session's record (best effort: its result reaches the conversation either way); `force` ignores the pace. */
+  private persistSubsession(loaded: Loaded, sub: SubRun, force = false): void {
+    if (!force && Date.now() - sub.lastWrite < 400) return;
+    try {
+      this.guard();
+      this.subStore.write(this.subsessionView(loaded, sub));
+      sub.lastWrite = Date.now();
+    } catch {
+      /* the record is rewritten at the next step and at the end */
+    }
+  }
+  /** One sub-session of a conversation (the route's read); `not_found` for one this conversation never had. */
+  async subsession(conversationId: string, id: string): Promise<SubsessionTranscript> {
+    const loaded = await this.get(conversationId);
+    if (loaded.sub?.id === id) return this.subsessionView(loaded, loaded.sub);
+    const known = loaded.subsessions.get(id);
+    const saved = known ? this.subStore.read(conversationId, id) : null;
+    if (!known || !saved) throw new CopilotError("not_found");
+    // The status the host holds wins over the file's (a record written before the end, or before a restart).
+    return { ...saved, status: known.status, ...(known.endedAt ? { endedAt: known.endedAt } : {}) };
+  }
+  /**
+   * What an unfinished sub-session did to the workbench, for the model that reads its outcome: the journal's records of
+   * its calls (a result, or begun without one: unknown), in the words of the resume request, and the file and command
+   * writes (edit, write, bash, powershell), which are not in the journal, by tool, target (a path, or the first line of
+   * a command) and how each ended; never a file's content.
+   */
+  private subsessionWrites(loaded: Loaded, sub: SubRun): { done: string[]; unknown: string[] } {
+    const { done, unknown } = journalWrites(
+      this.journal.entries(loaded).filter((entry) => entry.subsession === sub.id)
+    );
+    const entries = sub.owner.manager.getEntries();
+    const results = new Map<string, unknown>();
+    for (const entry of entries)
+      if (entry.type === "message" && entry.message.role === "toolResult")
+        results.set(entry.message.toolCallId, entry.message.details ?? null);
+    for (const entry of entries) {
+      if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+      if (typeof entry.message.content === "string") continue;
+      for (const part of entry.message.content) {
+        if (
+          part.type !== "toolCall" ||
+          !["edit", "write", "bash", "powershell"].includes(part.name)
+        )
+          continue;
+        const row = fileToolRowFor(
+          part.name,
+          part.arguments,
+          this.workbench?.fileTools?.cwd ?? this.cwd
+        );
+        const line = `${part.name} ${row?.target ?? ""}`.trim();
+        if (!results.has(part.id)) {
+          unknown.push(`- ${line} (no recorded result: it may or may not have run)`);
+          continue;
+        }
+        const outcome = CopilotOperationSchema.safeParse(results.get(part.id));
+        done.push(`- ${line}: ${outcome.success ? outcome.data.status : "error"}`);
+      }
+    }
+    return { done, unknown };
+  }
+  /** The operations of a sub-session that can still be undone (the running one's, read live; an ended one's, as it ended). */
+  private subsessionUndo(loaded: Loaded): CopilotOperation[] {
+    const live = loaded.sub ? this.subsessionView(loaded, loaded.sub) : null;
+    const now = Date.now();
+    const fresh = (operation: CopilotOperation) =>
+      !!operation.undo && Date.parse(operation.undo.until) > now - 60_000;
+    for (const [id, list] of loaded.subUndo) if (!list.some(fresh)) loaded.subUndo.delete(id);
+    const lists = [...loaded.subUndo.entries()]
+      .filter(([id]) => id !== loaded.sub?.id)
+      .map(([, list]) => list);
+    return [
+      ...lists.flat(),
+      ...(live ? live.messages.flatMap((message) => message.operations ?? []) : []),
+    ].filter(fresh);
+  }
+  /**
+   * Runs one sub-session of this conversation's run to its end (sci-skills-alignment ticket 10): a fresh in-memory
+   * history on the same model and credentials, the same tools but the one that starts a sub-session (`inSubsession`),
+   * the same permission settings, the run's one journal, confirmation port, Stop and admission, its own window. Its
+   * steps are never written into the conversation's history; the brief and the report are, as the tool call and its
+   * result. At most one at a time. It is not given the page, and it is not compacted: a request that does not fit the
+   * window after every reading delivery is taken out of it ends the sub-session as `capacity`, which is the report.
+   */
+  private async runSubsession(
+    loaded: Loaded,
+    state: RunState,
+    input: { brief: string; paths: string[]; toolCallId: string; signal?: AbortSignal }
+  ): Promise<SubsessionOutcome> {
+    if (loaded.sub) return { kind: "refused", reason: "busy" };
+    const id = randomUUID();
+    const began = performance.now();
+    const sub: SubRun = {
+      id,
+      toolCallId: input.toolCallId,
+      runId: state.runId,
+      owner: { manager: SessionManager.inMemory(this.cwd, { id: randomUUID() }), subsession: true },
+      summary: {
+        version: 1,
+        id,
+        conversationId: loaded.record.id,
+        toolCallId: input.toolCallId,
+        runId: state.runId,
+        status: "running",
+        brief: input.brief,
+        ...(input.paths.length ? { paths: input.paths } : {}),
+        startedAt: new Date().toISOString(),
+        steps: 0,
+        rev: 0,
+      },
+      inflight: new Set(),
+      started: new Set(),
+      lastWrite: 0,
+    };
+    // The slot is taken before anything is awaited: two calls in one turn cannot both pass the check above.
+    loaded.sub = sub;
+    const conversation = f.id(loaded.record.id);
+    const run = f.id(state.runId);
+    let registered = false;
+    try {
+      const workbench = this.workbench;
+      if (!workbench || !loaded.record.model) return { kind: "refused", reason: "unavailable" };
+      const selected = await this.settingsHost().captureConversation(loaded.record.model, true);
+      const auth = selected.auth;
+      if (!auth) return { kind: "refused", reason: "unavailable" };
+      const frozenModel = auth.auth.baseUrl
+        ? { ...selected.model, baseUrl: auth.auth.baseUrl }
+        : selected.model;
+      const pi = await import("@earendil-works/pi-coding-agent");
+      const extensions = { extensions: [], errors: [], runtime: pi.createExtensionRuntime() };
+      const assembled = assembleRunTools({
+        gates: { workbench, mailMount: state.mailMount, inSubsession: true },
+        host: this.runHost(loaded, state, sub),
+        deps: this.runDeps(loaded, state, frozenModel, sub),
+        loader: (switches, files, scripts) =>
+          this.resources(extensions, switches, scripts, files, SUBSESSION_BRIEF_PROMPT),
+        hasSkills: () => loadBundledSkills(this.skillsDir).skills.length > 0,
+      });
+      let session: AgentSession;
+      try {
+        session = await this.createPiSession(
+          pi,
+          selected,
+          frozenModel,
+          assembled,
+          sub.owner.manager
+        );
+      } catch {
+        return { kind: "refused", reason: "unavailable" };
+      }
+      sub.session = session;
+      // The record exists before the sub-session does anything: a restart finds it and says it was interrupted.
+      try {
+        this.guard();
+        this.subStore.write(this.subsessionView(loaded, sub));
+        sub.lastWrite = Date.now();
+      } catch {
+        session.dispose();
+        return { kind: "refused", reason: "storage" };
+      }
+      loaded.subsessions.set(id, sub.summary);
+      registered = true;
+      this.log.info("copilot.subsession_started", { conversation, run, subsession: f.id(id) });
+      this.emit(loaded);
+
+      let retryAt = 0;
+      let modelRequests = 0;
+      let admissionFailure: CopilotError | undefined;
+      session.agent.streamFunction = async (_model, transcript, options) => {
+        try {
+          if (state.stopRequested || this.closed) throw new CopilotError("busy");
+          // Each request reads the conversation's model and credentials afresh, as the run's own requests do.
+          const {
+            current,
+            auth: currentAuth,
+            model,
+            thinking,
+            maxTokens,
+            windowLimit,
+          } = await this.requestModel(
+            loaded,
+            selected,
+            modelRequests === 0,
+            retryAt,
+            options?.signal
+          );
+          // A sub-session is not compacted: make room by taking readings out of its own context, else it ends as capacity.
+          const next = await this.fitToWindow({
+            owner: sub.owner,
+            windowLimit,
+            build: (shrinkLastRead) => {
+              const ledger = this.ledgerState(sub.owner);
+              const projected = projectMessages(
+                transcript.messages,
+                ledger.raw,
+                ledger.gone,
+                ledger.deliveries,
+                ledger.ledger
+              );
+              return {
+                ...transcript,
+                messages: shrinkLastRead ? withoutRoomForRead(projected) : projected,
+              };
+            },
+          });
+          session.agent.state.model = model;
+          session.agent.state.thinkingLevel = thinking;
+          if (state.stopRequested || this.closed) throw new CopilotError("busy");
+          modelRequests++;
+          return openProviderStream({
+            current,
+            auth: currentAuth,
+            model,
+            transcript: next,
+            options,
+            maxTokens,
+            thinking,
+            retryAfter: (ms) => {
+              retryAt = Date.now() + ms;
+            },
+          });
+        } catch (error) {
+          const failed = admissionError(error);
+          if (!(state.stopRequested || this.closed)) admissionFailure = failed;
+          throw failed;
+        }
+      };
+      const toolStarted = new Map<string, number>();
+      let scheduled = false;
+      const afterStep = () => {
+        if (scheduled) return;
+        scheduled = true;
+        // The SDK saves the message right after this listener returns: the record and the page read it once it has.
+        queueMicrotask(() => {
+          scheduled = false;
+          this.persistSubsession(loaded, sub);
+          this.emit(loaded);
+        });
+      };
+      session.subscribe((event) => {
+        if (event.type === "tool_execution_start") {
+          sub.started.add(event.toolCallId);
+          toolStarted.set(event.toolCallId, performance.now());
+          // A call that began running shows as running, not unknown: what an opened block shows changed.
+          sub.summary = { ...sub.summary, rev: (sub.summary.rev ?? 0) + 1 };
+          loaded.subsessions.set(id, sub.summary);
+          afterStep();
+        }
+        if (event.type === "tool_execution_end") {
+          const startedAt = toolStarted.get(event.toolCallId);
+          toolStarted.delete(event.toolCallId);
+          this.logToolCall(event, startedAt, { conversation, run, subsession: f.id(id) });
+        }
+        if (
+          event.type === "message_end" &&
+          (event.message.role === "assistant" || event.message.role === "toolResult")
+        ) {
+          sub.summary = {
+            ...sub.summary,
+            steps: sub.summary.steps + (event.message.role === "assistant" ? 1 : 0),
+            rev: (sub.summary.rev ?? 0) + 1,
+          };
+          loaded.subsessions.set(id, sub.summary);
+        }
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          if (event.message.stopReason === "toolUse")
+            for (const call of event.message.content)
+              if (call.type === "toolCall") sub.inflight.add(call.id);
+        }
+        if (event.type === "message_end" && event.message.role === "toolResult") {
+          sub.inflight.delete(event.message.toolCallId);
+          sub.started.delete(event.message.toolCallId);
+        }
+        if (
+          event.type === "tool_execution_end" ||
+          (event.type === "message_end" &&
+            (event.message.role === "assistant" || event.message.role === "toolResult"))
+        )
+          afterStep();
+      });
+      const onAbort = () => void session.abort().catch(() => {});
+      if (input.signal?.aborted) onAbort();
+      else input.signal?.addEventListener("abort", onAbort, { once: true });
+      const glossary = researchGlossaryBlock(this.researchSkillsDir);
+      const brief = briefText(input.brief, input.paths);
+      const text = glossary ? `${brief}\n\n${glossary}` : brief;
+      let failure: CopilotRunErrorCode | null = null;
+      try {
+        if (!(state.stopRequested || this.closed)) {
+          await session.prompt(text, { expandPromptTemplates: false });
+          await session.waitForIdle();
+          if (admissionFailure) failure = admissionFailure.code;
+        }
+      } catch (error) {
+        failure =
+          error instanceof CopilotError
+            ? error.code
+            : error instanceof ProviderSettingsError && error.code === "refresh_failed"
+              ? "credentials"
+              : "storage";
+      } finally {
+        input.signal?.removeEventListener("abort", onAbort);
+      }
+      const last = session.messages.filter((message) => message.role === "assistant").at(-1);
+      const lastText =
+        last && Array.isArray(last.content)
+          ? last.content
+              .filter((part) => part.type === "text")
+              .map((part) => ("text" in part ? part.text : ""))
+              .join("")
+              .trim()
+          : "";
+      const providerFailed =
+        !!last && "stopReason" in last && ["error", "aborted"].includes(last.stopReason);
+      const status: SubsessionEnd = this.closed
+        ? "interrupted"
+        : state.stopRequested
+          ? "stopped"
+          : failure || providerFailed
+            ? "failed"
+            : "completed";
+      const code: CopilotRunErrorCode | undefined =
+        status === "failed"
+          ? (failure ??
+            providerErrorCode(last && "errorMessage" in last ? (last.errorMessage ?? "") : ""))
+          : undefined;
+      const partial = lastText ? `\n\nWhat it had written last:\n${lastText}` : "";
+      // The words below are for the model's tool result only: the page says how it ended in its own language.
+      const report =
+        status === "completed"
+          ? lastText || "The sub-session finished without writing a report."
+          : status === "stopped"
+            ? `The user stopped the sub-session before it finished.${partial}`
+            : status === "interrupted"
+              ? `The service ended while the sub-session ran, so it did not finish.${partial}`
+              : code === "capacity"
+                ? `The sub-session ended without finishing: its own context window was full (capacity), and nothing was compacted for it. Give it a smaller brief, or split the work.${partial}`
+                : `The sub-session ended without finishing: a model request failed (${code}).${partial}`;
+      const writes = status === "completed" ? undefined : this.subsessionWrites(loaded, sub);
+      session.dispose();
+      sub.summary = {
+        ...sub.summary,
+        status,
+        ...(lastText ? { report: lastText } : {}),
+        ...(code ? { error: code } : {}),
+        endedAt: new Date().toISOString(),
+      };
+      loaded.subsessions.set(id, sub.summary);
+      const finished = {
+        conversation,
+        run,
+        subsession: f.id(id),
+        status: f.oneOf(COPILOT_SUBSESSION_ENDS, status),
+        ...(code ? { code: f.oneOf(COPILOT_RUN_ERROR_CODES, code) } : {}),
+        duration_ms: f.ms(performance.now() - began),
+      };
+      if (status === "failed" || status === "interrupted")
+        this.log.warn("copilot.subsession_finished", finished);
+      else this.log.info("copilot.subsession_finished", finished);
+      return {
+        kind: "ended",
+        id,
+        status,
+        ...(code ? { code } : {}),
+        report,
+        ...(writes ? { writes } : {}),
+      };
+    } finally {
+      loaded.sub = undefined;
+      if (registered && sub.summary.status === "running") {
+        // Left without an end by a failure of the host itself: its result is not known.
+        sub.summary = { ...sub.summary, status: "interrupted", endedAt: new Date().toISOString() };
+        loaded.subsessions.set(sub.id, sub.summary);
+      }
+      // What the user can open afterwards is the record: the sub-session's own history is gone with it.
+      if (registered) {
+        this.persistSubsession(loaded, sub, true);
+        // Its undoable operations outlive it (a task delete's 6 seconds, a send's 8): the panel keeps offering them.
+        try {
+          const kept = this.subsessionView(loaded, sub)
+            .messages.flatMap((message) => message.operations ?? [])
+            .filter((operation) => !!operation.undo);
+          if (kept.length) loaded.subUndo.set(sub.id, kept);
+        } catch {
+          /* nothing to undo is offered */
+        }
+      }
+      this.emit(loaded);
+    }
+  }
+  /**
+   * What one model request of a run or a sub-session is made on, in the order both take it: wait out a rate-limit pause,
+   * read the conversation's model and credentials afresh (the first request uses the ones the run captured), and work
+   * out the thinking level, the output limit and the window those give. Throws the `CopilotError` that refuses the request.
+   */
+  private async requestModel(
+    loaded: Loaded,
+    selected: Awaited<ReturnType<ProviderSettings["captureConversation"]>>,
+    first: boolean,
+    retryAt: number,
+    signal: AbortSignal | undefined
+  ) {
+    if (retryAt > Date.now()) await delay(retryAt - Date.now(), undefined, { signal });
+    if (!loaded.record.model) throw new CopilotError("capabilities");
+    const current = first
+      ? selected
+      : await this.settingsHost().captureConversation(loaded.record.model, true);
+    const auth = current.auth;
+    if (!auth) throw new CopilotError("credentials");
+    const model = auth.auth.baseUrl
+      ? { ...current.model, baseUrl: auth.auth.baseUrl }
+      : current.model;
+    return {
+      current,
+      auth,
+      model,
+      thinking: current.thinking ?? clampThinkingLevel(model, "medium"),
+      maxTokens: this.outputLimit(model),
+      windowLimit: this.windowBytes(model),
+    };
+  }
+  /**
+   * The request made from a history that has to fit the window: build it, and while it does not fit take every reading
+   * delivery out of the history, then (only a conversation, through `compact`) compact it, then drop the room for the
+   * last read; `capacity` when it still does not fit.
+   */
+  private async fitToWindow<T extends { messages: Parameters<typeof measureForWindow>[0] }>(input: {
+    owner: HistoryOwner;
+    windowLimit: number;
+    build: (shrinkLastRead: boolean) => T | Promise<T>;
+    compact?: () => Promise<boolean>;
+  }): Promise<T> {
+    const tooBig = (built: T) => measureForWindow(built.messages).size > input.windowLimit;
+    let next = await input.build(false);
+    if (tooBig(next)) {
+      // Make room first (older deliveries leave the history), then, if even that is not enough, tell the model.
+      this.shedAll(input.owner);
+      next = await input.build(false);
+      if (tooBig(next) && input.compact && (await input.compact())) next = await input.build(false);
+      if (tooBig(next)) next = await input.build(true);
+    }
+    if (tooBig(next)) throw new CopilotError("capacity");
+    return next;
+  }
+  /**
+   * The log line of one finished tool call, in a run or a sub-session (`fields` says which): which tool, how its call
+   * ended and how long it took, a command's exit code; never its arguments, its command or what it returned.
+   */
+  private logToolCall(
+    event: { toolName: string; result: unknown; isError: boolean },
+    startedAt: number | undefined,
+    fields: {
+      conversation: ReturnType<typeof f.id>;
+      run: ReturnType<typeof f.id>;
+      subsession?: ReturnType<typeof f.id>;
+    }
+  ): void {
+    const category = toolResultCategory(event.result, event.isError);
+    const exitCode = fileToolExitCode(event.result);
+    const line = {
+      ...fields,
+      tool: f.oneOf(COPILOT_TOOL_NAMES, event.toolName),
+      result: f.oneOf(COPILOT_TOOL_RESULTS, category),
+      ...(startedAt === undefined ? {} : { duration_ms: f.ms(performance.now() - startedAt) }),
+      // A command's exit code (copilot ticket 57): a number only, never the command or its output.
+      ...(exitCode === undefined ? {} : { exit_code: f.num(exitCode) }),
+    };
+    // A call that did what was asked is one of many (debug); every other end — refused, conflicting, failed, thrown,
+    // nothing to do, waiting for the user — is kept at the default level. "noop" is a success too (the change was
+    // already there).
+    if (category === "ok" || category === "noop") this.log.debug("copilot.tool_called", line);
+    else this.log.info("copilot.tool_called", line);
+  }
+  /**
+   * The one place a Pi session is made (a conversation's run and a sub-session's): the model and credentials as captured,
+   * the tools the registry assembled for it, the history it keeps, and Pi's own trigger for compaction off (the host
+   * compacts a conversation when the ledger is spent and the request still does not fit, see `compactInRun`). The
+   * session must report exactly the tools it was given, else it is refused.
+   */
+  private async createPiSession(
+    pi: typeof import("@earendil-works/pi-coding-agent"),
+    selected: Awaited<ReturnType<ProviderSettings["captureConversation"]>>,
+    frozenModel: Model<Api>,
+    run: RunTools,
+    manager: SessionManager
+  ): Promise<AgentSession> {
+    const { session } = await pi.createAgentSession({
+      cwd: this.cwd,
+      agentDir: join(this.root, "agent"),
+      modelRuntime: selected.runtime,
+      model: frozenModel,
+      thinkingLevel: selected.thinking ?? "off",
+      ...run.session,
+      sessionManager: manager,
+      settingsManager: pi.SettingsManager.inMemory({
+        retry: { enabled: true, maxRetries: 1, baseDelayMs: 500 },
+        // Pi's own trigger stays off: it measures the raw history before the delivery ledger has projected it, and its
+        // summary requests would run through the per-run stream function. The host compacts when the ledger is
+        // spent and the request still does not fit (`compactInRun`), with pi's cut rules, prompts and defaults.
+        compaction: { enabled: false },
+        cacheWarming: "off",
+      }),
+      resourceLoader: run.resourceLoader,
+    });
+    const expectedTools = run.toolNames;
+    const sameTools = (names: string[]) =>
+      names.length === expectedTools.length && names.every((name) => expectedTools.includes(name));
+    if (
+      !sameTools(session.getActiveToolNames()) ||
+      !sameTools(session.getAllTools().map((tool) => tool.name))
+    ) {
+      session.dispose();
+      throw new CopilotError("unavailable");
+    }
+    return session;
   }
   private async start(
     loaded: Loaded,
@@ -2465,84 +3234,16 @@ export class CopilotHost {
     };
     // What this run's tools are given: one shared host context (`runHost`) and the run's own dependencies; which
     // tools exist, in which order, and what each one gets is the registry's table (copilot-tool-registry).
-    const deps: RunToolDeps = {
-      conversationId: loaded.record.id,
-      viewAction: (action, options = {}) =>
-        this.dispatchViewAction(state.navViewId, action, runId, options),
-      // State sync after a delete or a candidate save, not navigation: no runId, so a later Stop does not cancel it.
-      shellSync: (action) => {
-        void this.dispatchViewAction(state.navViewId, action).catch(() => {});
-      },
-      page: () => this.views.get(state.navViewId),
-      providerStatus: () => this.agentProviderStatus(loaded),
-      selectModel: (choice) => this.agentSelectModel(loaded, choice),
-      modelAcceptsImages: () => frozenModel.input.includes("image"),
-      budget: () => this.room(loaded, frozenModel),
-      reclaim: () => {
-        this.shedAll(loaded);
-        return this.room(loaded, frozenModel);
-      },
-      imageBytesUsed: () => this.historyStats(loaded).imageBytes,
-      taskUndo: this.taskUndo,
-      taskDeleted: ({ toolCallId, planId, removed }) =>
-        this.taskDeleteUndo.registerUndo(loaded.record.id, toolCallId, planId, removed),
-      // (only a run with a workbench builds the text tool)
-      sourceCoverage: (textDocId) =>
-        workbench ? this.sourceCoverageOf(loaded, workbench, textDocId) : Promise.resolve(null),
-      wrote: (workId, rev) => {
-        state.readings.add(argumentKey(workId, rev));
-      },
-      fileAllow: (kind) => loaded.fileAllow[kind],
-      fileLifecycle: {
-        started: (id, at) => this.fileToolStarts.set(`${loaded.record.id}:${id}`, at),
-        ended: (id) => this.fileToolStarts.delete(`${loaded.record.id}:${id}`),
-      },
-    };
+    const deps = this.runDeps(loaded, state, frozenModel);
     const run = assembleRunTools({
       gates: { workbench, mailMount },
       host: this.runHost(loaded, state),
       deps,
-      loader: (switches, files) =>
-        this.resources(
-          extensions,
-          switches.writer,
-          switches.text,
-          switches.mail,
-          switches.argument,
-          files
-        ),
+      loader: (switches, files, scripts) => this.resources(extensions, switches, scripts, files),
       hasSkills: () => loadBundledSkills(this.skillsDir).skills.length > 0,
     });
-    const { resourceLoader, toolNames } = run;
-    const { session } = await pi.createAgentSession({
-      cwd: this.cwd,
-      agentDir: join(this.root, "agent"),
-      modelRuntime: selected.runtime,
-      model: frozenModel,
-      thinkingLevel: selected.thinking ?? "off",
-      ...run.session,
-      sessionManager: loaded.manager,
-      settingsManager: pi.SettingsManager.inMemory({
-        retry: { enabled: true, maxRetries: 1, baseDelayMs: 500 },
-        // Pi's own trigger stays off: it measures the raw history before the delivery ledger has projected it, and its
-        // summary requests would run through the per-run stream function below. The host compacts when the ledger is
-        // spent and the request still does not fit (`compactInRun`), with pi's cut rules, prompts and defaults.
-        compaction: { enabled: false },
-        cacheWarming: "off",
-      }),
-      resourceLoader,
-    });
+    const session = await this.createPiSession(pi, selected, frozenModel, run, loaded.manager);
     state.session = session;
-    const expectedTools = toolNames;
-    const sameTools = (names: string[]) =>
-      names.length === expectedTools.length && names.every((name) => expectedTools.includes(name));
-    if (
-      !sameTools(session.getActiveToolNames()) ||
-      !sameTools(session.getAllTools().map((tool) => tool.name))
-    ) {
-      session.dispose();
-      throw new CopilotError("unavailable");
-    }
     loaded.session = session;
     // Whatever the user sends next, an interrupted run's dangling calls become "unknown" results and the
     // steering it never read reaches the model first.
@@ -2589,23 +3290,19 @@ export class CopilotHost {
     session.agent.streamFunction = async (_model, transcript, options) => {
       try {
         if (state.stopRequested || this.closed) throw new CopilotError("busy");
-        if (retryAt > Date.now())
-          await delay(retryAt - Date.now(), undefined, { signal: options?.signal });
-        if (!loaded.record.model) throw new CopilotError("capabilities");
-        const current =
-          modelRequests === 0
-            ? selected
-            : await this.settingsHost().captureConversation(loaded.record.model, true);
-        const auth = current.auth;
-        if (!auth) throw new CopilotError("credentials");
-        const frozenModel = auth.auth.baseUrl
-          ? { ...current.model, baseUrl: auth.auth.baseUrl }
-          : current.model;
-        const actualThinking = current.thinking ?? clampThinkingLevel(frozenModel, "medium");
-        const maxTokens = Math.min(
-          frozenModel.maxTokens,
-          4096,
-          Math.max(256, Math.floor(frozenModel.contextWindow / 4))
+        const {
+          current,
+          auth,
+          model: frozenModel,
+          thinking: actualThinking,
+          maxTokens,
+          windowLimit,
+        } = await this.requestModel(
+          loaded,
+          selected,
+          modelRequests === 0,
+          retryAt,
+          options?.signal
         );
         const seenLatest = this.views.get(state.viewId);
         const latest = seenLatest ? this.forMount(seenLatest, state.mailMount) : seenLatest;
@@ -2644,69 +3341,39 @@ export class CopilotHost {
         const shown = observed?.page.argument;
         if (shown && !shown.partial && shown.phase === "ready" && shown.graph)
           state.readings.add(argumentKey(shown.work.id, shown.graph.rev));
-        const windowLimit = Math.max(0, frozenModel.contextWindow - maxTokens - 2048) * 2;
         // The messages a request is made from: the SDK's own, until a compaction replaces them with its projection.
         let base = transcript.messages;
-        const build = async (shrinkLastRead: boolean) => {
-          const ledger = this.ledgerState(loaded);
-          let messages = projectMessages(
-            base,
-            ledger.raw,
-            ledger.gone,
-            ledger.deliveries,
-            ledger.ledger
-          );
-          if (shrinkLastRead) {
-            // No room is left for any part of the document: the model is told so (an honest gap) instead of the run failing.
-            const last = messages.at(-1) as { role?: string; toolName?: string } | undefined;
-            if (last?.role === "toolResult" && last.toolName === READER_TOOL_NAME)
-              messages = [
-                ...messages.slice(0, -1),
-                {
-                  ...last,
-                  content: [
-                    {
-                      type: "text",
-                      text: JSON.stringify({
-                        ok: false,
-                        status: "rejected",
-                        detail:
-                          "capacity: no room is left in this model's window for any part of the document, so nothing was returned and none of it is read; tell the user, or continue in a new conversation",
-                      }),
-                    },
-                  ],
-                } as never,
-              ];
-          }
-          return {
-            ...transcript,
-            messages: observation
-              ? [...messages, ...(await session.agent.convertToLlm([observation]))]
-              : messages,
-          };
-        };
-        let nextTranscript = await build(false);
-        if (measureForWindow(nextTranscript.messages).size > windowLimit) {
-          // Make room first (older deliveries leave the conversation), then, if even that is not enough, tell the model.
-          this.shedAll(loaded);
-          nextTranscript = await build(false);
+        const nextTranscript = await this.fitToWindow({
+          owner: loaded,
+          windowLimit,
+          build: async (shrinkLastRead) => {
+            const ledger = this.ledgerState(loaded);
+            let messages = projectMessages(
+              base,
+              ledger.raw,
+              ledger.gone,
+              ledger.deliveries,
+              ledger.ledger
+            );
+            if (shrinkLastRead) messages = withoutRoomForRead(messages);
+            return {
+              ...transcript,
+              messages: observation
+                ? [...messages, ...(await session.agent.convertToLlm([observation]))]
+                : messages,
+            };
+          },
           // Still too big with every reading delivery out: the history itself is compacted (a summary and what the cut
           // keeps), and the request is made again from that. Only then is the model told a reading cannot fit.
-          if (
-            measureForWindow(nextTranscript.messages).size > windowLimit &&
-            (await this.compactInRun(loaded, state, current))
-          ) {
+          compact: async () => {
+            if (!(await this.compactInRun(loaded, state, current))) return false;
             if (state.stopRequested || this.closed) throw new CopilotError("busy");
             base = await session.agent.convertToLlm(
               loaded.manager.buildSessionProjection().messages
             );
-            nextTranscript = await build(false);
-          }
-          if (measureForWindow(nextTranscript.messages).size > windowLimit)
-            nextTranscript = await build(true);
-        }
-        if (measureForWindow(nextTranscript.messages).size > windowLimit)
-          throw new CopilotError("capacity");
+            return true;
+          },
+        });
         loaded.manager.appendModelChange(frozenModel.provider, frozenModel.id);
         loaded.manager.appendThinkingLevelChange(actualThinking);
         session.agent.state.model = frozenModel;
@@ -2726,92 +3393,20 @@ export class CopilotHost {
         modelRequests++;
         accepted = true;
         accept();
-        const stream = createAssistantMessageEventStream();
-        let last: AssistantMessage = {
-          role: "assistant",
-          content: [],
-          api: frozenModel.api,
-          provider: frozenModel.provider,
-          model: frozenModel.id,
-          timestamp: Date.now(),
-          stopReason: "error",
-          usage: {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        return openProviderStream({
+          current,
+          auth,
+          model: frozenModel,
+          transcript: nextTranscript,
+          options,
+          maxTokens,
+          thinking: actualThinking,
+          retryAfter: (ms) => {
+            retryAt = Date.now() + ms;
           },
-        };
-        // The stream ends exactly once. A provider that ignores the abort signal cannot keep Stop hanging.
-        let ended = false;
-        const push = (event: Parameters<typeof stream.push>[0]) => {
-          if (ended) return;
-          if (event.type === "done" || event.type === "error") ended = true;
-          stream.push(event);
-        };
-        const onAbort = () =>
-          push({
-            type: "error",
-            reason: "aborted",
-            error: { ...last, stopReason: "aborted", errorMessage: "aborted" },
-          });
-        if (options?.signal?.aborted) onAbort();
-        else options?.signal?.addEventListener("abort", onAbort, { once: true });
-        // Provider diagnostics can contain endpoint credentials. Only a stable error crosses into SDK history.
-        void (async () => {
-          try {
-            const source = current.provider.streamSimple(frozenModel, nextTranscript, {
-              ...options,
-              maxTokens,
-              reasoning: actualThinking === "off" ? undefined : actualThinking,
-              apiKey: auth.auth.apiKey,
-              headers: auth.auth.headers,
-              env: auth.env,
-            });
-            for await (const event of source) {
-              if (ended) break;
-              if (event.type === "error") {
-                const safe = safeProviderError(event.error);
-                retryAt = Date.now() + safeRetryAfterMs(safe.errorMessage ?? "");
-                push({ ...event, error: safe });
-              } else {
-                const message =
-                  "partial" in event ? event.partial : "message" in event ? event.message : null;
-                if (message) {
-                  last = message;
-                  if (message.errorMessage) message.errorMessage = "provider unavailable";
-                }
-                push(event);
-              }
-            }
-          } catch (error) {
-            const diagnostic = error instanceof Error ? error.message : "provider unavailable";
-            const safe = safeProviderError({
-              ...last,
-              stopReason: "error",
-              errorMessage: diagnostic,
-            });
-            retryAt = Date.now() + safeRetryAfterMs(safe.errorMessage ?? "");
-            push({ type: "error", reason: "error", error: safe });
-          } finally {
-            options?.signal?.removeEventListener("abort", onAbort);
-          }
-        })();
-        return stream;
+        });
       } catch (error) {
-        const failed =
-          error instanceof CopilotError
-            ? error
-            : new CopilotError(
-                error instanceof ProviderSettingsError && error.code === "refresh_failed"
-                  ? "credentials"
-                  : error instanceof ProviderSettingsError &&
-                      ["capabilities", "not_found"].includes(error.code)
-                    ? "capabilities"
-                    : "storage"
-              );
+        const failed = admissionError(error);
         // A refusal caused by Stop or shutdown is not a failure of the run.
         if (!(state.stopRequested || this.closed)) admissionFailure = failed;
         // Stop landed between "run saved" and the first model request: the message was already accepted into
@@ -2861,26 +3456,9 @@ export class CopilotHost {
       if (event.type === "tool_execution_start")
         toolStarted.set(event.toolCallId, performance.now());
       if (event.type === "tool_execution_end") {
-        // Which tool, how its call ended and how long it took: never its arguments or what it returned.
         const began = toolStarted.get(event.toolCallId);
         toolStarted.delete(event.toolCallId);
-        const category = toolResultCategory(event.result, event.isError);
-        const fields = {
-          conversation: f.id(conversationId),
-          run: f.id(runId),
-          tool: f.oneOf(COPILOT_TOOL_NAMES, event.toolName),
-          result: f.oneOf(COPILOT_TOOL_RESULTS, category),
-          ...(began === undefined ? {} : { duration_ms: f.ms(performance.now() - began) }),
-          // A command's exit code (copilot ticket 57): a number only, never the command or its output.
-          ...(fileToolExitCode(event.result) === undefined
-            ? {}
-            : { exit_code: f.num(fileToolExitCode(event.result) as number) }),
-        };
-        // A call that did what was asked is one of many (debug); every other end — refused, conflicting, failed,
-        // thrown, nothing to do, waiting for the user — is kept at the default level.
-        // "noop" is a success too (the change was already there); everything else did not do what was asked.
-        if (category === "ok" || category === "noop") this.log.debug("copilot.tool_called", fields);
-        else this.log.info("copilot.tool_called", fields);
+        this.logToolCall(event, began, { conversation: f.id(conversationId), run: f.id(runId) });
       }
       if (loaded.live && event.type === "tool_execution_start") {
         loaded.live.started.add(event.toolCallId);
@@ -3074,6 +3652,7 @@ export class CopilotHost {
     for (const loaded of this.loaded.values()) {
       if (loaded.run) loaded.run.stopRequested = true;
       loaded.compaction?.abort.abort();
+      if (loaded.sub?.session && !loaded.sub.session.isIdle) await loaded.sub.session.abort();
       if (loaded.session && !loaded.session.isIdle) await loaded.session.abort();
     }
     await Promise.all([...this.loaded.values()].map((loaded) => loaded.pending));
@@ -3117,13 +3696,6 @@ const COPILOT_RUN_ENDS = allOf<CopilotRunEnd>()([
   "interrupted",
   "refused",
 ]);
-/** What a provider's failure is reduced to (`providerErrorCode`). */
-type ProviderRunErrorCode =
-  | "provider_capacity"
-  | "rate_limit"
-  | "transient"
-  | "quota"
-  | "unavailable";
 /**
  * Every code a run can end with: `CopilotError`'s codes and what `providerErrorCode` answers. A code added to
  * either and left out here is a type error.
@@ -3146,6 +3718,26 @@ const COPILOT_RUN_ERROR_CODES = allOf<CopilotRunErrorCode>()([
   "rate_limit",
   "transient",
   "quota",
+]);
+/** How a sub-session ends: the terminal statuses of the contract's sub-session. */
+/** What refuses a model request, as the run's error code: a `CopilotError` as it is, a credential refresh that failed, a model the provider no longer knows, else storage. */
+function admissionError(error: unknown): CopilotError {
+  if (error instanceof CopilotError) return error;
+  return new CopilotError(
+    error instanceof ProviderSettingsError && error.code === "refresh_failed"
+      ? "credentials"
+      : error instanceof ProviderSettingsError && ["capabilities", "not_found"].includes(error.code)
+        ? "capabilities"
+        : "storage"
+  );
+}
+
+type SubsessionEnd = Exclude<SubsessionStatus, "running" | "waiting-for-user">;
+const COPILOT_SUBSESSION_ENDS = allOf<SubsessionEnd>()([
+  "completed",
+  "stopped",
+  "failed",
+  "interrupted",
 ]);
 /** The exit code a file or command tool's operation row carries; nothing else of it is read. */
 function fileToolExitCode(result: unknown): number | undefined {
@@ -3181,53 +3773,4 @@ function operationOf(name: string, args: unknown): NonNullable<CopilotLive["oper
 
 function filePath(directory: string, id: string): string {
   return join(directory, `${id}.json`);
-}
-
-function safeRetryAfterMs(message: string): number {
-  const match = /retry[ _-]?after\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds|seconds?|s)?/i.exec(
-    message
-  );
-  if (!match) return 0;
-  return Math.min(300_000, Number(match[1]) * (match[2]?.toLowerCase().startsWith("m") ? 1 : 1000));
-}
-/** A provider's refusal because the request was too large for the model (never a rate limit or quota). */
-const PROVIDER_TOO_LARGE =
-  /context[ _-]?(length|window)|maximum context|prompt is too long|request[ _-]?too[ _-]?large|payload too large|too many tokens|exceeds? (the )?(model|context|maximum)|\b413\b/i;
-function safeProviderError(message: AssistantMessage): AssistantMessage {
-  const diagnostic = message.errorMessage ?? "";
-  const tooLarge =
-    PROVIDER_TOO_LARGE.test(diagnostic) && !/429|rate.?limit|quota|billing/i.test(diagnostic);
-  const retryable = !tooLarge && isRetryableAssistantError(message);
-  const category = tooLarge
-    ? "provider capacity"
-    : retryable
-      ? /429|rate.?limit|too many requests/i.test(diagnostic)
-        ? "provider rate limit 429"
-        : "provider overloaded"
-      : /quota|billing|budget|usage.?limit|available balance/i.test(diagnostic)
-        ? "provider quota exceeded"
-        : "provider unavailable";
-  const retryAfter = retryable ? safeRetryAfterMs(diagnostic) : 0;
-  return {
-    role: "assistant",
-    api: message.api,
-    provider: message.provider,
-    model: message.model,
-    timestamp: message.timestamp,
-    usage: message.usage,
-    content: [],
-    stopReason: message.stopReason,
-    errorMessage: category + (retryAfter ? `; retry after ${retryAfter / 1000} seconds` : ""),
-  };
-}
-function providerErrorCode(message: string): ProviderRunErrorCode {
-  return message.startsWith("provider capacity")
-    ? "provider_capacity"
-    : message.startsWith("provider rate limit")
-      ? "rate_limit"
-      : message.startsWith("provider overloaded")
-        ? "transient"
-        : message.startsWith("provider quota")
-          ? "quota"
-          : "unavailable";
 }

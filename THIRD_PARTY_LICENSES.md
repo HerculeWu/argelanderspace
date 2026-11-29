@@ -37,3 +37,15 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
+
+## sci-skills — HerculeWu
+
+Source: https://github.com/HerculeWu/sci-skills, commit `46f4b764d11210612d61f95de9a911a776d15efb` (recorded with every file's SHA-256 in `sci-skills/PINNED.json`).
+
+License: CC BY-NC-SA 4.0 (Attribution-NonCommercial-ShareAlike 4.0 International), **not** MIT. Full text: `sci-skills/LICENSE` in the repository, `dist/sci-skills/LICENSE` in the npm package, `sci-skills/LICENSE` in the desktop package's resource folder. `NOTICE.md` says which files are covered.
+
+Copied byte for byte, not modified:
+
+- `sci-skills/`: the research skills (SKILL.md, reference files, scripts, schemas, viewer), the glossary, upstream's AGENTS.md (stored as `UPSTREAM-AGENTS.md`) and decision records. Shipped as `dist/sci-skills/` (npm package) and `sci-skills/` (desktop package).
+- `packages/contracts/src/sci-skills/argument.schema.json` and `json-schema.mjs`: the shared argument schema and its validator. They are inlined into `dist/bin.js` and the web bundle (`dist/web/assets/*.js`); the license text also travels in `dist/THIRD-PARTY-BUNDLED-NOTICES.txt`.
+- `packages/core/tests/fixtures/sci-skills-46f4b76/`: test fixtures, not shipped.

@@ -15,6 +15,7 @@ packages/*/dist/
 # truth live at the repo root — see packages/app/scripts/copy-assets.mjs)
 packages/app/README.md
 packages/app/LICENSE
+packages/app/NOTICE.md
 
 # Tooling / indexes
 .codegraph/

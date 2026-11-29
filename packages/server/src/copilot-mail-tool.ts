@@ -885,7 +885,10 @@ export function createMailTool(context: MailToolContext) {
                     object,
                     ...(started.state === "pending" && started.remainingMs !== null
                       ? {
-                          undo: { until: new Date(now() + started.remainingMs).toISOString() },
+                          undo: {
+                            startedAt: new Date(now()).toISOString(),
+                            until: new Date(now() + started.remainingMs).toISOString(),
+                          },
                           mailSend: { accountId: op.accountId, sendId: started.sendId },
                         }
                       : {}),

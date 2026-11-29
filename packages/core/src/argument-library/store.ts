@@ -1,0 +1,384 @@
+/**
+ * The argument library store (ADR 0017, contracts "与 sci-skills 对齐" 第一款): a Work's argument graph in the shared
+ * schema, one folder per Work named after its cite key, `<dataDir>/argument-library/<folder>/` holding `argument.json`,
+ * `reading.json` and `figures/` as sci-skills reads and writes them. The old per-Work store (`argument-graphs/`) is
+ * untouched and keeps working beside this one until tickets 05 and 06 switch over.
+ *
+ * `argument.json` holds only the schema's fields (no `rev`): the optimistic lock is a content fingerprint, the SHA-256
+ * of the file's exact bytes. A write must name the fingerprint it read (`null` for "there was no file"); any other
+ * current content is a conflict and nothing is written. A write that does not fit the schema is refused before the disk
+ * is touched. Graph rules (cycles, an unused card that is not an End, ...) are NOT checked here.
+ *
+ * Writes are `JSON.stringify(value, null, 2) + "\n"` (the way sci-skills writes), to a same-directory temp file that is
+ * renamed over the target. A value equal to what the file already holds is not written at all, so saving without a
+ * change leaves the bytes as someone else formatted them. A cross-process concurrent write of one graph is unsupported
+ * (I013's boundary) and there is no file lock; the server serializes writes within its own process.
+ *
+ * Failure semantics: a missing `argument.json` (or folder, or library directory) is "no graph yet"; any other failure
+ * to read an existing one, bytes that are not JSON, a `version` this build does not know, or content the schema refuses,
+ * is a system error ({@link ArgumentLibraryFileError}) — never "no graph", and the file is neither reset nor
+ * rewritten. `reading.json` is only ever read here; trouble with it is reported, not thrown.
+ */
+
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  type ArgumentGraph,
+  type ReadingFile,
+  ReadingFileSchema,
+  SHARED_ARGUMENT_PROBLEM_LIMIT,
+  SHARED_ARGUMENT_VERSION,
+  type SharedArgumentFile,
+  type SharedArgumentProblem,
+  sharedArgumentProblemLine,
+  sharedArgumentProblems,
+} from "@argelanderspace/contracts";
+import { loadArgumentGraph } from "../argument-graphs/store.js";
+import {
+  decodeFolderName,
+  encodeCiteKeyForFolder,
+  sameFolderOnSomeFilesystem,
+  UnsafeCiteKeyError,
+} from "./folder-name.js";
+
+export const ARGUMENT_LIBRARY_DIR = "argument-library";
+export const ARGUMENT_FILE = "argument.json";
+export const READING_FILE = "reading.json";
+export const FIGURES_DIR = "figures";
+
+/** Why an existing argument file is unusable, in a form callers word themselves (the HTTP layer's fixed phrases). */
+export type ArgumentLibraryFileProblem =
+  | { reason: "unreadable"; code: string }
+  | { reason: "not_json" }
+  | { reason: "schema"; problems: SharedArgumentProblem[]; more: number }
+  | { reason: "future_version"; version: number }
+  | { reason: "unsafe_key"; why: UnsafeCiteKeyError["reason"] }
+  | { reason: "name_collision"; other: string };
+
+export class ArgumentLibraryFileError extends Error {
+  constructor(
+    readonly kind: "corrupt" | "future_version" | "unsafe_key" | "name_collision",
+    message: string,
+    readonly problem: ArgumentLibraryFileProblem,
+    /** The file concerned, when there is one. */
+    readonly file?: string
+  ) {
+    super(message);
+    this.name = "ArgumentLibraryFileError";
+  }
+}
+
+export function argumentLibraryDir(dataDir: string): string {
+  return join(dataDir, ARGUMENT_LIBRARY_DIR);
+}
+
+/** The folder name of a cite key (throws {@link ArgumentLibraryFileError} `unsafe_key`). */
+export function argumentFolderName(key: string): string {
+  try {
+    return encodeCiteKeyForFolder(key);
+  } catch (err) {
+    if (err instanceof UnsafeCiteKeyError) {
+      throw new ArgumentLibraryFileError("unsafe_key", `argument library: ${err.message}`, {
+        reason: "unsafe_key",
+        why: err.reason,
+      });
+    }
+    throw err;
+  }
+}
+
+export function argumentFolderPath(dataDir: string, key: string): string {
+  return join(argumentLibraryDir(dataDir), argumentFolderName(key));
+}
+
+/** SHA-256 (hex) of the exact bytes of an argument file: the content fingerprint writers present back. */
+export function argumentFingerprint(bytes: Uint8Array | string): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * A folder that is not ours but that a case-insensitive or normalizing filesystem would open for this key: the exact
+ * folder does not exist, a differently written one does. Reading or writing through it would touch another paper.
+ */
+function assertNoLookalike(dataDir: string, folder: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(argumentLibraryDir(dataDir));
+  } catch {
+    return; // no library directory yet
+  }
+  if (names.includes(folder)) return;
+  // The same name listed in another Unicode form (a macOS volume lists names decomposed) is the folder itself, not a
+  // lookalike: only a name that is NOT canonically the same folder counts.
+  const other = names.find(
+    (n) => n.normalize("NFC") !== folder.normalize("NFC") && sameFolderOnSomeFilesystem(n, folder)
+  );
+  if (other !== undefined) {
+    throw new ArgumentLibraryFileError(
+      "name_collision",
+      `argument library: another folder would be taken for ${JSON.stringify(folder)} on a case-insensitive filesystem`,
+      { reason: "name_collision", other }
+    );
+  }
+}
+
+function formatLines(problems: SharedArgumentProblem[]): string {
+  return problems.map(sharedArgumentProblemLine).join("; ");
+}
+
+function schemaProblem(all: SharedArgumentProblem[]): ArgumentLibraryFileProblem {
+  const shown = all.slice(0, SHARED_ARGUMENT_PROBLEM_LIMIT);
+  return { reason: "schema", problems: shown, more: all.length - shown.length };
+}
+
+/** Parse and validate the bytes of an existing `argument.json`; throws {@link ArgumentLibraryFileError}. */
+function parseArgumentBytes(bytes: Buffer, file: string): SharedArgumentFile {
+  let data: unknown;
+  try {
+    data = JSON.parse(bytes.toString("utf8"));
+  } catch (err) {
+    throw new ArgumentLibraryFileError(
+      "corrupt",
+      `argument library: ${file} is not valid JSON: ${(err as Error).message}`,
+      { reason: "not_json" },
+      file
+    );
+  }
+  const version = (data as { version?: unknown } | null)?.version;
+  if (typeof version === "number" && version > SHARED_ARGUMENT_VERSION) {
+    throw new ArgumentLibraryFileError(
+      "future_version",
+      `argument library: ${file} has version ${version}; this build only reads version ${SHARED_ARGUMENT_VERSION}`,
+      { reason: "future_version", version },
+      file
+    );
+  }
+  const problems = sharedArgumentProblems(data);
+  if (problems.length > 0) {
+    throw new ArgumentLibraryFileError(
+      "corrupt",
+      `argument library: ${file} does not fit the schema: ${formatLines(problems.slice(0, 20))}`,
+      schemaProblem(problems),
+      file
+    );
+  }
+  return data as SharedArgumentFile;
+}
+
+/** The bytes of a file, `null` when it does not exist; any other failure is a system error. */
+function readBytes(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    throw new ArgumentLibraryFileError(
+      "corrupt",
+      `argument library: ${file} could not be read: ${(err as Error).message}`,
+      { reason: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
+      file
+    );
+  }
+}
+
+export type ArgumentReading =
+  | { state: "absent" }
+  | { state: "ok"; reading: ReadingFile }
+  | { state: "invalid"; problems: string[] };
+
+export interface ArgumentFolderState {
+  key: string;
+  folder: string;
+  /** `null` when the Work has no `argument.json` (the folder may still exist). */
+  argument: { file: SharedArgumentFile; fingerprint: string } | null;
+  reading: ArgumentReading;
+  /** File names directly inside `figures/`, sorted. */
+  figures: string[];
+}
+
+function readReading(file: string): ArgumentReading {
+  let bytes: Buffer | null;
+  try {
+    bytes = readFileSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" };
+    return { state: "invalid", problems: ["reading.json could not be read"] };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return { state: "invalid", problems: ["reading.json is not valid JSON"] };
+  }
+  const parsed = ReadingFileSchema.safeParse(data);
+  if (parsed.success) return { state: "ok", reading: parsed.data };
+  return {
+    state: "invalid",
+    problems: parsed.error.issues
+      .slice(0, 20)
+      .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+  };
+}
+
+function listFigures(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Read a Work's argument folder by cite key. Nothing is written. An unreadable or invalid `argument.json` throws
+ * {@link ArgumentLibraryFileError}; `reading.json` trouble is reported in the result.
+ */
+export function readArgumentFolder(dataDir: string, key: string): ArgumentFolderState {
+  const folder = argumentFolderName(key);
+  assertNoLookalike(dataDir, folder);
+  const dir = join(argumentLibraryDir(dataDir), folder);
+  const file = join(dir, ARGUMENT_FILE);
+  const bytes = readBytes(file);
+  return {
+    key,
+    folder,
+    argument:
+      bytes === null
+        ? null
+        : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) },
+    reading: readReading(join(dir, READING_FILE)),
+    figures: listFigures(join(dir, FIGURES_DIR)),
+  };
+}
+
+export type WriteArgumentOutcome =
+  | { saved: { fingerprint: string } }
+  /** The file already held exactly this content: nothing was written. */
+  | { unchanged: { fingerprint: string } }
+  /** The value does not fit the schema: nothing was written. */
+  | { invalid: SharedArgumentProblem[] }
+  /** The file is not what the writer read (`null`: there is none): nothing was written. */
+  | { conflict: { fingerprint: string | null } };
+
+/** The text a graph is saved as. */
+export function serializeArgumentFile(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/**
+ * Replace a Work's `argument.json` with `value`, on the condition that it is still what the writer read
+ * (`expectedFingerprint`; `null` = no file). Order: schema check → conflict check → write; the first failure writes
+ * nothing, and no directory is created before the write is certain to be tried. An existing file that cannot be used
+ * (unreadable, not JSON, an unknown `version`, off schema) throws {@link ArgumentLibraryFileError} before any
+ * comparison: it is never overwritten, whatever fingerprint the writer presents, and none is offered back.
+ */
+export function writeArgumentFile(
+  dataDir: string,
+  key: string,
+  value: unknown,
+  expectedFingerprint: string | null
+): WriteArgumentOutcome {
+  const folder = argumentFolderName(key);
+  const problems = sharedArgumentProblems(value);
+  if (problems.length > 0) return { invalid: problems };
+  assertNoLookalike(dataDir, folder);
+  const libraryDir = argumentLibraryDir(dataDir);
+  const dir = join(libraryDir, folder);
+  const file = join(dir, ARGUMENT_FILE);
+  const current = readBytes(file);
+  // An existing file this build cannot use (unreadable, not JSON, a version it does not know, off schema) is a system
+  // error: it is neither compared nor overwritten, and no fingerprint of it is handed to the writer, who could not
+  // have read it. Only a usable file reaches the comparison below.
+  const held = current === null ? null : parseArgumentBytes(current, file);
+  const currentFingerprint = current === null ? null : argumentFingerprint(current);
+  if (currentFingerprint !== expectedFingerprint) {
+    return { conflict: { fingerprint: currentFingerprint } };
+  }
+  if (held !== null && isDeepStrictEqual(held, value)) {
+    return { unchanged: { fingerprint: currentFingerprint as string } };
+  }
+  const text = serializeArgumentFile(value);
+  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
+  const created = mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, file);
+  } catch (err) {
+    // A failed write leaves no half-written temp file and no folder this very call created and that is still empty.
+    // Cleaning up is best effort: it must never replace the error that matters.
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* the original error is the one to report */
+    }
+    if (created !== undefined) {
+      for (const made of [dir, libraryDir]) {
+        try {
+          rmdirSync(made); // fails (and stays) unless empty
+        } catch {
+          /* not empty, or gone already */
+        }
+        if (made === created) break;
+      }
+    }
+    throw err;
+  }
+  return { saved: { fingerprint: argumentFingerprint(text) } };
+}
+
+/**
+ * Cite keys that have a paper folder (an `argument.json` or a `reading.json` in it), sorted. Folder names this module
+ * would not write are skipped, as are the library's own entries (`library.json`, `shorts/`, `writing/`).
+ */
+export function listArgumentKeys(dataDir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(argumentLibraryDir(dataDir));
+  } catch {
+    return [];
+  }
+  const keys = new Set<string>();
+  for (const name of names) {
+    const key = decodeFolderName(name);
+    if (key === null) continue;
+    const dir = join(argumentLibraryDir(dataDir), name);
+    const isPaperFolder = [ARGUMENT_FILE, READING_FILE].some((f) => {
+      try {
+        return statSync(join(dir, f)).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (isPaperFolder) keys.add(key);
+  }
+  return [...keys].sort();
+}
+
+// ---- The old format, read only -------------------------------------------------------------------- //
+
+/**
+ * The Work's graph in the old format (`argument-graphs/<id>.json`), for a page that shows it marked as an old-format
+ * graph; `null` when no such file exists. Nothing is written, moved or converted; an unreadable old file throws what the
+ * old store throws.
+ */
+export function readLegacyArgumentGraph(dataDir: string, workId: string): ArgumentGraph | null {
+  // The old store reads a missing file (ENOENT only) as the empty graph at rev 0; any other failure it throws. Going
+  // through it keeps one classification and no check-then-read gap. A saved old graph always has rev >= 1, so rev 0
+  // here is "there was no file".
+  const graph = loadArgumentGraph(dataDir, workId);
+  return graph.rev === 0 && graph.arguments.length === 0 && graph.edges.length === 0 ? null : graph;
+}

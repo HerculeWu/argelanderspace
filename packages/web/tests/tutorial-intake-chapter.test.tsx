@@ -280,10 +280,10 @@ describe("chapter 9 copy", () => {
     expect(finish(en).openOwnBrowser).toContain(`“${label("en.json")}”`);
     expect(finish(en).openOwnBrowser).toContain("`argelanderspace serve`");
   });
-  it("the card says all six skills, and the Copilot has no allow-list (release-0.2 ticket 12)", () => {
+  it("the card says all seven skills, and the Copilot has no allow-list (release-0.2 ticket 12)", () => {
     const resources = readFileSync(fileURLToPath(new NodeURL("../../server/src/copilot-resources.ts", import.meta.url)), "utf8");
     expect(resources).not.toContain("COPILOT_SKILL_NAMES");
-    expect(zh.copilot!.agent!.intro).toContain("全部六个 skill");
-    expect(en.copilot!.agent!.intro).toContain("all six skills");
+    expect(zh.copilot!.agent!.intro).toContain("全部七个 skill");
+    expect(en.copilot!.agent!.intro).toContain("all seven skills");
   });
 });

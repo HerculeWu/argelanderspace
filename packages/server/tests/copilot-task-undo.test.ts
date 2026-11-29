@@ -143,6 +143,28 @@ describe("undo", () => {
     expect(h.log).toEqual([]);
   });
 
+  it("an undo of a delete the sub-session made tells the model in words, never with the scoped call id", async () => {
+    const h = harness({ plans: () => deps });
+    const outcome = await applyPlanDelete(deps, {
+      action: "delete_task",
+      planId: "p_aaaaaaaa",
+      taskId: "t_00000001",
+      baseRev: 4,
+    });
+    if (!outcome.ok || !outcome.removed) throw new Error("delete failed");
+    const scoped = "sub:00000000-0000-4000-8000-0000000000bb:call-7";
+    h.journal.registerUndo("c1", scoped, "p_aaaaaaaa", outcome.removed);
+    await h.journal.undo("c1", scoped, "v1");
+    const [note] = notes(h);
+    expect(note?.content).not.toContain("sub:");
+    expect(note?.content).not.toContain("call-7");
+    expect(JSON.parse(note?.content ?? "{}")).toMatchObject({
+      undo: "restored",
+      inSubsession: true,
+      note: expect.stringContaining("the task delete the sub-session made"),
+    });
+  });
+
   it("outside the window the undo is refused as stale and the model is told window_closed", async () => {
     const h = harness({ plans: () => deps });
     await deleteFirst(h);

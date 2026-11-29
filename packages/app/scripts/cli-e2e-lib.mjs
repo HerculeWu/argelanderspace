@@ -15,7 +15,7 @@
 //   2. The 16 commands that exist since before the catalog (`ingest`, `library build`, `acquire`, `serve`, `tutorial`,
 //      `search`, `read`, `show`, `ref`, `note`, `label`, `list`, `annot`, `argument get`, `argument put`, `pdf-path`)
 //      run once each, plus `agent-plugin`.
-//   3. Every command the six bundled operation guides (and their README) tell an agent to run is extracted with the
+//   3. Every command the seven bundled operation guides (and their README) tell an agent to run is extracted with the
 //      CLI's own `extractSkillCommands` (the drift test's module), its placeholders are filled from the fixture, and it
 //      is run for real on a separate data copy, no workbench running. A command passes when it was dispatched to its
 //      handler: no usage error, no stack trace, an exit code the CLI documents. Operation-level answers such as
@@ -239,6 +239,54 @@ export async function runCliE2E(o) {
       writeFileSync(p, JSON.stringify(value));
       return p;
     };
+    let sciPaperFiles;
+    // A synthetic paper folder for the `sci` commands (the bundled research skills' scripts), in the Project folder
+    // (the cwd of every command here) so relative paths start there; invented, nothing of anyone's research.
+    {
+      const paper = join(root, "papers", "e2e-aa");
+      mkdirSync(paper, { recursive: true });
+      writeFileSync(
+        join(paper, "argument.json"),
+        JSON.stringify({
+          version: 1,
+          paper: { id: "e2e-aa", title: "An E2E Synthetic Paper" },
+          arguments: [
+            {
+              id: "e-main",
+              kind: "end",
+              title: "Synthetic claim holds",
+              claim: "The synthetic quantity scales with the synthetic parameter.",
+              grounds: [{ text: "The synthetic setup is described in the paper." }],
+              warrant: "A scaling law holds across the studied range.",
+              warrant_implicit: false,
+              backing: "",
+              qualifier: "",
+              rebuttal: "",
+              sources: ["Sect. 2"],
+              cites: [],
+              rank: "main",
+              sentence: "The synthetic quantity scales with the parameter.",
+              reader: "Does it scale?",
+            },
+          ],
+          figures: [],
+          edges: [],
+        })
+      );
+      writeFileSync(
+        join(paper, "reading.json"),
+        JSON.stringify({
+          paper: { title: "An E2E Synthetic Paper", year: 2020 },
+          references: [],
+          audit: [],
+        })
+      );
+      // the paper folder is copied into each scenario's argument library, where `library merge` reads its link list
+      sciPaperFiles = {
+        argument: join(paper, "argument.json"),
+        reading: join(paper, "reading.json"),
+      };
+    }
 
     // ---- result bookkeeping ----
     const covered = new Map(); // "mode|command" -> count
@@ -649,6 +697,114 @@ export async function runCliE2E(o) {
         "annotation delete-pdf",
         { code: 0, status: "ok" }
       );
+
+      // sci: the bundled research skills' scripts, run with the Node that runs this program (this process, or the
+      // workbench) in the Project folder; a read, a write, a refusal and a script's own failure are answers
+      {
+        const sci = (group, script, command, args) => [
+          "sci",
+          group,
+          "--script",
+          script,
+          "--command",
+          command,
+          "--args",
+          JSON.stringify(args),
+        ];
+        // `library merge` reads a link list in the data directory's argument library and writes library.json there
+        const library = join(dataDir, "argument-library");
+        mkdirSync(join(library, "e2e-aa"), { recursive: true });
+        cpSync(sciPaperFiles.argument, join(library, "e2e-aa", "argument.json"));
+        cpSync(sciPaperFiles.reading, join(library, "e2e-aa", "reading.json"));
+        writeFileSync(
+          join(library, "links-e2e.json"),
+          JSON.stringify({ papers: [{ key: "e2e-aa", dir: "e2e-aa" }], links: [] })
+        );
+        const merged = join(library, "library.json");
+        await c(
+          sci("run-script", "library", "check", ["papers/e2e-aa"]),
+          "sci run-script: library check runs the bundled script",
+          { code: 0, status: "ok" }
+        );
+        await c(
+          sci("run-script-write", "library", "merge", [join(library, "links-e2e.json"), merged]),
+          "sci run-script-write: library merge writes the library file",
+          { code: 0, status: "ok" }
+        );
+        check(
+          existsSync(merged),
+          tag("the merge wrote library.json in the argument library"),
+          merged
+        );
+        const card = await c(
+          sci("run-script", "library", "card", [merged, "e2e-aa:e-main"]),
+          "sci run-script: library card reads what the merge wrote",
+          { code: 0, status: "ok" }
+        );
+        check(
+          /# e2e-aa:e-main/.test(card.json?.stdout ?? ""),
+          tag("the card is printed by the script"),
+          String(card.json?.stdout).slice(0, 60)
+        );
+        await c(
+          sci("run-script", "library", "check", ["/etc"]),
+          "sci run-script: a path outside the Project folder is rejected, nothing runs",
+          { code: 1, status: "rejected" }
+        );
+        await c(
+          sci("run-script", "library", "check", ["papers/../papers/e2e-aa"]),
+          "sci run-script: a path with a .. segment is rejected before the script starts",
+          { code: 1, status: "rejected" }
+        );
+        await c(
+          sci("run-script", "library", "check", ["papers/none"]),
+          "sci run-script: a script's own failure is an answer with its exit code",
+          { code: 1, status: "failed" }
+        );
+        await c(
+          sci("run-script-write", "library", "merge", [
+            join(library, "links-e2e.json"),
+            join(dataDir, "library", "library.json"),
+          ]),
+          "sci run-script-write: the data directory's own files are not written by a script",
+          { code: 1, status: "rejected" }
+        );
+        await c(
+          sci("run-script-write", "library", "merge", [
+            join(library, "links-e2e.json"),
+            "notes.md",
+          ]),
+          "sci run-script-write: a merge writes library.json of the argument library and nothing else",
+          { code: 1, status: "rejected" }
+        );
+        await c(
+          sci("run-script", "library", "card", [join(dataDir, "library", "library.json"), "x:y"]),
+          "sci run-script: the literature library's own file is not read by a script",
+          { code: 1, status: "rejected" }
+        );
+        if (!running) {
+          // No Node on PATH (the desktop package's case, and any machine without one): the script still runs, because
+          // it is started with the Node that runs this command, not one found on PATH.
+          const bare = join(root, "empty-path");
+          mkdirSync(bare, { recursive: true });
+          const noNode = await cli(sci("run-script", "paper", "cites", ["papers/e2e-aa"]), {
+            dataDir,
+            env: baseEnv(bare),
+          });
+          expect(tag("sci run-script with no node on PATH still runs the script"), noNode, {
+            code: [0, 1],
+            status: ["ok", "failed"],
+          });
+          const noNodeRead = await cli(sci("run-script", "library", "check", ["papers/e2e-aa"]), {
+            dataDir,
+            env: baseEnv(bare),
+          });
+          expect(tag("sci run-script library check with no node on PATH succeeds"), noNodeRead, {
+            code: 0,
+            status: "ok",
+          });
+        }
+      }
 
       // argument graph on the new Work (empty graph: no card), then the Work with a graph (cards)
       const ag = await c(
@@ -1345,6 +1501,22 @@ export async function runCliE2E(o) {
       /** The --json file a guide command stands for. */
       const paramsFile = (sub, s) => {
         jsonCount += 1;
+        // the `sci` commands: a read-only check of a paper folder that is not there, or a merge of a link list that is not
+        // there, so a guide's example is answered by the script without writing anything
+        if (sub === "run-script" || sub === "run-script-write")
+          return jsonFile(
+            `guide-${sub}-${jsonCount}.json`,
+            sub === "run-script"
+              ? { script: "library", command: "check", args: ["papers/guide"] }
+              : {
+                  script: "library",
+                  command: "merge",
+                  args: [
+                    join(data, "argument-library", "links-guide.json"),
+                    join(data, "argument-library", "library.json"),
+                  ],
+                }
+          );
         const params =
           sub === "create"
             ? {
@@ -1439,6 +1611,17 @@ export async function runCliE2E(o) {
           if (t === "$(cat /tmp/batch.bib)") out.push(bibText);
           else if (t === "/tmp/replace.json") out.push(paramsFile("replace", s));
           else if (flag === "--json" && isPlaceholderToken(t)) out.push(paramsFile(sub, s));
+          else if (flag === "--args" && isPlaceholderToken(t))
+            out.push(
+              JSON.stringify(
+                sub === "run-script"
+                  ? ["papers/guide"]
+                  : [
+                      join(data, "argument-library", "links-guide.json"),
+                      join(data, "argument-library", "library.json"),
+                    ]
+              )
+            );
           else if (first === "argument" && sub === "put" && /^<file\|->$/.test(t)) {
             const f = join(files, "guide-put.json");
             writeFileSync(f, JSON.stringify(s.graph));
@@ -1496,7 +1679,7 @@ export async function runCliE2E(o) {
         }
       }
       log(
-        `guides: ${seen.size} distinct commands from ${skillFiles.length} files (the README and six guides) to run`
+        `guides: ${seen.size} distinct commands from ${skillFiles.length} files (the README and seven guides) to run`
       );
       check(
         seen.size > 100,

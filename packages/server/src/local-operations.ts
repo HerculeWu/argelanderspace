@@ -41,6 +41,7 @@ import { AsyncLock } from "./lock.js";
 import type { OperationRuntime } from "./operation-catalog.js";
 import { createPdfAccess, worksOwningDoc } from "./pdf-access.js";
 import { createReaderOps } from "./reader-ops-deps.js";
+import { createSciScriptRunner } from "./sci-scripts.js";
 import { readSettings } from "./settings.js";
 import { TextDocService } from "./text-docs.js";
 
@@ -54,6 +55,11 @@ export interface LocalOperationSeams {
   fetchArxivPdf?: (arxivId: string) => Promise<Buffer>;
   /** The `auto_ingest_arxiv` gate; absent → the setting in the user's config file, read at each import like the workbench. */
   autoIngestArxiv?: () => boolean;
+  /**
+   * The bundled research skills and the Project folder the `sci` operations run in (sci-skills-alignment ticket 03); the
+   * CLI passes the copy found from its own entry and its working directory. Absent: those operations answer `unavailable`.
+   */
+  sciScripts?: { researchSkillsDir: string | null; projectRoot: string };
 }
 
 /**
@@ -182,6 +188,15 @@ export function createLocalOperationRuntime(
   return {
     library,
     argument,
+    ...(seams.sciScripts
+      ? {
+          sci: createSciScriptRunner({
+            researchSkillsDir: seams.sciScripts.researchSkillsDir,
+            projectRoot: seams.sciScripts.projectRoot,
+            dataDir: paths.dataDir,
+          }),
+        }
+      : {}),
     reader: createReaderOps({ paths, annotationAccess, pdfAccess, docMutations }),
     text: new TextDocService({
       paths,

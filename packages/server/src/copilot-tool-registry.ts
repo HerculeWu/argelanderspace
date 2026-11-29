@@ -26,7 +26,13 @@ import { createMailTool, MAIL_TOOL_NAME } from "./copilot-mail-tool.js";
 import { createPlanTool, PLAN_TOOL_NAME, type PlanToolContext } from "./copilot-plan-tool.js";
 import { createReaderTool, READER_TOOL_NAME } from "./copilot-reader-tool.js";
 import type { ApplicationResourceLoader } from "./copilot-resources.js";
+import { createSciTool, SCI_TOOL_NAME } from "./copilot-sci-tool.js";
 import { createShelfTool, SHELF_TOOL_NAME } from "./copilot-shelf-tool.js";
+import {
+  createSubsessionTool,
+  SUBSESSION_TOOL_NAME,
+  type SubsessionToolContext,
+} from "./copilot-subsession.js";
 import { createTextTool, TEXT_TOOL_NAME, type TextToolContext } from "./copilot-text-tool.js";
 import type { ToolHostContext } from "./copilot-tool-kit.js";
 import {
@@ -42,9 +48,11 @@ import type { TaskUndoRegistry } from "./plans-undo.js";
 export interface ToolGates {
   workbench: Workbench | undefined;
   mailMount: "on" | "off" | "unavailable";
+  /** The tools of a sub-session: everything the conversation has but the tool that starts one (nesting does not exist). */
+  inSubsession?: boolean;
 }
 /** The optional paragraphs of the base instruction (`basePrompt`). */
-export type PromptSwitch = "writer" | "text" | "mail" | "argument";
+export type PromptSwitch = "writer" | "text" | "mail" | "argument" | "subsession";
 export type PromptSwitches = Record<PromptSwitch, boolean>;
 /**
  * Which fields of the shared host context a tool gets: all five, `admitting` only (workspace and reader, which
@@ -84,6 +92,8 @@ export interface RunToolDeps {
   /** The conversation's standing "allow for this session", read-only: only a real click sets it (`decide`). */
   fileAllow(kind: FileToolAllowClass): boolean;
   fileLifecycle: NonNullable<FileToolsContext["lifecycle"]>;
+  /** Runs a sub-session (the host's; a sub-session's own deps refuse every call as nested). */
+  subsession: SubsessionToolContext["start"];
 }
 /** What an entry's context may read besides the shared host context and the run's dependencies. */
 export interface RunScope {
@@ -284,6 +294,38 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     create: (context) => one(SHELF_TOOL_NAME, createShelfTool(context)),
   } satisfies ToolEntry<Parameters<typeof createShelfTool>[0]>,
   {
+    id: SCI_TOOL_NAME,
+    names: [SCI_TOOL_NAME],
+    // Offered only where the program has a bundled copy of the research skills to run (the workbench gives `sci` then)
+    // and the file and command permission is not `off`, read as the file tools' own list is (once, as the run starts).
+    gate: (g) => researchScriptsRunnable(g),
+    requires: [PLAN_TOOL_NAME],
+    host: "full",
+    context: (host, deps, { workbench }) => ({
+      ...host,
+      sci: workbench.sci as NonNullable<Workbench["sci"]>,
+      // Read at each call too, like the file tools: a setting turned off mid-run refuses the next call.
+      ...(workbench.fileTools ? { fileToolsPermission: workbench.fileTools.permission } : {}),
+      budget: deps.budget,
+    }),
+    create: (context) => one(SCI_TOOL_NAME, createSciTool(context)),
+  } satisfies ToolEntry<Parameters<typeof createSciTool>[0]>,
+  {
+    id: SUBSESSION_TOOL_NAME,
+    names: [SUBSESSION_TOOL_NAME],
+    // Offered wherever the conversation has its tools, and never inside a sub-session (no nesting).
+    gate: (g) => !!g.workbench && !g.inSubsession,
+    requires: [PLAN_TOOL_NAME],
+    host: "full",
+    prompt: "subsession",
+    context: (host, deps) => ({
+      ...host,
+      start: deps.subsession,
+      budget: deps.budget,
+    }),
+    create: (context) => one(SUBSESSION_TOOL_NAME, createSubsessionTool(context)),
+  } satisfies ToolEntry<Parameters<typeof createSubsessionTool>[0]>,
+  {
     id: FILES,
     names: FILE_TOOL_NAMES,
     gate: (g) => !!g.workbench?.fileTools,
@@ -336,7 +378,19 @@ export function promptSwitches(g: ToolGates): PromptSwitches {
     text: !!g.workbench?.text,
     mail: g.mailMount === "on",
     argument: !!g.workbench?.argument,
+    subsession: !!g.workbench && !g.inSubsession,
   };
+}
+
+/**
+ * Whether the run has the `sci` tool, which is what the research skills' block (not the base instruction) tells the model
+ * about running their scripts (sci-skills-alignment ticket 03): the program has a bundled copy to run, and the file and
+ * command permission is on (`ask` or `auto`: the same condition under which the research skills themselves are listed).
+ * A host with no file tools at all has neither the file tools nor this one.
+ */
+export function researchScriptsRunnable(g: ToolGates): boolean {
+  const files = g.workbench?.fileTools;
+  return !!g.workbench?.sci && !!files && files.permission() !== "off";
 }
 
 /** The shared fields a tool gets (see {@link HostShare}). */
@@ -408,7 +462,8 @@ export function assembleRunTools(input: {
   deps: RunToolDeps;
   loader: (
     switches: PromptSwitches,
-    files: () => FilePromptContext | undefined
+    files: () => FilePromptContext | undefined,
+    scripts: boolean
   ) => ApplicationResourceLoader;
   /** Whether the bundled skills folder holds any skill (read only when the paragraph is first asked for). */
   hasSkills: () => boolean;
@@ -440,7 +495,11 @@ export function assembleRunTools(input: {
   };
   // The ONE application resource loader of this session: the base instruction and the instructions that are loaded on
   // demand come from it and nowhere else (the same object builds the session and answers `load_instruction`).
-  const resourceLoader = input.loader(promptSwitches(gates), filePromptOf);
+  const resourceLoader = input.loader(
+    promptSwitches(gates),
+    filePromptOf,
+    chosen.some((entry) => entry.id === SCI_TOOL_NAME)
+  );
   // No workbench, no plan and workspace tools: the session is given no tools at all.
   const offered = (id: string) => chosen.some((entry) => entry.id === id);
   if (!workbench || !offered(PLAN_TOOL_NAME) || !offered(WORKSPACE_TOOL_NAME))

@@ -673,9 +673,9 @@ impl Shell {
         }
     }
 
-    /// "About": the name and the version, in a native message dialog. Its title is "About ArgelanderSpace"; the body
-    /// is the name and the version only (not the title again, as the dialog plugin's would put it: user ruling 2).
-    /// Linux: a GTK message dialog with the version as its secondary text.
+    /// "About": the name, the version and a licence sentence, in a native message dialog. Its title is "About
+    /// ArgelanderSpace"; the body does not repeat it (as the dialog plugin's would: user ruling 2).
+    /// Linux: a GTK message dialog with the version and the licence sentence as its secondary text.
     #[cfg(target_os = "linux")]
     fn about(&mut self, language: Language) {
         let text = MenuText::of(language);
@@ -688,7 +688,8 @@ impl Shell {
         });
     }
 
-    /// macOS and Windows: the system's message dialog (the dialog plugin), the name and the version on two lines.
+    /// macOS and Windows: the system's message dialog (the dialog plugin): the name on one line, then the version and the
+    /// licence sentence.
     #[cfg(not(target_os = "linux"))]
     fn about(&mut self, language: Language) {
         let text = MenuText::of(language);
