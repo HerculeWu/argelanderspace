@@ -39,7 +39,7 @@ error: "argument put" is retired and no longer writes any graph; use "argelander
 
 ## 共享 schema 的新机制（存储层；操作的切换见上节，页面的切换见票 06）
 
-2026-11-28，sci-skills 对齐票 04 落地：论证图的新存储、读写接口与监视**与下文旧机制并排新增**。**操作与 CLI（票 05）和页面（票 06）都读写这里**；下文的旧机制 `argument-graphs/` 只剩只读：`GET /api/works/:id/argument-graph`、`GET …/argument/legacy`、Shelf 与旧图只读视图仍读它，**写它的路由已拒绝（410）**，工作台不改写、不删除旧格式的图文件（Shelf 的带走与 Work 合并是各自的接缝，不属本页）。取舍见 [ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护条文见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三款（落地之日起生效）。
+2026-11-28，sci-skills 对齐票 04 落地：论证图的新存储、读写接口与监视**与下文旧机制并排新增**。**操作与 CLI（票 05）和页面（票 06）都读写这里**；下文的旧机制 `argument-graphs/` 只剩只读：`GET /api/works/:id/argument-graph`、`GET …/argument/legacy`、Shelf 与旧图只读视图仍读它，**写它的路由已拒绝（410）**，工作台不改写、不删除旧格式的图文件（Work 合并与 Shelf 在票 07 之后也不再写它，见「Work 合并」一节与 [library](library.md)「文献仓」：Shelf 取入一个**旧格式条目**时把条目里的旧图作为旧图带入，是旧存储里仅存的一处写入，且只在该 Work 在两种格式下都没有图时）。取舍见 [ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护条文见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三款（落地之日起生效）。
 
 - **位置**：`<dataDir>/argument-library/<文件夹名>/`，每个 Work 一个文件夹，放 `argument.json`、`reading.json`、`figures/`；库级的 `library.json`、链接清单、`shorts/`、`writing/` 放在同一目录下（票 08 起）。文件夹名由 Work 的**引用键**得出，见下。
 - **`argument.json`**：只有共享 schema 的字段（`version`、`paper`、`arguments`、`figures`、`edges`），**没有 `rev`、没有跳转目标**；`paper.id` 约定为引用键（票 07 取入文献仓时按目标项目重新分配）：存储层读写不强制，**经工作台写入时必须等于该 Work 的引用键**（票 05，见上节）。`reading.json` 是 `read-a-paper` 写的身份、参考文献条目与 Audit Note，工作台本票只读它：`ReadingFileSchema` 对上游没有 JSON Schema 的这份文件按 `library.mjs check`（`checkPaper`）的检查建模，不比它更严（只查 `paper.title`、`paper.year` 为整数、`references[].card|entry|uncited`、`audit[].cards|note`），未知键与 `authors` 等其余字段放过，`check` 通过的文件不会被显示为 invalid；不可用时读接口报 `reading: {state: "invalid"}`，不影响读 `argument.json`。`figures/` 只列出直接位于其中的文件名。
@@ -53,7 +53,7 @@ error: "argument put" is retired and no longer writes any graph; use "argelander
 - **磁盘监视**（`watch.ts`）：新增一个子指纹，按引用键给出每个论文文件夹的 `argument.json`、`reading.json` 的 `mtimeNs:size` 与 `figures/` 里各文件的名字加戳；回调带解码后的引用键（排序）。库自己的条目（`library.json`、`shorts/`、`writing/`）、临时文件与写法不规范的文件夹名不触发；旧的 `argument-graphs/` 子指纹照旧。`proposals/`、`papers/` 的监视是后续票。
 - **出处解析**（contracts `argument-source.ts`，纯函数）：`resolveArgumentSource(text, ir)` 把 `Sect. 3.2`、`Section 3`、`§3.2`、`Appendix A`、`Fig. 4`、`Figs. 4 and 5`、`Fig. 4a`、`Table 2`、`Table II`、`Eq. (7)`、`Eq. (A3)` 一类字符串对着主 Doc 的 IR 解析成 `{kind, anchor, number}`（`anchor` 是 IR 的节/块 id，即 `Workspace.openDoc(docId, anchor)` 要的）；字符串里有多处只解析第一处；面板字母（`4a`、`4(b)`）在 Doc 没有按该字母编号时忽略；解析不出（不是位置、Doc 没有这个编号、没有编号的 PDF Doc）返回 `null`，页面只显示文字、不报错。按阅读顺序第一个同种同号的位置生效。卡片 id、判定、文件路径一类的出处不是文献里的位置，同样返回 `null`，由调用方另行处理。结果不保存。
 - **代码**：contracts `argument-library.ts`、`argument-source.ts`、`sci-skills/`；core `argument-library/{folder-name,store}.ts`；server `argument-library-actions.ts`、`app.ts` 的 `/argument` 路由、`watch.ts`、`server.ts` 的外部写入广播。
-- **本票（04）不做**：操作、Copilot 工具与 CLI（票 05，已落地，见上节）；页面与手动编辑、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07）；论证库成员、链接清单与 `library.json`（票 08，已落地，见 [argument-library](argument-library.md)）。
+- **本票（04）不做**：操作、Copilot 工具与 CLI（票 05，已落地，见上节）；页面与手动编辑、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07，已落地，见「Work 合并」一节与 [library](library.md)「文献仓」）；论证库成员、链接清单与 `library.json`（票 08，已落地，见 [argument-library](argument-library.md)）。
 
 ## 存储
 
@@ -128,7 +128,7 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 
 `get` 的键序是确定的：`version, rev, work_id, arguments, edges`；论证 `id, title, claim, grounds, warrant, backing, qualifier, rebuttal, warrant_implicit, kind, sources`；出处 `text, target`；目标 `doc_id` 然后 `anchor` 或 `page`；边 `from, to, role`。输出由固定顺序的构造函数生成，不依赖存储文件的键序；构造函数的对象字面量带「覆盖 schema 全部键」的类型约束，schema 以后增字段时编译失败，而不会让 `get` 静默丢字段（随后的整图替换会把它抹掉）。
 
-**并发**：工作台可能在运行。`rev` 检查挡住基于旧读取的写入，server 的 watcher 发现文件变化后通知页面刷新。读 rev 与写入之间没有跨进程锁：两个进程在同一瞬间写同一张图不支持，也不加文件锁（contracts I013）。CLI 写图与 server 端的 Work 合并（`followWorkFolds` 在库锁内移动图）之间同样没有跨进程互斥，这个竞态属于 I013 的边界：合并期间不要同时用 CLI 写入该 Work 的图。
+**并发**：工作台可能在运行。`rev` 检查挡住基于旧读取的写入，server 的 watcher 发现文件变化后通知页面刷新。读 rev 与写入之间没有跨进程锁：两个进程在同一瞬间写同一张图不支持，也不加文件锁（contracts I013）。CLI 写图与 server 端的 Work 合并（`followWorkFolds` 在库锁内可能复制出一个新文件夹）之间同样没有跨进程互斥，这个竞态属于 I013 的边界：合并期间不要同时用 CLI 写入该 Work 的图。
 
 **操作目录命令（票 08；票 05 后 `get` / `put` 已退役，见上文）**：`argument` 组里除退役的 `get` / `put`（现在只有固定的一行报错）外还有 `read`、`create`、`update`、`delete`、`undo-delete`、`add-edge`、`remove-edge`、`replace`、`clear`，由操作目录派生、与 Copilot 工具同一套编辑与写入，见 [operation-catalog](operation-catalog.md)「论证图领域」；它们不改变下面的冻结面（`get` / `put` 的 golden 记的是退役前的输出，退役后的行为以上文为准）。
 
@@ -138,41 +138,46 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 
 **现状**：旧格式的 `argument-graph.changed {work_id, cause?: "external", at}` 仍由 watcher（轮询 `argument-graphs/*.json` 的 mtime+size）、Shelf 带走与 Work 合并广播，**只有旧格式的只读视图订阅它**（旧图被写时重读，票 06 修复轮）；新格式页面听的是 `argument.changed`（见「共享 schema 的新机制」的 WS 一条）。**PUT 不再广播它**：写旧图的路由已答 410。下面是旧机制的原文：`{ type: "argument-graph.changed", work_id, cause?: "put" | "external", at }`。`work_id` 是原始 Work id，不是文件名编码。server 自己的 PUT 成功后立即广播 `put`；watcher 轮询 `argument-graphs/*.json` 的 mtime+size 指纹（按 Work，回调带解码后的 id，已排序；tmp 文件和不是 store 写出的名字被忽略），变化时广播 `external`。server 自写会再触发一次 `external`，与 plans 先例相同，接收方的重取是幂等的。
 
-## Work 合并（`core/src/argument-graphs/merge.ts`）
+## Work 合并（`core/src/argument-library/merge.ts`）
 
-每个 Work 至多一张图，所以两个 Work 合并成一个时要决定图的去向。合并只发生在 `LibraryStore.upsert`：一条记录同时命中两个已存 Work 时，后者并入前者（幸存者）并从库中删除。`upsert` 把每次折叠记在 `store.folds`（`{absorbed, survivor, stored, absorbedWork, survivorWork}`；`stored` 按 **Work 对象身份**判断，表示被并入的这个对象在本次加载时已在文件里，才可能有图文件——同一批里后来新建、碰巧复用了已折叠 Work 的 id 的对象不是它。**例外**：本批新建的 Work 在本次 `followWorkFolds` 的前面某一步里确实接手过图（该步 `moved`，幸存者就是这个对象）之后，它名下的文件才算它的图，它再被并入别人时第二步照样处理；按对象身份记录，不靠 id，所以一个与本批无关的同 id 遗留文件不会被误当成它的图）。调用方在**库文件保存成功之后**调用 `followWorkFolds(dataDir, store.folds)`：它**按折叠发生的顺序一步一步**套用下面的规则（链不折叠：C 并入 A、A 再并入 D，第二步里 A 的图是第一步之后的 A 的图；中间环节 A 即使是本批新建的也一样，只要它在前一步接手了图），每一步产生自己的说明，永不抛错，处理完把 `store.folds` 清空（同一个 store 实例再调一次不会重报）。
+（sci-skills 对齐票 07，2026-11-29 起按此执行；契约见 [contracts](contracts.md)「与 sci-skills 对齐」第一款：幸存者保留自己的图，另一张留在磁盘上不删除，被并入的 Work 若是论证库成员，结果如实说明有几处引用将失效。此前移动 `argument-graphs/<id>.json` 的旧机制已退役：旧格式的图文件只读，**合并不再写、不再移动、不再删除旧存储里的任何文件**。）
 
-「有图」的含义：**零论证的图文件算没有图**（2026-10-12 实施时补定，随 2026-10-13 用户终验通过成为现行；契约条文只说「没有图 / 有图」，未写明空图；schema 允许手写的 `rev: 0` 文件，故下面的 rev 规则不假定「有文件则 rev ≥ 1」）。
+每个 Work 至多一张图，图是 `argument-library/<引用键的文件夹名>/`。合并只发生在 `LibraryStore.upsert`：一条记录同时命中两个已存 Work 时，后者并入前者（幸存者）并从库中删除；`mergeInto` 在幸存者的 `cite_key` 为空时用被并入者的补上，已有的不换。`upsert` 把每次折叠记在 `store.folds`（`{absorbed, survivor, stored, absorbedWork, survivorWork, absorbedKey, survivorKeyBefore, survivorKeyAfter}`；三个键是折叠那一刻的快照；`stored` 按 **Work 对象身份**判断，表示被并入的这个对象在本次加载时已在文件里，才可能有图文件夹——同一批里后来新建、碰巧带着某个已折叠 Work 的引用键的对象不是它。**例外**：本批新建的 Work 在本次 `followWorkFolds` 的前面某一步里确实得到过图（`inherited` 或 `adopted`，幸存者就是这个对象），它再被并入别人时下一步照样处理；按对象身份记录，不靠 id 或键，所以一个与本批无关、碰巧同名的遗留文件夹不会被误当成它的图）。调用方在**库文件保存成功之后**调用 `followWorkFolds(paths, store)`：它**按折叠发生的顺序一步一步**套用下面的规则（链不折叠：C 并入 A、A 再并入 D，第二步里 A 的图是第一步之后的），每一步产生自己的说明，永不抛错，处理完把 `store.folds` 清空（同一个 store 实例再调一次不会重报）。
 
-| 被并入 Work | 幸存 Work | 结果（`outcome`） |
+**绝不移动、改名、覆盖或删除任何文件夹**。唯一的写入是 `adopted` 的复制（下表），它只往一个原本不存在的名字下放东西。「有图」指 `argument.json` 在、读得出、合 schema；读不出（系统错误、FIFO、符号链接、坏文件）不是「没有图」，是 `transfer_failed` 或 `survivor_unreadable`。
+
+| 被并入 Work（`absorbedKey` 的文件夹） | 幸存 Work | 结果（`outcome`） |
 |---|---|---|
-| 没有文件，或只有零论证的空图 | 任意 | 无事发生，不产生说明；空图文件留在原处 |
-| 有图 | 没有文件 | `moved`：新内容（`work_id` 改成幸存者的 id，`rev` 取 max(原 rev, 1)）发布在幸存者名下，**随后**删除被并入者的原文件 |
-| 有图 | 文件是零论证的可读空图 | `moved`：同上，但用原子 rename **替换**空文件，`rev` = max(两者 rev) + 1（持旧 rev 的写入方得 409）；替换前重新确认它仍是同一张可读的空图 |
-| 有图 | 有图 | `kept_survivor`：幸存者的原样不动；被并入者的留在原处，不展示、不删除 |
-| 有图 | 文件在但读不出来（损坏、是目录、符号链接等） | `kept_survivor` 加 `survivor_unreadable`：不覆盖，如实报告 |
-| 被并入者的文件读不出来 | 任意 | `transfer_failed`（`error: absorbed_unreadable`），文件不动 |
-| 有图，但写入或发布失败 / 幸存者 id 不能作文件名 | 没有图 | `transfer_failed`（`write_failed` / `survivor_name_unusable`），被并入者的文件原样；合并照样生效 |
+| 没有引用键，键不能作文件夹名，或没有 `argument.json`（只剩 `reading.json`、`figures/` 也算没有） | 任意 | 无事发生，不产生说明 |
+| 有图 | 引用键与它相同，或库里另一个 Work 还带着这个键 | 一个文件夹一个主人，无事发生 |
+| 有图 | **原先没有引用键**，合并时从被并入者那里取得了同一个键 | `inherited`：文件夹现在就是幸存者的，什么都没动、`paper.id` 本来就对、引用不变；只是告知 |
+| 有图 | 有图 | `kept_survivor`：幸存者的原样不动；被并入者的文件夹留在原处，不展示、不删除 |
+| 有图 | `argument.json` 在但读不出来（坏文件、FIFO、符号链接、目录） | `kept_survivor` 加 `survivor_unreadable`：绝不替换，如实报告 |
+| 有图 | 没有 `argument.json`，**且它的文件夹名一个条目都没有** | `adopted`：把被并入者的 `argument.json`（`paper.id` 改成幸存者的引用键）、`reading.json`（逐字节）与 `figures/` 里的普通文件**复制**成一个新文件夹，被并入者的原文件夹原样留在原处、不展示 |
+| 有图 | 没有 `argument.json`，但它的文件夹已经存在（哪怕是空的，或只有 `reading.json`），或它是符号链接 | `left_in_place`（`survivor_folder_exists`）：不往有东西的文件夹里放任何东西 |
+| 有图 | 引用键不能作文件夹名，或只差大小写／Unicode 形式的另一个文件夹在 | `left_in_place`（`survivor_name_unusable` / `name_collision`）：不动 |
+| 被并入者的文件夹读不出来（`argument.json` 是坏文件、FIFO，文件夹是符号链接，或有只差大小写的同名文件夹） | 任意 | `transfer_failed`（`absorbed_unreadable` / `name_collision`），一个字节不动 |
+| `adopted` 的复制中途失败（某个文件读不出、写不进、临时目录建不出） | 没有图 | `transfer_failed`（`absorbed_unreadable` / `write_failed`）：临时文件夹整个删掉，幸存者的名字下什么都没有，原件不动；合并照样生效 |
 
-`error` 是固定的 kind，不带系统消息或路径；说明里的文件位置：core 与 CLI 是绝对路径（本机命令行），HTTP 响应与页面是相对 dataDir 的 `argument-graphs/<编码>.json`（`relativeMergeNote`）。`survivor_file` 是幸存者的图文件位置，仅当幸存者 id 不能作文件名时为 `""`。
+被并入者 `figures/` 里不是普通文件的条目（符号链接、子目录、FIFO）不复制、不打开，`adopted` 的说明里记 `skipped_files`。
 
-### 真移动与崩溃状态
+**`adopted` 的步骤**（只在上表的条件下做）：① 被并入者的文件夹必须是真目录（`lstat`，不跟随链接）；② 在论证库目录里建 `.adopt-<16 位十六进制>.tmp`（独占创建），按 `argument.json`（重写 `paper.id`，先过 schema 校验）、`reading.json`、`figures/*` 的顺序用 `wx` 写入；③ 改名前再确认幸存者的文件夹名仍空闲，否则放弃；④ `rename` 到幸存者的文件夹名。任何一步失败：删掉临时文件夹，报告 `transfer_failed`。被杀时：最多留下一个 `.adopt-*.tmp`，不被 store、`listArgumentKeys`、论证库或 sci-skills 脚本当作一篇文献（不是 `decodeFolderName` 认的名字）；每次处理折叠前删除超过一小时的这类残留（一小时内的可能是另一进程正在写，不动）。
 
-用户 2026-10-12 裁决：只有被并入者有图时，转移成功后被并入者的原文件**不再保留**，磁盘上只有一张图（取代实施轮的「拷贝加保留原件」）。步骤与任意两步之间进程被杀时的磁盘状态——**每个状态下至少有一份完整的图在一个已发布的文件名下**：
+**被并入者的引用**：幸存者保留的是自己的图，被并入者的文件夹留在原处但**不再属于任何 Work**。凡是被并入者的文件夹留下的结果（`adopted`、`kept_survivor`、`left_in_place`、`transfer_failed`），说明里都带 `impact`：提案与 Paper 里指名它的卡片的引用数（`readReferenceCount` 同一套数法）、若它是论证库成员还有链接清单里的连接数与 Audit Note 数——这些引用**不改写**，对工作台而言它们指向一个没有 Work 展示的文件夹；读不了的文件算在 `unreadable` 里（「至少」），链接清单读不了则整个 `unknown`；没有项目文件夹可查时（调用方没给 `paths.projectRoot`）也是 `unknown`，从不当作 0。`adopted` 时被并入者的原文件夹还在，引用仍能解析，但它们仍指向原件而不是幸存者名下的副本，说明也如此写。`inherited` 不带 `impact`（引用没变）。计数来源与页面的确认框、Copilot 的确认卡是同一个函数（core `citation.ts` 的 `citationStandingAt` / `citationImpactOf`）。
 
-1. 在幸存者文件名旁写 `<幸存者文件名>.m<6位十六进制>.tmp`（即 `….json.mXXXXXX.tmp`，比 store 自己的 `.json.tmp` 只长 8 字节，store 能写的 id 这里也能转移），**写完全部字节**（`writeSync` 的短写不是错误，循环写到底，没有进展就抛错）并 fsync，再把临时文件读回与预期字节逐字节比对。被杀：被并入者的文件原样；残留一个不完整或完整的临时文件。
-2. 发布：幸存者没有文件时用硬链接（目标已存在则失败，绝不覆盖；只有「文件系统不支持硬链接」的错误码 `EPERM` / `ENOTSUP` / `EOPNOTSUPP` / `ENOSYS` 才退回检查后 rename，其余错误直接 `transfer_failed`）；幸存者是空图时用 rename 替换。被杀（发布前）：同 1。发布是原子的，不存在半个文件。
-3. 发布成功、删临时文件前被杀：幸存者名下有完整的图，被并入者的原文件还在，临时文件还在（硬链接路径上临时文件与幸存者的文件是同一个 inode，两个名字一份内容；rename 路径上没有这一状态）。
-4. **回读确认**：发布后用 store 自己的读取函数读幸存者名下的文件，确认可读、`work_id` 是幸存者、`rev` 与论证、边内容与预期一致。不符则**不删**原文件，撤掉刚发布的文件（仅当它仍是本次发布的那个文件：设备号与 inode 一致），报告 `transfer_failed`（`write_failed`）。幸存者原来是零论证空图（rename 替换路径）时，替换前把它的原内容留在内存里（已确认可读的零论证图）；撤掉坏文件后，在名下仍没有别的文件的前提下用原子写（临时文件加 rename）把它放回，`rev` 不变；放回也失败则幸存者名下暂时没有文件（等同「没有图」），仍如实报告 `transfer_failed`（`write_failed`），被并入者的原文件原样。
-5. 回读通过、删原文件前被杀：幸存者名下有完整的图，被并入者的原文件还在（两份相同内容；原文件已无主，无视图读它）。
-6. 删原文件之后：只有幸存者名下一份。
-- 两轮重试都输给并发写入者：按此刻实际情况报告——幸存者文件存在且有论证则 `kept_survivor`，存在但读不出来则 `kept_survivor` 加 `survivor_unreadable`（与首轮同一状态同一报告），否则 `transfer_failed`。
-- 发布失败：原文件原样，报告 `transfer_failed`，不删任何东西。发布成功但删原文件失败：图已在幸存者名下，原文件仍在，说明为 `moved` 加 `absorbed_file_left`，文字里写明原文件还在、不再使用。
-- 库保存与整个图处理之间被杀（`library.json` 已含合并、图一步未动）：被并入者的图原样留在原处，幸存者没有（或保留自己的）图，没有说明；按下面的办法手工找回。
-- 临时文件的清理：每次处理折叠前删除目录里超过一小时的 `*.json.m<hex>.tmp`（及旧版的 `*.json.merge-*.tmp`）（崩溃残留；一小时内的可能是另一进程正在写，不动）。这些文件不是 `.json`，不被 store 当作图、不被 watcher 看见。
+**旧格式的图**：被并入者在 `argument-graphs/<id>.json` 的旧图（零论证的空图不算）不移动，说明 `legacy_left`（读不出来的加 `error: absorbed_unreadable`）。幸存者的页面只读显示它自己的旧图；被并入者的旧图留在磁盘上，不展示、不删除，要重新读这篇文献进入论证库。
 
-- **时机**：先保存 `library.json`（各调用路径自己的写法不变），保存成功才动图。库保存失败（`library.json` 没被替换）时调用方抛错、一张图都没动。**半失败**：`library.json` 已被替换而随后写 `library.bib` 失败时，合并已落盘，图必须跟上。是否已替换**由保存流程自己记录**：`LibraryStore.save` 与 `saveWorksNarrow` 的 `commit` 在 `library.json` 的 rename 成功之后才失败时，给抛出的错误打标记（`markLibraryJsonReplaced`）；`followFoldsAfterFailedSave` 只在错误带这个标记时处理折叠，不从文件内容推断（id 在同批里被新 Work 复用时，保存前后的 id 集合可以相同，推断会在 staging 阶段失败、`library.json` 逐字节未变时把图移走）。说明挂在抛出的错误上（`argumentGraphMerges`）、追加进错误消息（相对路径）；HTTP 导入此时答 500 加 `argument_graph_merges`，导入对话框照样显示说明。`rebuild` 在图处理之后写图缓存（`graph.json`）失败，同样把说明挂在错误上（`attachMergeNotes`）。`lockedRebuild` 里 `restoreUnknownKeys` 失败同理（rebuild 已完成，说明随错误带出）。
-- **与论证图 PUT 的互斥**：合并在库锁内、`library.json` 被替换之后的同一个同步回合里处理折叠；论证图 PUT 在论证图锁内、**同一个同步回合里**重新读 `library.json` 检查「Work 仍在库」再写。单线程下两者不可能交错：PUT 要么先落盘（合并随后把它的最新内容带走），要么发现 Work 已不在库而答 404、零写入。读请求体之前的那次检查只是早退，不再是保证。跨进程仍不支持。
+**说明的形状**（`ArgumentGraphMergeNote`，contracts `argument-merge-note.ts`）：`outcome`（`inherited` / `adopted` / `kept_survivor` / `left_in_place` / `transfer_failed` / `legacy_left`；`moved` 只在早先版本写下的任务记录里，不再产生，页面仍能显示）、`absorbed_id`、`survivor_id`、`absorbed_file` / `survivor_file`（文件夹；core 与 CLI 是绝对路径，HTTP 响应与页面是相对 dataDir 的 `argument-library/<文件夹名>`，`relativeMergeNote`；`legacy_left` 是旧文件）、`absorbed_key` / `survivor_key`、`error`（固定的 kind，不带系统消息或路径）、`survivor_unreadable`、`skipped_files`、`impact`。字段名 `argument_graph_merges` 沿用：导入、「从标识符/bibcode 新建」、Library 刷新、上传/抓取任务的结果与 Copilot 的任务视图都带它，没有说明时不加这个键。幸存者因 `inherited` 或 `adopted` 得到图后，任务路径立刻广播 `argument.changed{work_id: 幸存者, key}`（页面不必等文件轮询）。
+
+**时机与互斥**：先保存 `library.json`，保存成功才处理折叠。库保存失败（`library.json` 没被替换）时调用方抛错、一个文件夹都没动。**半失败**：`library.json` 已被替换而随后写 `library.bib` 或图缓存失败时，合并已落盘，处理照做，说明挂在错误上（`argumentGraphMerges`，消息里写「the Work merge itself was saved」）。是否已替换由保存流程自己记录，不靠读文件内容猜。折叠处理在库锁内、`library.json` 被替换之后的同一个同步回合里进行；论证图的 PUT 在论证库锁内同一个同步回合里重新读 `library.json` 检查「Work 仍在库」再写，两者在单线程下不会交错：PUT 先落盘则合并读到它，否则 PUT 发现 Work 已不在而 404、零写入。跨进程同时写同一个文件夹不支持（I013）：合并期间不要同时用 CLI 写该 Work 的图。
+
+**为什么是复制而不是改名**（决定与依据）：「接手」要让幸存者在自己的引用键下有图，而引用键不同时被并入者的文件夹不能原样变成幸存者的（文件夹以引用键命名，`paper.id` 必须等于它）；改名会让指名被并入者键的引用（提案、Paper、链接清单的连接与 Audit Note）立刻悬空，而契约与规格 Q32 是「不自动改写引用，只告知」。复制不销毁任何东西、幸存者没有图时才做、目标名字必须空闲，复制不成也只是不接手。代价：论证库里若被并入者的键是成员，它还在那里（原件），幸存者的副本不是成员——用户要换成员由用户决定，工作台不自动改写链接清单。需要用户裁决的是：这是否就是想要的「接手」（备选：改名接手并告知悬空数，或只告知不接手）。
+
+### 找回
+
+库保存与图处理之间被杀（`library.json` 已含合并、图一步未动）：被并入者的文件夹原样在原处，幸存者没有（或保留自己的）图，没有说明；按下面的办法手工找回。
+
+被并入的 Work 已不在库里，页面不展示它的文件夹；要找回它的图：该文件夹（`argument-library/<它的引用键>/`）仍在，外部 agent 与 sci-skills 脚本按路径照常读写；或把幸存者重新读一遍。
 
 ### 各调用路径与说明的呈现
 
@@ -190,16 +195,7 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 | CLI `ingest <DOI>`（`addDoiWork`） | 不会：记录只有一个未命中的新 DOI 加一个标题，最多命中一个已存 Work | core 测试 |
 | `ingest`（LaTeX）/ Doc 挂载 / PATCH / 上传 | 不改 Work 集合，只改 `doc_ids` 等 | 说明 |
 
-合并移动了图（`moved`）之后，server 立刻为幸存者和被并入者各广播一次 `argument-graph.changed`（`cause: external`），不等 watcher 轮询；覆盖导入、各 rebuild 路径（含失败后带说明的）。
-
-### 留在磁盘上的图
-
-真移动之后，只有「两边都有图」（含幸存者的文件读不出来）和「转移失败」「原文件删不掉」三种情形会在磁盘上留下被并入者的文件：
-
-- 位置：`<dataDir>/argument-graphs/<编码后的被并入 Work id>.json`（编码见「存储」；例：`doi:10.1051/0004-6361/202039341` → `doi%3A10%2E1051%2F0004-6361%2F202039341.json`），即它一直所在的地方。说明里的 `absorbed_file` 在页面是相对路径，在 CLI 是绝对路径。
-- 它的 Work 已不在库里，所以没有任何视图读它：`GET /api/works/:id/argument-graph` 对该 id 是 404（「Work 不在库中」），Work 详情没有入口，Copilot 工具读不到。watcher 按文件名与 mtime+size 取指纹、不检查 Work 是否还在库、不读内容，所以它既不会报错，也不会反复广播；合并本身不改它。没有任何自动清理。
-- 手工找回：确认目标 Work 在目标名下没有文件，把它复制成目标 Work 的文件名，并把文件里的 `"work_id"` 改成目标 Work 的 id（否则读取报 `wrong_work`）；工作台的 watcher 会发现新文件。没有界面。
-- 注意：若之后又出现一个 id 与被并入者相同的 Work（例如重新导入它的 DOI，而幸存者已有另一个 DOI），这个遗留文件会被它读到，因为文件名与 `work_id` 都对得上。这是同一篇文献的图，不判为错误；逐步套用的链里则相反：一个**本批新建**的 Work 名下的文件，只有在本批前面的步骤确实把图转给了这个对象（按对象身份记录）时才算它的图并被带走；与本批无关的同 id 遗留文件不会被当作它的图移走（它会让转给这个新 Work 的那一步报 `kept_survivor`）。本批之前就在库里的 Work 则始终按「它名下此刻有没有图文件」处理。
+幸存者因 `inherited` 或 `adopted` 得到图之后，任务路径（上传、arXiv 获取、刷新的后台任务）立刻广播 `argument.changed{work_id: 幸存者, key}`，不等文件轮询；导入路由与 CLI 的说明在响应里，页面随 `GET …/argument` 重读。
 
 ### Work id 在 rebuild 后会变吗（调查，不处理）
 

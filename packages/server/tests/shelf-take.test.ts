@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type Annotation,
   type ArgumentGraph,
@@ -808,6 +809,31 @@ describe("taking into a project that has the same paper", () => {
     walk(dir, "");
     return out;
   };
+
+  test("the folder a take writes passes sci-skills' own `library check`, and add then take round-trips the three parts", async () => {
+    const entry = await standardEntry();
+    const target = newProject([
+      { id: "doi:10.9/other", title: "Other", cite_key: "argelander2024" },
+    ]);
+    const result = await takeResult(target, entry);
+    expect(result.argumentGraph).toBe("written");
+    const folder = argumentFolderPath(target.dataDir, result.work.citeKey as string);
+    const script = fileURLToPath(
+      new URL(
+        "../../core/tests/fixtures/sci-skills-46f4b76/build-argument-library/scripts/library.mjs",
+        import.meta.url
+      )
+    );
+    const run = spawnSync(process.execPath, [script, "check", folder], { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    // the round trip: the same three parts, with only `paper.id` following the key
+    const carried = sharedGraph();
+    const written = JSON.parse(readFileSync(join(folder, "argument.json"), "utf8"));
+    const original = JSON.parse(carried.argument.toString("utf8"));
+    expect({ ...written, paper: { ...written.paper, id: original.paper.id } }).toEqual(original);
+    expect(readFileSync(join(folder, "reading.json")).equals(carried.reading as Buffer)).toBe(true);
+    expect([...readFileSync(join(folder, "figures", "f1.png"))]).toEqual([1, 2, 3]);
+  });
 
   test("the Work already has a graph: kept, byte for byte, nothing else of the folder changes", async () => {
     const entry = await standardEntry();

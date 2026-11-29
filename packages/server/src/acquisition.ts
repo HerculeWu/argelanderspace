@@ -172,13 +172,27 @@ function mergesOf(error: unknown): ArgumentGraphMergeNote[] {
   return Array.isArray(notes) ? (notes as ArgumentGraphMergeNote[]) : [];
 }
 
-const MERGE_OUTCOMES = ["moved", "kept_survivor", "transfer_failed"] as const;
-const MERGE_ERRORS = ["absorbed_unreadable", "survivor_name_unusable", "write_failed"] as const;
+const MERGE_OUTCOMES = [
+  "moved",
+  "kept_survivor",
+  "transfer_failed",
+  "inherited",
+  "adopted",
+  "left_in_place",
+  "legacy_left",
+] as const;
+const MERGE_ERRORS = [
+  "absorbed_unreadable",
+  "survivor_name_unusable",
+  "write_failed",
+  "name_collision",
+  "survivor_folder_exists",
+] as const;
 const YES_NO = ["yes", "no"] as const;
 
 /**
  * The log keeps every note, since a background task may discard its summary: what happened, and to which two Works.
- * Not where the files are — a graph file is named after its Work's id, which may be made from the Work's title.
+ * Not where the files are, nor the cite keys that name them — a graph folder is named after its Work's cite key, and an old-format file after its Work's id, which may be made from the Work's title.
  */
 function logMerges(log: ServerLog, notes: readonly ArgumentGraphMergeNote[]): void {
   for (const note of notes) {

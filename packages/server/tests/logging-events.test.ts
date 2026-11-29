@@ -8,10 +8,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ArgumentGraphMergeNote, WsServerMessage } from "@argelanderspace/contracts";
-import { emptyWork, LibraryStore, libraryPaths, replaceArgumentGraph } from "@argelanderspace/core";
+import {
+  argumentFolderPath,
+  emptyWork,
+  LibraryStore,
+  libraryPaths,
+  serializeArgumentFile,
+} from "@argelanderspace/core";
 import { createLogger } from "@argelanderspace/infra";
 import type { Hono } from "hono";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -54,7 +60,7 @@ beforeEach(() => {
     pipelines: stubPipelines(),
     runner: new JobRunner({ dir: join(dataDir, "jobs") }),
     broadcast: (message: WsServerMessage) => {
-      if (failBroadcast && message.type === "argument-graph.changed") {
+      if (failBroadcast && message.type === "argument.changed") {
         throw new Error(`cannot tell the pages about ${TITLE}`);
       }
     },
@@ -66,29 +72,38 @@ afterEach(() => {
   rmSync(dirname(dataDir), { recursive: true, force: true });
 });
 
-function putGraph(workId: string): void {
-  const out = replaceArgumentGraph(dataDir, {
-    version: 1,
-    rev: 0,
-    work_id: workId,
-    arguments: [
-      {
-        id: "a1",
-        title: "an argument",
-        claim: "c",
-        grounds: "",
-        warrant: "",
-        backing: "",
-        qualifier: "",
-        rebuttal: "",
-        warrant_implicit: false,
-        kind: "end",
-        sources: [],
-      },
-    ],
-    edges: [],
-  });
-  if (!("saved" in out)) throw new Error("fixture");
+/** A graph in the shared schema in the folder named after the Work's cite key (`a2001`, `z2001`). */
+function putGraph(key: string): void {
+  const folder = argumentFolderPath(dataDir, key);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "argument.json"),
+    serializeArgumentFile({
+      version: 1,
+      paper: { id: key, title: "a paper" },
+      arguments: [
+        {
+          id: "e-main",
+          kind: "end",
+          title: "an argument",
+          claim: "c",
+          grounds: [{ text: "g", source: "Sect. 1" }],
+          warrant: "w",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+          rank: "main",
+          sentence: "s",
+          reader: "r",
+        },
+      ],
+      figures: [],
+      edges: [],
+    })
+  );
 }
 
 async function importBridge(): Promise<{ status: number; notes: ArgumentGraphMergeNote[] }> {
@@ -107,6 +122,7 @@ function expectPublishable(): void {
   expect(text).not.toMatch(TITLE_WORDS);
   expect(text).not.toContain(dataDir);
   expect(text).not.toContain("argument-graphs");
+  expect(text).not.toContain("argument-library");
   expect(text).not.toContain(".json");
   for (const record of logged.records()) {
     expect(Object.keys(record).filter((key) => key.endsWith("_file"))).toEqual([]);
@@ -114,19 +130,19 @@ function expectPublishable(): void {
 }
 
 test("library.argument_graph_merged: the title-made id is a hash, the DOI id is itself, and no file is named", async () => {
-  putGraph(SURVIVOR);
-  putGraph(ABSORBED);
+  putGraph("a2001");
+  putGraph("z2001");
   // library.json is saved (the merge stands), then library.bib cannot be written: the import fails after the merge.
   const bib = libraryPaths(dataDir).libraryBib;
   rmSync(bib, { force: true });
   mkdirSync(bib);
   const { status, notes } = await importBridge();
   expect(status).toBeGreaterThanOrEqual(500);
-  // The page is still told everything (ids and where the left-over file is); the log is not.
+  // The page is still told everything (ids and where the left-over folder is); the log is not.
   expect(notes).toMatchObject([
     { outcome: "kept_survivor", absorbed_id: ABSORBED, survivor_id: SURVIVOR },
   ]);
-  expect(notes[0]?.absorbed_file).toContain("argument-graphs/");
+  expect(notes[0]?.absorbed_file).toContain("argument-library/");
 
   const merged = logged.records().filter((r) => r.event === "library.argument_graph_merged");
   expect(merged).toEqual([
@@ -142,16 +158,18 @@ test("library.argument_graph_merged: the title-made id is a hash, the DOI id is 
   expectPublishable();
 });
 
-test("argument_graph.broadcast_failed: one record per Work, the title-made one under its hash", async () => {
-  putGraph(ABSORBED);
+test("argument_graph.broadcast_failed: one record for the Work that was given a graph, under its own id", async () => {
+  putGraph("z2001");
   failBroadcast = true;
   const { status, notes } = await importBridge();
   expect(status).toBe(200);
-  expect(notes).toMatchObject([{ outcome: "moved", absorbed_id: ABSORBED, survivor_id: SURVIVOR }]);
+  expect(notes).toMatchObject([
+    { outcome: "adopted", absorbed_id: ABSORBED, survivor_id: SURVIVOR },
+  ]);
 
   const failed = logged.records().filter((r) => r.event === "argument_graph.broadcast_failed");
-  expect(failed).toHaveLength(2);
-  expect(failed.map((r) => r.work).sort()).toEqual([SURVIVOR, ABSORBED_IN_LOG].sort());
+  expect(failed).toHaveLength(1);
+  expect(failed.map((r) => r.work)).toEqual([SURVIVOR]);
   for (const record of failed) {
     expect(record).toMatchObject({ level: "error", error: { name: "Error" } });
     expect((record.error as { message?: unknown }).message).toBeUndefined();

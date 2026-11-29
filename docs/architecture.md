@@ -131,24 +131,28 @@ TexDocIr 直接落盘，含 source/meta 身份、references/bib/refsManifest/cit
 <全局数据目录>/shelf/
 ├── shelf.lock/                    跨进程写锁（proper-lockfile）
 ├── entries/<条目 id>.r<rev>/      一个条目；条目 id 是 32 位随机十六进制，替换时沿用
-│   ├── entry.json                 条目清单（format 1）
+│   ├── entry.json                 条目清单（format 1 或 2）
 │   ├── docs/<doc id>/<相对路径>   该 Doc 的文件，相对路径与项目 output/<doc id>/ 下相同
 │   ├── annotations/<doc id>.json  该 Doc 的标注副本（只在带了标注时有）
-│   ├── argument-graph.json        论证图文件原样字节（可选）
+│   ├── argument/                  该 Work 自己的论证图，共享 schema（format 2，可选）：
+│   │   ├── argument.json          原样字节
+│   │   ├── reading.json           原样字节（该 Work 有才有）
+│   │   └── figures/<文件名>        其 figures/ 里的普通文件
+│   ├── argument-graph.json        旧格式论证图的原样字节（只在早先版本写的 format 1 条目里；现在不再写，取入时读）
 │   └── note.md                    Work 笔记 UTF-8（可选）
 ├── staging/                       正在写的条目，读者不看
 └── trash/                         正在移除的条目，读者不看
 ```
 
 - **信封（以后各版不变）**：锁目录 `shelf/shelf.lock/`，所有写入（加入、替换、删除、清理）都持有它；条目目录名 `entries/<32 位十六进制 id>.r<正整数 rev>`，`entries/` 下其他名字不是条目；同一 id 有多个目录时取 rev 最高的为条目，较低的是替换留下的旧目录，只有在最高者是写入方自己格式的完整条目时才在锁内清掉；`entry.json` 顶层的 `format`、`entry_id`、`rev`（与目录名一致）；`staging/` 是正在写的、`trash/` 是正在移除的，读者都不看，持锁写入方可清空 trash 与一小时以前的 staging。这样旧版本能列出、删除新版本写的条目，不同版本的工作台可以同时写。
-- **条目清单**：`format`（本版本 1）、`entry_id`、`rev`（新建为 1，每次替换 +1）、`added_at`（替换也算一次新加入）、`source`（来源项目的绝对路径与 Work id）、`identity`（DOI、去版本号的 arXiv、OpenAlex 短号，规范化同 Library；arXiv 的 DataCite DOI 记作 arXiv 号）、`bibliography`（书目快照：Work 的书目字段，不含 `SHELF_EXCLUDED_WORK_FIELDS`，存储层拒收）、`docs`（按 Work 顺序，第一个是来源项目里的主 Doc；每个含 id、种类 latex/pdf/text、字节数、对文件列表的 SHA-256、逐文件 `path`/`bytes`/`sha256`、标注副本 `{count, bytes, sha256}` 或 null）、`argument_graph`、`note`（各为 `{bytes, sha256}` 或 null）。
+- **条目清单**：`format`（本版本读 1 与 2；只有带共享 schema 论证图的条目写 2，其余仍写 1，所以没有论证图的条目早先版本照样读得懂；2 的清单有 `argument`——`key`〔来源项目里的引用键，仅供显示〕、`argument`、`reading`、`figures` 的大小与 SHA-256——而没有 `argument_graph`，1 反之，每种格式严格只有自己的那个字段，混了按损坏处理；不认识的 format 照旧是 `incompatible`）、`entry_id`、`rev`（新建为 1，每次替换 +1）、`added_at`（替换也算一次新加入）、`source`（来源项目的绝对路径与 Work id）、`identity`（DOI、去版本号的 arXiv、OpenAlex 短号，规范化同 Library；arXiv 的 DataCite DOI 记作 arXiv 号）、`bibliography`（书目快照：Work 的书目字段，不含 `SHELF_EXCLUDED_WORK_FIELDS`，存储层拒收）、`docs`（按 Work 顺序，第一个是来源项目里的主 Doc；每个含 id、种类 latex/pdf/text、字节数、对文件列表的 SHA-256、逐文件 `path`/`bytes`/`sha256`、标注副本 `{count, bytes, sha256}` 或 null）、`argument_graph`、`note`（各为 `{bytes, sha256}` 或 null）。
 - **书目快照排除的字段**：id、doc_ids（取入时重建）、cite_key（按目标项目重新分配）、tags、label、read、star、note（另作可选项），以及「这个 Work 何时、如何进入本项目」的项目语境：`added_at`、`origin`（ingested/manual/graph-node/bib）、`acquisition`（全文获取计划，`ingested_doc` 写的是本项目的 Doc id，目标项目的库构建会重算）。`resolution`（书目数据由哪个来源给出）保留：它是书目数据本身的出处。
 - **不设索引文件**：列表逐个读 `entries/` 下的清单（体积由清单记的字节数相加，不 hash），文献仓是人手挑的文献、条目数有限；少一个要与条目保持一致的文件，就少一种「索引与条目不符」的损坏。
 - **LaTeX Doc 带 `<id>.json` 与 `assets/`，略去 `src/` 与 `build/`**：阅读、标注指纹与图片只用 IR 和 `assets/`；`src/` 和 `build/`（aux/bbl/latexmk 中间产物、插桩事件流）在 IR 生成后没有读者，重新摄入会重新取源或解包并先清空 `src/`；两者常比 IR 大得多。PDF Doc 带 `<id>.json` 与 `original.pdf`，工作台标注 sidecar 作为该 Doc 的标注副本（不是 Doc 文件），`reading-position.json` 不带。文本 Doc 带 `text-source.json`、已生成的 `<id>.json`（没有也合法）与 `assets/`。规则只有一处：contracts `shelfDocFileAllowed` / `shelfDocRequiredFiles`，加入按它挑文件，存储层按它拒收，取入按原相对路径写回。
 - **接口**（infra `createShelfStore({dir?})`，全部异步；目录每次调用只解析一次）：
   - `list()`：每条的 `status`——`ok`（带清单）、`incompatible`（声明的 format 与尽力读出的标题）、`damaged`（原因类别，如 `manifest_missing`、`manifest_not_a_file`、`manifest_invalid`）、`unreadable`（权限、I/O 等系统错误，带 errno code；不是损坏，条目可能完好，界面不得按「已损坏」提示删除，删除照样允许）——以及 `rev`、`bytes`；单条有问题不抛错。
   - `findByIdentity({doi, arxiv, openalex})`：只在本版本格式的条目里按这三者匹配（无这三者不做同一篇判断）。
-  - `readPart(entry, "argument_graph" | "note")`（shelf 后续票 01）：读 `list()` 给出的那个条目、那个 rev 的论证图或笔记一个文件，只核对这一个文件的大小与 SHA-256；没带、文件已不在（期间被替换或删除）或对不上时为 null，绝不给出别的 rev 的内容；系统错误抛 `ShelfIoError`。供摘要算论证条数、取笔记开头，不替代 `read` 的整条核对。
+  - `readPart(entry, "argument_graph" | "argument" | "note")`（shelf 后续票 01）：读 `list()` 给出的那个条目、那个 rev 的论证图或笔记一个文件，只核对这一个文件的大小与 SHA-256；没带、文件已不在（期间被替换或删除）或对不上时为 null，绝不给出别的 rev 的内容；系统错误抛 `ShelfIoError`。供摘要算论证条数、取笔记开头，不替代 `read` 的整条核对。
   - `verify(id, {rev?})` / `read(id, {rev?})`：逐文件核对大小与 SHA-256，并要求目录里没有清单外的文件；`read` 交回核对过的字节；系统错误抛 `ShelfIoError`（带 code），不报成损坏或不存在。
   - `put(input, {mode:"new"} | {mode:"replace", targets:[{entryId, rev}, …]})`：新建时，已有同一篇的条目（可能不止一个）回 `identity_taken`，列出每个条目及其当前 rev；替换的 `targets` 必须恰好是锁内重新算出的全部同一篇条目、各在其 rev，否则回 `identity_taken`（带当前集合）、`rev_mismatch {entryId, currentRev}` 或 `not_found {entryId}`；任一 target 是看不懂的格式回 `incompatible`；已损坏的条目身份未知，不算同一篇，只能删除（作为 target 回 `damaged {entryId, problem}`）；任一条目读不了（系统错误）时 `put` 抛 `ShelfIoError`，不当它是另一篇，免得不经确认建出重复条目。新条目沿用第一个 target 的 id（rev = 其 rev+1），其余 target 在新条目就位后移除。等锁超时回 `busy`；写入中途锁不再属于自己回 `lock_lost`（`written` 为 null 表示什么都没改）。
   - `delete(id, rev)`：任何状态的条目都可删（需确认由上层负责），结果另有 `busy`、`lock_lost`。
