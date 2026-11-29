@@ -24,7 +24,7 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { lstat, readFile, readlink } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
-import { delimiter, dirname, isAbsolute, join, parse, posix, resolve, sep, win32 } from "node:path";
+import { delimiter, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import type {
@@ -37,6 +37,7 @@ import type {
   FileToolRecord,
 } from "@argelanderspace/contracts";
 import { FILE_TOOL_LIMITS } from "@argelanderspace/contracts";
+import { isInside, reachesFolder } from "@argelanderspace/core";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
@@ -194,6 +195,9 @@ export class LineSampler {
   }
 }
 
+// the one definition lives in core (the research file route guards the data directory with it too)
+export { isInside };
+
 /** Where an edit or a write lands: the path as Pi would resolve it, and the real place it reaches. */
 export interface ResolvedTarget {
   /** The absolute path with `~` and `..` resolved lexically, normalised exactly as Pi does. */
@@ -202,25 +206,6 @@ export interface ResolvedTarget {
   real: string | null;
   /** The path had a `..` segment. */
   parentRef: boolean;
-}
-
-/** Whether `child` is `root` or lies below it, by the path rules of the platform (names compare after NFC on macOS). */
-export function isInside(
-  child: string,
-  root: string,
-  platform: NodeJS.Platform = process.platform
-): boolean {
-  const P = platform === "win32" ? win32 : posix;
-  const fold = (value: string) => {
-    const normalized = P.normalize(value);
-    return platform === "darwin"
-      ? normalized.normalize("NFC").toLowerCase()
-      : platform === "win32"
-        ? normalized.toLowerCase()
-        : normalized;
-  };
-  const rel = P.relative(fold(root), fold(child));
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${P.sep}`) && !P.isAbsolute(rel));
 }
 
 // The rules of Pi's `resolveToCwd` (`utils/paths.js` of pi-coding-agent 1.0.0, not exported): for the path the model
@@ -381,11 +366,9 @@ export async function guardTarget(
   for (const root of folders) {
     const folder = resolve(root.folder);
     const realRoot = (await resolveReal(folder)) ?? folder;
-    const hitReal =
-      isInside(target.real, realRoot, platform) || isInside(target.real, folder, platform);
     // The folder itself may be reached through a link that is not in the path (a symlinked project): the lexical
     // path inside the folder as named also counts.
-    if (!hitReal && !isInside(target.absolute, folder, platform)) continue;
+    if (!reachesFolder(target, folder, realRoot, platform)) continue;
     const lexicalHit =
       isInside(target.absolute, folder, platform) || isInside(target.absolute, realRoot, platform);
     const via: Guard["via"] = !lexicalHit ? "symlink" : target.parentRef ? "parent_ref" : "direct";

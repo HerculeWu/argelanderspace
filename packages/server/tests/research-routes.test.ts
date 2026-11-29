@@ -5,7 +5,7 @@
  * out of a record is held to upstream's own `parseRecord`; a copy of the bundled skills that is not the pinned one makes
  * every round `unchecked`.
  */
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
+import { toCheckRun } from "../src/research-routes.js";
+import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { SAMPLE, writeSampleProject } from "./research-fixture.js";
 import { copyOfSciSkills, editCopy, REPO_SCI_SKILLS } from "./sci-fixture.js";
@@ -46,7 +48,10 @@ beforeEach(() => {
   writeSampleProject(root, { broken: true, dataDirName: "data" });
   app = build();
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  stopFifoHelpers();
+  rmSync(root, { recursive: true, force: true });
+});
 
 // biome-ignore lint/suspicious/noExplicitAny: the answers are read field by field and then checked against the contract's schemas
 type Json = any;
@@ -323,42 +328,238 @@ describe("GET /api/research/proposals/:name/rounds/:n/checks", () => {
   });
 });
 
-describe("GET /api/research/file", () => {
-  test("opens the text of a project file a pointer names, and says why it will not open anything else", async () => {
-    const ok = await get(
-      `/api/research/file?path=${encodeURIComponent("analysis/out/v2_profile_t1.csv")}`
+describe("the checks say what is really the matter", () => {
+  const checks = (name: string, n = 1) => get(`/api/research/proposals/${name}/rounds/${n}/checks`);
+
+  test("a round file with a leading zero (upstream accepts round-01.json) is checked, not reported as absent", async () => {
+    mkdirSync(join(root, "proposals/zero"), { recursive: true });
+    copyFileSync(
+      join(root, "proposals/tail-widths/round-2.json"),
+      join(root, "proposals/zero/round-01.json")
     );
+    copyFileSync(
+      join(root, "proposals/tail-widths/round-2.progress.md"),
+      join(root, "proposals/zero/round-01.progress.md")
+    );
+    const { body } = await checks("zero");
+    expect(body.proposal.state).toBe("ok");
+    expect(body.record.state).toBe("ok");
+    expect(body.align.state).toBe("ok");
+  });
+
+  test("library.json that is a link, a pipe or unreadable is not 'build the argument library first'", async () => {
+    const library = join(root, "data/argument-library/library.json");
+    const real = join(root, "data/argument-library/library.real");
+    copyFileSync(library, real);
+    rmSync(library);
+    symlinkSync(real, library);
+    const link = await checks("tail-widths", 2);
+    expect(link.body.proposal.state).toBe("not_run");
+    expect(link.body.proposal.reason).toContain("symbolic link");
+    expect(link.body.proposal.reason).not.toContain("build the argument library");
+    rmSync(library);
+    plantFifo(library, "{}");
+    const pipe = await checks("tail-widths", 2);
+    expect(pipe.body.proposal.reason).toContain("not a regular file");
+    expect(pipe.body.proposal.reason).not.toContain("build the argument library");
+    rmSync(library);
+    const none = await checks("tail-widths", 2);
+    expect(none.body.proposal.reason).toContain("build the argument library");
+  });
+
+  test("a round file that is a symbolic link is said to be one, and a missing record is said to be missing", async () => {
+    const round = join(root, "proposals/tail-widths/round-2.json");
+    const real = join(root, "proposals/tail-widths/round-2.real");
+    copyFileSync(round, real);
+    rmSync(round);
+    symlinkSync(real, round);
+    const { body } = await checks("tail-widths", 2);
+    expect(body.proposal.reason).toContain("symbolic link");
+    expect(body.align.reason).toContain("symbolic link");
+    expect(body.record.state).toBe("ok");
+  });
+
+  test("a script that ends non-zero with no error: line crashed; it did not find problems in the file", () => {
+    const base = {
+      ok: false as const,
+      timedOut: false,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    };
+    expect(
+      toCheckRun(
+        {
+          ...base,
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: "TypeError: x is not a function\n    at run (progress.mjs:9)",
+        },
+        []
+      )
+    ).toMatchObject({ state: "failed", reason: expect.stringContaining("exit code 1") });
+    expect(
+      toCheckRun(
+        { ...base, status: "failed", exitCode: 2, stdout: "", stderr: "usage: progress.mjs …" },
+        []
+      )
+    ).toMatchObject({ state: "failed" });
+    expect(
+      toCheckRun(
+        {
+          ...base,
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: "error: /p/x: first line is not …",
+        },
+        []
+      )
+    ).toMatchObject({ state: "findings" });
+  });
+
+  test("no path of the Project is in the lines when the Project folder is entered through a symbolic link", async () => {
+    const alias = join(dirname(root), `alias-${Date.now()}`);
+    symlinkSync(root, alias);
+    try {
+      app = createApp({
+        paths: libraryPaths(dataDir),
+        statusDir: statusDirFor(dataDir),
+        makeSources: () => stubSources(),
+        pipelines: stubPipelines(),
+        runner: new JobRunner({ dir: join(dataDir, "jobs") }),
+        broadcast: () => {},
+        projectRoot: alias,
+        researchSkillsDir: REPO_SCI_SKILLS,
+      });
+      const { body } = await checks("defects");
+      expect(body.proposal.state).toBe("findings");
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(root);
+      expect(text).not.toContain(alias);
+      expect(body.proposal.lines.join("\n")).toContain("proposals/defects/round-1.json");
+    } finally {
+      rmSync(alias, { force: true });
+    }
+  });
+
+  test("a round that cannot be checked says WHY: no bundled copy, a copy that is not the pinned one", async () => {
+    app = build(null);
+    const none = await get("/api/research/proposals/tail-widths/rounds/2");
+    expect(none.body.proposal.problem.kind).toBe("unchecked");
+    expect(none.body.proposal.problem.messages.join(" ")).toContain("no bundled copy");
+    const copy = copyOfSciSkills();
+    try {
+      editCopy(copy, "skills/research-proposal/schema/proposal.schema.json", "{}", {
+        keepRecord: true,
+      });
+      app = build(copy);
+      const edited = await get("/api/research/proposals/tail-widths/rounds/2");
+      expect(edited.body.proposal.problem.messages.join(" ")).toContain("not the pinned copy");
+    } finally {
+      rmSync(dirname(copy), { recursive: true, force: true });
+    }
+  });
+});
+
+describe("GET /api/research/file", () => {
+  const enc = encodeURIComponent;
+  const file = (path: string, round: string | null = "tail-widths/2") =>
+    get(
+      `/api/research/file?path=${enc(path)}${
+        round ? `&proposal=${enc(round.split("/")[0] as string)}&round=${round.split("/")[1]}` : ""
+      }`
+    );
+  /** A proposal whose record points at the given paths (as Log lines), to see what a pointer can and cannot reach. */
+  const pointingAt = (...paths: string[]) => {
+    mkdirSync(join(root, "proposals/leak"), { recursive: true });
+    writeFileSync(
+      join(root, "proposals/leak/round-1.json"),
+      JSON.stringify({ ...SAMPLE.ROUND_1, name: "leak" })
+    );
+    writeFileSync(
+      join(root, "proposals/leak/round-1.progress.md"),
+      SAMPLE.RECORD_1.replace("# Progress · tail-widths", "# Progress · leak").replace(
+        "## Log\n",
+        `## Log\n\n- 2026-11-01 · see ${paths.map((p) => `\`${p}\``).join(" and ")}.\n`
+      )
+    );
+  };
+
+  test("opens a file inside proposals/, and a file the round's pointers name, and says why it will not open anything else", async () => {
+    const ok = await file("analysis/out/v2_profile_t1.csv");
     expect(ok.status).toBe(200);
     expect(ResearchFileResultSchema.safeParse(ok.body).success).toBe(true);
     expect(ok.body.text).toContain("bin_kpc");
-    const table = await get(
-      `/api/research/file?path=${encodeURIComponent("proposals/tail-widths/table.md")}`
-    );
+    const table = await file("proposals/tail-widths/table.md", null);
     expect(table.body.text).toContain("# Papers opened");
-    const missing = await get("/api/research/file?path=nope.txt");
-    expect(missing.status).toBe(404);
-    expect((await get("/api/research/file?path=..%2Fetc%2Fpasswd")).body.status).toBe(
+    expect((await file("proposals/tail-widths/nope.txt", null)).status).toBe(404);
+    expect((await file("..%2Fetc%2Fpasswd".replace("%2F", "/"), null)).body.status).toBe(
       "outside_project"
     );
-    expect((await get("/api/research/file?path=%2Fetc%2Fpasswd")).body.status).toBe(
-      "outside_project"
-    );
-    expect(
-      (
-        await get(
-          `/api/research/file?path=${encodeURIComponent("data/argument-library/library.json")}`
-        )
-      ).body.status
-    ).toBe("outside_project");
-    symlinkSync("/etc/hostname", join(root, "link.txt"));
-    expect((await get("/api/research/file?path=link.txt")).body).toMatchObject({
-      ok: false,
-      problem: { kind: "symbolic_link" },
-    });
-    mkdirSync(join(root, "d"), { recursive: true });
-    expect((await get("/api/research/file?path=d")).body).toMatchObject({
+    expect((await file("/etc/passwd", null)).body.status).toBe("outside_project");
+    symlinkSync("/etc/hostname", join(root, "proposals/tail-widths/link.txt"));
+    const link = await file("proposals/tail-widths/link.txt", null);
+    expect(link.status).toBe(403);
+    expect(link.body).toMatchObject({ ok: false, problem: { kind: "symbolic_link" } });
+    mkdirSync(join(root, "proposals/tail-widths/d"), { recursive: true });
+    expect((await file("proposals/tail-widths/d", null)).body).toMatchObject({
       ok: false,
       problem: { kind: "not_regular_file" },
     });
+  });
+
+  test("a Project file no pointer of the named round names is refused: .env, .git, .scratch, any dot name, any other file", async () => {
+    for (const [path, content] of [
+      [".env", "TOKEN=1"],
+      [".git/config", "[core]"],
+      [".scratch/notes.md", "private"],
+      ["other.txt", "not named"],
+    ] as const) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+      for (const round of [null, "tail-widths/2"]) {
+        const res = await file(path, round);
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({ ok: false, status: "not_allowed" });
+        expect(JSON.stringify(res.body)).not.toContain(content);
+      }
+    }
+    // the pointer files of ANOTHER round do not open from this one
+    expect((await file("analysis/out/v1_widths.csv", "tail-widths/2")).status).toBe(403);
+  });
+
+  test("the data directory is never opened, even when a pointer names it", async () => {
+    pointingAt("data/argument-library/library.json", "data/workbench.json", "data/x.json");
+    writeFileSync(join(root, "data/workbench.json"), '{"token":"secret"}');
+    for (const path of ["data/argument-library/library.json", "data/workbench.json"]) {
+      const res = await file(path, "leak/1");
+      expect(res.status).toBe(403);
+      expect(res.body.status).toBe("outside_project");
+      expect(JSON.stringify(res.body)).not.toContain("secret");
+    }
+  });
+
+  test("a data directory entered through a symbolic link alias is still not opened", async () => {
+    const alias = join(root, "alias-to-data");
+    symlinkSync(join(root, "data"), alias);
+    writeFileSync(join(root, "data/workbench.json"), '{"token":"secret"}');
+    // the workbench is started with the alias; the pointers name the file by its real folder name, and by the alias
+    app = createApp({
+      paths: libraryPaths(alias),
+      statusDir: statusDirFor(dataDir),
+      makeSources: () => stubSources(),
+      pipelines: stubPipelines(),
+      runner: new JobRunner({ dir: join(dataDir, "jobs") }),
+      broadcast: () => {},
+      projectRoot: root,
+      researchSkillsDir: REPO_SCI_SKILLS,
+    });
+    pointingAt("data/workbench.json", "alias-to-data/workbench.json");
+    for (const path of ["data/workbench.json", "alias-to-data/workbench.json"]) {
+      const res = await file(path, "leak/1");
+      expect(res.body.text).toBeUndefined();
+      expect([403]).toContain(res.status);
+    }
   });
 });

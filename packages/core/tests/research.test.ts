@@ -17,8 +17,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { RESEARCH_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { readProjectText } from "../src/research/file.js";
 import { proposalsFingerprint } from "../src/research/fingerprint.js";
-import { listProposals, readProjectText, readRound } from "../src/research/proposals.js";
+import { listProposals, readRound } from "../src/research/proposals.js";
 import { parseProgressRecord } from "../src/research/record.js";
 import { waitingItems } from "../src/research/waiting.js";
 import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
@@ -210,6 +211,106 @@ describe("what waits on the user", () => {
     ]);
   });
 
+  it("a fresh round: the card's for_user items and unmet Needs wait, then the go; what the record already decided does not repeat", () => {
+    const costly = {
+      ...V("V1", "costly"),
+      needs: [
+        { met: true, text: "the synthetic code (`sims/code`)" },
+        { met: false, text: "a storage allocation for 30 runs" },
+        { met: false, text: "the V2 profile" },
+      ],
+      for_user: ["k = 10 seeds", "which snapshots to keep"],
+    };
+    // "the V2 profile" is another Verification's output: that work, not the user, is what it waits on
+    // the record has no Decided lines at all: everything the card asks of the user waits, and then the go
+    const fresh = parseProgressRecord(
+      [
+        "# Progress · p · round 1",
+        "## Verifications",
+        "### V1 · not started",
+        "## Conjectures",
+        "### C1 · open",
+        "## Log",
+      ].join("\n")
+    );
+    if (!fresh.ok) throw new Error("bad");
+    expect(
+      waitingItems(round([costly, V("V2"), C("C1")]) as never, fresh.record)
+    ).toEqual([
+      { type: "decision", group: 1, verification: "V1", text: "k = 10 seeds", source: "for_user" },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "which snapshots to keep",
+        source: "for_user",
+      },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "a storage allocation for 30 runs",
+        source: "need",
+      },
+      { type: "go", group: 1, verification: "V1" },
+    ]);
+    // the record speaks of two of them (one decided, one still open): they are not listed twice
+    const some = parseProgressRecord(
+      [
+        "# Progress · p · round 1",
+        "## Verifications",
+        "### V1 · not started",
+        "**Decided**",
+        '- k = 10 seeds. — user, 2026-10-16: "ok"',
+        "- ✗ a storage allocation for 30 runs → open",
+        "## Conjectures",
+        "### C1 · open",
+        "## Log",
+      ].join("\n")
+    );
+    if (!some.ok) throw new Error("bad");
+    expect(
+      waitingItems(round([costly, V("V2"), C("C1")]) as never, some.record)
+    ).toEqual([
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "✗ a storage allocation for 30 runs → open",
+      },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "which snapshots to keep",
+        source: "for_user",
+      },
+      { type: "go", group: 1, verification: "V1" },
+    ]);
+  });
+
+  it("a decision that only begins with Go is not the go; a Conjecture whose outcome feeds an own argument is in group 3", () => {
+    const record = parseProgressRecord(
+      [
+        "# Progress · p · round 1",
+        "## Verifications",
+        "### V1 · waiting",
+        "**Decided**",
+        '- Go with 8 seeds instead of 10 — user, 2026-10-16: "fine"',
+        "## Conjectures",
+        "### C2 · result in",
+        "## Log",
+      ].join("\n")
+    );
+    if (!record.ok) throw new Error("bad");
+    const cards = [V("V1", "costly"), { id: "M1", kind: "motivation" }, C("C2")];
+    const edges = [{ from: "C2", to: "M1", role: "grounds", outcome: "holds" }];
+    expect(waitingItems(round(cards, edges) as never, record.record)).toEqual([
+      { type: "go", group: 1, verification: "V1" },
+      { type: "judgement", group: 3, conjecture: "C2" },
+    ]);
+  });
+
   it("a given go, a done or dropped Verification and a judged Conjecture wait on nothing", () => {
     const record = parseProgressRecord(
       [
@@ -384,11 +485,38 @@ describe("the list", () => {
     const list = listProposals(root, ok);
     expect(list.proposals).toHaveLength(RESEARCH_LIMITS.maxProposals);
     expect(list.truncated).toBe(true);
-    const big = project();
+  });
+
+  it("unrelated files neither use up the entry limit nor make a round look absent", () => {
+    const root = project();
     for (let i = 0; i < RESEARCH_LIMITS.maxEntries + 5; i++)
-      put(big, `proposals/a/n${String(i).padStart(4, "0")}.txt`, "");
-    put(big, "proposals/a/zz-round-1.json", "");
-    expect(listProposals(big, ok).proposals[0]).toMatchObject({ truncated: true, latest: null });
+      put(root, `proposals/a/a${String(i).padStart(4, "0")}.txt`, "");
+    put(root, "proposals/a/round-1.json", round([V("V1"), C("C1")]));
+    put(root, "proposals/a/round-2.json", round([V("V1"), C("C1")]));
+    const entry = listProposals(root, ok).proposals[0];
+    expect(entry?.rounds.map((r) => r.round)).toEqual([1, 2]);
+    expect(entry).toMatchObject({ latest: 2, standing: { state: "no_record" } });
+    expect(entry?.truncated).toBeUndefined();
+    expect(readRound(root, "a", 2, ok)).toMatchObject({ ok: true, round: 2, latest: 2 });
+  });
+
+  it("more files that matter than the limit are reported as too_many_entries, never as a missing round", () => {
+    const root = project();
+    // 505 records of rounds 1..505, then round 600's files: the listing cannot hold them all
+    for (let i = 1; i <= RESEARCH_LIMITS.maxEntries + 5; i++)
+      put(root, `proposals/a/round-${i}.progress.md`, "");
+    put(root, "proposals/a/round-600.json", round([V("V1"), C("C1")]));
+    const list = listProposals(root, ok).proposals[0];
+    expect(list).toMatchObject({
+      problem: { kind: "too_many_entries" },
+      truncated: true,
+      standing: { state: "unknown" },
+      waiting: 0,
+    });
+    // a round that is there is found by its plain name even though the listing did not reach it
+    expect(readRound(root, "a", 600, ok)).toMatchObject({ ok: true, round: 600, truncated: true });
+    // one that cannot be found is not "not_found": it is not known
+    expect(readRound(root, "a", 601, ok)).toMatchObject({ ok: false, status: "too_many_entries" });
   });
 
   it("does not enter a folder inside a proposal's folder (depth two)", () => {
@@ -484,6 +612,29 @@ describe("the change fingerprint", () => {
     expect(stamps).toContain("table.md=l");
   });
 
+  it("picks the folders first, like the reader: plain files at the top take no place and are never named", () => {
+    const root = project();
+    for (let i = 0; i < RESEARCH_LIMITS.maxProposals + 3; i++)
+      put(root, `proposals/a${String(i).padStart(4, "0")}.txt`, "");
+    put(root, "proposals/zz/round-1.json", "{}");
+    const before = proposalsFingerprint(root);
+    expect([...before.keys()].sort()).toEqual(["", "zz"]);
+    put(root, "proposals/another.txt", "x");
+    const after = proposalsFingerprint(root);
+    expect([...after.entries()]).toEqual([...before.entries()]);
+  });
+
+  it("in a folder the files that matter are picked first: unrelated files do not use up the entry limit", () => {
+    const root = project();
+    for (let i = 0; i < RESEARCH_LIMITS.maxEntries + 5; i++)
+      put(root, `proposals/a/a${String(i).padStart(4, "0")}.txt`, "");
+    put(root, "proposals/a/round-1.json", "{}");
+    const before = proposalsFingerprint(root).get("a");
+    expect(before).toContain("round-1.json=");
+    put(root, "proposals/a/round-1.json", '{"x":1}');
+    expect(proposalsFingerprint(root).get("a")).not.toBe(before);
+  });
+
   it("is bounded like the reader: at most maxProposals folders are stamped", () => {
     const root = project();
     for (let i = 0; i < RESEARCH_LIMITS.maxProposals + 3; i++)
@@ -493,10 +644,39 @@ describe("the change fingerprint", () => {
 });
 
 describe("opening a file a pointer names", () => {
-  it("returns the text of a regular file of the Project, with a normalized path", () => {
+  const dataOf = (root: string) => join(root, "data");
+  const open = (
+    root: string,
+    path: string,
+    extra: { pointed?: string[]; platform?: NodeJS.Platform; forbidden?: string[] } = {}
+  ) =>
+    readProjectText(root, path, {
+      forbidden: extra.forbidden ?? [dataOf(root)],
+      ...(extra.pointed ? { pointed: new Set(extra.pointed) } : {}),
+      ...(extra.platform ? { platform: extra.platform } : {}),
+    });
+
+  it("returns the text of a regular file inside proposals/, with a normalized path", () => {
+    const root = project();
+    put(root, "proposals/p/table.md", "# t\n");
+    expect(open(root, "./proposals//p/table.md")).toEqual({
+      ok: true,
+      path: "proposals/p/table.md",
+      text: "# t\n",
+      bytes: 4,
+    });
+  });
+
+  it("opens a path outside proposals/ only when the round points at it", () => {
     const root = project();
     put(root, "sims/r1/status.json", '{"done":true}\n');
-    expect(readProjectText(root, "./sims//r1/status.json", [])).toEqual({
+    put(root, "sims/r1/other.json", "{}");
+    expect(open(root, "sims/r1/status.json")).toMatchObject({ ok: false, status: "not_allowed" });
+    expect(open(root, "sims/r1/other.json", { pointed: ["sims/r1/status.json"] })).toMatchObject({
+      ok: false,
+      status: "not_allowed",
+    });
+    expect(open(root, "./sims//r1/status.json", { pointed: ["sims/r1/status.json"] })).toEqual({
       ok: true,
       path: "sims/r1/status.json",
       text: '{"done":true}\n',
@@ -504,9 +684,53 @@ describe("opening a file a pointer names", () => {
     });
   });
 
-  it("refuses an absolute path, .. , the data directory, a link anywhere on the way, a binary file and a big one", () => {
+  it("refuses a Project file the pointers do not name: .env, .git, .scratch and any dot part", () => {
+    const root = project();
+    put(root, ".env", "SECRET=1");
+    put(root, ".git/config", "[core]");
+    put(root, ".scratch/a.md", "x");
+    put(root, "proposals/p/.hidden", "x");
+    for (const path of [".env", ".git/config", ".scratch/a.md", "proposals/p/.hidden"])
+      expect(open(root, path, { pointed: [path] })).toMatchObject({
+        ok: false,
+        status: "not_allowed",
+      });
+  });
+
+  it("refuses the data directory even when a pointer names it, and every spelling of it", () => {
     const root = project();
     put(root, "data/library.json", "{}");
+    put(root, "data/argument-library/library.json", "{}");
+    for (const path of ["data/library.json", "data/argument-library/library.json"])
+      expect(open(root, path, { pointed: [path] })).toMatchObject({
+        ok: false,
+        status: "outside_project",
+      });
+    // reached through a link: the data directory given by its alias, the file asked for by its real name
+    const alias = join(project(), "alias");
+    symlinkSync(dataOf(root), alias);
+    expect(
+      open(root, "data/library.json", { pointed: ["data/library.json"], forbidden: [alias] })
+    ).toMatchObject({ ok: false, status: "outside_project" });
+  });
+
+  it("folds names by the platform's rules: a case variant of the data directory is refused on a case-insensitive disk", () => {
+    const root = project();
+    put(root, "data/library.json", "{}");
+    const asked = open(root, "Data/library.json", {
+      pointed: ["Data/library.json"],
+      platform: "win32",
+    });
+    expect(asked).toMatchObject({ ok: false, status: "outside_project" });
+    // on this (case-sensitive) platform the variant is a different, absent file
+    expect(open(root, "Data/library.json", { pointed: ["Data/library.json"] })).toMatchObject({
+      ok: false,
+      status: "not_found",
+    });
+  });
+
+  it("refuses an absolute path, .. , a link anywhere on the way, a binary file and a big one", () => {
+    const root = project();
     put(root, "real/a.txt", "x");
     symlinkSync(join(root, "real"), join(root, "linkdir"));
     symlinkSync(join(root, "real", "a.txt"), join(root, "linkfile"));
@@ -514,7 +738,8 @@ describe("opening a file a pointer names", () => {
     writeFileSync(join(root, "bin.dat"), Buffer.from([1, 2, 0, 3]));
     put(root, "big.txt", "");
     truncateSync(join(root, "big.txt"), RESEARCH_LIMITS.openMaxBytes + 1);
-    const read = (path: string) => readProjectText(root, path, [join(root, "data")]);
+    const pointed = ["linkdir/a.txt", "linkfile", "bin.dat", "big.txt", "real", "nothing.txt"];
+    const read = (path: string) => open(root, path, { pointed });
     expect(read("/etc/passwd")).toMatchObject({ ok: false, status: "outside_project" });
     expect(read("C:/x")).toMatchObject({ ok: false, status: "outside_project" });
     expect(read("../x")).toMatchObject({ ok: false, status: "outside_project" });
@@ -522,7 +747,6 @@ describe("opening a file a pointer names", () => {
       ok: false,
       status: "outside_project",
     });
-    expect(read("data/library.json")).toMatchObject({ ok: false, status: "outside_project" });
     expect(read("linkdir/a.txt")).toMatchObject({
       ok: false,
       status: "problem",
@@ -545,13 +769,13 @@ describe("opening a file a pointer names", () => {
       problem: { kind: "not_regular_file" },
     });
     expect(read("nothing.txt")).toMatchObject({ ok: false, status: "not_found" });
-    expect(read("")).toMatchObject({ ok: false, status: "bad_path" });
+    expect(open(root, "")).toMatchObject({ ok: false, status: "bad_path" });
   });
 
   it("never opens a pipe", () => {
     const root = project();
     plantFifo(join(root, "pipe.txt"), "would be read if opened");
-    expect(readProjectText(root, "pipe.txt", [])).toMatchObject({
+    expect(open(root, "pipe.txt", { pointed: ["pipe.txt"] })).toMatchObject({
       ok: false,
       status: "problem",
       problem: { kind: "not_regular_file" },

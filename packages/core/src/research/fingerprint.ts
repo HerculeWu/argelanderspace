@@ -5,8 +5,10 @@
  * stamp is an `lstat`, so a symbolic link is stamped as a link and never followed, and a pipe in a file's place is stamped
  * as a pipe and never opened.
  *
- * Bounds (the same as the reader's, `RESEARCH_LIMITS`): `proposals/<name>/<file>` is the whole depth; at most
- * `maxProposals` folders and `maxEntries` entries of one are looked at, so a change beyond those is not noticed. Dot names
+ * Bounds (the same as the reader's, `RESEARCH_LIMITS`, and in the same order): `proposals/<name>/<file>` is the whole depth;
+ * the folders are picked out first and the first `maxProposals` of them stamped; in one folder the files that matter
+ * (round, record, canvas, table) are picked out first and the first `maxEntries` stamped, so unrelated files neither use up
+ * the limit nor are noticed. A plain file directly in `proposals/` is not a proposal and a change to it is not named. Dot names
  * (editor swap files, temporary files of an atomic rename) are ignored. The key `""` stands for `proposals/` itself.
  */
 import { lstatSync, readdirSync } from "node:fs";
@@ -30,6 +32,8 @@ function stampOf(path: string): string {
   }
 }
 
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 const relevant = (name: string): boolean =>
   ROUND_FILE_PATTERN.test(name) ||
   PROGRESS_FILE_PATTERN.test(name) ||
@@ -45,9 +49,14 @@ export function proposalsFingerprint(projectRoot: string): Map<string, string> {
   if (!rootStamp.startsWith("d")) return out;
   let names: string[];
   try {
-    names = readdirSync(root)
-      .filter((name) => !name.startsWith("."))
-      .sort();
+    // the reader's own rule: only the folders (a link in a folder's place counts, it is reported) go into the first
+    // `maxProposals`; a plain file at the top neither takes a place nor is ever named in a change
+    names = readdirSync(root, { withFileTypes: true })
+      .filter(
+        (entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink())
+      )
+      .map((entry) => entry.name)
+      .sort(byName);
   } catch {
     out.set("", "!");
     return out;
@@ -62,15 +71,14 @@ export function proposalsFingerprint(projectRoot: string): Map<string, string> {
     let files: string[];
     try {
       files = readdirSync(folder)
-        .filter((file) => !file.startsWith("."))
-        .sort();
+        .filter((file) => !file.startsWith(".") && relevant(file))
+        .sort(byName);
     } catch {
       out.set(name, "!");
       continue;
     }
     const parts = files
       .slice(0, RESEARCH_LIMITS.maxEntries)
-      .filter(relevant)
       .map((file) => `${file}=${stampOf(join(folder, file))}`);
     out.set(name, parts.join("\n"));
   }

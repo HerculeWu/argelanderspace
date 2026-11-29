@@ -209,9 +209,10 @@ export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
 
 /**
  * What waits on the user, in the order `implement-proposal` gives (its "Waiting on you"): 1 decisions holding a Verification
- * (an item still `→ open`, a go a costly Verification has not got), 2 judgements other work depends on (a `benchmark`
+ * (an item still `→ open`, a `for_user` item or an unmet Need of the card the record does not speak of, a go a costly
+ * Verification has not got), 2 judgements other work depends on (a `benchmark`
  * Conjecture, one that feeds another Verification or Conjecture), 3 the other results that are in. The list is read off the
- * file as it is: a decision the agent has not written into the record yet is not in it.
+ * files as they are (core `research/waiting.ts` says how).
  */
 export const WaitingItemSchema = z.discriminatedUnion("type", [
   z
@@ -220,6 +221,11 @@ export const WaitingItemSchema = z.discriminatedUnion("type", [
       group: z.literal(1),
       verification: z.string(),
       text: z.string(),
+      /**
+       * Where it comes from: the record's **Decided** (an item still `→ open`, the default), or the proposal card's
+       * `for_user` list or an unmet `needs` item that the record does not speak of yet.
+       */
+      source: z.enum(["record", "for_user", "need"]).optional(),
     })
     .strict(),
   z.object({ type: z.literal("go"), group: z.literal(1), verification: z.string() }).strict(),
@@ -346,6 +352,11 @@ export const RoundResultSchema = z
       z.object({ state: z.literal("absent") }).strict(),
       z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
     ]),
+    /**
+     * The folder holds more files that matter than `RESEARCH_LIMITS.maxEntries`: the list of rounds is partial, `latest` is
+     * only the highest known, and nothing is listed as waiting.
+     */
+    truncated: z.boolean().optional(),
   })
   .strict();
 export type RoundResult = z.infer<typeof RoundResultSchema>;
@@ -353,7 +364,7 @@ export type RoundResult = z.infer<typeof RoundResultSchema>;
 export const ResearchFailureSchema = z
   .object({
     ok: z.literal(false),
-    status: z.enum(["bad_name", "not_found", "error"]),
+    status: z.enum(["bad_name", "not_found", "error", "too_many_entries"]),
     detail: z.string(),
   })
   .strict();
@@ -407,7 +418,14 @@ export const ResearchFileResultSchema = z.union([
   z
     .object({
       ok: z.literal(false),
-      status: z.enum(["bad_path", "outside_project", "not_found", "binary", "problem"]),
+      status: z.enum([
+        "bad_path",
+        "outside_project",
+        "not_allowed",
+        "not_found",
+        "binary",
+        "problem",
+      ]),
       detail: z.string(),
       problem: ReadProblemSchema.optional(),
     })

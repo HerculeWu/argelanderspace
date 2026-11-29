@@ -1,15 +1,20 @@
 /**
  * The progress record of one round (`proposals/<name>/round-N.progress.md`), read as upstream's `progress-format.md` lays
  * it out (sci-skills-alignment ticket 12; the bundled `progress.mjs` is the authority and its `check` is run beside this
- * read, see the server's `research-checks.ts`). This parser takes the STRUCTURE the page needs: the title, the three
+ * read, see the server's `research-routes.ts`). This parser takes the STRUCTURE the page needs: the title, the three
  * sections, every `### V<n> · status` / `### C<n> · status` card with a status word upstream knows, in its own section
  * and once. A record that fails any of these is `bad_format` and is not parsed at all: no card is guessed. What a card
  * must carry beyond its heading (`**on**` for a waiting Verification, ...) is NOT a parse condition: a missing field reads
  * as absent here and `progress.mjs check` names it.
  *
- * The rules are `parseRecord` / `checkRecord`'s own (title pattern, sections, heading pattern, id and status words) — the
- * status words come from contracts and are compared by `tests/research-record.test.ts` with the bundled script's lists.
- * Nothing is written: this is a reader.
+ * It is written after upstream's `parseRecord`, `field`, `listField` and the structural rules of `checkRecord`, and kept
+ * from drifting by `tests/research-record-parity.test.ts`: that test runs the bundled script over upstream's own sample
+ * record, the layout example of `progress-format.md` and 25-odd odd variants, and compares every card and field. A change
+ * to upstream's parsing shows up there as a red case, at the next sync of `sci-skills/`.
+ *
+ * Two readings are ours, taken from `progress-format.md`'s words on **Decided**: an item that ENDS in `→ open` is not yet
+ * decided, and the go is the item `go — user, <date>…` (lower case `go`, then a dash and `user`): a decision whose words only
+ * begin with "Go" is not the go. Nothing is written: this is a reader.
  */
 import {
   CONJECTURE_STATUSES,
@@ -27,7 +32,7 @@ const TITLE = /^# Progress · .+ · round \d+$/;
 const CARD_HEADING = /^### (\S+) · (.*)$/;
 const SECTIONS = ["## Verifications", "## Conjectures", "## Log"] as const;
 const OPEN_ITEM = /→\s*open\s*$/;
-const GO_ITEM = /^go\b/i;
+const GO_ITEM = /^go\s+—\s+user\b/;
 
 const normalize = (text: string): string => text.replace(/\s+/g, " ").trim();
 

@@ -14,10 +14,12 @@
  * `docs/research.md` says.
  */
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   type CheckRun,
   PROPOSALS_DIR,
+  pointerPaths,
+  type ResearchFileResult,
   type RoundChecksResult,
   schemaProblemLines,
 } from "@argelanderspace/contracts";
@@ -28,10 +30,12 @@ import {
   type RoundValidator,
   readProjectText,
   readRound,
+  roundFileNames,
   validProposalName,
 } from "@argelanderspace/core";
 import type { ProtectedRoutes } from "./protected-app.js";
 import {
+  canonicalScriptPath,
   pinnedProblems,
   runSciOperation,
   type SciRunResult,
@@ -50,37 +54,63 @@ export interface ResearchRouteDeps {
 
 /**
  * The validator of one read: the schema is taken from the bundled copy once, after its bytes are compared with
- * `PINNED.json`. `null` (no check possible) when there is no copy, it is not the pinned one or the file is unreadable.
+ * `PINNED.json`. When no check is possible (no copy, not the pinned one, unreadable) every round is `unchecked`, and the
+ * reason says which of those it is.
  */
 export function proposalValidator(researchSkillsDir: string | null | undefined): RoundValidator {
   let schema: unknown;
-  let usable = false;
-  if (researchSkillsDir) {
+  let why: string | null = null;
+  if (!researchSkillsDir) {
+    why = "this build has no bundled copy of the research skills to take the proposal schema from";
+  } else {
     const pinned = pinnedProblems(researchSkillsDir, [SCHEMA_FILE]);
-    if (!("unreadable" in pinned) && pinned.problems.length === 0) {
+    if ("unreadable" in pinned) why = pinned.unreadable;
+    else if (pinned.problems.length > 0)
+      why = `the bundled research skills are not the pinned copy (${pinned.problems.join("; ")})`;
+    else {
       try {
         schema = JSON.parse(readFileSync(join(researchSkillsDir, SCHEMA_FILE), "utf8"));
-        usable = true;
-      } catch {
-        usable = false;
+      } catch (err) {
+        why = `the bundled proposal schema cannot be read (${(err as NodeJS.ErrnoException).code ?? "not valid JSON"})`;
       }
     }
   }
-  return (value) => (usable ? schemaProblemLines(schema, value) : null);
+  const unusable = why;
+  return (value) =>
+    unusable === null ? schemaProblemLines(schema, value) : { unchecked: unusable };
 }
 
-const lines = (text: string, strip: string): string[] =>
+/**
+ * A script's lines without the Project folder's absolute path in front of every path: the script names paths as the runner
+ * handed them (links resolved), so BOTH spellings are stripped, the written one and `canonicalScriptPath`'s — a Project
+ * entered through a symbolic link must not leak this machine's path, nor keep it in the lines (the same as the argument
+ * library's `scriptProblems`).
+ */
+const lines = (text: string, strip: readonly string[]): string[] =>
   text
     .split("\n")
-    .map((line) => line.split(strip).join("").trimEnd())
+    .map((line) => strip.reduce((acc, prefix) => acc.split(prefix).join(""), line).trimEnd())
     .filter((line) => line.trim() !== "");
+
+/** The prefixes that make a Project-relative path out of an absolute one, in both spellings of the Project folder. */
+const prefixesOf = (projectRoot: string): string[] => [
+  ...new Set([`${projectRoot}${sep}`, `${canonicalScriptPath(projectRoot)}${sep}`]),
+];
 
 function notRun(reason: string): CheckRun {
   return { state: "not_run", lines: [], warnings: [], reason };
 }
 
-/** What a script run says, as the page shows it. `align`'s own output is `aligned` or the differences. */
-function toCheckRun(result: SciRunResult, strip: string, aligned = false): CheckRun {
+/**
+ * What a script run says, as the page shows it. A script that finds problems says `error: …` lines and exits non-zero
+ * (upstream's convention): those are `findings`. A script that ends non-zero with NO `error:` line (a crash, a usage error,
+ * an uncaught exception) did not find anything: it `failed`. `align`'s own output is `aligned` or the differences.
+ */
+export function toCheckRun(
+  result: SciRunResult,
+  strip: readonly string[],
+  aligned = false
+): CheckRun {
   if (!result.ok && "detail" in result) return notRun(result.detail);
   if (!result.ok && result.status !== "failed")
     return {
@@ -93,7 +123,17 @@ function toCheckRun(result: SciRunResult, strip: string, aligned = false): Check
   const stderr = lines(result.stderr, strip);
   const warnings = stdout.filter((line) => line.startsWith("warning:"));
   const rest = stdout.filter((line) => !line.startsWith("warning:"));
-  if (!result.ok) return { state: "findings", lines: [...stderr, ...rest], warnings };
+  if (!result.ok) {
+    const reported = [...stderr, ...rest].some((line) => line.startsWith("error:"));
+    if (!reported)
+      return {
+        state: "failed",
+        lines: [...stderr, ...rest],
+        warnings,
+        reason: `the script ended with exit code ${result.exitCode ?? "none"} and reported no problem of the file (no "error:" line)`,
+      };
+    return { state: "findings", lines: [...stderr, ...rest], warnings };
+  }
   if (aligned) {
     return rest.length === 1 && rest[0] === "aligned"
       ? { state: "ok", lines: rest, warnings }
@@ -102,14 +142,31 @@ function toCheckRun(result: SciRunResult, strip: string, aligned = false): Check
   return { state: "ok", lines: rest, warnings };
 }
 
-const present = (path: string): "yes" | "no" | "unusable" => {
+type Presence = "yes" | "no" | "symbolic_link" | "not_regular_file" | { unreadable: string };
+
+/** Whether a path is a regular file, from an `lstat`: absent only for ENOENT, a system error stays a system error. */
+const present = (path: string): Presence => {
   try {
     const stat = lstatSync(path);
-    return stat.isFile() ? "yes" : "unusable";
+    if (stat.isSymbolicLink()) return "symbolic_link";
+    return stat.isFile() ? "yes" : "not_regular_file";
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "no" : "unusable";
+    const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
+    return code === "ENOENT" ? "no" : { unreadable: code };
   }
 };
+
+/** Why a file of the round cannot be handed to a script, each way in its own words. */
+const whyNot = (what: string, state: Presence, absent: string): string =>
+  state === "no"
+    ? absent
+    : state === "symbolic_link"
+      ? `${what} is a symbolic link; it is not followed`
+      : state === "not_regular_file"
+        ? `${what} is not a regular file (a folder, a pipe or a device is there)`
+        : typeof state === "object"
+          ? `${what} cannot be read (${state.unreadable})`
+          : "";
 
 export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRouteDeps): void {
   const app = routes.withDefaults({ noStore: true });
@@ -150,34 +207,44 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
         400
       );
     const folder = join(deps.projectRoot, PROPOSALS_DIR, name);
-    const round = join(folder, `round-${n}.json`);
-    const record = join(folder, `round-${n}.progress.md`);
+    // the files as the reading layer found them (`round-01.json` is round 1 too), never a name built from the number
+    const files = roundFileNames(deps.projectRoot, name, n);
+    const round = join(folder, files?.proposal ?? `round-${n}.json`);
+    const record = join(folder, files?.record ?? `round-${n}.progress.md`);
     const library = join(argumentLibraryDir(deps.dataDir), LIBRARY_FILE);
-    const strip = `${deps.projectRoot}/`;
+    const strip = prefixesOf(deps.projectRoot);
     const run = async (script: string, command: string, args: string[]): Promise<SciRunResult> =>
       runSciOperation(deps.sci, "run_script", { script, command, args }, c.req.raw.signal);
-    const haveRound = present(round);
-    const haveRecord = present(record);
+    const haveRound = files?.proposal ? present(round) : "no";
+    const haveRecord = files?.record ? present(record) : "no";
     const haveLibrary = present(library);
     const proposal: CheckRun =
       haveRound !== "yes"
-        ? notRun(
-            haveRound === "no" ? "there is no round file" : "the round file is not a regular file"
-          )
+        ? notRun(whyNot("the round file", haveRound, "there is no round file"))
         : haveLibrary !== "yes"
           ? notRun(
-              "there is no library.json in the argument library: build the argument library first (proposal check reads the library's cards)"
+              whyNot(
+                "library.json",
+                haveLibrary,
+                "there is no library.json in the argument library: build the argument library first (proposal check reads the library's cards)"
+              )
             )
           : toCheckRun(await run("proposal", "check", [round, library]), strip);
     const recordRun: CheckRun =
       haveRecord !== "yes"
-        ? notRun(
-            haveRecord === "no" ? "there is no progress record" : "the record is not a regular file"
-          )
+        ? notRun(whyNot("the progress record", haveRecord, "there is no progress record"))
         : toCheckRun(await run("progress", "check", [record]), strip);
     const align: CheckRun =
       haveRound !== "yes" || haveRecord !== "yes"
-        ? notRun("it needs both the round file and its progress record")
+        ? notRun(
+            haveRound === "yes" || haveRecord === "yes"
+              ? whyNot(
+                  haveRound === "yes" ? "the progress record" : "the round file",
+                  haveRound === "yes" ? haveRecord : haveRound,
+                  "it needs both the round file and its progress record"
+                )
+              : "it needs both the round file and its progress record"
+          )
         : toCheckRun(await run("progress", "align", [round, record]), strip, true);
     const body: RoundChecksResult = {
       ok: true,
@@ -190,10 +257,65 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     return c.json(body);
   });
 
+  /**
+   * `GET /api/research/file?path=&proposal=&round=`: one file of the Project, by a whitelist (core `research/file.ts`): inside
+   * `proposals/`, or named by a pointer in the round `proposal`/`round` that is re-read here. 400 not a path, 403 refused
+   * (outside the Project, the data directory, a dot name, not named by the round, a link), 404 not there, 413 too large,
+   * 415 not text, 500 the system would not read it (with its code).
+   */
   app.get("/api/research/file", (c) => {
     c.header("Cache-Control", "no-store");
-    const read = readProjectText(deps.projectRoot, c.req.query("path") ?? "", [deps.dataDir]);
+    const name = c.req.query("proposal");
+    const roundText = c.req.query("round");
+    let pointed: Set<string> | undefined;
+    if (name !== undefined || roundText !== undefined) {
+      const n = roundText === undefined ? null : roundNumber(roundText);
+      if (name === undefined || n === null || !validProposalName(name))
+        return c.json(
+          { ok: false, status: "bad_path", detail: "proposal and round must be given together" },
+          400
+        );
+      const read = readRound(deps.projectRoot, name, n, {
+        validate: validator(),
+        libraryJson: join(argumentLibraryDir(deps.dataDir), LIBRARY_FILE),
+      });
+      if (read.ok)
+        pointed = pointerPaths(
+          read.proposal.state === "ok" ? read.proposal.value : null,
+          read.record.state === "ok" ? read.record.value : null
+        );
+    }
+    const read = readProjectText(deps.projectRoot, c.req.query("path") ?? "", {
+      forbidden: [deps.dataDir],
+      ...(pointed ? { pointed } : {}),
+    });
     if (read.ok) return c.json(read);
-    return c.json(read, read.status === "not_found" ? 404 : read.status === "problem" ? 422 : 400);
+    return c.json(read, fileStatus(read));
   });
+}
+
+/** The HTTP status of a refused file read. */
+function fileStatus(
+  read: Extract<ResearchFileResult, { ok: false }>
+): 400 | 403 | 404 | 413 | 415 | 500 {
+  switch (read.status) {
+    case "bad_path":
+      return 400;
+    case "outside_project":
+    case "not_allowed":
+      return 403;
+    case "not_found":
+      return 404;
+    case "binary":
+      return 415;
+    case "problem":
+      switch (read.problem?.kind) {
+        case "too_large":
+          return 413;
+        case "unreadable":
+          return 500;
+        default:
+          return 403; // a link or a thing that is not a regular file: refused, not followed or opened
+      }
+  }
 }
