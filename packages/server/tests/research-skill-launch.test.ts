@@ -591,13 +591,21 @@ test("a label of 120 astral characters is accepted (counted in code points), a b
   const astral = await launch("read-a-paper", [{ kind: "work", id: WORK, label: "𝒜".repeat(120) }]);
   expect(astral.res.status).toBe(202);
   await settled(astral.id);
-  const tooLong = await launch("read-a-paper", [{ kind: "work", id: WORK, label: "𝒜".repeat(121) }]);
+  const tooLong = await launch("read-a-paper", [
+    { kind: "work", id: WORK, label: "𝒜".repeat(121) },
+  ]);
   expect(tooLong.res.status).toBe(400);
   H.seen = [];
   H.script = [() => ({ text: "ok" })];
-  const hostile = await launch("read-a-paper", [{ kind: "work", id: WORK, label: "a\u202Eb\u200Bc\u2028d" }]);
+  const hostile = await launch("read-a-paper", [
+    { kind: "work", id: WORK, label: "a\u202Eb\u200Bc\u2028d" },
+  ]);
   expect(hostile.res.status).toBe(202);
   await settled(hostile.id);
-  expect(envelopes(H.seen[0] as TranscriptContext)[0]?.launch?.objects).toEqual([{ kind: "work", id: WORK, label: "a b c d" }]);
-  expect(JSON.stringify((await snapshot(hostile.id)).messages[0]?.launch)).toContain('"label":"a b c d"');
+  expect(envelopes(H.seen[0] as TranscriptContext)[0]?.launch?.objects).toEqual([
+    { kind: "work", id: WORK, label: "a b c d" },
+  ]);
+  expect(JSON.stringify((await snapshot(hostile.id)).messages[0]?.launch)).toContain(
+    '"label":"a b c d"'
+  );
 });
