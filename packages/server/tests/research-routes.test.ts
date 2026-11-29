@@ -158,7 +158,12 @@ describe("GET /api/research/proposals/:name/rounds/:n", () => {
         verification: "V1",
         text: "whether to keep the shift after removal or drop it → open",
       },
-      { type: "decision", verification: "V1", source: "for_user", text: "whether to keep the shift after removal or drop it" },
+      {
+        type: "decision",
+        verification: "V1",
+        source: "for_user",
+        text: "whether to keep the shift after removal or drop it",
+      },
       {
         type: "decision",
         verification: "V1",
@@ -166,7 +171,12 @@ describe("GET /api/research/proposals/:name/rounds/:n", () => {
         text: "which treatment is the control",
         maybeDecided: 'which treatment is the control — user, 2026-11-21: "T1 is the control."',
       },
-      { type: "decision", verification: "V1", source: "need", text: "a storage allocation for 30 runs" },
+      {
+        type: "decision",
+        verification: "V1",
+        source: "need",
+        text: "a storage allocation for 30 runs",
+      },
       { type: "go", group: 1, verification: "V1" },
       {
         type: "decision",

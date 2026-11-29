@@ -15,7 +15,7 @@ import { createApp } from "../src/app.js";
 import { fitProposalAnswer } from "../src/copilot-proposal-tool.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
-import { clip, proposalList, proposalRead, takeEnd, takeSlice } from "../src/research-operations.js";
+import { clip, proposalList, proposalRead, takeSlice } from "../src/research-operations.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { SAMPLE, writeSampleProject } from "./research-fixture.js";
 import { REPO_SCI_SKILLS } from "./sci-fixture.js";
@@ -99,7 +99,11 @@ describe("item 1: reading on after a cut loses no character", () => {
     const c = clip(text, 1500);
     expect(c.shown).toBe(1499);
     expect(c.text).toBe(`${"x".repeat(1499)}…`);
-    expect(clip("x".repeat(1500), 1500)).toEqual({ text: "x".repeat(1500), shown: 1500, split: false });
+    expect(clip("x".repeat(1500), 1500)).toEqual({
+      text: "x".repeat(1500),
+      shown: 1500,
+      split: false,
+    });
     expect(clip("x".repeat(1501), 1500).shown).toBe(1499);
   });
 

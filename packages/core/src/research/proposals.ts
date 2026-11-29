@@ -285,7 +285,12 @@ function standingOf(
   round: ReadOutcome<ProposalRound>,
   record: ReadOutcome<ProgressRecord>,
   roundCanvasOnly: boolean
-): { standing: RoundStanding; waiting: number; maybeDecided?: number; conjectures?: Record<string, number> } {
+): {
+  standing: RoundStanding;
+  waiting: number;
+  maybeDecided?: number;
+  conjectures?: Record<string, number>;
+} {
   if (round.state === "absent" && !roundCanvasOnly)
     return { standing: { state: "no_round" }, waiting: 0 };
   if (round.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };

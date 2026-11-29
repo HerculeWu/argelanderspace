@@ -299,6 +299,7 @@ function fileStatus(
       return 400;
     case "outside_project":
     case "not_allowed":
+    case "multiple_links":
       return 403;
     case "not_found":
       return 404;

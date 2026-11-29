@@ -72,11 +72,11 @@ const hasPhrase = (hay: string, phrase: string): boolean =>
   phrase !== "" && ` ${hay} `.includes(` ${phrase} `);
 
 /** The only normalisation of the letter-for-letter reading: NFC, runs of whitespace as one space, trimmed ends. */
-export const exactText = (text: string): string => text.normalize("NFC").replace(/\s+/g, " ").trim();
+export const exactText = (text: string): string =>
+  text.normalize("NFC").replace(/\s+/g, " ").trim();
 
 /** `<separator><decision> — user, <date>` after an item's own text (the separators the examples of progress-format use). */
-const SEPARATED =
-  /^\s*(?:=|→|->|⇒|:)\s*(\S.*?)\s+[—–]\s*user,\s*\d{4}-\d{2}-\d{2}(?=$|[:.;,\s])/u;
+const SEPARATED = /^\s*(?:=|→|->|⇒|:)\s*(\S.*?)\s+[—–]\s*user,\s*\d{4}-\d{2}-\d{2}(?=$|[:.;,\s])/u;
 
 /** Quotation marks balanced: a signature inside a quotation is no signature. */
 const balanced = (text: string): boolean =>
@@ -263,8 +263,12 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
 }
 
 /** The two counts of a list: what has no line that may have decided it, and what has one (still listed either way). */
-export function waitingCounts(items: readonly WaitingItem[]): { open: number; maybeDecided: number } {
+export function waitingCounts(items: readonly WaitingItem[]): {
+  open: number;
+  maybeDecided: number;
+} {
   let maybe = 0;
-  for (const item of items) if (item.type === "decision" && item.maybeDecided !== undefined) maybe += 1;
+  for (const item of items)
+    if (item.type === "decision" && item.maybeDecided !== undefined) maybe += 1;
   return { open: items.length - maybe, maybeDecided: maybe };
 }

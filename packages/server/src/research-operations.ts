@@ -52,7 +52,11 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
  * points (never inside a surrogate pair) and `split` says so; the next piece starts in the middle of that character and
  * joining the pieces still gives the original text.
  */
-export function takeSlice(text: string, from: number, max: number): { end: number; split: boolean } {
+export function takeSlice(
+  text: string,
+  from: number,
+  max: number
+): { end: number; split: boolean } {
   if (from + max >= text.length) return { end: text.length, split: false };
   let end = from;
   for (const part of segmenter.segment(text.slice(from, from + max + 1024))) {
@@ -158,9 +162,7 @@ export function proposalList(
     {
       ok: true as const,
       folder: list.folder.state,
-      ...(list.folder.state === "problem"
-        ? { folderProblem: problemOf(list.folder.problem) }
-        : {}),
+      ...(list.folder.state === "problem" ? { folderProblem: problemOf(list.folder.problem) } : {}),
       proposals: shown,
       from,
       total,
@@ -204,8 +206,7 @@ function flattenValue(
     else if (v !== undefined) out.push({ name, text: JSON.stringify(v) });
   };
   if (value && typeof value === "object")
-    for (const [key, v] of Object.entries(value))
-      if (!skip.includes(key)) walk(key, v, 0);
+    for (const [key, v] of Object.entries(value)) if (!skip.includes(key)) walk(key, v, 0);
   return out;
 }
 
@@ -510,7 +511,10 @@ const size = (value: unknown): number => Buffer.byteLength(JSON.stringify(value)
  * says how many of each were kept; a text slice is cut at a character boundary with `to` and `status` brought up to date.
  * Nothing here says where to go on: {@link continuation} reads that off what is LEFT.
  */
-function fit(answer: Record<string, unknown>, room: number | undefined): Record<string, unknown> {
+function shortenToRoom(
+  answer: Record<string, unknown>,
+  room: number | undefined
+): Record<string, unknown> {
   if (room === undefined || size(answer) <= Math.max(2_000, room)) return answer;
   const limit = Math.max(2_000, room);
   let fitted = { ...answer };
@@ -545,14 +549,15 @@ function fit(answer: Record<string, unknown>, room: number | undefined): Record<
 }
 
 /**
- * The ONE source of the reading-on guidance, computed from what the answer finally holds (after {@link fit}): `more`, `next`
+ * The ONE source of the reading-on guidance, computed from what the answer finally holds (after {@link shortenToRoom}): `more`, `next`
  * and the sentences of `note` all come from the lengths and totals of the lists that are left, so a shortened answer never
  * points at a place that skips what it did not give.
  */
 function continuation(answer: Record<string, unknown>): Record<string, unknown> {
   const out = { ...answer };
   const base = PROPOSAL_UNTRUSTED;
-  const lenOf = (key: string): number => (Array.isArray(out[key]) ? (out[key] as unknown[]).length : 0);
+  const lenOf = (key: string): number =>
+    Array.isArray(out[key]) ? (out[key] as unknown[]).length : 0;
   const num = (key: string): number => (typeof out[key] === "number" ? (out[key] as number) : 0);
   if (Array.isArray(out.proposals)) {
     const next = num("from") + lenOf("proposals");
@@ -590,5 +595,5 @@ function continuation(answer: Record<string, unknown>): Record<string, unknown> 
 
 /** Shorten to the room, then say where to go on from what is left. */
 export function finishAnswer<T extends object>(answer: T, room?: number): T {
-  return continuation(fit(answer as Record<string, unknown>, room)) as T;
+  return continuation(shortenToRoom(answer as Record<string, unknown>, room)) as T;
 }

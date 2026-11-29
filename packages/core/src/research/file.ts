@@ -91,7 +91,8 @@ function chainIdentities(root: string, parts: readonly string[]): string[] {
     const stat = lstatSync(here, { bigint: true });
     if (stat.isSymbolicLink()) throw errno("ELOOP", `${part} is a symbolic link`);
     const last = index === parts.length - 1;
-    if (last ? !stat.isFile() : !stat.isDirectory()) throw errno("ENOTREGULAR", "not a regular file");
+    if (last ? !stat.isFile() : !stat.isDirectory())
+      throw errno("ENOTREGULAR", "not a regular file");
     out.push(`${stat.dev}:${stat.ino}`);
   }
   return out;
@@ -153,7 +154,8 @@ function readFileNoFollow(
     if (!procOk) {
       // no kernel answer: ask for the real path and walk again, several times; every walk must agree with the one before the
       // open, so a swap has to be in place at the open and out of it, then in again, then out, ... across all of them
-      if (before === null || !same(before, first)) throw errno("ELOOP", "the path changed while it was opened");
+      if (before === null || !same(before, first))
+        throw errno("ELOOP", "the path changed while it was opened");
       for (let round = 0; round < WALKS_AFTER_OPEN; round++) {
         if (realpathSync(absolute) !== join(realpathSync(root), ...parts))
           throw errno("ELOOP", "the path leads through a link");

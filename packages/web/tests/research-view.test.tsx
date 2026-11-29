@@ -224,6 +224,39 @@ describe("ResearchView", () => {
     expect(ResearchPageSchema.safeParse(lastContext(again)).success).toBe(true);
   });
 
+  it("a round whose read failed is a failure for the Copilot, not 'loading' for good; the list's total is the total", async () => {
+    const many = list(0);
+    (many.data as { total?: number }).total = 231;
+    fetchProposals.mockResolvedValue(many);
+    fetchRound.mockResolvedValue({ ok: false, kind: "unreachable", detail: "boom", status: 0 });
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(lastContext(onContext)?.open?.proposalFile).toBe("failed"));
+    expect(lastContext(onContext)).toMatchObject({ proposals: 231, open: { recordFile: "failed" } });
+    expect(ResearchPageSchema.safeParse(lastContext(onContext)).success).toBe(true);
+    // the page says it in its own words, not with the server's detail
+    expect(document.body.textContent).not.toContain("boom");
+  });
+
+  it("lists an item a signed line may have decided WITH that line, counts the two kinds apart, and asks to check a doubtful go", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("open");
+    (r.data as { waiting: unknown }).waiting = [
+      { type: "decision", group: 1, verification: "V1", source: "for_user", text: "which treatment is the control" },
+      { type: "decision", group: 1, verification: "V1", source: "for_user", text: "the bin width", maybeDecided: 'the bin width is 0.5 — user, 2026-11-21: "ok"' },
+      { type: "go_check", group: 1, verification: "V1", text: 'go — user, 2026-11-22: "not yet"' },
+    ];
+    fetchRound.mockResolvedValue(r);
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole("tab", { name: /waiting on you|等你处理/i }));
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="research-waiting-item"]').length).toBe(3));
+    expect(document.querySelector('[data-ui="research-waiting-maybe"]')?.textContent).toContain("2026-11-21");
+    expect(document.querySelector('[data-ui="research-waiting-go-check"]')?.textContent).toContain("not yet");
+    expect(lastContext(onContext)?.open).toMatchObject({ waiting: 2, maybeDecided: 1 });
+  });
+
   it("switching round never publishes the new choice with the old round's numbers", async () => {
     const two = { ...entry(0), rounds: [{ round: 1, proposal: "present", record: "present" }, { round: 2, proposal: "present", record: "present" }], latest: 2 };
     fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [two], truncated: false } });

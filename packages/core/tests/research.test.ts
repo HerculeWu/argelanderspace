@@ -332,9 +332,9 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!record.ok) throw new Error("bad");
-    expect(waitingItems(round([V("V1", "costly"), C("C1")]) as never, record.record)).toMatchObject([
-      { type: "decision", group: 1, verification: "V1", text: "go → open" },
-    ]);
+    expect(waitingItems(round([V("V1", "costly"), C("C1")]) as never, record.record)).toMatchObject(
+      [{ type: "decision", group: 1, verification: "V1", text: "go → open" }]
+    );
   });
 
   it("a decision that only begins with Go is not the go; a Conjecture whose outcome feeds an own argument is in group 3", () => {
