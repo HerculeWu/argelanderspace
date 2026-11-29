@@ -409,6 +409,48 @@ describe("drafts", () => {
     expect(written.arguments.length).toBe(moved.arguments.length);
   });
 
+  it("the original card is gone and another writer made a card with the same text but other sources and edges: that is a deleted card, the draft is not attached to the stranger", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(container, "argument-field-input", "claim")).not.toBeUndefined());
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "My claim." } });
+    const other = sharedFile();
+    const old = other.arguments.find((a) => a.id === "r-width")!;
+    other.arguments = other.arguments.filter((a) => a.id !== "r-width");
+    other.edges = other.edges.filter((e) => e.from !== "r-width" && e.to !== "r-width");
+    other.arguments.push({ ...old, id: "d-stranger", kind: "discussion", sources: ["Some other place"], cites: [] } as never);
+    srv.read = () => ({ status: 200, body: readOf(other, { fingerprint: FP2 }) });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    const text = q(container, '[data-ui="argument-save-conflict"]')!.textContent!;
+    expect(text).not.toContain("another kind");
+    expect(text).not.toContain("d-stranger");
+    expect(text).toContain("deleted");
+  });
+
+  it("the clash line shows the other writer's kind in the interface language, not the raw value", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-kind"]')).not.toBeNull());
+    pickKind(container, "Discussion");
+    const moved = sharedFile();
+    const old = moved.arguments.find((a) => a.id === "r-width")!;
+    moved.arguments = moved.arguments.map((a) => (a.id === "r-width" ? { ...old, id: "m-moved1", kind: "method" } : a)) as typeof moved.arguments;
+    moved.edges = moved.edges.map((e) => ({ ...e, from: e.from === "r-width" ? "m-moved1" : e.from, to: e.to === "r-width" ? "m-moved1" : e.to }));
+    srv.read = () => ({ status: 200, body: readOf(moved, { fingerprint: FP2 }) });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="reload-argument-graph"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="reload-argument-graph"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-clash-theirs"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-clash-theirs"]')!.textContent).toBe("Method");
+  });
+
   it("the file going away under a draft while the Work has an old graph keeps the draft's panel and chip", async () => {
     const { container } = mount();
     await ready(container);
@@ -462,16 +504,29 @@ describe("fix round 4: the two-file write fails, reading.json unreadable, the nu
 
   it("a write that was undone (rolled_back) says so: both files as they were, the draft stays, no 'added back' talk", async () => {
     withReading();
-    srv.put = () => ({ status: 500, body: { detail: "the write failed (ENOSPC) and was undone: argument.json and reading.json are both as they were", rolled_back: true, fingerprint: FP, reading_fingerprint: "r".repeat(64) } });
+    srv.put = () => ({ status: 500, body: { detail: "the write failed (ENOSPC) and was undone: the contents of argument.json and reading.json are as they were", rolled_back: true, fingerprint: FP, reading_fingerprint: "r".repeat(64) } });
     const { container } = mount();
     await ready(container);
     await startKindChange(container);
     fireEvent.click(q(container, '[data-ui="save-argument"]')!);
     await waitFor(() => expect(srv.puts).toHaveLength(1));
-    await waitFor(() => expect(container.textContent).toContain("neither file (argument.json, reading.json) was changed"));
+    await waitFor(() => expect(container.textContent).toContain("the contents of argument.json and reading.json are as they were"));
     expect(container.textContent).not.toContain("deleted elsewhere");
     expect(container.textContent).not.toContain("was not written");
     expect(q(container, '[data-ui="save-argument"]')).not.toBeNull();
+    expect(q(container, '[data-ui="argument-kind"]')).not.toBeNull();
+  });
+
+  it("a write whose undo the server could not confirm says what it does not know (no claim about the new id), keeps the draft and reads both files again", async () => {
+    withReading();
+    srv.put = () => ({ status: 409, body: { detail: "fingerprint mismatch", uncertain: true, fingerprint: FP2, reading_fingerprint: "r".repeat(64) } });
+    const { container } = mount();
+    await ready(container);
+    await startKindChange(container);
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(noticeText()).toContain("could not be confirmed"));
+    expect(noticeText()).not.toContain("new card ids");
+    expect(noticeText()).not.toContain("still names the old ones");
     expect(q(container, '[data-ui="argument-kind"]')).not.toBeNull();
   });
 

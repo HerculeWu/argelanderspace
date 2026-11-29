@@ -86,6 +86,14 @@ describe("tutorial copy says what the product and the sample really do", () => {
     expect(z.startsWith("先复制")).toBe(true);
     expect(e.startsWith("Copy")).toBe(true);
   });
+  it("5.3 and 5.7 say what the sample card really has: no Qualifier/Rebuttal on the End card, no 'notices' beside the passed check", () => {
+    const [z3, e3] = both("tutorial.steps.argument.detail.body");
+    expect(z3).toContain("没有写这三项");
+    expect(e3).toContain("this End card has none of the three");
+    const [z7, e7] = both("tutorial.steps.argument.link-native.body");
+    expect(z7).not.toContain("提示");
+    expect(e7).not.toMatch(/notice/i);
+  });
   it("7.5 without TeX: no pre-rendered result is promised (the sample ships none)", () => {
     for (const path of ["tutorial.ui.noTexBody", "tutorial.steps.writer.render.alt"]) {
       const [z, e] = both(path);

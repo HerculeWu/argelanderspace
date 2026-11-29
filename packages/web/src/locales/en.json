@@ -2539,7 +2539,8 @@
       "writeConflict": "The argument graph was updated elsewhere, so this change was not written; the latest version has been loaded. Please try again.",
       "writeNotFound": "This work cannot be found; the change was not written.",
       "writeCorrupt": "The argument graph file cannot be read; the change was not written.",
-      "writeRolledBack": "Saving failed: neither file (argument.json, reading.json) was changed. Your edit is still in the form; try again.",
+      "writeRolledBack": "Saving failed: the contents of argument.json and reading.json are as they were. Your edit is still in the form; try again.",
+      "writeUncertain": "Another change reached argument.json while this one was being undone, so what it holds now could not be confirmed. The page has read both files again and shows what is on disk; your draft is kept. Check the card, then save again.",
       "writePartial": "The graph was saved with the new card ids, but reading.json could not follow and still names the old ones. The page shows what is on disk now; point the Audit Notes and reference entries of reading.json at the new ids, or the check will not agree.",
       "writeUnreachable": "Cannot reach the workbench service; the change was not written.",
       "writeError": "The service answered unexpectedly; the change was not written.",
@@ -3418,7 +3419,7 @@
         },
         "detail": {
           "title": "The elements of a card",
-          "body": "Click the End card. The panel on the right lists Claim, Grounds item by item with their sources, Warrant and the optional Backing, Qualifier and Rebuttal. Clicking a source that names a place takes you back to the text.",
+          "body": "Click the End card. The panel on the right lists Claim, Grounds item by item with their sources, and Warrant. Backing, Qualifier and Rebuttal are optional and show only on cards that have them; this End card has none of the three. Clicking a source that names a place takes you back to the text.",
           "waiting": "Moves on once a card's details open"
         },
         "audit": {
@@ -3441,7 +3442,7 @@
         },
         "link-native": {
           "title": "Link the orphan Native",
-          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check shows 0 problems and passes. Should it ever list “notices” beside that, they are only suggestions about wording; the tutorial leaves them.",
+          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check shows 0 problems and passes.",
           "waiting": "Moves on once the Native is used"
         },
         "agent": {

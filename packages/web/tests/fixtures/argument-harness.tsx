@@ -35,6 +35,8 @@ export const srv = {
   heldImpact: [] as (() => void)[],
   /** Held PUTs: the test releases them to decide what finishes first. */
   holdPuts: false,
+  /** The next PUT is answered the way the server does when it could not confirm its own undo (409, `uncertain`). */
+  uncertainNext: false,
   held: [] as (() => void)[],
   check: { findings: [] as unknown[], graphRules: "ran" as const },
   fingerprint(): string | null {
@@ -52,6 +54,7 @@ export const srv = {
     this.n = 1;
     this.puts = [];
     this.holdPuts = false;
+    this.uncertainNext = false;
     this.held = [];
     this.holdImpact = false;
     this.heldImpact = [];
@@ -80,6 +83,10 @@ export function installServer() {
         if (srv.holdPuts) await new Promise<void>((resolve) => srv.held.push(resolve));
         if (srv.mode === "404") return json(404, { detail: "no such work" });
         if (srv.mode === "corrupt") return json(500, { detail: `${ARGUMENT_FOLDER_UNREADABLE_PREFIX}: x` });
+        if (srv.uncertainNext) {
+          srv.uncertainNext = false;
+          return json(409, { detail: "fingerprint mismatch", uncertain: true, fingerprint: srv.fingerprint() });
+        }
         if (body.expected_fingerprint !== srv.fingerprint()) return json(409, { detail: "fingerprint mismatch", fingerprint: srv.fingerprint() });
         srv.file = body.argument;
         srv.n++;

@@ -59,13 +59,25 @@ const NEW = "__new";
 const sameCard = (a: SharedArgument, b: SharedArgument) => JSON.stringify(a) === JSON.stringify(b);
 /** The fields every kind of card has: what makes a card with another id and kind still the same card when someone changed its kind elsewhere. */
 const commonFields = (a: SharedArgument) => JSON.stringify([a.title, a.claim, a.grounds, a.warrant, a.backing, a.qualifier, a.rebuttal]);
+/** The edges that have `id` at either end. */
+const edgesAround = (file: SharedArgumentFile | null, id: string): SharedEdge[] => (file ? file.edges.filter((e) => e.from === id || e.to === id) : []);
+const edgeSet = (edges: SharedEdge[], me: string) => JSON.stringify(edges.map((e) => [e.from === me ? "·" : e.from, e.to === me ? "·" : e.to, e.role]).sort());
 /**
  * The card a gone card became when its kind was changed elsewhere (the id carries the kind, so a kind change is a new id): the
- * one card of another kind whose text fields are the gone card's. None, or more than one, is no answer (the card is then deleted).
+ * one card of another kind that has the gone card's text fields, its `sources` and `cites`, and the very edges around it
+ * (`baseEdges`, as they were when the draft started, with the candidate's id in the gone card's place). Anything less is another
+ * card that happens to read alike, and the gone card is then deleted. None, or more than one, is no answer either.
  */
-const movedCard = (file: SharedArgumentFile | null, base: SharedArgument | null): SharedArgument | null => {
-  if (!file || !base || file.arguments.some((a) => a.id === base.id)) return null;
-  const same = file.arguments.filter((a) => a.kind !== base.kind && commonFields(a) === commonFields(base));
+const movedCard = (file: SharedArgumentFile | null, base: SharedArgument | null, baseEdges: SharedEdge[] | undefined): SharedArgument | null => {
+  if (!file || !base || !baseEdges || file.arguments.some((a) => a.id === base.id)) return null;
+  const wanted = edgeSet(baseEdges, base.id);
+  const same = file.arguments.filter(
+    (a) =>
+      a.kind !== base.kind &&
+      commonFields(a) === commonFields(base) &&
+      JSON.stringify([a.sources, a.cites]) === JSON.stringify([base.sources, base.cites]) &&
+      edgeSet(edgesAround(file, a.id), a.id) === wanted
+  );
   return same.length === 1 ? (same[0] as SharedArgument) : null;
 };
 
@@ -197,7 +209,7 @@ export function ArgumentGraphMode({
       ? t(state.phase === "corrupt" ? "argument.edit.unavailableCorrupt" : state.phase === "not-found" ? "argument.edit.unavailableNotFound" : state.phase === "unusable" ? "argument.edit.unavailableUnusable" : "argument.edit.unavailableOther")
       : null;
   const panelFile = file ?? (panelEntry ? (lastRead.current?.argument ?? null) : null);
-  const moved = !panelEntry?.base || creating || selected ? null : movedCard(file, panelEntry.base);
+  const moved = !panelEntry?.base || creating || selected ? null : movedCard(file, panelEntry.base, panelEntry.baseEdges);
   const stale: "changed" | "gone" | "moved" | null = !panelEntry || !panelEntry.base || creating ? null : !selected ? (moved ? "moved" : "gone") : sameCard(selected, panelEntry.base) ? null : "changed";
 
   /** The question "discard the unsaved drafts?" being asked; `resolve` is what the waiting navigation is told. */
@@ -332,7 +344,7 @@ export function ArgumentGraphMode({
     if (undoNotice.current !== null) writes.dismiss(undoNotice.current);
     undoNotice.current = null;
   };
-  const startEdit = (card: SharedArgument) => setDrafts((all) => (all[card.id] ? all : { ...all, [card.id]: { form: formOf(card), initial: formOf(card), base: card, conflict: false, messages: [], reserved: null, clashes: {} } }));
+  const startEdit = (card: SharedArgument) => setDrafts((all) => (all[card.id] ? all : { ...all, [card.id]: { form: formOf(card), initial: formOf(card), base: card, baseEdges: edgesAround(file, card.id), conflict: false, messages: [], reserved: null, clashes: {} } }));
   /** The id a new card, or a card whose kind changed, will get: chosen once per kind and kept, so what the panel announces is what is saved. */
   const reserve = (entry: DraftEntry, form: CardForm): DraftEntry["reserved"] => {
     if (entry.base !== null && entry.base.kind === form.kind) return null;
@@ -436,6 +448,7 @@ export function ArgumentGraphMode({
     }
     if (outcome.kind === "conflict") {
       setEntry(key, { conflict: true, messages: [] });
+      if (outcome.uncertain) writes.notify("danger", t("argument.edit.writeUncertain"), { ttl: 0 });
       return { kind: "conflict" };
     }
     const messages = outcome.kind === "rejected" ? rejectionMessages(t, outcome.rejection) : outcome.kind === "invalid" ? serverInvalidText(t, outcome.problems, outcome.more, outcome.detail) : [writes.failureText(outcome) ?? ""];
@@ -452,13 +465,13 @@ export function ArgumentGraphMode({
     if (!fresh) return;
     const before = draftsRef.current[key]?.base ?? null;
     // a card whose kind was changed elsewhere has another id now: the draft follows it, it is not a deleted card
-    const now = before ? (fresh.argument?.arguments.find((a) => a.id === before.id) ?? movedCard(fresh.argument, before)) : null;
+    const now = before ? (fresh.argument?.arguments.find((a) => a.id === before.id) ?? movedCard(fresh.argument, before, draftsRef.current[key]?.baseEdges)) : null;
     const newKey = now ? now.id : key;
     setDrafts((all) => {
       const e = all[key];
       if (!e) return all;
       const rebased = rebaseForm(e.form, e.base, now);
-      const next = { ...e, form: rebased.form, initial: now ? formOf(now) : e.initial, base: now, conflict: false, messages: [], clashes: rebased.clashes, reserved: now || !before ? e.reserved : { kind: before.kind, id: before.id } };
+      const next = { ...e, form: rebased.form, initial: now ? formOf(now) : e.initial, base: now, baseEdges: now ? edgesAround(fresh.argument, now.id) : e.baseEdges, conflict: false, messages: [], clashes: rebased.clashes, reserved: now || !before ? e.reserved : { kind: before.kind, id: before.id } };
       const { [key]: _old, ...rest } = all;
       return { ...rest, [newKey]: next };
     });
@@ -477,8 +490,11 @@ export function ArgumentGraphMode({
     const outcome = await writes.commit((f) => (f ? restoreCard(f, removed) : STALE), after);
     if (outcome.kind === "ok") {
       writes.notify("info", t("argument.edit.undone", { title: removed.card && "title" in removed.card ? removed.card.title : removed.card.id }));
-      // the restored card is shown, unless a form is open (typed or only opened): the person's form is not swapped for it
-      if (removed.list === "argument" && Object.keys(draftsRef.current).length === 0) choose(removed.card.id);
+      // the restored card is shown, unless a form is open in the panel (typed or only opened): the person's form is not swapped
+      // for it. A draft whose panel is closed is not an open form; it stays in the drafts, untouched.
+      const openKey = creatingRef.current ? NEW : selectedIdRef.current;
+      const formOpen = openKey !== null && draftsRef.current[openKey] !== undefined;
+      if (removed.list === "argument" && !formOpen) choose(removed.card.id);
     } else if (outcome.kind === "conflict") writes.notify("danger", t("argument.edit.undoFailedChanged"), { ttl: 15000 });
     else writes.notify("danger", writes.failureText(outcome) ?? "");
   };

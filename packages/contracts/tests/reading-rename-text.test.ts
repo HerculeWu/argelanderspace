@@ -19,4 +19,18 @@ describe("renameInReadingText", () => {
     expect(renameInReadingText("{ broken", R)).toBeNull();
     expect(renameInReadingText('{"a":1} x', R)).toBeNull();
   });
+
+  it("is linear in the file: 20,000 hits in a large file take well under a second or two, not seventeen", () => {
+    const refs = Array.from({ length: 20000 }, (_, i) => ({ entry: `E${i}`, card: "r-aaaaaa" }));
+    const text = JSON.stringify({ paper: { title: "T" }, references: refs }, null, 2);
+    const started = Date.now();
+    const out = renameInReadingText(text, new Map([["r-aaaaaa", "m-bbbbbb"]]));
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(out).toBe(text.replaceAll('"r-aaaaaa"', '"m-bbbbbb"'));
+  });
+
+  it("a file nested too deeply to scan returns null (the caller writes the usual layout) rather than throwing", () => {
+    const deep = `{"x_future":${"[".repeat(20000)}${"]".repeat(20000)},"paper":{"title":"T"},"references":[{"entry":"E","card":"r-aaaaaa"}]}`;
+    expect(() => renameInReadingText(deep, new Map([["r-aaaaaa", "m-bbbbbb"]]))).not.toThrow();
+  });
 });

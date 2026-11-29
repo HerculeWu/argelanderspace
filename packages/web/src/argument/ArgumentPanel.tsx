@@ -35,6 +35,8 @@ export interface DraftEntry {
   clashes: Clashes;
   /** The stored card the draft started from (null: a new card). */
   base: SharedArgument | null;
+  /** The edges around `base` when the draft started (or was last rebased): what tells a card that was given another kind elsewhere from an unrelated new one. */
+  baseEdges?: SharedEdge[];
   /** A write of this draft was refused because the file moved on (409). */
   conflict: boolean;
   /** What the last refused save said. */
@@ -192,7 +194,14 @@ export function ArgumentPanel({
   const clash = (field: keyof CardForm) => {
     const theirs = entry?.clashes[field];
     if (!form || theirs === undefined || JSON.stringify(form[field]) === JSON.stringify(theirs)) return null;
-    const text = field === "grounds" ? (theirs as CardForm["grounds"]).map((g) => (g.source ? `${g.text} (${g.source})` : g.text)).join(" · ") : String(theirs);
+    const text =
+      field === "grounds"
+        ? (theirs as CardForm["grounds"]).map((g) => (g.source ? `${g.text} (${g.source})` : g.text)).join(" · ")
+        : field === "kind"
+          ? kindName(theirs as SharedArgumentKind)
+          : field === "rank"
+            ? t(`argument.view.rank.${theirs as string}` as "argument.view.rank.main")
+            : String(theirs);
     return (
       <div className="ag-clash" data-ui="argument-clash" data-ui-key={field} role="note">
         <Icon name="triangle-alert" cls="ico-sm" />

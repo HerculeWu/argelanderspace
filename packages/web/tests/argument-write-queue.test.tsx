@@ -115,6 +115,20 @@ describe("delete and undo", () => {
     expect(titleOf("m-sim")).toBe("Changed elsewhere");
   });
 
+  it("Undo shows the restored card when the only draft is one whose panel is closed (not an open form), and the draft stays", async () => {
+    const { container: c } = mount();
+    await ready(c);
+    const notice = await deleteCard(c, "d-mech");
+    await open(c, "r-width");
+    fireEvent.click(must(c, "edit-argument"));
+    fireEvent.change(must(c, "argument-title-input"), { target: { value: "Typed, then closed" } });
+    fireEvent.click(must(c, "close-argument-detail"));
+    await waitFor(() => expect(q(c, '[data-ui="argument-detail"]')).toBeNull());
+    await act(async () => fireEvent.click(must(notice, "argument-notice-action")));
+    await waitFor(() => expect(hasCard("d-mech")).toBe(true));
+    await waitFor(() => expect(q(c, '[data-ui="argument-detail"]')?.getAttribute("data-ui-key")).toBe("d-mech"));
+  });
+
   it("a later write of its own ends the chance to undo the delete before it", async () => {
     const { container: c } = mount();
     await ready(c);

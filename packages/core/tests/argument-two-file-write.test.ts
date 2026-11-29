@@ -5,13 +5,16 @@
  * (`vi.mock` of `node:fs`), which no real directory layout can make happen at one chosen step.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +29,8 @@ const inject = vi.hoisted(() => ({
   failOnCall: 0,
   /** Fail writing a temp file named `.<name>.*` */
   writeTarget: "" as string,
+  /** Runs right after a real rename onto `to` (a test makes an outside writer strike at that moment). */
+  afterRename: null as null | ((to: string) => void),
 }));
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -38,7 +43,9 @@ vi.mock("node:fs", async (importOriginal) => {
         if (inject.renameCalls === inject.failOnCall)
           throw Object.assign(new Error("injected ENOSPC"), { code: "ENOSPC" });
       }
-      return actual.renameSync(from, to);
+      const done = actual.renameSync(from, to);
+      inject.afterRename?.(String(to));
+      return done;
     },
     openSync: (...a: Parameters<typeof actual.openSync>) => {
       if (inject.writeTarget && String(a[0]).includes(`.${inject.writeTarget}.`))
@@ -62,6 +69,7 @@ afterEach(() => {
   inject.renameCalls = 0;
   inject.failOnCall = 0;
   inject.writeTarget = "";
+  inject.afterRename = null;
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -117,6 +125,12 @@ function setup(): {
   };
 }
 const readingValue = () => JSON.parse(READING_NEW_TEXT) as unknown;
+const OTHER = file("r-aaaaaa", "result") as unknown as { arguments: { claim: string }[] };
+const externalArgument = (): string => {
+  const copy = JSON.parse(JSON.stringify(OTHER)) as typeof OTHER;
+  (copy.arguments[1] as { claim: string }).claim = "AGENT EDIT";
+  return serializeArgumentFile(copy);
+};
 const folderTemps = (folder: string) => readdirSync(folder).filter((n) => n.endsWith(".tmp"));
 
 describe("writeArgumentAndReading", () => {
@@ -270,6 +284,133 @@ describe("writeArgumentAndReading", () => {
     expect(readFileSync(outside, "utf8")).toBe(READING_TEXT);
     expect(existsSync(join(s.folder, "reading.json"))).toBe(true);
     expect(readFileSync(join(s.folder, "reading.json"), "utf8")).toBe(READING_NEW_TEXT);
+  });
+
+  it("K: another writer changed argument.json and reading.json between the steps: nothing of theirs is overwritten, the answer says whose content each file holds", () => {
+    const s = setup();
+    const theirs = externalArgument();
+    const theirReading = READING_TEXT.replace('"T"', '"AGENT"');
+    const out = writeArgumentAndReading(
+      s.dir,
+      KEY,
+      NEW,
+      s.argumentFp,
+      { value: readingValue(), expected: s.readingFp },
+      {
+        betweenSteps: () => {
+          writeFileSync(join(s.folder, "argument.json"), theirs);
+          writeFileSync(join(s.folder, "reading.json"), theirReading);
+        },
+      }
+    );
+    expect(out).toEqual({
+      outsideWrite: {
+        fingerprint: argumentFingerprint(theirs),
+        reading: argumentFingerprint(theirReading),
+        readingHolds: "theirs",
+      },
+    });
+    expect(readFileSync(join(s.folder, "argument.json"), "utf8")).toBe(theirs);
+    expect(readFileSync(join(s.folder, "reading.json"), "utf8")).toBe(theirReading);
+    expect(folderTemps(s.folder)).toEqual([]);
+  });
+
+  it("L: another writer changed argument.json between the steps and the reading rename then fails: their argument.json stays, reading.json is as it was", () => {
+    const s = setup();
+    const theirs = externalArgument();
+    inject.renameTarget = "reading.json";
+    inject.failOnCall = 1;
+    const out = writeArgumentAndReading(
+      s.dir,
+      KEY,
+      NEW,
+      s.argumentFp,
+      { value: readingValue(), expected: s.readingFp },
+      { betweenSteps: () => writeFileSync(join(s.folder, "argument.json"), theirs) }
+    );
+    expect(out).toEqual({
+      outsideWrite: {
+        fingerprint: argumentFingerprint(theirs),
+        reading: s.readingFp,
+        readingHolds: "original",
+      },
+    });
+    expect(readFileSync(join(s.folder, "argument.json"), "utf8")).toBe(theirs);
+    expect(readFileSync(join(s.folder, "reading.json"), "utf8")).toBe(READING_TEXT);
+    expect(folderTemps(s.folder)).toEqual([]);
+  });
+
+  it("J: someone writes argument.json right after the rollback: the answer is uncertain, never 'the new ids are in it'", () => {
+    const s = setup();
+    inject.renameTarget = "reading.json";
+    inject.failOnCall = 1;
+    const theirs = '{"external":1}';
+    const out = writeArgumentAndReading(
+      s.dir,
+      KEY,
+      NEW,
+      s.argumentFp,
+      { value: readingValue(), expected: s.readingFp },
+      {
+        beforeRollback: () => {
+          inject.afterRename = (to) => {
+            if (to.endsWith("argument.json")) writeFileSync(to, theirs);
+          };
+        },
+      }
+    );
+    expect(out).toEqual({
+      uncertain: { fingerprint: argumentFingerprint(theirs), reading: s.readingFp },
+    });
+    expect(readFileSync(join(s.folder, "argument.json"), "utf8")).toBe(theirs);
+  });
+
+  it("a file's permission bits survive a save, a two-file save and a rollback (0600 stays 0600)", () => {
+    const s = setup();
+    chmodSync(join(s.folder, "argument.json"), 0o600);
+    chmodSync(join(s.folder, "reading.json"), 0o600);
+    const mode = (n: string) => statSync(join(s.folder, n)).mode & 0o777;
+    // rollback path
+    inject.renameTarget = "reading.json";
+    inject.failOnCall = 1;
+    const out = writeArgumentAndReading(s.dir, KEY, NEW, s.argumentFp, {
+      value: readingValue(),
+      expected: s.readingFp,
+    });
+    expect("rolledBack" in out).toBe(true);
+    expect(mode("argument.json")).toBe(0o600);
+    expect(mode("reading.json")).toBe(0o600);
+    inject.renameTarget = "";
+    // two-file save
+    const saved = writeArgumentAndReading(s.dir, KEY, NEW, s.argumentFp, {
+      value: readingValue(),
+      expected: s.readingFp,
+    });
+    expect("saved" in saved).toBe(true);
+    expect(mode("argument.json")).toBe(0o600);
+    expect(mode("reading.json")).toBe(0o600);
+    // single-file save
+    const next = file("m-bbbbbb", "method") as unknown as { arguments: { claim: string }[] };
+    (next.arguments[1] as { claim: string }).claim = "again";
+    const fp = (saved as { saved: { fingerprint: string } }).saved.fingerprint;
+    expect("saved" in writeArgumentFile(s.dir, KEY, next, fp)).toBe(true);
+    expect(mode("argument.json")).toBe(0o600);
+  });
+
+  it("a later successful write removes the stale temp files an interrupted write left behind (only this module's names, only old ones)", () => {
+    const s = setup();
+    const old = join(s.folder, ".reading.json.0123456789abcdef.tmp");
+    const young = join(s.folder, ".reading.json.fedcba9876543210.tmp");
+    const foreign = join(s.folder, ".notes.json.0123456789abcdef.tmp");
+    for (const f of [old, young, foreign]) writeFileSync(f, "x");
+    const past = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    utimesSync(old, past, past);
+    utimesSync(foreign, past, past);
+    const out = writeArgumentFile(s.dir, KEY, NEW, s.argumentFp);
+    expect("saved" in out).toBe(true);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(young)).toBe(true);
+    expect(existsSync(foreign)).toBe(true);
   });
 });
 

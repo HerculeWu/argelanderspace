@@ -17,6 +17,8 @@ const inject = vi.hoisted(() => ({
   failUndo: false,
   /** after the first rename onto argument.json, run this (an outside write between the two steps) */
   afterArgumentRename: null as null | (() => void),
+  /** after the undo's rename onto argument.json, run this (an outside write right after the rollback) */
+  afterUndoRename: null as null | (() => void),
   argumentRenames: 0,
 }));
 
@@ -34,6 +36,7 @@ vi.mock("node:fs", async (importOriginal) => {
           throw Object.assign(new Error("injected EIO"), { code: "EIO" });
         actual.renameSync(from, to);
         if (inject.argumentRenames === 1) inject.afterArgumentRename?.();
+        if (inject.argumentRenames === 2) inject.afterUndoRename?.();
         return;
       }
       return actual.renameSync(from, to);
@@ -56,6 +59,7 @@ beforeEach(() => {
   inject.failReading = false;
   inject.failUndo = false;
   inject.afterArgumentRename = null;
+  inject.afterUndoRename = null;
   inject.argumentRenames = 0;
   dataDir = makeDataDir();
   root = dirname(dataDir);
@@ -126,7 +130,9 @@ describe("PUT with renames, second step fails", () => {
     expect(res.status).toBe(500);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.rolled_back).toBe(true);
-    expect(String(body.detail)).toContain("both as they were");
+    expect(String(body.detail)).toContain(
+      "the contents of argument.json and reading.json are as they were"
+    );
     expect(body.fingerprint).toBe(argumentFingerprint(before[0] as Buffer));
     expect(body.reading_fingerprint).toBe(argumentFingerprint(before[1] as Buffer));
     expect(bytes("argument.json").equals(before[0] as Buffer)).toBe(true);
@@ -143,6 +149,36 @@ describe("PUT with renames, second step fails", () => {
     expect(((await res.json()) as Record<string, unknown>).detail).toBe("fingerprint mismatch");
     expect(bytes("argument.json").equals(before)).toBe(true);
     expect(readFileSync(join(folder(), "reading.json"), "utf8")).toBe(outside);
+  });
+
+  test("another writer changed argument.json between the two steps: 409 naming whose content each file holds, theirs untouched", async () => {
+    seed();
+    const theirs = `${JSON.stringify({ ...graph("r-a"), arguments: [{ ...card("r-a"), claim: "AGENT" }, card("e-top")] }, null, 2)}\n`;
+    inject.afterArgumentRename = () => writeFileSync(join(folder(), "argument.json"), theirs);
+    const res = await request();
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.detail).toBe("fingerprint mismatch");
+    expect(body.fingerprint).toBe(argumentFingerprint(Buffer.from(theirs)));
+    expect(body.argument_holds).toBe("another writer's content");
+    expect(body.reading_holds).toBe("the content it had before this write");
+    expect(readFileSync(join(folder(), "argument.json"), "utf8")).toBe(theirs);
+    expect(bytes("reading.json").toString()).toBe(READING);
+  });
+
+  test("an outside write right after the rollback: 409 uncertain, no word about the new ids", async () => {
+    seed();
+    inject.failReading = true;
+    const theirs = '{"external":1}';
+    inject.afterUndoRename = () => writeFileSync(join(folder(), "argument.json"), theirs);
+    const res = await request();
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.detail).toBe("fingerprint mismatch");
+    expect(body.uncertain).toBe(true);
+    expect(body.fingerprint).toBe(argumentFingerprint(Buffer.from(theirs)));
+    expect(String(body.argument_holds)).toContain("not known");
+    expect(JSON.stringify(body)).not.toContain("new ids");
   });
 
   test("the undo fails as well: 500 partial, naming the two files as they are", async () => {

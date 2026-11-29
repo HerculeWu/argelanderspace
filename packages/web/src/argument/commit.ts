@@ -12,7 +12,7 @@ export type CommitOutcome<T extends object = Record<never, never>> =
   /** The edit itself refused (nothing was sent). */
   | { kind: "rejected"; rejection: CardEditRejection }
   /** The file moved on since `base` was read; nothing was written. */
-  | { kind: "conflict"; fingerprint: string | null }
+  | { kind: "conflict"; fingerprint: string | null; uncertain?: true }
   /** The server's schema check refused what the edit produced. */
   | { kind: "invalid"; problems: SharedArgumentProblem[]; more: number; detail: string }
   | { kind: "not-found" }

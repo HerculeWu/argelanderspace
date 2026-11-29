@@ -507,7 +507,12 @@ export function renameInReadingText(
   text: string,
   renames: ReadonlyMap<string, string>
 ): string | null {
-  const spans = stringValueSpans(text);
+  let spans: ReturnType<typeof stringValueSpans>;
+  try {
+    spans = stringValueSpans(text);
+  } catch {
+    return null; // nested too deeply for the scanner (RangeError): the caller writes the usual layout
+  }
   if (!spans) return null;
   let parsed: ReadingFile;
   try {
@@ -520,8 +525,10 @@ export function renameInReadingText(
       (s.path.length === 4 && s.path[0] === "audit" && s.path[2] === "cards") ||
       (s.path.length === 3 && s.path[0] === "references" && s.path[2] === "card")
   );
-  let out = text;
-  for (const s of [...hits].sort((a, b) => b.start - a.start)) {
+  // one scan, one join: the replaced values are collected in file order and the text is assembled once
+  const pieces: string[] = [];
+  let at = 0;
+  for (const s of [...hits].sort((a, b) => a.start - b.start)) {
     let current: string;
     try {
       current = JSON.parse(text.slice(s.start, s.end)) as string;
@@ -529,8 +536,12 @@ export function renameInReadingText(
       return null;
     }
     const to = renames.get(current);
-    if (to !== undefined) out = out.slice(0, s.start) + JSON.stringify(to) + out.slice(s.end);
+    if (to === undefined) continue;
+    pieces.push(text.slice(at, s.start), JSON.stringify(to));
+    at = s.end;
   }
+  pieces.push(text.slice(at));
+  const out = pieces.join("");
   try {
     if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(renameInReading(parsed, renames)))
       return null;

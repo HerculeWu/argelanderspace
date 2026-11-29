@@ -1901,7 +1901,7 @@ export function createApp(deps: AppDeps): Hono {
           );
         return c.json(
           {
-            detail: `the write failed (${r.code ?? "error"}) and was undone: argument.json and reading.json are both as they were`,
+            detail: `the write failed (${r.code ?? "error"}) and was undone: the contents of argument.json and reading.json are as they were`,
             rolled_back: true,
             fingerprint: r.fingerprint,
             reading_fingerprint: r.reading,
@@ -1909,6 +1909,33 @@ export function createApp(deps: AppDeps): Hono {
           500
         );
       }
+      // another writer changed argument.json under the write: theirs is never overwritten; a conflict for the page, which reads again
+      if ("outsideWrite" in outcome)
+        return c.json(
+          {
+            detail: "fingerprint mismatch",
+            fingerprint: outcome.outsideWrite.fingerprint,
+            reading_fingerprint: outcome.outsideWrite.reading,
+            argument_holds: "another writer's content",
+            reading_holds:
+              outcome.outsideWrite.readingHolds === "original"
+                ? "the content it had before this write"
+                : "another writer's content",
+          },
+          409
+        );
+      // the undo could not be confirmed: no claim is made about what argument.json holds; the page adopts a fresh read at once
+      if ("uncertain" in outcome)
+        return c.json(
+          {
+            detail: "fingerprint mismatch",
+            uncertain: true,
+            fingerprint: outcome.uncertain.fingerprint,
+            reading_fingerprint: outcome.uncertain.reading,
+            argument_holds: "not known; read it again",
+          },
+          409
+        );
       if ("partial" in outcome)
         return c.json(
           {

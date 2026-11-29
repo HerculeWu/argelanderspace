@@ -2539,7 +2539,8 @@
       "writeConflict": "论证图已在别处更新，这次改动没有写入；已为你重新载入最新内容，请再试一次。",
       "writeNotFound": "找不到这篇文献，改动没有写入。",
       "writeCorrupt": "论证图文件无法读取，改动没有写入。",
-      "writeRolledBack": "保存失败：两个文件（argument.json 与 reading.json）都没有被改动。你的改动还在表单里，可以再试一次。",
+      "writeRolledBack": "保存失败：argument.json 与 reading.json 的内容都和保存前一样。你的改动还在表单里，可以再试一次。",
+      "writeUncertain": "撤销这次保存时 argument.json 又被别处改动，现在它里面是什么没能确认。页面已重新读取两个文件，显示磁盘上现在的内容；你的草稿保留。请核对这张卡后再保存。",
       "writePartial": "论证图已按新 id 保存，但 reading.json 没能同步更新，仍指着旧 id。页面显示的是磁盘上现在的内容；请让 reading.json 里的 Audit Note 和参考文献条目改指新 id，之后检查才会一致。",
       "writeUnreachable": "无法连接到工作台服务，改动没有写入。",
       "writeError": "服务返回了意外的结果，改动没有写入。",
@@ -2647,7 +2648,7 @@
       },
       "notesGroup": "Audit Note（作者保存的发现，不是检查的结果）",
       "englishNote": "以下发现由随包的检查脚本给出，原文为英文。",
-        "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。",
+      "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。",
       "problemsN_one": "{{count}} 个问题",
       "problemsN_other": "{{count}} 个问题",
       "notesN_one": "{{count}} 个提示",
@@ -3418,7 +3419,7 @@
         },
         "detail": {
           "title": "看一张卡片的各个要素",
-          "body": "点 End 卡片。右侧列出 Claim、逐条的 Grounds 与出处、Warrant，以及可选的 Backing、Qualifier、Rebuttal。点一条写着文中位置的出处会跳回正文。",
+          "body": "点 End 卡片。右侧列出 Claim、逐条的 Grounds 与出处、Warrant。Backing、Qualifier、Rebuttal 是可选的，卡片写了才显示；这张 End 卡片没有写这三项。点一条写着文中位置的出处会跳回正文。",
           "waiting": "卡片详情打开后自动前进"
         },
         "audit": {
@@ -3441,7 +3442,7 @@
         },
         "link-native": {
           "title": "补上孤立的 Native",
-          "body": "点那张孤立的 Native 卡片，同样让新卡片使用它，角色 Grounds。检查显示 0 个问题，通过了。若旁边还出现「提示」，那只是对措辞的建议，教程不处理。",
+          "body": "点那张孤立的 Native 卡片，同样让新卡片使用它，角色 Grounds。检查显示 0 个问题，通过了。",
           "waiting": "Native 被使用后自动前进"
         },
         "agent": {

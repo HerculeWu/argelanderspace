@@ -10,8 +10,10 @@ import { argumentFingerprint, argumentFolderPath, libraryPaths } from "@argeland
 import type { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
+import { writeArgumentWithRenames } from "../src/argument-page-actions.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
+import { AsyncLock } from "../src/lock.js";
 import { setCitationScenario } from "./argument-citations-fixture.js";
 import {
   collectBroadcasts,
@@ -378,6 +380,205 @@ describe("PUT with renames: the server judges the renames itself", () => {
     expect(readFileSync(join(folder(), "reading.json"), "utf8")).toBe(
       text.replaceAll("r-a", "m-a")
     );
+  });
+});
+
+describe("PUT with renames: what is told apart (the third review round)", () => {
+  const seedWith = (
+    arguments_: ReturnType<typeof card>[],
+    edges: { from: string; to: string; role: string }[]
+  ) => {
+    mkdirSync(join(folder(), "figures"), { recursive: true });
+    writeFileSync(
+      join(folder(), "argument.json"),
+      `${JSON.stringify({ version: 1, paper: { id: KEY, title: "A paper" }, arguments: arguments_, figures: [], edges }, null, 2)}\n`
+    );
+    writeFileSync(
+      join(folder(), "reading.json"),
+      `${JSON.stringify(readingOf([{ cards: ["r-a"], note: "n" }], [{ card: "r-a", entry: "E" }]), null, 2)}\n`
+    );
+  };
+  const withSources = [card("r-a", { sources: ["Sect. 3"] }), card("r-b"), card("e-top")];
+  const baseEdges = [
+    { from: "r-a", to: "e-top", role: "grounds" },
+    { from: "r-b", to: "e-top", role: "grounds" },
+  ];
+  const attempt = async (argument: unknown, renames: { from: string; to: string }[]) => {
+    const read = await get();
+    return put({
+      argument,
+      expected_fingerprint: read.fingerprint,
+      renames,
+      expected_reading_fingerprint: read.reading_fingerprint,
+    });
+  };
+  const refusedUntouched = async (run: () => Promise<Response>) => {
+    const before = [
+      readFileSync(join(folder(), "argument.json")),
+      readFileSync(join(folder(), "reading.json")),
+    ];
+    const res = await run();
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { renames_mismatch?: boolean }).renames_mismatch).toBe(true);
+    expect(readFileSync(join(folder(), "argument.json")).equals(before[0] as Buffer)).toBe(true);
+    expect(readFileSync(join(folder(), "reading.json")).equals(before[1] as Buffer)).toBe(true);
+  };
+  const file = (cards: unknown[], edges: unknown[]) => ({
+    version: 1,
+    paper: { id: KEY, title: "A paper" },
+    arguments: cards,
+    figures: [],
+    edges,
+  });
+
+  test("a stale fingerprint is a conflict (409), even when the rename the page names no longer fits the file", async () => {
+    seedWith(withSources, baseEdges);
+    const read = await get();
+    const next = file(
+      [card("m-k", { sources: ["Sect. 3"] }), card("r-b"), card("e-top")],
+      [
+        { from: "m-k", to: "e-top", role: "grounds" },
+        { from: "r-b", to: "e-top", role: "grounds" },
+      ]
+    );
+    // an agent deleted the card the page is changing
+    writeFileSync(
+      join(folder(), "argument.json"),
+      `${JSON.stringify(file([card("r-b"), card("e-top")], [{ from: "r-b", to: "e-top", role: "grounds" }]), null, 2)}\n`
+    );
+    const res = await put({
+      argument: next,
+      expected_fingerprint: read.fingerprint,
+      renames: [{ from: "r-a", to: "m-k" }],
+      expected_reading_fingerprint: read.reading_fingerprint,
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { detail: string }).detail).toBe("fingerprint mismatch");
+  });
+
+  test("1: a card deleted and an unrelated new card with the same edges is not a kind change", async () => {
+    seedWith(withSources, baseEdges);
+    await refusedUntouched(() =>
+      attempt(
+        file(
+          [card("m-z", { title: "totally unrelated", claim: "other" }), card("r-b"), card("e-top")],
+          [
+            { from: "m-z", to: "e-top", role: "grounds" },
+            { from: "r-b", to: "e-top", role: "grounds" },
+          ]
+        ),
+        [{ from: "r-a", to: "m-z" }]
+      )
+    );
+  });
+
+  test("2: two isolated cards, one deleted and an unrelated one made, are not a rename", async () => {
+    seedWith([card("r-a", { sources: ["Sect. 3"] }), card("e-top")], []);
+    await refusedUntouched(() =>
+      attempt(file([card("m-q", { title: "unrelated" }), card("e-top")], []), [
+        { from: "r-a", to: "m-q" },
+      ])
+    );
+  });
+
+  test("3: two kind changes at once, cross-paired, are refused (a request renames one card)", async () => {
+    seedWith([card("r-a"), card("r-b"), card("e-top")], []);
+    await refusedUntouched(() =>
+      attempt(
+        file(
+          [card("m-a", { title: "title r-a" }), card("m-b", { title: "title r-b" }), card("e-top")],
+          []
+        ),
+        [
+          { from: "r-a", to: "m-b" },
+          { from: "r-b", to: "m-a" },
+        ]
+      )
+    );
+  });
+
+  test("5: a kind change that rewrites the text as well is applied (every other card is as it was)", async () => {
+    seedWith(withSources, baseEdges);
+    const res = await attempt(
+      file(
+        [
+          card("m-k", { sources: ["Sect. 3"], title: "New title", claim: "new claim" }),
+          card("r-b"),
+          card("e-top"),
+        ],
+        [
+          { from: "m-k", to: "e-top", role: "grounds" },
+          { from: "r-b", to: "e-top", role: "grounds" },
+        ]
+      ),
+      [{ from: "r-a", to: "m-k" }]
+    );
+    expect(res.status).toBe(200);
+    expect(JSON.parse(readFileSync(join(folder(), "reading.json"), "utf8")).audit[0].cards).toEqual(
+      ["m-k"]
+    );
+  });
+
+  test("7: a kind change that also changes an edge elsewhere is applied (edges are not the card set)", async () => {
+    seedWith(withSources, baseEdges);
+    const res = await attempt(
+      file(
+        [card("m-k", { sources: ["Sect. 3"] }), card("r-b"), card("e-top")],
+        [{ from: "m-k", to: "e-top", role: "grounds" }]
+      ),
+      [{ from: "r-a", to: "m-k" }]
+    );
+    expect(res.status).toBe(200);
+  });
+
+  test("a rename that keeps the title is applied even when another card was edited at the same time", async () => {
+    seedWith(withSources, baseEdges);
+    const res = await attempt(
+      file(
+        [
+          card("m-k", { sources: ["Sect. 3"], title: "title r-a" }),
+          card("r-b", { claim: "edited" }),
+          card("e-top"),
+        ],
+        [
+          { from: "m-k", to: "e-top", role: "grounds" },
+          { from: "r-b", to: "e-top", role: "grounds" },
+        ]
+      ),
+      [{ from: "r-a", to: "m-k" }]
+    );
+    expect(res.status).toBe(200);
+  });
+
+  test("another writer changes argument.json between the two steps: theirs stays, the answer says so (not 'both as they were')", async () => {
+    seedWith(withSources, baseEdges);
+    const read = await get();
+    const theirs = `${JSON.stringify(file([card("r-a", { claim: "AGENT" }), card("r-b"), card("e-top")], baseEdges), null, 2)}\n`;
+    const out = await writeArgumentWithRenames(
+      dataDir,
+      new AsyncLock(),
+      () => ({ key: KEY }) as never,
+      file(
+        [card("m-k", { sources: ["Sect. 3"] }), card("r-b"), card("e-top")],
+        [
+          { from: "m-k", to: "e-top", role: "grounds" },
+          { from: "r-b", to: "e-top", role: "grounds" },
+        ]
+      ),
+      read.fingerprint as string,
+      new Map([["r-a", "m-k"]]),
+      read.reading_fingerprint as string,
+      () => {},
+      { betweenSteps: () => writeFileSync(join(folder(), "argument.json"), theirs) }
+    );
+    expect(out).toEqual({
+      outsideWrite: {
+        fingerprint: argumentFingerprint(theirs),
+        reading: read.reading_fingerprint,
+        readingHolds: "original",
+      },
+    });
+    expect(readFileSync(join(folder(), "argument.json"), "utf8")).toBe(theirs);
   });
 });
 

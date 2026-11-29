@@ -51,7 +51,8 @@ export async function fetchArgumentFile(workId: string, signal?: AbortSignal): P
 export type ArgumentFileWrite =
   | { kind: "ok"; fingerprint: string; changed: boolean; reading?: "rewritten" | "untouched" | "unusable"; readingFingerprint?: string | null }
   /** 409 `fingerprint mismatch`: the file is not what the page read; `fingerprint` is what it is now (null: gone). */
-  | { kind: "conflict"; fingerprint: string | null }
+  /** 409. `uncertain`: the server undid a two-file write and could not confirm what `argument.json` holds now; the page reads again at once and treats every write queued before it as a conflict. */
+  | { kind: "conflict"; fingerprint: string | null; uncertain?: true }
   /** 400: the schema refused the file (`problems`, the validator's own words) or `paper.id` is not the Work's cite key. */
   | { kind: "invalid"; problems: SharedArgumentProblem[]; more: number; detail: string }
   | { kind: "not-found" }
@@ -91,7 +92,8 @@ export async function putArgumentFile(
     if (error instanceof HttpError) {
       const b = (error.body ?? {}) as { detail?: unknown; fingerprint?: unknown; problems?: unknown; more?: unknown; rolled_back?: unknown; partial?: unknown; reading_fingerprint?: unknown };
       if (error.status === 404) return { kind: "not-found" };
-      if (error.status === 409 && b.detail === "fingerprint mismatch") return { kind: "conflict", fingerprint: typeof b.fingerprint === "string" ? b.fingerprint : null };
+      if (error.status === 409 && b.detail === "fingerprint mismatch")
+        return { kind: "conflict", fingerprint: typeof b.fingerprint === "string" ? b.fingerprint : null, ...((b as { uncertain?: unknown }).uncertain === true ? { uncertain: true as const } : {}) };
       if (error.status === 409) return { kind: "unusable" };
       if (error.status === 400)
         return { kind: "invalid", problems: Array.isArray(b.problems) ? (b.problems as SharedArgumentProblem[]) : [], more: typeof b.more === "number" ? b.more : 0, detail: typeof b.detail === "string" ? b.detail : "" };

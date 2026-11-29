@@ -14,6 +14,7 @@
  *  - the **clear**: the same `writeFile` the `argument clear` operation ends in (it removes `argument.json`; `reading.json`
  *    and `figures/` stay).
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   type ArgumentImpact,
   CARD_ID_PREFIX,
@@ -145,7 +146,7 @@ export type RenameWriteOutcome =
   /** The renames the page named are not the ones the file makes (see {@link verifiedRenames}): nothing was written. */
   | { renamesMismatch: { problem: string } }
   | { conflict: { fingerprint: string | null; reading?: string | null } }
-  /** The second step failed and the first was undone: both files are as they were. */
+  /** The second step failed and the first was undone: the contents of both files are as they were. */
   | {
       rolledBack: {
         reason: "reading_moved" | "write_failed";
@@ -156,6 +157,16 @@ export type RenameWriteOutcome =
     }
   /** The second step failed and the first could not be undone: `argument.json` has the new ids, `reading.json` the old ones. */
   | { partial: { code: string; fingerprint: string | null; reading: string | null } }
+  /** Another writer changed `argument.json` between the two steps; theirs stays (see the core outcome). */
+  | {
+      outsideWrite: {
+        fingerprint: string | null;
+        reading: string | null;
+        readingHolds: "original" | "theirs";
+      };
+    }
+  /** The undo could not be confirmed: what `argument.json` holds is not known. */
+  | { uncertain: { fingerprint: string | null; reading: string | null } }
   | { gone: true }
   | { noKey: true }
   | { libraryUnreadable: true };
@@ -176,6 +187,11 @@ export function verifiedRenames(
   claimed: ReadonlyMap<string, string>
 ): { ok: true } | { ok: false; problem: string } {
   if (claimed.size === 0) return { ok: true };
+  if (claimed.size > 1)
+    return {
+      ok: false,
+      problem: "a request may rename one card; the page changes one card's kind at a time",
+    };
   if (stored === null)
     return { ok: false, problem: "there is no stored file whose cards could be renamed" };
   if (!isSharedArgumentFile(next)) return { ok: true }; // the write refuses it as a file anyway
@@ -203,6 +219,21 @@ export function verifiedRenames(
       oldCard.kind === newCard.kind
     )
       return { ok: false, problem: `${from} to ${to} is not a change of kind` };
+    // The card that moved is the same card, not another one that happens to have the same place in the graph: its title is
+    // the old one, or the request touched this card and its edges only (every other card is as it was, and the card kept
+    // the sources and the cited papers it had). A delete plus a new card of the same edge pattern has neither.
+    const sameTitle = oldCard.title === newCard.title;
+    const othersSame = (() => {
+      const others = (m: typeof before, skip: string) =>
+        [...m].filter(([id]) => id !== skip).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
+      return (
+        isDeepStrictEqual(others(before, from), others(after, to)) &&
+        isDeepStrictEqual(oldCard.sources, newCard.sources) &&
+        isDeepStrictEqual(oldCard.cites, newCard.cites)
+      );
+    })();
+    if (!sameTitle && !othersSame)
+      return { ok: false, problem: `${to} is not ${from} changed to another kind` };
     const was = stored.edges
       .filter((e) => e.from === from || e.to === from)
       .map((e) => edgeKey(e, from, to))
@@ -241,6 +272,11 @@ export async function writeArgumentWithRenames(
       return { paperIdMismatch: { expected: resolved.key, got: value.paper.id } };
     // an unreadable argument.json throws here, as in the generic write: the route answers 500 and nothing is touched
     const state: ArgumentFolderState = readArgumentFolder(dataDir, resolved.key);
+    // A write whose fingerprint is not the stored file's is a conflict before anything else is judged: the page that sent
+    // the old file's change is told to read again, not that its request "does not fit".
+    const storedFingerprint = state.argument?.fingerprint ?? null;
+    if (storedFingerprint !== expectedFingerprint)
+      return { conflict: { fingerprint: storedFingerprint } };
     const verdict = verifiedRenames(state.argument?.file ?? null, value, renames);
     if (!verdict.ok) return { renamesMismatch: { problem: verdict.problem } };
     let readingValue: ReadingFile | null = null;
@@ -293,7 +329,7 @@ export async function writeArgumentWithRenames(
           readingFingerprint: written.unchanged.reading ?? state.readingFingerprint,
         },
       };
-    if ("partial" in written) {
+    if ("partial" in written || "outsideWrite" in written || "uncertain" in written) {
       changedKey = resolved.key;
       return written;
     }

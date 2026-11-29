@@ -30,6 +30,9 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
     latest.current = read;
   }, [read]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // Bumped when the server could not say what the file holds (an undo it could not confirm): every write queued before that
+  // is a conflict, whatever fingerprint it would have carried.
+  const epoch = useRef(0);
   const [pending, setPending] = useState(0);
   const [notices, setNotices] = useState<ArgumentNotice[]>([]);
   const seq = useRef(0);
@@ -65,7 +68,12 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
   const commit = useCallback(
     <T extends object>(edit: (file: ArgumentFolderRead["argument"]) => CardEditResult<T> | StaleEdit, base?: ArgumentFolderRead): Promise<CommitOutcome<T>> => {
       setPending((n) => n + 1);
+      const askedAt = epoch.current;
       const run = queue.current.then(async (): Promise<CommitOutcome<T>> => {
+        if (askedAt !== epoch.current) {
+          refresh();
+          return { kind: "conflict", fingerprint: latest.current?.fingerprint ?? null };
+        }
         const from = base ?? latest.current;
         if (!from) return { kind: "error", unreachable: false };
         const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint, readingFingerprint: from.reading_fingerprint ?? null }, edit);
@@ -77,6 +85,14 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
             next = { ...next, reading: { state: "ok", reading: renameInReading(from.reading.reading, new Map(renames.map((r) => [r.from, r.to]))) }, reading_fingerprint: outcome.readingFingerprint ?? null };
           latest.current = next;
           adopt(next);
+        } else if (outcome.kind === "conflict" && outcome.uncertain) {
+          // what argument.json holds is not known: the page takes the server's fresh read before anything queued runs
+          epoch.current++;
+          const load = await fetchArgumentFile(workId);
+          if (load.kind === "ok") {
+            latest.current = load.read;
+            adopt(load.read);
+          } else refresh();
         } else if (outcome.kind === "conflict") refresh();
         else if (outcome.kind === "partial") {
           // argument.json holds the new ids and reading.json the old ones: the page shows exactly that (the server's fingerprints), then reads both again
@@ -105,7 +121,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
         case "rejected":
           return rejectionMessages(t, outcome.rejection).join(" ");
         case "conflict":
-          return t("argument.edit.writeConflict");
+          return t(outcome.uncertain ? "argument.edit.writeUncertain" : "argument.edit.writeConflict");
         case "invalid":
           return serverInvalidText(t, outcome.problems, outcome.more, outcome.detail).join(" ");
         case "not-found":
