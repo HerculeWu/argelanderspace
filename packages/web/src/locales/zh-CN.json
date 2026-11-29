@@ -2128,6 +2128,7 @@
       "unavailableTitle": "{{skill}} 现在不能启动",
       "noModelBody": "没有能运行它的模型。请先在模型设置里配好一个，再重新启动。",
       "failedBody": "没能启动，什么也没有发送。",
+      "dismiss": "关闭这条提示",
       "reread": "重读这篇文献",
       "rereadTooltip": "新开一个 Copilot 会话，对这篇文献启动 read-a-paper 技能"
     },

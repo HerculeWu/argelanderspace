@@ -52,7 +52,8 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
   const items = () => [...(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
   useEffect(() => {
     if (!open) return;
-    items().find((item) => item.getAttribute("aria-disabled") !== "true")?.focus();
+    const all = items();
+    (all.find((item) => item.getAttribute("aria-disabled") !== "true") ?? all[0])?.focus();
     const close = (event: MouseEvent) => { if (!list.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false); };
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);

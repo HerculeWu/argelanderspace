@@ -94,6 +94,8 @@ test("the file and command permission off: every skill is unavailable and the me
   expect(menu.textContent).toContain("File and command permission is off");
   expect([...menu.querySelectorAll<HTMLElement>('[data-ui="copilot-skill-option"]')].every((node) => node.getAttribute("aria-disabled") === "true")).toBe(true);
   expect(option("read-a-paper").textContent).toContain("Needs the file and command permission");
+  // nothing can be chosen, yet the keyboard is inside the menu (so the reasons can be walked through)
+  expect(menu.contains(document.activeElement)).toBe(true);
   fireEvent.click(option("read-a-paper"));
   expect(document.querySelector('[data-ui="copilot-skill-chip"]')).toBeNull();
   fireEvent.click(menu.querySelector('[data-ui="copilot-skill-open-settings"]')!);

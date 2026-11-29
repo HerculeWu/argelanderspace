@@ -2128,6 +2128,7 @@
       "unavailableTitle": "{{skill}} cannot start now",
       "noModelBody": "No model that can run it is set up. Set one up in the model settings, then start it again.",
       "failedBody": "It could not be started. Nothing was sent.",
+      "dismiss": "Dismiss this notice",
       "reread": "Re-read this paper",
       "rereadTooltip": "Open a new Copilot conversation that starts the read-a-paper skill on this paper"
     },
