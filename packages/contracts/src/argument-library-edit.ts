@@ -22,6 +22,7 @@ import {
   type SharedArgumentProblem,
   type SharedEdge,
   type SharedFigure,
+  type ReadingFile,
   type SharedGround,
   sharedArgumentProblems,
 } from "./argument-library.js";
@@ -368,4 +369,45 @@ export function proposedFile(
   const problems = sharedArgumentProblems(file);
   if (problems.length > 0) return { ok: false, rejection: invalidRejection(problems) };
   return { ok: true, file };
+}
+
+// ---- The Work's own reading.json, when a card id goes ---------------------------------------- //
+
+/**
+ * How many entries of a `reading.json` name a card id: Audit Notes whose `cards` include one, and reference entries whose
+ * `card` is one. What a save that makes those ids disappear leaves dangling in the Work's own folder.
+ */
+export function readingMentions(
+  reading: ReadingFile,
+  ids: ReadonlySet<string>
+): { notes: number; references: number } {
+  return {
+    notes: (reading.audit ?? []).filter((a) => a.cards.some((c) => ids.has(c))).length,
+    references: (reading.references ?? []).filter((r) => ids.has(r.card)).length,
+  };
+}
+
+/**
+ * The `reading.json` after a card was renamed (a kind change gives a card an id with the new prefix): every Audit Note
+ * `cards` entry and every reference `card` that named an old id names the new one. Nothing else changes, unknown keys
+ * included; the same value is returned (not a copy) when nothing named an old id.
+ */
+export function renameInReading(
+  reading: ReadingFile,
+  renames: ReadonlyMap<string, string>
+): ReadingFile {
+  const { notes, references } = readingMentions(reading, new Set(renames.keys()));
+  if (notes === 0 && references === 0) return reading;
+  const next: ReadingFile = { ...reading };
+  if (reading.audit)
+    next.audit = reading.audit.map((a) => ({
+      ...a,
+      cards: a.cards.map((c) => renames.get(c) ?? c),
+    }));
+  if (reading.references)
+    next.references = reading.references.map((r) => ({
+      ...r,
+      card: renames.get(r.card) ?? r.card,
+    }));
+  return next;
 }

@@ -186,6 +186,8 @@ export const ArgumentFolderReadSchema = z.object({
   argument: z.custom<SharedArgumentFile>((v) => isSharedArgumentFile(v)).nullable(),
   fingerprint: z.string().nullable(),
   reading: ArgumentReadingStateSchema,
+  /** SHA-256 of the exact bytes of `reading.json` (`null`: there is none, or it cannot be read); a write that follows a card rename names it. */
+  reading_fingerprint: z.string().nullable().optional(),
   /** Files directly inside `figures/`, sorted; empty when there is none. */
   figures: z.array(z.string()),
 });
@@ -195,6 +197,16 @@ export type ArgumentFolderRead = z.infer<typeof ArgumentFolderReadSchema>;
 export const ArgumentFolderPutRequestSchema = z.object({
   argument: z.unknown(),
   expected_fingerprint: z.string().nullable(),
+  /**
+   * Cards this file gives a new id (a kind change): the Work's own `reading.json`, if it exists and can be read, is
+   * rewritten in the same step so its Audit Notes and reference entries follow. `expected_reading_fingerprint` is what
+   * the page read of that file (`null`: there was none); a mismatch of either fingerprint writes neither file.
+   */
+  renames: z
+    .array(z.object({ from: z.string().min(1).max(200), to: z.string().min(1).max(200) }))
+    .max(50)
+    .optional(),
+  expected_reading_fingerprint: z.string().nullable().optional(),
 });
 export type ArgumentFolderPutRequest = z.infer<typeof ArgumentFolderPutRequestSchema>;
 
@@ -202,6 +214,9 @@ export type ArgumentFolderPutRequest = z.infer<typeof ArgumentFolderPutRequestSc
 export const ArgumentFolderPutResultSchema = z.object({
   fingerprint: z.string(),
   changed: z.boolean(),
+  /** After a write with renames: the new fingerprint of `reading.json` and whether it was rewritten, left as it was, or could not be used (and was left alone). */
+  reading_fingerprint: z.string().nullable().optional(),
+  reading: z.enum(["rewritten", "untouched", "unusable"]).optional(),
 });
 export type ArgumentFolderPutResult = z.infer<typeof ArgumentFolderPutResultSchema>;
 

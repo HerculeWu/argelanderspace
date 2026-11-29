@@ -131,6 +131,7 @@ describe("GET", () => {
       argument: null,
       fingerprint: null,
       reading: { state: "absent" },
+      reading_fingerprint: null,
       figures: [],
     });
     expect(ArgumentFolderReadSchema.safeParse(body).success).toBe(true);

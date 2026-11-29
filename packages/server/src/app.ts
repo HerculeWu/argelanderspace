@@ -128,6 +128,11 @@ import {
   type AnnotationsRead,
   createAnnotationAccess,
 } from "./annotations-access.js";
+import {
+  argumentImpact,
+  clearArgumentForPage,
+  writeArgumentWithRenames,
+} from "./argument-page-actions.js";
 import { readArgumentGraph } from "./argument-graph-actions.js";
 import {
   readArgumentFor,
@@ -1816,6 +1821,7 @@ export function createApp(deps: AppDeps): Hono {
         argument: state.argument?.file ?? null,
         fingerprint: state.argument?.fingerprint ?? null,
         reading: state.reading,
+        reading_fingerprint: state.readingFingerprint,
         figures: state.figures,
       });
     } catch (err) {
@@ -1841,14 +1847,28 @@ export function createApp(deps: AppDeps): Hono {
       return c.json(e.body, e.status);
     }
     try {
-      const outcome = await writeArgumentForWork(
-        paths.dataDir,
-        argumentLibraryLock,
-        () => workCiteKey(workId), // again, inside the lock: the Work may have been merged away meanwhile
-        parsed.data.argument,
-        parsed.data.expected_fingerprint,
-        (key) => argumentChanged(workId, key, "put")
-      );
+      const renames = new Map((parsed.data.renames ?? []).map((r) => [r.from, r.to] as const));
+      const lookup = () => workCiteKey(workId); // again, inside the lock: the Work may have been merged away meanwhile
+      const outcome =
+        renames.size > 0
+          ? await writeArgumentWithRenames(
+              paths.dataDir,
+              argumentLibraryLock,
+              lookup,
+              parsed.data.argument,
+              parsed.data.expected_fingerprint,
+              renames,
+              parsed.data.expected_reading_fingerprint ?? null,
+              (key) => argumentChanged(workId, key, "put")
+            )
+          : await writeArgumentForWork(
+              paths.dataDir,
+              argumentLibraryLock,
+              lookup,
+              parsed.data.argument,
+              parsed.data.expected_fingerprint,
+              (key) => argumentChanged(workId, key, "put")
+            );
       if ("invalid" in outcome) {
         const shown = outcome.invalid.slice(0, SHARED_ARGUMENT_PROBLEM_LIMIT);
         return c.json(
@@ -1860,6 +1880,8 @@ export function createApp(deps: AppDeps): Hono {
           400
         );
       }
+      if ("invalidReading" in outcome)
+        return c.json({ detail: "the rewritten reading.json does not fit its shape" }, 400);
       if ("paperIdMismatch" in outcome) {
         // The file names another paper than the Work's cite key: refused like a schema problem, nothing written.
         return c.json(
@@ -1876,8 +1898,17 @@ export function createApp(deps: AppDeps): Hono {
           409
         );
       }
-      if ("saved" in outcome)
-        return c.json({ fingerprint: outcome.saved.fingerprint, changed: true });
+      if ("saved" in outcome) {
+        const saved = outcome.saved as typeof outcome.saved & {
+          reading?: string;
+          readingFingerprint?: string | null;
+        };
+        const reading =
+          saved.reading !== undefined
+            ? { reading: saved.reading, reading_fingerprint: saved.readingFingerprint }
+            : {};
+        return c.json({ fingerprint: outcome.saved.fingerprint, changed: true, ...reading });
+      }
       if ("unchanged" in outcome) {
         return c.json({ fingerprint: outcome.unchanged.fingerprint, changed: false });
       }
@@ -1886,6 +1917,63 @@ export function createApp(deps: AppDeps): Hono {
     } catch (err) {
       const e = argumentFolderFailure(err);
       return c.json(e.body, e.status);
+    }
+  });
+
+  // What a save that removes (`gone`) or gives a new id to (`renamed`) cards leaves dangling: the same numbers the
+  // replace/clear card shows (`citationStanding`), plus what the Work's own reading.json names. Read only.
+  app.get("/api/works/:workId/argument/impact", (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const answered = argumentImpact(argumentOps, workId, {
+      gone: c.req.queries("gone") ?? [],
+      renamed: c.req.queries("renamed") ?? [],
+    });
+    if (!answered.ok) {
+      const e = detail(answered.detail, answered.status);
+      return c.json(e.body, e.status);
+    }
+    return c.json(answered.impact);
+  });
+
+  // The page's Clear: removes `argument.json` (reading.json and figures/ stay), the same function the `argument clear`
+  // operation ends in. `expected_fingerprint` (query) is what the page read; a bad file, a mismatch or a stored paper.id
+  // that is not the cite key writes nothing.
+  app.delete("/api/works/:workId/argument", async (c) => {
+    const workId = c.req.param("workId");
+    const expected = c.req.query("expected_fingerprint");
+    if (expected === undefined || !/^[0-9a-f]{64}$/.test(expected)) {
+      const e = detail("expected_fingerprint (the file's fingerprint) is required", 400);
+      return c.json(e.body, e.status);
+    }
+    const outcome = await clearArgumentForPage(argumentOps, workId, expected);
+    switch (outcome.kind) {
+      case "ok":
+        return c.json({ fingerprint: null, changed: !outcome.unchanged });
+      case "conflict":
+        return c.json({ detail: "fingerprint mismatch", fingerprint: outcome.fingerprint }, 409);
+      case "no_work": {
+        const e = detail(`work ${pyRepr(workId)} not found`, 404);
+        return c.json(e.body, e.status);
+      }
+      case "library_error": {
+        const e = detail("library could not be read", 500);
+        return c.json(e.body, e.status);
+      }
+      case "no_key": {
+        const e = detail("the Work has no cite key yet", 409);
+        return c.json(e.body, e.status);
+      }
+      case "unreadable": {
+        const e = detail(`${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (${outcome.problem})`, 500);
+        return c.json(e.body, e.status);
+      }
+      case "refused":
+        return c.json({ detail: outcome.detail }, 400);
+      default: {
+        const e = detail("the clear failed; its outcome is not known, read the graph again", 500);
+        return c.json(e.body, e.status);
+      }
     }
   });
 

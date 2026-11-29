@@ -512,6 +512,77 @@ export function writeReadingFile(
   return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 
+export type WriteArgumentAndReadingOutcome =
+  | { saved: { fingerprint: string; reading: string | null } }
+  | { unchanged: { fingerprint: string; reading: string | null } }
+  | { invalid: SharedArgumentProblem[] }
+  /** The reading value is not one the workbench accepts: nothing was written. */
+  | { invalidReading: string[] }
+  /** Either file is not what the writer read: nothing was written. `reading` is set when it is the reading file that moved. */
+  | { conflict: { fingerprint: string | null; reading?: string | null } };
+
+/**
+ * `argument.json` and `reading.json` written as one step (a card's id changed: the Work's own Audit Notes and references
+ * must follow it). Both fingerprints are compared and both values checked before either file is touched, so a mismatch of
+ * either writes neither. The caller holds the library lock. `reading: null` leaves `reading.json` alone (it is absent, or
+ * the caller decided not to touch it); an existing `reading.json` that cannot be used throws, as every reading write does.
+ * The two renames are not one atomic operation of the filesystem: the argument file goes first, then the reading file.
+ */
+export function writeArgumentAndReading(
+  dataDir: string,
+  key: string,
+  argument: unknown,
+  expectedArgument: string | null,
+  reading: { value: unknown; expected: string | null } | null
+): WriteArgumentAndReadingOutcome {
+  const folder = argumentFolderName(key);
+  const problems = sharedArgumentProblems(argument);
+  if (problems.length > 0) return { invalid: problems };
+  if (reading !== null) {
+    const parsed = ReadingFileSchema.safeParse(reading.value);
+    if (!parsed.success)
+      return {
+        invalidReading: parsed.error.issues
+          .slice(0, 20)
+          .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+      };
+  }
+  assertNoLookalike(dataDir, folder);
+  const dir = join(argumentLibraryDir(dataDir), folder);
+  const argumentBytes = readBytes(join(dir, ARGUMENT_FILE));
+  if (argumentBytes !== null) parseArgumentBytes(argumentBytes, join(dir, ARGUMENT_FILE));
+  const argumentNow = argumentBytes === null ? null : argumentFingerprint(argumentBytes);
+  if (argumentNow !== expectedArgument) return { conflict: { fingerprint: argumentNow } };
+  if (reading !== null) {
+    const readingBytes = readBytes(join(dir, READING_FILE));
+    const readingNow = readingBytes === null ? null : argumentFingerprint(readingBytes);
+    if (readingNow !== reading.expected)
+      return { conflict: { fingerprint: argumentNow, reading: readingNow } };
+  }
+  const first = writeArgumentFile(dataDir, key, argument, expectedArgument);
+  if (!("saved" in first) && !("unchanged" in first))
+    return first as WriteArgumentAndReadingOutcome;
+  const argumentFp = "saved" in first ? first.saved.fingerprint : first.unchanged.fingerprint;
+  if (reading === null)
+    return "saved" in first
+      ? { saved: { fingerprint: argumentFp, reading: null } }
+      : { unchanged: { fingerprint: argumentFp, reading: null } };
+  const second = writeReadingFile(dataDir, key, reading.value, reading.expected);
+  if ("saved" in second)
+    return { saved: { fingerprint: argumentFp, reading: second.saved.fingerprint } };
+  if ("unchanged" in second)
+    return "saved" in first
+      ? { saved: { fingerprint: argumentFp, reading: second.unchanged.fingerprint } }
+      : { unchanged: { fingerprint: argumentFp, reading: second.unchanged.fingerprint } };
+  // prechecked above under the caller's lock: reaching here means something outside the lock wrote in between
+  return {
+    conflict: {
+      fingerprint: argumentFp,
+      reading: "conflict" in second ? second.conflict.fingerprint : null,
+    },
+  };
+}
+
 // ---- The old format, read only -------------------------------------------------------------------- //
 
 /**
