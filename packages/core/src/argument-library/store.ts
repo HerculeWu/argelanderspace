@@ -20,11 +20,12 @@
  * rewritten. `reading.json` is only ever read here; trouble with it is reported, not thrown.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -32,7 +33,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   type ArgumentGraph,
@@ -46,6 +47,7 @@ import {
   sharedArgumentProblems,
 } from "@argelanderspace/contracts";
 import { loadArgumentGraph } from "../argument-graphs/store.js";
+import { readRegularFile } from "../regular-file.js";
 import {
   decodeFolderName,
   encodeCiteKeyForFolder,
@@ -180,10 +182,9 @@ function parseArgumentBytes(bytes: Buffer, file: string): SharedArgumentFile {
 /** The bytes of a file, `null` when it does not exist; any other failure is a system error. */
 function readBytes(file: string): Buffer | null {
   try {
-    return readFileSync(file);
+    return readRegularFile(file);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return null;
     throw new ArgumentLibraryFileError(
       "corrupt",
       `argument library: ${file} could not be read: ${(err as Error).message}`,
@@ -217,17 +218,17 @@ function readReading(file: string): {
   reading: ArgumentReading;
   fingerprint: string | null;
 } {
-  let bytes: Buffer;
+  let bytes: Buffer | null;
   try {
-    bytes = readFileSync(file);
+    bytes = readRegularFile(file);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { reading: { state: "absent" }, fingerprint: null };
     return {
       reading: { state: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
       fingerprint: null,
     };
   }
+  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null };
   const fingerprint = argumentFingerprint(bytes);
   let data: unknown;
   try {
@@ -295,15 +296,26 @@ export function readArgumentFolder(dataDir: string, key: string): ArgumentFolder
 function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
   // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
   const created = mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp`;
+  // A random name taken exclusively (`wx`): an entry that is already there (a planted link included) is never followed
+  // or written through, and only a file this call created is ever removed.
+  const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
+  let tmpCreated = false;
   try {
-    writeFileSync(tmp, text, "utf8");
+    const fd = openSync(tmp, "wx", 0o666);
+    tmpCreated = true;
+    try {
+      writeFileSync(fd, text, "utf8");
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, file);
   } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* the original error is the one to report */
+    if (tmpCreated) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        /* the original error is the one to report */
+      }
     }
     if (created !== undefined) {
       for (const made of [dir, libraryDir]) {

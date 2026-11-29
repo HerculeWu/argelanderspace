@@ -376,7 +376,7 @@ describe("operation catalog (ADR 0015)", () => {
       ["replace", "conditional"],
       ["clear", "conditional"],
     ]);
-    // the CLI group is the domain, so they sit next to the frozen `argument get` / `put`; `open` goes to `open`
+    // the CLI group is the domain, so they sit next to the retired `argument get` / `put`; `open` goes to `open`
     expect(operationsOfCliGroup("argument").map((op) => op.name)).toEqual(
       entries.filter((op) => !op.navigates).map((op) => op.name)
     );

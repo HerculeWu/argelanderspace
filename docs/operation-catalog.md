@@ -215,7 +215,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 工作台一侧，卡片内容用 Copilot 的 `replace_argument_graph` 卡，`ExternalRequests.tsx` 的 `summaryOf`（队列与折叠栏的一行）与结果文案（`externalRequests.*Argument`）按 action 补，卡体（`copilot/confirmations/replace-argument-graph.tsx`）新增 `citations` 一行；批准成功后不做 Shell 的 Doc 三态更新。
 
-**新增操作的要点。** `read_reading` 返回 `reading.json` 的内容、状态（`absent`/`ok`/`invalid`）与指纹（存在但读不了的文件答 `error`，不给指纹，不答 `none`）；`write_reading` 比对 `reading.json` 自己的指纹（与 `argument.json` 的指纹互相独立），形状按 `ReadingFileSchema`，已存在而不可用的文件永不覆盖；`check` 经运行器调随包的 `library check <论证库里该 Work 的文件夹>`，把 `error:`/`warning:` 行解析成 `{severity, source, message, cards}` 的发现并并入工作台自己的发现（`paper.id` 与引用键不一致、`native` 卡有入边）；无运行器时只给工作台的发现并在 `note` 里说明；结果带 `graphRules`（`ran` / `not_run`）：上游脚本先读 `reading.json`，读不到就在那里停下、图规则没有跑，此时 `graphRules` 为 `not_run`，`note` 明说，那条读不到的发现保留（工作台不替用户创建 `reading.json`）；`read_legacy` 给旧格式图（只读，不转换；Copilot 里按窗口余量截文字）。
+**新增操作的要点。** `read_reading` 返回 `reading.json` 的内容、状态（`absent`/`ok`/`invalid`）与指纹（存在但读不了的文件答 `error`，不给指纹，不答 `none`）；`write_reading` 比对 `reading.json` 自己的指纹（与 `argument.json` 的指纹互相独立），形状按 `ReadingFileSchema`，已存在而不可用的文件永不覆盖；`check` 经运行器调随包的 `library check <论证库里该 Work 的文件夹>`，把 `error:`/`warning:` 行解析成 `{severity, source, message, cards}` 的发现并并入工作台自己的发现（`paper.id` 与引用键不一致、`native` 卡有入边）；无运行器时只给工作台的发现并在 `note` 里说明；结果带 `graphRules`（`ran` / `partial` / `not_run`，保守判定，只有 `ran` 表示图规则〔环、End、无路径〕查过：脚本退出 0，或失败时每行 `error:` 都是图规则的固定开头；`partial` 是脚本在图规则之前因悬空边、重复 id/边、`reading.json` 问题〔含没有此文件〕提前停下，`note` 点名挡住的那条发现；`not_run` 是没运行、没文件、没运行器、`reading.json` 读不了、超时、被中断、崩溃），其余发现与 `note`（带不可信文本标记）照给；工作台不替用户创建 `reading.json`；详见 [argument-graph](argument-graph.md)；`read_legacy` 给旧格式图（只读，不转换；Copilot 里按窗口余量截文字）。
 
 ## 阅读与标注（票 07）
 

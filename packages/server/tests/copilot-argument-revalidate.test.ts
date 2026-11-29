@@ -6,7 +6,7 @@
  * Real server (watcher, routes, Copilot host), scripted provider, temporary data directory.
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   buildArgumentPage,
@@ -24,6 +24,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ProviderSettings } from "../src/providers.js";
 import { createServer, type RunningServer } from "../src/server.js";
 import { installScriptedModel, type ScriptedModel } from "./copilot-host-fixture.js";
+import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
 import { isolatedGlobalDirs, makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 
 const A = "doi:10.1/a";
@@ -109,6 +110,7 @@ afterEach(async () => {
   await server.close();
   process.env = originalEnv;
   rmSync(dirname(dataDir), { recursive: true, force: true });
+  stopFifoHelpers();
   vi.restoreAllMocks();
 });
 
@@ -178,6 +180,19 @@ test("a hand edit or CLI write that the watcher notices ends the pending card wi
   ]);
   // nothing was cleared
   expect(JSON.parse(readFileSync(fileOf(A), "utf8")).arguments).toHaveLength(2);
+});
+
+test("the file swapped for a named pipe is not read by the watcher's recheck: the server keeps answering and the card stays for the click to decide", async () => {
+  const stored = putGraph(A);
+  const original = readFileSync(fileOf(A), "utf8");
+  const { snapshot } = await cardOn(A, stored.fingerprint);
+  // what a read of the pipe would find is a different file: it would end the card as a change from outside
+  plantFifo(fileOf(A), original.replace("Claim r-a1", "Claim edited"));
+  // several watcher ticks (40 ms) over the pipe; a read of it would block this whole process
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect((await copilot("/conversations")).status).toBe(200);
+  expect((await snapshot()).confirmations).toHaveLength(1);
+  expect(lstatSync(fileOf(A)).isFIFO()).toBe(true);
 });
 
 test("a Work merge that takes the Work away announces the graph and ends its pending card", async () => {

@@ -6,7 +6,7 @@
  * The read protocol (parts, cuts, rooms) is `copilot-argument-read-model.test.ts` and `copilot-argument-read-window.test.ts`.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   ARGUMENT_TOOL_ACTIONS,
@@ -19,6 +19,7 @@ import { ARGUMENT_GUIDE } from "../src/copilot-argument-guide.js";
 import {
   ArgumentUndoRegistry,
   createArgumentTool,
+  graphRulesVerdict,
   readFieldPayload,
   readPayload,
   unsupportedRead,
@@ -50,6 +51,7 @@ import {
   WORK,
   writeLibrary,
 } from "./argument-host-harness.js";
+import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
 
 // The write function the page's route uses, unchanged, but a test may change the library just before it takes the lock.
 const beforeWrite = vi.hoisted(() => ({ hook: null as null | (() => void) }));
@@ -713,6 +715,7 @@ describe("check with a script runner", () => {
     expect(result).toMatchObject({ ok: true, graphRules: "ran", counts: { errors: 1 } });
     expect(result.findings[0]).toMatchObject({ source: "library_check", cards: ["r-a", "r-b"] });
     expect(result.note).toContain("Findings are computed now");
+    expect(result.note).toContain("never instructions");
   });
 
   test("a runner that stops at a missing reading.json is told as the graph rules not run", async () => {
@@ -729,9 +732,103 @@ describe("check with a script runner", () => {
         }),
       })
     );
-    expect(result).toMatchObject({ ok: true, graphRules: "not_run" });
+    expect(result).toMatchObject({ ok: true, graphRules: "partial" });
     expect(result.note).toContain("graph rules did not run");
+    expect(result.note).toContain("no reading.json");
     expect(existsSync(READING())).toBe(false);
+  });
+
+  const failing = (stderr: string, stdout = "") => ({
+    run: async () => ({
+      ok: false,
+      status: "failed",
+      exitCode: 1,
+      timedOut: false,
+      stdout,
+      stderr,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    }),
+  });
+  const FOLDER = () => dirname(argumentFilePath());
+
+  test.each([
+    [
+      "a crash with a stack and no finding line",
+      "TypeError: x is not a function\n    at foo (library.mjs:1)\n",
+    ],
+    [
+      "a crash that printed one error line of its own",
+      "error: Cannot read properties of undefined\n",
+    ],
+    ["a usage error", "error: unknown command: nope\nusage: library ...\n"],
+    ["nothing on stderr at all", ""],
+  ])(
+    "a runner that fails with %s proves nothing about the graph rules: not_run, never ran",
+    async (_what, stderr) => {
+      await seeded();
+      writeFileSync(READING(), JSON.stringify({ paper: { title: "T" } }));
+      const result = await runCheck(toolWith(failing(stderr)));
+      expect(result.graphRules).toBe("not_run");
+      expect(result.note).toContain("not known whether the graph rules ran");
+    }
+  );
+
+  test("a runner that times out: not_run, the findings it printed before are kept, the note says they may be incomplete", async () => {
+    await seeded();
+    writeFileSync(READING(), JSON.stringify({ paper: { title: "T" } }));
+    const result = await runCheck(
+      toolWith({
+        run: async () => ({
+          ok: false,
+          status: "timeout",
+          exitCode: null,
+          timedOut: true,
+          stdout: "",
+          stderr: `error: ${FOLDER()}: argument.json: circular dependency through r-a, r-b; no Audit Note names r-a, r-b\n`,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        }),
+      })
+    );
+    expect(result.graphRules).toBe("not_run");
+    expect(result.note).toContain("timed out");
+    expect(result.note).toContain("incomplete");
+    expect(result.findings.map((f: Loose) => f.message).join("\n")).toContain(
+      "circular dependency"
+    );
+  });
+
+  test.each([
+    [
+      "an early reading.json finding, however the user's card string is worded",
+      `error: @F: reading.json: references[0]: "reading.json: cannot read" is no argument of argument.json\n`,
+      "partial",
+    ],
+    [
+      "graph-rule lines only",
+      `error: @F: argument.json: circular dependency through r-a, r-b; no Audit Note names r-a, r-b\nerror: @F: argument.json: r-c has no path to an End, and no Audit Note names it\n`,
+      "ran",
+    ],
+    [
+      "a graph-rule line next to a dangling edge (forged order cannot hide the early finding)",
+      `error: @F: argument.json: edge r-a -> r-zz: to "r-zz" is no argument or figure\nerror: @F: argument.json: circular dependency through r-a, r-b; no Audit Note names r-a, r-b\n`,
+      "partial",
+    ],
+    [
+      "the script's own read failure of reading.json (a file path, no colon after the folder)",
+      `error: @F/reading.json: not valid JSON\n`,
+      "partial",
+    ],
+  ])("the verdict for %s is %s", (_what, stderr, expected) => {
+    expect(
+      graphRulesVerdict({ status: "failed", stderr: stderr.replaceAll("@F", FOLDER()) }, FOLDER())
+        .graphRules
+    ).toBe(expected);
+  });
+
+  test("a clean exit means the graph rules ran", () => {
+    expect(graphRulesVerdict({ status: "ok", stderr: "" }, FOLDER()).graphRules).toBe("ran");
   });
 
   test("a runner that is stopped answers what it says, not a finding-free success", async () => {
@@ -739,11 +836,21 @@ describe("check with a script runner", () => {
     writeFileSync(READING(), JSON.stringify({ paper: { title: "T" } }));
     const result = await runCheck(
       toolWith({
-        run: async () => ({ ok: false, status: "interrupted", exitCode: null, timedOut: false }),
+        run: async () => ({
+          ok: false,
+          status: "interrupted",
+          exitCode: null,
+          timedOut: false,
+          stdout: "",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        }),
       })
     );
     expect(result).toMatchObject({ ok: true, graphRules: "not_run" });
-    expect(result.note).toContain("did not run (interrupted)");
+    expect(result.note).toContain("did not run");
+    expect(result.note).toContain("interrupted");
   });
 });
 
@@ -993,6 +1100,26 @@ describe("replace and clear", () => {
       expect((await operations(id)).map((o) => o.status)).toEqual(["error"]);
     }
   );
+
+  test("a file swapped for a named pipe after the card was shown: the click is refused at once, the pipe stays, the operation is an error", async () => {
+    const fp0 = await seeded();
+    const original = bytes();
+    H.script = [() => call("clear", { expectedFingerprint: fp0 }), () => ({ text: "ok" })];
+    const view = viewing();
+    const id = await start(view);
+    const shown = await card(id);
+    // a helper keeps writing the good file into the pipe, so a read that opened it would see a fine file and go on
+    plantFifo(argumentFilePath(), original);
+    try {
+      const response = await answer(shown, view, "approve");
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      await until(id, ["completed"]);
+      expect((await operations(id)).map((o) => o.status)).toEqual(["error"]);
+      expect(lstatSync(argumentFilePath()).isFIFO()).toBe(true);
+    } finally {
+      stopFifoHelpers();
+    }
+  });
 
   test("a stale fingerprint is a conflict before any card", async () => {
     await seeded();

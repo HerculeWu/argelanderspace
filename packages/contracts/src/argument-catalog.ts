@@ -148,11 +148,13 @@ export const ArgumentCheckResultSchema = z.union([
       findings: z.array(ArgumentFindingSchema),
       counts: z.object({ errors: Count, warnings: Count }).strict(),
       /**
-       * Whether the bundled script's graph rules (cycles, Ends, paths, Audit Notes) ran: `not_run` when there is no
-       * argument file, no script runner, no readable `reading.json` (the script stops at it) or the script timed out.
-       * The findings then are not "everything is fine"; the note says why.
+       * Whether the bundled script's graph rules (cycles, Ends, paths, Audit Notes) ran. Only `ran` says they were
+       * checked. `partial`: the script stopped at an earlier finding (a dangling or repeated edge, a `reading.json`
+       * problem, ...) and reported nothing of cycles, Ends or paths; the note names that finding. `not_run`: no argument
+       * file, no script runner, an unreadable `reading.json`, a crash, a timeout or an interruption. In both the findings
+       * are not "everything is fine".
        */
-      graphRules: z.enum(["ran", "not_run"]),
+      graphRules: z.enum(["ran", "partial", "not_run"]),
       note: z.string(),
     })
     .strict(),
@@ -317,7 +319,7 @@ export const ARGUMENT_CHECK_OPERATION = defineOperation({
   domain: "argument",
   name: "check",
   summary:
-    "Check a work's argument folder with the bundled `library check` and the workbench's own checks (paper.id is the cite key; a native card has no in-edge); returns the findings, nothing is saved. graphRules says whether the script's graph rules ran: they do not when the work has no readable reading.json.",
+    "Check a work's argument folder with the bundled `library check` and the workbench's own checks (paper.id is the cite key; a native card has no in-edge); returns the findings, nothing is saved. graphRules says whether the script's graph rules (cycles, Ends, paths) ran: only `ran` means they were checked; `partial` means the script stopped at an earlier finding (the note names it), `not_run` that it did not run, crashed or timed out.",
   effect: "read",
   confirm: "none",
   navigates: false,

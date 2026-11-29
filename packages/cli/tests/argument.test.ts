@@ -458,6 +458,19 @@ describe("usage errors (not frozen: exit 1, stderr is commander's help/usage tex
     }
   });
 
+  // The third exception: commander's own `help` command, which prints help and never runs the retired action.
+  test.each([
+    [["argument", "help", "get"], "argelanderspace argument get"],
+    [["argument", "help", "put"], "argelanderspace argument put"],
+    [["help", "argument", "get"], "argelanderspace argument"],
+  ])("%j prints help on stdout and exits 0 (not the retirement line)", (args, usage) => {
+    const f = makeDataDir();
+    const r = runCli([...args, "--data-dir", f.dataDir], f.env);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`Usage: ${usage}`);
+    expect(r.stderr).toBe("");
+  });
+
   test("a global option without its value is commander's usage error, not the retirement line", () => {
     const f = makeDataDir();
     const r = runCli(["argument", "get", "--data-dir"], f.env);

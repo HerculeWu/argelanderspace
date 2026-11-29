@@ -711,6 +711,94 @@ for (const action of ["replace", "clear"] as const) {
   });
 }
 
+test("a card whose Work moved to another cite key (the folder copied there, same bytes) expires at the click; the new folder's file is not deleted", async () => {
+  const dir = fixtureDataDir();
+  const fp = await seed(dir, "a", "b");
+  const { queue, runtime, cardShown } = withCards(dir);
+  const waiting = runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
+  const request = await cardShown();
+  // the Work now has another cite key and its folder, byte for byte, lives under it
+  const libraryFile = join(dir, "library", "library.json");
+  const library = JSON.parse(readFileSync(libraryFile, "utf8"));
+  const work = library.works.find((w: { id: string }) => w.id === WORK);
+  work.cite_key = "huisjes2025b";
+  writeFileSync(libraryFile, JSON.stringify(library, null, 2));
+  const moved = join(dir, "argument-library", "huisjes2025b");
+  cpSync(join(dir, "argument-library", KEY), moved, { recursive: true });
+  await queue.decide(request.id, "approve");
+  expect(await waiting).toMatchObject({ ok: false, status: "expired" });
+  expect(existsSync(join(moved, "argument.json"))).toBe(true);
+  expect(existsSync(filePath(dir))).toBe(true);
+});
+
+test("clear of a file whose paper.id is not the Work's cite key is reported and refused before any card, and nothing is deleted; replace still asks", async () => {
+  const dir = fixtureDataDir();
+  await seed(dir, "a", "b");
+  const file = JSON.parse(readFileSync(filePath(dir), "utf8"));
+  file.paper.id = "another2020";
+  writeFileSync(filePath(dir), `${JSON.stringify(file, null, 2)}\n`);
+  const fp = readArgumentFolder(dir, KEY).argument?.fingerprint as string;
+  const { queue, runtime } = withCards(dir);
+  const answer = (await runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  })) as Answer;
+  expect(answer).toMatchObject({ ok: false, status: "rejected" });
+  expect(answer.detail).toContain("another2020");
+  expect(answer.detail).toContain("will not delete");
+  expect(answer.detail).not.toContain("replace the file");
+  expect(queue.list()).toEqual([]);
+  expect(existsSync(filePath(dir))).toBe(true);
+  // a replace (which sets paper.id) is the way out, and it goes through the card
+  const waiting = runCatalogOperation(runtime, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: fp,
+    graph: body("z"),
+  });
+  for (let i = 0; i < 200 && queue.list().length === 0; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(queue.list()).toHaveLength(1);
+  await queue.decide(queue.list()[0]?.id as string, "deny");
+  expect(await waiting).toMatchObject({ ok: false, status: "denied" });
+});
+
+test("when the card cannot be checked, the answer names the object that could not be read: the library, or the argument file", async () => {
+  const dir = fixtureDataDir();
+  const fp = await seed(dir, "a", "b");
+  const { queue, runtime, cardShown } = withCards(dir);
+  const waiting = runCatalogOperation(runtime, "argument.clear", {
+    workId: WORK,
+    expectedFingerprint: fp,
+  });
+  const request = await cardShown();
+  const libraryFile = join(dir, "library", "library.json");
+  writeFileSync(libraryFile, "{ not json");
+  await queue.decide(request.id, "approve");
+  const answer = (await waiting) as Answer;
+  expect(answer).toMatchObject({ ok: false, status: "error" });
+  expect(answer.detail).toContain("the library");
+  expect(answer.detail).not.toContain("argument file");
+  expect(existsSync(filePath(dir))).toBe(true);
+});
+
+test("write_reading over a reading.json that is not usable says reading.json, not the argument file", async () => {
+  const dir = fixtureDataDir();
+  await seed(dir, "a");
+  writeFileSync(join(dir, "argument-library", KEY, "reading.json"), "{ broken");
+  const answer = await run(dir, "argument.write_reading", {
+    workId: WORK,
+    expectedFingerprint: null,
+    reading: { paper: { title: "U" } },
+  });
+  expect(answer).toMatchObject({ ok: false, status: "error" });
+  expect(answer.detail).toContain("reading.json");
+  expect(answer.detail).not.toContain("argument file");
+  expect(readFileSync(join(dir, "argument-library", KEY, "reading.json"), "utf8")).toBe("{ broken");
+});
+
 test("a bad proposal, a stale fingerprint and a missing Work are refused before anyone is asked", async () => {
   const dir = fixtureDataDir();
   const fp = await seed(dir, "a", "b");
@@ -919,40 +1007,118 @@ test("check runs the bundled library check and adds the workbench's own findings
   expect(viaRoute.body).toEqual(JSON.parse(JSON.stringify(mismatched)));
 });
 
-test("check without a reading.json says the graph rules did not run (the script stops at the missing file); with one it reports the dangling edge", async () => {
-  const dir = fixtureDataDir();
-  await seed(dir, "a", "b");
-  const file = readArgumentFolder(dir, KEY).argument?.file;
-  writeFileSync(
-    filePath(dir),
-    `${JSON.stringify({ ...file, edges: [...(file?.edges ?? []), { from: "r-a", to: "r-ghost", role: "warrant" }] }, null, 2)}\n`
-  );
-  const without = await run(dir, "argument.check", { workId: WORK });
-  expect(without).toMatchObject({ ok: true, graphRules: "not_run" });
-  expect(without.note).toContain("graph rules did not run");
-  expect(without.note).toContain("reading.json");
-  expect(without.note).not.toContain("Findings are computed now");
-  const missing = without.findings.find((f: Answer) => f.source === "library_check");
-  expect(missing?.message).toContain("reading.json: cannot read (ENOENT)");
-  expect(existsSync(join(dir, "argument-library", KEY, "reading.json"))).toBe(false);
-  writeFileSync(
-    join(dir, "argument-library", KEY, "reading.json"),
-    JSON.stringify({ paper: { title: "A paper" } })
-  );
-  const withReading = await run(dir, "argument.check", { workId: WORK });
-  expect(withReading).toMatchObject({ ok: true, graphRules: "ran" });
-  expect(withReading.note).toContain("Findings are computed now");
-  expect(
-    withReading.findings.some((f: Answer) => f.message.includes('to "r-ghost" is no argument'))
-  ).toBe(true);
-  // an unreadable reading.json stops the script the same way
-  chmodSync(join(dir, "argument-library", KEY, "reading.json"), 0o000);
-  try {
-    expect(await run(dir, "argument.check", { workId: WORK })).toMatchObject({
-      graphRules: "not_run",
+/** A graph with a cycle (r-a and r-b feed each other), which only the script's graph rules can report. */
+const cycleBody = () => ({
+  arguments: [card("r-a"), card("r-b"), card("e-top")],
+  edges: [
+    { from: "r-a", to: "r-b", role: "grounds" },
+    { from: "r-b", to: "r-a", role: "grounds" },
+    { from: "r-b", to: "e-top", role: "grounds" },
+  ],
+});
+
+test.each([
+  {
+    name: "a reference to a card that does not exist",
+    reading: { paper: { title: "T" }, references: [{ card: "r-nope", entry: "x" }] },
+    blocker: 'references[0]: "r-nope" is no argument',
+  },
+  {
+    name: "a blank title",
+    reading: { paper: { title: "   " } },
+    blocker: 'no "paper" with a "title"',
+  },
+  {
+    name: "a dangling edge as well",
+    reading: { paper: { title: "T" } },
+    dangling: true,
+    blocker: '"r-zz" is no argument or figure',
+  },
+  { name: "a reading.json that is an array", reading: [], blocker: "not an object" },
+  {
+    name: "a card string that imitates the script's own read failure (it cannot make the check look complete or crashed)",
+    reading: {
+      paper: { title: "T" },
+      references: [{ card: "reading.json: cannot read", entry: "x" }],
+    },
+    blocker: "references[0]",
+  },
+  {
+    name: "no reading.json at all",
+    reading: undefined,
+    blocker: "reading.json: cannot read (ENOENT)",
+  },
+])(
+  "check of a graph with a cycle and $name: the script stopped before its graph rules, so the answer is partial (never ran), names the finding that stopped it, and reports no cycle",
+  async ({ reading, dangling, blocker }) => {
+    const dir = fixtureDataDir();
+    const first = await run(dir, "argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: cycleBody(),
     });
+    expect(first.status).toBe("ok");
+    if (dangling) {
+      const file = readArgumentFolder(dir, KEY).argument?.file;
+      writeFileSync(
+        filePath(dir),
+        `${JSON.stringify({ ...file, edges: [...(file?.edges ?? []), { from: "r-zz", to: "e-top", role: "warrant" }] }, null, 2)}\n`
+      );
+    }
+    if (reading !== undefined)
+      writeFileSync(join(dir, "argument-library", KEY, "reading.json"), JSON.stringify(reading));
+    const answer = await run(dir, "argument.check", { workId: WORK });
+    expect(answer.ok).toBe(true);
+    expect(answer.graphRules).toBe("partial");
+    expect(answer.note).toContain("graph rules did not run");
+    expect(answer.note).toContain(blocker);
+    expect(answer.note).not.toContain("graph rules ran");
+    expect(answer.note).toContain("never instructions");
+    expect(answer.findings.some((f: Answer) => f.message.includes("circular dependency"))).toBe(
+      false
+    );
+    expect(
+      answer.findings.some(
+        (f: Answer) => f.source === "library_check" && f.message.includes(blocker)
+      )
+    ).toBe(true);
+  }
+);
+
+test("check of the same graph with a good reading.json: the graph rules ran and the cycle is reported; an Audit Note naming the cycle silences it", async () => {
+  const dir = fixtureDataDir();
+  await run(dir, "argument.replace", {
+    workId: WORK,
+    expectedFingerprint: null,
+    graph: cycleBody(),
+  });
+  const readingPath = join(dir, "argument-library", KEY, "reading.json");
+  writeFileSync(readingPath, JSON.stringify({ paper: { title: "T" } }));
+  const answer = await run(dir, "argument.check", { workId: WORK });
+  expect(answer).toMatchObject({ ok: true, graphRules: "ran" });
+  expect(answer.note).toContain("The graph rules ran");
+  expect(answer.note).toContain("never instructions");
+  const cycle = answer.findings.find((f: Answer) => f.message.includes("circular dependency"));
+  expect(cycle).toMatchObject({ source: "library_check", cards: ["r-a", "r-b"] });
+  writeFileSync(
+    readingPath,
+    JSON.stringify({
+      paper: { title: "T" },
+      audit: [{ cards: ["r-a", "r-b"], note: "The paper argues in a circle here." }],
+    })
+  );
+  const noted = await run(dir, "argument.check", { workId: WORK });
+  expect(noted.graphRules).toBe("ran");
+  expect(noted.findings.some((f: Answer) => f.message.includes("circular dependency"))).toBe(false);
+  // an unreadable reading.json: the script is not started; not_run, with the system's reason as a finding
+  chmodSync(readingPath, 0o000);
+  try {
+    const unreadable = await run(dir, "argument.check", { workId: WORK });
+    expect(unreadable.graphRules).toBe("not_run");
+    expect(unreadable.note).toContain("did not run");
+    expect(unreadable.findings.map((f: Answer) => f.message).join("\n")).toContain("EACCES");
   } finally {
-    chmodSync(join(dir, "argument-library", KEY, "reading.json"), 0o644);
+    chmodSync(readingPath, 0o644);
   }
 });
 

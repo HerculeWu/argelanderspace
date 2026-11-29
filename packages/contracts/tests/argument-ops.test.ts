@@ -595,6 +595,16 @@ describe("the notes of every form leave a clear margin under the note limit", ()
         }
   });
 
+  it("no partial form sends the model to `read` for the page's old-format graph, nor claims the Copilot wrote it", () => {
+    for (const level of [1, 2, 3, 4] as const)
+      for (const held of [null, 7]) {
+        const note = argumentPartialNote(level, held, false);
+        expect(note).not.toContain("without ids");
+        expect(note).not.toContain("written by you");
+        expect(note).toContain("read_legacy");
+      }
+  });
+
   it("every phase and the whole forms, stale or not", () => {
     const graph = graphOf(5);
     const pages = [

@@ -210,7 +210,23 @@ export const sizeOf = (file: SharedArgumentFile | null): ArgumentGraphSize => ({
 const countsOf = (file: SharedArgumentFile | null) =>
   file ? sizeOfFile(file) : { arguments: 0, figures: 0, edges: 0 };
 
-/** What a confirmation binds: the stored file as it is now. */
+/** Which object a confirmation could not be built (or re-checked) for: said apart by the entrances that word it. */
+export class TargetUnreadable extends Error {
+  constructor(readonly object: "library" | "cite_key" | "argument_file") {
+    super(
+      object === "library"
+        ? "the library could not be read"
+        : object === "cite_key"
+          ? "the Work has no cite key yet"
+          : "the argument file could not be read"
+    );
+  }
+}
+
+/**
+ * What a confirmation binds: the stored file as it is now, and the folder it lives in (the Work's cite key): the same
+ * bytes under another key, a folder copied or moved to a new key, are another object and the card expires.
+ */
 export function describeArgumentTarget(
   deps: ArgumentOpDeps,
   workId: string
@@ -223,14 +239,14 @@ export function describeArgumentTarget(
 } | null {
   const loaded = loadForTool(deps, workId);
   if (loaded.kind === "no_work") return null;
-  if (loaded.kind === "library_error") throw new Error("the library could not be read");
-  if (loaded.kind === "no_key") throw new Error("the Work has no cite key yet");
-  if (loaded.kind === "unreadable") throw new Error("the argument file could not be read");
+  if (loaded.kind === "library_error") throw new TargetUnreadable("library");
+  if (loaded.kind === "no_key") throw new TargetUnreadable("cite_key");
+  if (loaded.kind === "unreadable") throw new TargetUnreadable("argument_file");
   return {
     fingerprint: loaded.fingerprint,
     label: loaded.work.title,
     size: sizeOf(loaded.file),
-    objectDigest: digest({ fingerprint: loaded.fingerprint }),
+    objectDigest: digest({ fingerprint: loaded.fingerprint, key: loaded.key }),
     citations: deps.citations?.(workId) ?? { state: "unknown" },
   };
 }
@@ -730,7 +746,9 @@ export type ToolRejection =
   /** The file the caller proposes names another paper than the Work's cite key. */
   | { code: "paper_id_mismatch"; expected: string; got: string }
   /** The stored file names another paper than the Work's cite key: only a replacement (which sets it) can fix it. */
-  | { code: "stored_paper_id"; expected: string; got: string };
+  | { code: "stored_paper_id"; expected: string; got: string }
+  /** A clear of such a file: it may belong to another folder, so it is reported and left where it is. */
+  | { code: "stored_paper_id_clear"; expected: string; got: string };
 
 /** A readable sentence for a refused edit (the model reads it; the page words its own). */
 function reject(rejection: ToolRejection): {
@@ -767,6 +785,11 @@ function reject(rejection: ToolRejection): {
       return {
         status: "rejected",
         detail: `the stored file's paper.id is ${JSON.stringify(rejection.got)}, not this Work's cite key ${JSON.stringify(rejection.expected)}, so the workbench will not save an edit of it; replace the file (replace sets paper.id) or fix paper.id by hand; nothing was written`,
+      };
+    case "stored_paper_id_clear":
+      return {
+        status: "rejected",
+        detail: `the stored file's paper.id is ${JSON.stringify(rejection.got)}, not this Work's cite key ${JSON.stringify(rejection.expected)}: it may be another paper's file (a folder copied or moved), so the workbench will not delete it; tell the user; nothing was removed`,
       };
     case "invalid":
       return {
@@ -858,6 +881,8 @@ export async function writeFile<T extends object>(
       const removed = await deps.lock.run(() => {
         const resolved = workKeyOf(deps, workId)();
         if (!("key" in resolved)) return resolved;
+        // The Work's folder moved to another cite key since the file was read: it is not the file the caller saw.
+        if (resolved.key !== loaded.key) return { conflict: { fingerprint: null } };
         return removeArgumentFile(deps.dataDir, resolved.key, loaded.fingerprint);
       });
       if ("removed" in removed) {
@@ -1350,13 +1375,53 @@ export function workbenchFindings(key: string, file: SharedArgumentFile): Argume
   return found;
 }
 
-/** The script's own line when it cannot read or parse `reading.json`: it stops before any graph rule. */
-const READING_STOP = /reading\.json: (?:cannot read|not valid JSON)/;
+/**
+ * What the script's own output proves about whether its graph rules (cycles, Ends, paths) ran. `library check` returns
+ * the problems of the first stage that has any: the schema, then ids and edges, then `reading.json`, and only a paper
+ * that passed all of those reaches the graph rules; a paper that fails there reports only graph-rule lines. So: exit 0
+ * means they ran; a failure whose every line is `error: <folder>: ` followed by a fixed graph-rule opening means they
+ * ran; a failure with a line of the other kind stopped earlier (`partial`, naming that line); no such line at all
+ * (a crash, a usage error), a timeout or an interruption proves nothing (`not_run`). The decision reads only the line
+ * start (the folder prefix this call passed, then the fixed words), never text a user wrote: a card string in
+ * `reading.json` can add lines of the other kind, which only moves the answer towards `partial`, never to `ran`.
+ */
+const GRAPH_RULE_LINE: readonly RegExp[] = [
+  /^argument\.json: circular dependency through /,
+  /^argument\.json: nothing uses /,
+  /^argument\.json: [A-Za-z0-9_.:-]+ has no path to an End, and no Audit Note names it$/,
+];
+
+type GraphRulesVerdict =
+  | { graphRules: "ran" }
+  | { graphRules: "partial"; blocker: string }
+  | { graphRules: "not_run"; why: "crash" };
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function graphRulesVerdict(
+  ran: { status: "ok" | "failed"; stderr: string },
+  folder: string
+): GraphRulesVerdict {
+  if (ran.status === "ok") return { graphRules: "ran" };
+  const prefix = `error: ${folder}: `;
+  // Two shapes carry a finding: `<folder>: <problem>` (what `checkPaper` returns) and `<folder>/<file>: cannot read (...)`
+  // or `: not valid JSON` (`readJson`, before `checkPaper` is reached). Anything else is not a finding of the check.
+  const fileFailure = new RegExp(
+    `^error: ${escapeRegExp(folder)}/(?:argument|reading)\\.json: (?:cannot read \\(|not valid JSON$)`
+  );
+  const lines = ran.stderr.split("\n").filter((l) => l.startsWith("error: "));
+  if (lines.length === 0 || lines.some((l) => !l.startsWith(prefix) && !fileFailure.test(l)))
+    return { graphRules: "not_run", why: "crash" };
+  const blocker = lines
+    .map((l) => (l.startsWith(prefix) ? l.slice(prefix.length) : l.slice("error: ".length)))
+    .find((rest) => !GRAPH_RULE_LINE.some((re) => re.test(rest)));
+  return blocker === undefined ? { graphRules: "ran" } : { graphRules: "partial", blocker };
+}
 
 /**
  * `argument check`: the bundled `library check` on the Work's folder (its `error:` and `warning:` lines as findings) plus
  * the workbench's own findings. Nothing is saved. Without a runner only the workbench's findings come back, and the note
- * says that the script did not run.
+ * says that the script did not run. `graphRules` is `ran` only when the script is known to have reached its graph rules.
  */
 export async function checkAnswer(
   deps: ArgumentOpDeps,
@@ -1368,9 +1433,7 @@ export async function checkAnswer(
   const { file, key } = loaded;
   const findings: ArgumentFinding[] = [];
   let note: string;
-  // Whether the script's graph rules (cycles, Ends, paths, Audit Notes) ran at all: it reads `reading.json` first and
-  // stops there when it cannot, so a folder without one gets the read error and no rule.
-  let graphRules: "ran" | "not_run" = "not_run";
+  let graphRules: "ran" | "partial" | "not_run" = "not_run";
   if (!file) {
     findings.push({
       severity: "error",
@@ -1382,36 +1445,48 @@ export async function checkAnswer(
   } else {
     findings.push(...workbenchFindings(key, file));
     const folder = argumentFolderPath(deps.dataDir, key);
-    const ran = deps.sci
-      ? await runSciOperation(
-          deps.sci,
-          "run_script",
-          { script: "library", command: "check", args: [folder] },
-          signal
-        )
-      : null;
-    if (ran && (ran.status === "ok" || ran.status === "failed")) {
-      findings.push(...parseCheckOutput(ran.stdout, ran.stderr, folder, file));
-      const unparsed =
-        ran.status === "failed" &&
-        !findings.some((f) => f.source === "library_check" && f.severity === "error");
-      const readingState = loaded.state.reading.state;
-      const stoppedAtReading =
-        readingState === "absent" || readingState === "unreadable" || READING_STOP.test(ran.stderr);
-      graphRules =
-        stoppedAtReading || (ran.status === "failed" && ran.timedOut) ? "not_run" : "ran";
-      note = unparsed
-        ? "library check failed without an error line it could be read from; run it with the sci tool to see its output."
-        : "Findings are computed now and never saved; fix the cards or write an Audit Note (write_reading) for a finding that is the paper's own logic.";
-      if (stoppedAtReading)
-        note = `The graph rules did not run: library check reads reading.json first and ${
-          readingState === "absent" ? "this Work has none" : "it could not be read"
-        }, so it stopped there; only the findings listed (the read error and the workbench's own) are all there is. Write a reading.json with write_reading (the paper's title is enough), then check again. Nothing was created.`;
-      else if (ran.status === "failed" && ran.timedOut)
-        note = "library check timed out; the findings are incomplete.";
+    const readingState = loaded.state.reading.state;
+    if (readingState === "unreadable") {
+      // Not handed to the script: it would read the same path and could block on it. The workbench has said why.
+      findings.push({
+        severity: "error",
+        source: "workbench",
+        message: `reading.json exists but cannot be read (${(loaded.state.reading as { code: string }).code})`,
+        cards: [],
+      });
+      note =
+        "The graph rules did not run: reading.json exists but cannot be read, so library check was not started. Tell the user; nothing was changed.";
     } else {
-      note = `library check did not run (${ran ? ran.status : "no script runner here"}); only the workbench's own findings are listed.`;
+      const ran = deps.sci
+        ? await runSciOperation(
+            deps.sci,
+            "run_script",
+            { script: "library", command: "check", args: [folder] },
+            signal
+          )
+        : null;
+      if (ran && (ran.status === "ok" || ran.status === "failed")) {
+        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, folder, file));
+        const verdict = graphRulesVerdict({ status: ran.status, stderr: ran.stderr }, folder);
+        graphRules = verdict.graphRules;
+        if (verdict.graphRules === "ran")
+          note =
+            "Findings are computed now and never saved; fix the cards or write an Audit Note (write_reading) for a finding that is the paper's logic. The graph rules ran: the list is the whole result.";
+        else if (verdict.graphRules === "partial")
+          note = `The graph rules did not run: library check stopped at an earlier finding (${head(verdict.blocker, 160)}) and reports nothing of cycles, Ends or paths until it is fixed; the list is not a clean result. ${readingState === "absent" ? "This Work has no reading.json: write one with write_reading (the paper's title is enough). " : ""}Fix the finding (a card id that does not exist, an empty title, a dangling or repeated edge, or a reading.json that is not the expected shape: write_reading), then check again.`;
+        else
+          note =
+            "library check failed without an error line it could be read from, so it is not known whether the graph rules ran: the list is not a result. Run it with the sci tool to see its output.";
+      } else if (ran && (ran.status === "timeout" || ran.status === "interrupted")) {
+        // What the script printed before it was stopped is kept; none of it proves the graph rules ran.
+        findings.push(...parseCheckOutput(ran.stdout, ran.stderr, folder, file));
+        note = `The graph rules did not run to the end: library check ${ran.status === "timeout" ? "timed out" : "was interrupted"}; the findings listed are what it printed before that (they may be incomplete).`;
+      } else {
+        note = `library check did not run (${ran ? ran.status : "no script runner here"}); only the workbench's own findings are listed. The graph rules did not run.`;
+      }
     }
+    if (findings.some((f) => f.source === "library_check" || f.source === "workbench"))
+      note = `${note} ${UNTRUSTED}`;
   }
   return {
     status: "ok",
@@ -1425,7 +1500,7 @@ export async function checkAnswer(
         errors: findings.filter((f) => f.severity === "error").length,
         warnings: findings.filter((f) => f.severity === "warning").length,
       },
-      /** `not_run`: the script's graph rules did not run (no script, no argument file, no readable reading.json, a timeout). */
+      /** Only `ran` says the graph rules (cycles, Ends, paths) were checked; `partial` and `not_run` say they were not. */
       graphRules,
       note,
     },
@@ -1641,8 +1716,20 @@ export async function writeReadingAnswer(
       payload: { ok: true, status: "ok", fingerprint: outcome.saved.fingerprint },
     };
   } catch (error) {
-    if (error instanceof ArgumentLibraryFileError)
+    if (error instanceof ArgumentLibraryFileError) {
+      // Which file it is matters: the model must not go and look at argument.json for a reading.json problem.
+      if (error.kind === "corrupt")
+        return {
+          status: "error",
+          label: loaded.work.title,
+          payload: {
+            ok: false,
+            status: "error",
+            detail: `the Work's reading.json exists but cannot be used (${error.problem.reason}); it is not an empty file and nothing was written. Tell the user; do not try to work around it`,
+          },
+        };
       return unavailableAnswer({ kind: "unreadable", problem: error.kind });
+    }
     return {
       status: "unknown",
       payload: {
@@ -2060,6 +2147,18 @@ export function argumentReplaceOperation(
           };
         proposed = built.file;
       } else if (!loaded.file) return { kind: "answer", answer: { kind: "already_empty" } };
+      else if (loaded.file.paper.id !== loaded.key)
+        return {
+          kind: "answer",
+          answer: {
+            kind: "refused",
+            rejection: {
+              code: "stored_paper_id_clear",
+              expected: loaded.key,
+              got: loaded.file.paper.id,
+            },
+          },
+        };
       if (!loaded.file)
         return {
           kind: "direct",

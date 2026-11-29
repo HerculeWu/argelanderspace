@@ -279,7 +279,7 @@ export function operationCliPath(op: OperationDef): [string, string] {
 /**
  * The drift problems of one guide (empty = none): commands that do not exist, operation ids that are not in the
  * catalog, and a line that names exactly one operation next to the command of a different operation. (Other commands
- * on the line, such as the older `search` or `argument get` beside `library.read` or `argument.read`, are fine.)
+ * on the line, such as the older `search` or `pdf-path` beside `library.read` or `argument.read`, are fine.)
  */
 export function checkSkillGuide(program: Command, markdown: string): string[] {
   const problems: string[] = [];

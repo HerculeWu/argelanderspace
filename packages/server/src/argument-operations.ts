@@ -38,6 +38,7 @@ import {
   readPayload,
   refusedAnswer,
   replacedAnswer,
+  TargetUnreadable,
   unavailableAnswer,
   writeReadingAnswer,
 } from "./copilot-argument-tool.js";
@@ -197,6 +198,17 @@ export async function runArgumentEdit(
   }
 }
 
+/** Which object a card could not be checked for, from the error the shared sequence carries. */
+function targetObject(cause: unknown): string {
+  if (cause instanceof TargetUnreadable)
+    return cause.object === "library"
+      ? "the library"
+      : cause.object === "cite_key"
+        ? "the Work's cite key (it has none yet, so no argument folder)"
+        : "the Work's argument file";
+  return "the argument file";
+}
+
 /** What an answer of `argument.replace` / `argument.clear` without a write is, as the command prints it. */
 function replaceAnswer(answer: ReplaceAnswer): unknown {
   switch (answer.kind) {
@@ -212,15 +224,14 @@ function replaceAnswer(answer: ReplaceAnswer): unknown {
       return {
         ok: false,
         status: "error",
-        detail: "the argument file could not be checked; nothing was written",
+        detail: `${targetObject(answer.cause)} could not be checked; nothing was written`,
       };
     case "recheck_failed":
       // After the click the file could not be read or no longer fits the schema: a system error, never "it changed".
       return {
         ok: false,
         status: "error",
-        detail:
-          "the argument file could not be read or no longer fits the argument schema when the card was approved; nothing was written. Tell the user",
+        detail: `${targetObject(answer.cause)} could not be read, or no longer fits what it must, when the card was approved; nothing was written. Tell the user`,
       };
     case "changed":
       return GRAPH_CHANGED_ANSWER;
