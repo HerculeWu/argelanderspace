@@ -12,7 +12,7 @@
  * record, the layout example of `progress-format.md` and 25-odd odd variants, and compares every card and field. A change
  * to upstream's parsing shows up there as a red case, at the next sync of `sci-skills/`.
  *
- * Two readings are ours, taken from `progress-format.md`'s words on **Decided**: an item that ENDS in `→ open` is not yet
+ * Two readings are ours, taken from `progress-format.md`'s words on **Decided**: an item that carries `→ open` (also `->`, any case, text after it) is not yet
  * decided, and the go is the item `go — user, <date>…` (lower case `go`, then a dash and `user`): a decision whose words only
  * begin with "Go" is not the go. Nothing is written: this is a reader.
  */
@@ -31,7 +31,12 @@ import {
 const TITLE = /^# Progress · .+ · round \d+$/;
 const CARD_HEADING = /^### (\S+) · (.*)$/;
 const SECTIONS = ["## Verifications", "## Conjectures", "## Log"] as const;
-const OPEN_ITEM = /→\s*open\s*$/;
+/**
+ * An item that is not decided: `→ open` anywhere in it, also `-> open`, in any case, followed by a full stop, a
+ * parenthesis (`→ open (asked 2026-11-21)`) or more text. A mark that is not recognised would read as "decided" and hide an
+ * item from the user, so the reading is wide: `→ open-ended` is the only word that is not the marker.
+ */
+const OPEN_ITEM = /(?:→|->)\s*open(?![\p{L}\p{N}_-])/iu;
 const GO_ITEM = /^go\s+—\s+user\b/;
 
 const normalize = (text: string): string => text.replace(/\s+/g, " ").trim();

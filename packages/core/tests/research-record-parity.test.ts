@@ -254,8 +254,11 @@ describe("go and → open, as progress-format.md writes them", () => {
     ["go with 8 seeds instead of 10 — user, 2026-10-16", { go: false, open: false }],
     ["going to need 30 runs — user, 2026-10-16", { go: false, open: false }],
     ["k = 10 seeds. — user, 2026-10-16", { go: false, open: false }],
-    // the → open marker has to END the line
-    ["storage → open, then decided — user, 2026-10-16", { go: false, open: false }],
+    // a mid-line marker still counts as open: reading a marker as "decided" would hide an item from the user
+    ["storage → open, then decided — user, 2026-10-16", { go: false, open: true }],
+    ["✗ storage → open.", { go: false, open: true }],
+    ["✗ storage -> Open (asked 2026-11-21)", { go: false, open: true }],
+    ["use an open-ended sweep — user, 2026-10-16", { go: false, open: false }],
   ])("%s", (item, expected) => {
     expect(decided(item)).toMatchObject(expected);
   });

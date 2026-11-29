@@ -221,7 +221,7 @@ describe("what waits on the user", () => {
       ],
       for_user: ["k = 10 seeds", "which snapshots to keep"],
     };
-    // "the V2 profile" is another Verification's output: that work, not the user, is what it waits on
+    // "the V2 profile" is another Verification's output: listed, marked `waitingOn: ["V2"]`
     // the record has no Decided lines at all: everything the card asks of the user waits, and then the go
     const fresh = parseProgressRecord(
       [
@@ -249,6 +249,15 @@ describe("what waits on the user", () => {
         verification: "V1",
         text: "a storage allocation for 30 runs",
         source: "need",
+      },
+      // a Need that names another Verification is listed all the same, marked with what it may wait on
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "the V2 profile",
+        source: "need",
+        waitingOn: ["V2"],
       },
       { type: "go", group: 1, verification: "V1" },
     ]);
@@ -280,6 +289,14 @@ describe("what waits on the user", () => {
         verification: "V1",
         text: "which snapshots to keep",
         source: "for_user",
+      },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V1",
+        text: "the V2 profile",
+        source: "need",
+        waitingOn: ["V2"],
       },
       { type: "go", group: 1, verification: "V1" },
     ]);

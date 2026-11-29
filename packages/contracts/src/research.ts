@@ -226,6 +226,8 @@ export const WaitingItemSchema = z.discriminatedUnion("type", [
        * `for_user` list or an unmet `needs` item that the record does not speak of yet.
        */
       source: z.enum(["record", "for_user", "need"]).optional(),
+      /** A Need that names other Verifications of the round (`V2`): the item is listed and says it may wait on them. */
+      waitingOn: z.array(z.string()).optional(),
     })
     .strict(),
   z.object({ type: z.literal("go"), group: z.literal(1), verification: z.string() }).strict(),
