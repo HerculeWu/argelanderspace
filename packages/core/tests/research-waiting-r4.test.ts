@@ -178,7 +178,7 @@ describe("a Decided line with a continuation is not parsed, and says so", () => 
     expect(d[0]?.continuation).toEqual(["→ open"]);
     expect(d[1]?.continuation).toBeUndefined();
   });
-  it("a go line with a continuation is still the go but asks to be checked", () => {
+  it("a go line with a continuation is not read to its end: the go stays listed and a check is added", () => {
     const out = run(block(`- go — user, 2026-11-22`, "  (revoked)"), []);
     expect(out.some((w) => w.type === "go")).toBe(true);
     expect(out.some((w) => w.type === "go_check")).toBe(true);

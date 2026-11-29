@@ -650,7 +650,8 @@ test("a reading larger than the room left is read in parts by the tool, never re
   // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 58376 -> 59370
   // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 59370 -> 59768
   // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 59768 -> 60137
-  model.contextWindow = 60_137;
+  // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 60137 -> 60365
+  model.contextWindow = 60_365;
   model.maxTokens = 1024;
   try {
     script = [() => read(), () => ({ text: "x" })];

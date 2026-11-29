@@ -432,7 +432,8 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Sci-skills-alignment ticket 12 added the proposal tool (description, parameter schema) and `research` to the switch_view enum: +1740 B. Measured 89321 (baseline 87581; ticket 06 adds its own delta in parallel).
   // Its second review: the page.research sentence in the base instruction and the `list` / `from` parameters (paging) of the tool: +696 B. Measured 90017; the ticket's total delta over the 87581 baseline is +2436 B.
   // Its third review: the read-only wording, `fingerprint`, `card = "goal"` and the paging words: +645 B. Measured 90662; the ticket's total delta over the 87581 baseline is +3081 B.
-  expect(footprint).toBeLessThan(90_662 + 300);
+  // Its fourth review: the proposal tool description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike: +400 B. Measured 91062; the ticket's total delta over the 87581 baseline is +3481 B.
+  expect(footprint).toBeLessThan(91_062 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 

@@ -11,26 +11,36 @@
  * line is free text, so similarity cannot tell; this module therefore stops trying to.
  *
  * 1. decisions holding a Verification: "For-the-user items, Needs ✗, go". Per Verification, in the proposal's card order:
- *    - every item under **Decided** that carries an open marker (`→ open`, also `-> open`, any case, a closing full stop or
- *      a parenthesis after it, or text after it), each on its own line of the list, never merged with a card item (an open
- *      line and a card item that look alike are both listed; a duplicate is the safe direction);
+ *    - every item under **Decided** that carries an open marker (`→ open`, also `-> open`, `⇒ open`, `= open`, `: open`,
+ *      any case, a closing full stop or a parenthesis after it, or text after it), each on its own line of the list, never
+ *      merged with a card item (an open line and a card item that look alike are both listed; a duplicate is the safe
+ *      direction);
  *    - every item of the card's `for_user` and every Need with `met: false`, ALWAYS, unless one **Decided** line corresponds
  *      to it LETTER FOR LETTER ({@link correspondsTo}). Only that moves an item out of the list. Whitespace at the ends and
  *      runs of whitespace are folded and the text is NFC-normalised; nothing else (no case folding, no substring, no word
- *      matching). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>` with an optional
- *      `: "<the user's words>"` and pointer after the date (the shape of `progress-format.md`'s examples), has no open
- *      marker, and is not the go. The signature is the first `— user, <YYYY-MM-DD>` (`–` is the same dash), at the place
- *      the decision ends: not inside an open quotation, and a `user:` or a `- user` mid-sentence is no signature. Ticket 13
- *      writes decisions in exactly this shape, so the exact reading is reachable;
+ *      matching). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>`, and after the
+ *      date nothing, or `: "<the user's words>"` and then pointers (the shapes of `progress-format.md`'s examples); the date
+ *      is a real calendar date; the decision is not empty and does not say "undecided" (`UNDECIDED_WORDS`, `?`);
+ *      the line has no open marker, is not the go and has no continuation line. The signature is the first
+ *      `— user, <YYYY-MM-DD>` (`–` is the same dash), at the place the decision ends: not inside an open quotation, and a
+ *      `user:` or a `- user` mid-sentence is no signature. Ticket 13 writes decisions in exactly this shape, so the exact
+ *      reading is reachable. **One line moves out at most one item: the longest** (by normalised text) of the items of the
+ *      Verification it corresponds to; equal texts are all moved. This reads the signature, not its truth: a line an agent
+ *      writes in this shape with the user's name moves the item out as well (contract 5: editing the record around the
+ *      operations is outside what the workbench guarantees);
+ *    - a Decided item followed by continuation lines (upstream's `listField` drops them; here they are kept on the item) is
+ *      not parsed further: it moves nothing out and is shown as a note on the items it matches (`maybeDecidedContinued`);
  *    - everything else stays listed. A line that is signed by the user, has no open marker and names the item (the item's
- *      words, in order, as whole words, case and punctuation folded) or whose decision words occur in exactly this item is
- *      shown as a NOTE on the still-listed item: `maybeDecided`, the line verbatim ("the record has a line that may have
- *      decided this one"). Two counts follow ({@link waitingCounts}): `open` (no such line) and `maybeDecided`;
+ *      words, in order, as whole words, case and punctuation folded; items shorter than 3 characters or of a single word are
+ *      not matched by name) or whose decision words occur in exactly this item is shown as a NOTE on the still-listed
+ *      item: `maybeDecided`, the line verbatim ("the record has a line that may have decided this one"; the item is STILL
+ *      undecided). Two counts follow ({@link waitingCounts}): `open` (no such line) and `maybeDecided`;
  *    - a Need that names another Verification of the round ("the V2 profile") is listed, marked `waitingOn: ["V2"]`
  *      ("waits on V2"): upstream has such a Verification `waiting · on: Vk`, but a Need may also be a real resource that
  *      the other Verification merely uses, and only a person can tell;
  *    - for a costly Verification that has not started, runs or waits: the go, when no `go — user, <date>` line gives it
- *      (the upstream shape only; a `go → open` line is the go listed as written). When the go line is there but the user's
+ *      (the upstream shape only, `go — user, <date>`; a `go → open` line is the go listed as written; a go line with a
+ *      continuation is not read to its end: the go stays listed and the check item below is added). When the go line is there but the user's
  *      own words in it read like a refusal (not yet, don't, wait, 先别, ...) a `go_check` item asks the user to check it:
  *      the line still counts as the go (upstream writes `go → open` when there is none), it is only a prompt;
  *    A cheap Verification needs no go but "its For-the-user items are still the user's", so its items stay here too.
