@@ -3206,7 +3206,7 @@
       "anchorMissingBody": "找不到这一步要指的位置。你可以自己做完这一步，再点「下一步」。",
       "anchorOffscreenTitle": "目标在当前视图之外",
       "anchorOffscreen": "滚动到该位置",
-      "requiresTitle": "先回到{{where}}",
+      "requiresTitle": "先回到{{gap}}{{where}}",
       "requiresBody": "这一步要在那里做。点「带我去」，教程会切过去。",
       "requiresBodyNoAction": "这一步要在那里做。",
       "modalYield": "关掉对话框后继续",
@@ -3441,7 +3441,7 @@
         },
         "link-native": {
           "title": "补上孤立的 Native",
-          "body": "点那张孤立的 Native 卡片，同样让新卡片使用它，角色 Grounds。检查显示 0 个问题；旁边可能还有几条「提示」，是对措辞的建议，教程不处理。",
+          "body": "点那张孤立的 Native 卡片，同样让新卡片使用它，角色 Grounds。检查显示 0 个问题，通过了。若旁边还出现「提示」，那只是对措辞的建议，教程不处理。",
           "waiting": "Native 被使用后自动前进"
         },
         "agent": {

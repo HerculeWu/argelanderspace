@@ -113,6 +113,16 @@ describe("opening, selecting and leaving the argument graph", () => {
     expect(q('[data-ui="argument-graph-view"]')).toBeNull();
   });
 
+  it("the Library page's own actions are refused while the graph is open, and the Library page is back when it closes", async () => {
+    await start();
+    await act_({ action: "open_argument_graph", workId: WORK });
+    await waitFor(() => expect(h.context?.argument?.phase).toBe("ready"));
+    expect(await act_({ action: "filter_library", query: "Paper" })).toEqual({ ok: false, detail: "unavailable" });
+    fireEvent.click(q('[data-ui="argument-return-to-library"]')!);
+    await waitFor(() => expect(h.context?.argument).toBeNull());
+    await waitFor(() => expect(h.context?.library).toBeTruthy());
+  });
+
   it("exit_argument_graph leaves the view and the Library page is back; with none open it is unavailable", async () => {
     await start();
     expect(await act_({ action: "exit_argument_graph" })).toEqual({ ok: false, detail: "unavailable" });

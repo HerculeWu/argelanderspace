@@ -3206,7 +3206,7 @@
       "anchorMissingBody": "The place this step points to cannot be found. You can do the step yourself, then click “Next”.",
       "anchorOffscreenTitle": "The target is outside the current view",
       "anchorOffscreen": "Scroll to it",
-      "requiresTitle": "First go back to {{where}}",
+      "requiresTitle": "First go back to {{where}}{{gap}}",
       "requiresBody": "This step happens there. Click “Take me there” and the tutorial switches to it.",
       "requiresBodyNoAction": "This step happens there.",
       "modalYield": "Continue after closing the dialog",
@@ -3441,7 +3441,7 @@
         },
         "link-native": {
           "title": "Link the orphan Native",
-          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check shows 0 problems; a few “notices” may remain beside it. They are suggestions about wording, and the tutorial leaves them.",
+          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check shows 0 problems and passes. Should it ever list “notices” beside that, they are only suggestions about wording; the tutorial leaves them.",
           "waiting": "Moves on once the Native is used"
         },
         "agent": {

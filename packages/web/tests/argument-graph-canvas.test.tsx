@@ -178,3 +178,130 @@ describe("ids are arbitrary strings", () => {
     expect(new Set([...container.querySelectorAll('[data-ui="argument-edge"]')].map((e) => e.getAttribute("data-ui-key"))).size).toBe(5);
   });
 });
+
+// ---- the old-format canvas cases that were not restored by the first pass (fix round 4) ------------------------------------ //
+describe("legend, zoom stack, titles, selection, relayout, empty graph, tooltip, focus", () => {
+  const one = (id: string, kind: SharedArgument["kind"] = "result", title = `T ${id}`): SharedArgument => ({ id, kind, title, claim: "c", grounds: [{ text: "g" }], warrant: "w", warrant_implicit: false, backing: "", qualifier: "", rebuttal: "", sources: [], cites: [], ...(kind === "end" ? { rank: "main" as const, sentence: "s", reader: "r" } : {}) });
+  const emptyFile = (): SharedArgumentFile => ({ version: 1, paper: { id: "k", title: "t" }, arguments: [], figures: [], edges: [] });
+
+  it("renders every card and edge, the legend with the six kinds and four roles, and the shared zoom stack", () => {
+    const { container } = renderCanvas(sharedFile());
+    expect(container.querySelectorAll('[data-ui="argument-node"]')).toHaveLength(6);
+    expect(container.querySelectorAll('[data-ui="argument-edge"]')).toHaveLength(7);
+    const legend = container.querySelector('[data-ui="graph-legend"]')!;
+    for (const word of ["Native", "End", "方法", "结果", "讨论", "Grounds", "Warrant", "Backing", "Rebuttal"]) expect(legend.textContent).toContain(word);
+    expect(container.querySelector('[data-ui="zoom-in"]')).toBeTruthy();
+    expect(container.querySelector('[data-ui="argument-canvas"]')).toBeTruthy();
+  });
+
+  it("shows at most two title lines per card", () => {
+    const file = sharedFile();
+    for (const a of file.arguments) a.title = `${a.title} with a rather long continuation that has to wrap onto lines and then be cut off somewhere`;
+    const { container } = renderCanvas(file);
+    const titles = container.querySelectorAll('[data-ui="argument-title"]');
+    expect(titles).toHaveLength(6);
+    for (const t of titles) expect(t.querySelectorAll("tspan").length).toBeLessThanOrEqual(2);
+  });
+
+  it("selects on click or Enter and reports a click on empty canvas as deselect", () => {
+    const onSelect = vi.fn();
+    const { container } = renderCanvas(sharedFile(), { onSelect });
+    const node = container.querySelector('[data-ui-key="m-sim"]')!;
+    fireEvent.pointerDown(node, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(node, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+    expect(onSelect).toHaveBeenLastCalledWith("m-sim");
+    const svg = container.querySelector("svg.cg-svg")!;
+    fireEvent.pointerDown(svg, { button: 0, pointerId: 1, clientX: 5, clientY: 5 });
+    fireEvent.pointerUp(svg, { button: 0, pointerId: 1, clientX: 5, clientY: 5 });
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+    fireEvent.keyDown(container.querySelector('[data-ui-key="d-mech"]')!, { key: "Enter" });
+    expect(onSelect).toHaveBeenLastCalledWith("d-mech");
+  });
+
+  it("recomputes the layout when the structure, a kind or a short title changes, and drops a drag with it; an equal file keeps the drag", () => {
+    const stash = {};
+    const g = sharedFile();
+    const view = (file: SharedArgumentFile) => <ArgumentGraphCanvas file={file} marks={NO_MARKS} selectedId={null} onSelect={() => {}} stash={stash} sceneKey="w1" />;
+    const { container, rerender } = render(view(g));
+    const tr = () => container.querySelector('[data-ui-key="m-sim"]')!.getAttribute("transform");
+    const before = tr();
+    const node = container.querySelector('[data-ui-key="m-sim"]')!;
+    fireEvent.pointerDown(node, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(container.querySelector("svg.cg-svg")!, { pointerId: 1, clientX: 160, clientY: 150 });
+    fireEvent.pointerUp(container.querySelector("svg.cg-svg")!, { button: 0, pointerId: 1, clientX: 160, clientY: 150 });
+    expect(tr()).not.toBe(before);
+    const dragged = tr();
+    rerender(view(structuredClone(g)));
+    expect(tr()).toBe(dragged);
+    const edited = structuredClone(g);
+    edited.arguments.find((a) => a.id === "m-sim")!.title = "A new short title";
+    rerender(view(edited));
+    expect(tr()).not.toBe(dragged);
+    expect(container.querySelector('[data-ui-key="m-sim"] [data-ui="argument-title"]')!.textContent).toBe("A new short title");
+    // a new card (structure) relayouts too
+    rerender(view({ ...edited, arguments: [...edited.arguments, one("r-new")] }));
+    expect(container.querySelectorAll('[data-ui="argument-node"]')).toHaveLength(7);
+  });
+
+  it("renders an empty graph without nodes and without throwing", () => {
+    const { container } = renderCanvas(emptyFile());
+    expect(container.querySelectorAll('[data-ui="argument-node"]')).toHaveLength(0);
+    expect(container.querySelector('[data-ui="graph-legend"]')).toBeTruthy();
+  });
+
+  it("names a card by title, kind and, when flagged, its finding; the hover tooltip carries no inline width", () => {
+    const { container } = renderCanvas(sharedFile(), { marks: { findings: new Map([["r-width", 1]]), drafts: new Set() } });
+    const name = (id: string) => container.querySelector(`[data-ui-key="${id}"]`)!.getAttribute("aria-label")!;
+    expect(name("r-width")).toContain("The tail widens with time");
+    expect(name("r-width")).toContain("结果");
+    expect(name("r-width")).toContain("有检查发现");
+    expect(name("n-prior")).not.toContain("有检查发现");
+    fireEvent.pointerMove(container.querySelector('[data-ui-key="r-width"] circle')!, { pointerId: 1, clientX: 50, clientY: 50 });
+    const tip = container.querySelector<HTMLElement>('[data-ui="argument-node-tooltip"]');
+    expect(tip).toBeTruthy();
+    expect(tip!.style.width).toBe("");
+    expect(tip!.textContent).toContain("The tail widens with time");
+  });
+
+  it("lights a card's neighbourhood on keyboard focus, like hover, and restores on blur", () => {
+    const { container } = renderCanvas(sharedFile());
+    const dim = (id: string) => container.querySelector(`[data-ui-key="${id}"]`)!.getAttribute("class")!.includes("dim");
+    expect([dim("d-mech"), dim("e-side")]).toEqual([false, false]);
+    fireEvent.focus(container.querySelector('[data-ui-key="d-mech"]')!);
+    expect(dim("d-mech")).toBe(false);
+    expect(dim("e-side")).toBe(true);
+    fireEvent.blur(container.querySelector('[data-ui-key="d-mech"]')!);
+    expect(dim("e-side")).toBe(false);
+  });
+
+  it("the selected card stays visible after a relayout, also after a manual zoom", () => {
+    const W = 1200;
+    const H = 700;
+    class SizedRO {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() {
+        this.cb([{ contentRect: { width: W, height: H } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", SizedRO);
+    const sel = "n-prior";
+    const g = sharedFile();
+    const stash: Record<string, unknown> = { view: { tx: 90, ty: H - 140, k: 2 }, auto: false };
+    const view = (file: SharedArgumentFile) => <ArgumentGraphCanvas file={file} marks={NO_MARKS} selectedId={sel} onSelect={() => {}} stash={stash} sceneKey="w1" />;
+    const { container, rerender } = render(view(g));
+    const screen = () => {
+      const k = container.querySelector(`[data-ui-key="${sel}"]`)!;
+      const [x, y] = k.getAttribute("transform")!.match(/-?[\d.]+/g)!.map(Number);
+      const v = container.querySelector("svg.cg-svg > g")!.getAttribute("transform")!.match(/-?[\d.]+/g)!.map(Number);
+      return { x: x! * v[2]! + v[0]!, y: y! * v[2]! + v[1]! };
+    };
+    const inside = (p: { x: number; y: number }) => p.x >= 64 - 1 && p.x <= W - 176 + 1 && p.y >= 70 && p.y <= H - 96 + 9;
+    expect(inside(screen())).toBe(true);
+    const wide = structuredClone(g);
+    for (const a of wide.arguments) if (a.id !== sel) a.title = "一个相当长的短标题文字用来撑开列宽一个相当长";
+    rerender(view(wide));
+    expect(inside(screen())).toBe(true);
+  });
+});

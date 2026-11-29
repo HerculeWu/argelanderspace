@@ -60,6 +60,8 @@ function tutorialCard(): Record<string, unknown> {
 /** The number of `error:` lines the check prints for the sample folder with `edit` applied (0 and exit 0: it passed). */
 function problems(edit: (f: File) => void): {
   errors: number;
+  /** `warning:` lines: the notices the chip lists beside the problems */
+  warnings: number;
   graphRulesRan: boolean;
   exit: number;
 } {
@@ -72,12 +74,13 @@ function problems(edit: (f: File) => void): {
   writeFileSync(join(dir, "p", "argument.json"), `${JSON.stringify(file, null, 2)}\n`);
   const run = spawnSync(process.execPath, [SCRIPT, "check", join(dir, "p")], { encoding: "utf8" });
   const errors = run.stderr.split("\n").filter((l) => l.startsWith("error: ")).length;
+  const warnings = run.stderr.split("\n").filter((l) => l.startsWith("warning: ")).length;
   // every error the script prints here is a graph-rule line (it only reaches them when the earlier stages pass)
   const graphRulesRan = run.stderr
     .split("\n")
     .filter((l) => l.startsWith("error: "))
     .every((l) => /: argument\.json: (nothing uses |circular|.* has no path)/.test(l));
-  return { errors, graphRulesRan, exit: run.status ?? -1 };
+  return { errors, warnings, graphRulesRan, exit: run.status ?? -1 };
 }
 
 describe("chapter 5's check counts are what the check reports", () => {
@@ -103,6 +106,10 @@ describe("chapter 5's check counts are what the check reports", () => {
     (name) => {
       const got = problems(steps[name]);
       expect(got.errors).toBe(expected[name]);
+      // the sample's wording gives the upstream check nothing to say about, so the chip at the end of the chapter is
+      // "Check passed", not "0 problems, 8 notes" (the Qualifier and Rebuttal items that were paraphrases, not quotations of
+      // the paper with a place, are not in the sample)
+      expect(got.warnings).toBe(0);
       expect(got.graphRulesRan).toBe(true);
       expect(got.exit).toBe(expected[name] === 0 ? 0 : 1);
     }
@@ -116,10 +123,7 @@ describe("chapter 5's check counts are what the check reports", () => {
       expect(number(t.audit.body)).toBe(expected.start);
       expect(number(t.create.body)).toBe(expected.afterNewCard);
       expect(number(t["link-end"].body)).toBe(expected.afterLinkEnd);
-      // 5.7 names 0 problems, not "check passed": with the problems gone the page also lists the notices the script
-      // prints about the sample's wording (8 in a real browser walk), so the chip does not read "Check passed".
       expect(number(t["link-native"].body)).toBe(expected.afterLinkNative);
-      expect(t["link-native"].body).not.toMatch(/Check passed|检查通过/);
     }
   );
 });

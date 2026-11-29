@@ -477,7 +477,8 @@ export function ArgumentGraphMode({
     const outcome = await writes.commit((f) => (f ? restoreCard(f, removed) : STALE), after);
     if (outcome.kind === "ok") {
       writes.notify("info", t("argument.edit.undone", { title: removed.card && "title" in removed.card ? removed.card.title : removed.card.id }));
-      if (removed.list === "argument") choose(removed.card.id);
+      // the restored card is shown, unless a form is open (typed or only opened): the person's form is not swapped for it
+      if (removed.list === "argument" && Object.keys(draftsRef.current).length === 0) choose(removed.card.id);
     } else if (outcome.kind === "conflict") writes.notify("danger", t("argument.edit.undoFailedChanged"), { ttl: 15000 });
     else writes.notify("danger", writes.failureText(outcome) ?? "");
   };

@@ -650,3 +650,77 @@ describe("fix round 4: the check script's findings are English", () => {
     expect(q(container, '[data-ui="argument-findings-english"]')).toBeNull();
   });
 });
+
+describe("fix round 4: old edit cases restored one by one", () => {
+  const edit = async (c: HTMLElement, id: string) => {
+    select(c, id);
+    await waitFor(() => expect(q(c, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(c, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(c, "argument-field-input", "claim")).not.toBeUndefined());
+  };
+  it("linking waits for the first save: a new card has its link buttons off, and says why", async () => {
+    const { container } = mount();
+    await ready(container);
+    fireEvent.click(q(container, '[data-ui="create-argument"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-detail"]')).not.toBeNull());
+    const links = ui(container, "add-argument-link") as HTMLButtonElement[];
+    expect(links.length).toBeGreaterThan(0);
+    for (const b of links) expect(b.disabled).toBe(true);
+  });
+
+  it("a card linked to the same other card in two roles has two distinguishable link rows and remove buttons", async () => {
+    const file = sharedFile();
+    file.edges.push({ from: "n-prior", to: "m-sim", role: "backing" });
+    srv.read = () => ({ status: 200, body: readOf(file) });
+    const { container } = mount();
+    await ready(container);
+    select(container, "m-sim");
+    await waitFor(() => expect(ui(container, "argument-link").length).toBeGreaterThan(0));
+    const rows = ui(container, "argument-link").filter((r) => r.getAttribute("data-ui-key")?.startsWith("n-prior"));
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.closest("[data-ui-key]") ?? r)).size).toBe(2);
+    const removes = ui(container, "remove-argument-link").filter((b) => b.getAttribute("data-ui-key")?.startsWith("n-prior"));
+    expect(removes.map((b) => b.getAttribute("data-ui-key")).sort()).toEqual(["n-prior:backing", "n-prior:grounds"]);
+    expect(new Set(removes.map((b) => b.getAttribute("aria-label"))).size).toBeGreaterThan(0);
+  });
+
+  it("Undo after a delete restores the card but never switches away from a form being edited", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="delete-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    await waitFor(() => expect(q(container, '[data-ui="argument-notice-action"]')).not.toBeNull());
+    await edit(container, "m-sim");
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "Typed while the notice is up." } });
+    fireEvent.click(q(container, '[data-ui="argument-notice-action"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(2));
+    expect(q(container, '[data-ui="argument-detail"]')!.getAttribute("data-ui-key")).toBe("m-sim");
+    expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("Typed while the notice is up.");
+  });
+
+  it("a clear the server refuses leaves the graph and says why in a notice; a clear over a typed draft keeps the draft", async () => {
+    const { container } = mount();
+    await ready(container);
+    await edit(container, "m-sim");
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "Typed, not saved." } });
+    const del = vi.mocked(fetch);
+    const original = del.getMockImplementation()!;
+    del.mockImplementation(async (input, init) => (String(input).includes("?expected_fingerprint=") && init?.method === "DELETE" ? new Response(JSON.stringify({ detail: "paper.id is not the cite key" }), { status: 400, headers: { "Content-Type": "application/json" } }) : original(input, init)));
+    fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
+    fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(ui(container, "argument-notice").some((n) => /paper\.id/.test(n.textContent ?? ""))).toBe(true));
+    expect(ui(container, "argument-node").length).toBeGreaterThan(0);
+    // and with the clear going through the typed draft is still there
+    del.mockImplementation(original);
+    fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
+    fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.dels).toEqual([FP]));
+    expect(q(container, '[data-ui="argument-draft-count"]')).not.toBeNull();
+  });
+});

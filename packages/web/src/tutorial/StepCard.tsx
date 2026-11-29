@@ -90,7 +90,7 @@ export interface StepCardProps {
 /** The floating step card of prototype B, beside its anchor or docked at the bottom right. */
 export function StepCard(props: StepCardProps) {
   const { chapter, step, dock, anchor, avoidLeft } = props;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const card = useRef<HTMLDivElement>(null);
   const docked = dock !== null;
 
@@ -156,7 +156,7 @@ export function StepCard(props: StepCardProps) {
   else if (dock?.kind === "requires") {
     const where = tk(t, `tutorial.ui.where.${dock.where}`, dock.whereValues);
     notice = (
-      <InlineMessage tone="info" uiId="tutorial-requires" title={t("tutorial.ui.requiresTitle", { where })}>
+      <InlineMessage tone="info" uiId="tutorial-requires" title={t("tutorial.ui.requiresTitle", { where, gap: i18n.language.startsWith("zh") && /^[A-Za-z0-9]/.test(where) ? " " : "" })}>
         {dock.canTake ? t("tutorial.ui.requiresBody") : t("tutorial.ui.requiresBodyNoAction")}
         {dock.canTake && (
           <div>

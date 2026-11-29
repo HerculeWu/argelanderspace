@@ -19,8 +19,8 @@
       "warrant": "候选成员铺满了理论预期的尾长，并且同时满足 CCP、模型自行与模型空间形态三重条件，就可以把它们当作潮汐尾全长的观测证据；尾上出现与模型位置一致的成团，就是 epicyclic overdensity 的候选。",
       "warrant_implicit": false,
       "backing": "",
-      "qualifier": "结论是「候选」：成员身份与 overdensity 都有待更精确的 Gaia 数据和化学标记、自转周期检验（5.4–5.6 节）。",
-      "rebuttal": "若真实的 Hyades 偏离平滑银河势中的模型（例如曾与大质量团块近距离相遇，模型 M4），依赖模型的选择会不完整（5.4 节）。",
+      "qualifier": "",
+      "rebuttal": "",
       "sources": [
         "Sect. 6",
         "Abstract"
@@ -87,7 +87,7 @@
       "warrant": "经观测约束的已发表 N 体模型可以给出尾长的理论预期。",
       "warrant_implicit": false,
       "backing": "",
-      "qualifier": "这些推出的量依赖所选的银河势。",
+      "qualifier": "",
       "rebuttal": "",
       "sources": [
         "1 Introduction，倒数第 3 段"
@@ -154,7 +154,7 @@
       "warrant": "同时满足 CCP、模型自行与模型空间形态三重条件的源，被场星偶然满足的概率低，可以当作尾部的候选成员。",
       "warrant_implicit": false,
       "backing": "",
-      "qualifier": "是候选成员：没有用到的径向速度与颜色—星等图只给出支持性证据（3.2 节）。",
+      "qualifier": "",
       "rebuttal": "",
       "sources": [
         "3.1 Hyades and tidal tail selection method",
