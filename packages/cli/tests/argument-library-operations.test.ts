@@ -221,7 +221,7 @@ test("without a workbench: members, links, notes, rebuild, lookups and reference
   expect(removal.status).toBe(1);
   expect(JSON.parse(removal.stdout)).toMatchObject({ ok: false, status: "workbench_required" });
   expect(links()).toBe(before);
-});
+}, 180_000); // a dozen CLI cold starts in a row: about 26 s unloaded, so the default 30 s leaves no room under load
 
 test("with a running workbench: the same read, and a removal is a card (approved 0, denied 3)", async () => {
   const { root, dataDir, run, links } = setup();
