@@ -16,6 +16,9 @@
  */
 import {
   type ArgumentImpact,
+  CARD_ID_PREFIX,
+  renameInReadingText,
+  type SharedArgumentFile,
   type CitationImpact,
   isSharedArgumentFile,
   type ReadingFile,
@@ -25,8 +28,11 @@ import {
 } from "@argelanderspace/contracts";
 import {
   type ArgumentFolderState,
+  type TwoFileWriteHooks,
+  argumentFingerprint,
   argumentFolderName,
   readArgumentFolder,
+  readReadingBytes,
   writeArgumentAndReading,
 } from "@argelanderspace/core";
 import type { WorkKey } from "./argument-library-actions.js";
@@ -136,10 +142,77 @@ export type RenameWriteOutcome =
   | { invalid: SharedArgumentProblem[] }
   | { invalidReading: string[] }
   | { paperIdMismatch: { expected: string; got: string } }
+  /** The renames the page named are not the ones the file makes (see {@link verifiedRenames}): nothing was written. */
+  | { renamesMismatch: { problem: string } }
   | { conflict: { fingerprint: string | null; reading?: string | null } }
+  /** The second step failed and the first was undone: both files are as they were. */
+  | {
+      rolledBack: {
+        reason: "reading_moved" | "write_failed";
+        code?: string;
+        fingerprint: string | null;
+        reading: string | null;
+      };
+    }
+  /** The second step failed and the first could not be undone: `argument.json` has the new ids, `reading.json` the old ones. */
+  | { partial: { code: string; fingerprint: string | null; reading: string | null } }
   | { gone: true }
   | { noKey: true }
   | { libraryUnreadable: true };
+
+const idPrefix = (id: string) => id.split("-")[0] ?? "";
+
+/**
+ * Whether the renames a request names are exactly renames this file makes over the stored one, judged by the server on the
+ * two files and nothing the client says: every `from` is a card of the stored file and not of the new one, every `to` a
+ * card of the new file and not of the stored one, the id prefix follows the kind on both sides and differs between them
+ * (a kind change and nothing else is what gives a card another id), no id is named twice, and the edges around `from` are
+ * the very edges around `to`. A rename that is not made by the file (the argument unchanged, a target that does not exist,
+ * a card that is not the one that moved) is `problem`, and the whole write is refused.
+ */
+export function verifiedRenames(
+  stored: SharedArgumentFile | null,
+  next: unknown,
+  claimed: ReadonlyMap<string, string>
+): { ok: true } | { ok: false; problem: string } {
+  if (claimed.size === 0) return { ok: true };
+  if (stored === null) return { ok: false, problem: "there is no stored file whose cards could be renamed" };
+  if (!isSharedArgumentFile(next)) return { ok: true }; // the write refuses it as a file anyway
+  const before = new Map(stored.arguments.map((a) => [a.id, a]));
+  const after = new Map(next.arguments.map((a) => [a.id, a]));
+  const beforeIds = new Set([...before.keys(), ...stored.figures.map((f) => f.id)]);
+  const afterIds = new Set([...after.keys(), ...next.figures.map((f) => f.id)]);
+  const edgeKey = (e: { from: string; to: string; role: string }, me: string, as: string) =>
+    JSON.stringify([e.from === me ? as : e.from, e.to === me ? as : e.to, e.role]);
+  const seen = new Set<string>();
+  for (const [from, to] of claimed) {
+    const oldCard = before.get(from);
+    const newCard = after.get(to);
+    if (!oldCard || afterIds.has(from))
+      return { ok: false, problem: `${from} is not a card this file renames` };
+    if (!newCard || beforeIds.has(to)) return { ok: false, problem: `${to} is not a new card of this file` };
+    if (seen.has(from) || seen.has(to)) return { ok: false, problem: `${from} / ${to} are named twice` };
+    seen.add(from);
+    seen.add(to);
+    if (
+      idPrefix(from) !== CARD_ID_PREFIX[oldCard.kind] ||
+      idPrefix(to) !== CARD_ID_PREFIX[newCard.kind] ||
+      oldCard.kind === newCard.kind
+    )
+      return { ok: false, problem: `${from} to ${to} is not a change of kind` };
+    const was = stored.edges
+      .filter((e) => e.from === from || e.to === from)
+      .map((e) => edgeKey(e, from, to))
+      .sort();
+    const is = next.edges
+      .filter((e) => e.from === to || e.to === to)
+      .map((e) => edgeKey(e, to, to))
+      .sort();
+    if (JSON.stringify(was) !== JSON.stringify(is))
+      return { ok: false, problem: `the edges of ${from} did not follow it to ${to}` };
+  }
+  return { ok: true };
+}
 
 /**
  * Write `value` as the Work's `argument.json` and carry the Work's `reading.json` along with the card renames, on both
@@ -153,8 +226,10 @@ export async function writeArgumentWithRenames(
   expectedFingerprint: string | null,
   renames: ReadonlyMap<string, string>,
   expectedReading: string | null,
-  onChanged: (key: string) => void
+  onChanged: (key: string) => void,
+  hooks?: TwoFileWriteHooks
 ): Promise<RenameWriteOutcome> {
+  let changedKey: string | null = null;
   const outcome = await lock.run((): RenameWriteOutcome => {
     const resolved = workKey();
     if (!("key" in resolved)) return resolved;
@@ -163,11 +238,20 @@ export async function writeArgumentWithRenames(
       return { paperIdMismatch: { expected: resolved.key, got: value.paper.id } };
     // an unreadable argument.json throws here, as in the generic write: the route answers 500 and nothing is touched
     const state: ArgumentFolderState = readArgumentFolder(dataDir, resolved.key);
+    const verdict = verifiedRenames(state.argument?.file ?? null, value, renames);
+    if (!verdict.ok) return { renamesMismatch: { problem: verdict.problem } };
     let readingValue: ReadingFile | null = null;
+    let readingText: string | undefined;
     let usable = state.reading.state === "ok";
     if (state.reading.state === "ok") {
       const renamed = renameInReading(state.reading.reading, renames);
       readingValue = renamed === state.reading.reading ? null : renamed;
+      if (readingValue !== null) {
+        // the file's own text with only the ids replaced; used only when it is the very bytes the state was read from
+        const bytes = readReadingBytes(dataDir, resolved.key);
+        if (bytes !== null && argumentFingerprint(bytes) === state.readingFingerprint)
+          readingText = renameInReadingText(bytes.toString("utf8"), renames) ?? undefined;
+      }
     }
     if (state.reading.state === "invalid" || state.reading.state === "unreadable") usable = false;
     const written = writeArgumentAndReading(
@@ -175,7 +259,14 @@ export async function writeArgumentWithRenames(
       resolved.key,
       value,
       expectedFingerprint,
-      readingValue === null ? null : { value: readingValue, expected: expectedReading }
+      readingValue === null
+        ? null
+        : {
+            value: readingValue,
+            expected: expectedReading,
+            ...(readingText !== undefined ? { text: readingText } : {}),
+          },
+      hooks
     );
     if ("saved" in written)
       return {
@@ -199,9 +290,14 @@ export async function writeArgumentWithRenames(
           readingFingerprint: written.unchanged.reading ?? state.readingFingerprint,
         },
       };
+    if ("partial" in written) {
+      changedKey = resolved.key;
+      return written;
+    }
     return written;
   });
   if ("saved" in outcome) onChanged(outcome.saved.key);
+  else if (changedKey !== null) onChanged(changedKey);
   return outcome;
 }
 

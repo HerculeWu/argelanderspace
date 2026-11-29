@@ -411,3 +411,131 @@ export function renameInReading(
     }));
   return next;
 }
+
+// ---- The same rename, written into the file's own text ------------------------------------------ //
+
+type JsonPath = (string | number)[];
+interface StringSpan {
+  path: JsonPath;
+  start: number;
+  end: number;
+}
+
+/** The byte-range of every string value of a JSON text with its path (object keys are not values); null when it is not JSON. */
+function stringValueSpans(text: string): StringSpan[] | null {
+  const spans: StringSpan[] = [];
+  let i = 0;
+  const ws = () => {
+    while (i < text.length && " \t\r\n".includes(text[i] as string)) i++;
+  };
+  const str = (): [number, number] | null => {
+    if (text[i] !== '"') return null;
+    const start = i++;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\") i += 2;
+      else if (ch === '"') return [start, ++i];
+      else i++;
+    }
+    return null;
+  };
+  const value = (path: JsonPath): boolean => {
+    ws();
+    const ch = text[i];
+    if (ch === '"') {
+      const r = str();
+      if (!r) return false;
+      spans.push({ path, start: r[0], end: r[1] });
+      return true;
+    }
+    if (ch === "{") {
+      i++;
+      ws();
+      if (text[i] === "}") return ++i > 0;
+      for (;;) {
+        ws();
+        const k = str();
+        if (!k) return false;
+        let key: string;
+        try {
+          key = JSON.parse(text.slice(k[0], k[1])) as string;
+        } catch {
+          return false;
+        }
+        ws();
+        if (text[i++] !== ":") return false;
+        if (!value([...path, key])) return false;
+        ws();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        return text[i++] === "}";
+      }
+    }
+    if (ch === "[") {
+      i++;
+      ws();
+      if (text[i] === "]") return ++i > 0;
+      for (let n = 0; ; n++) {
+        if (!value([...path, n])) return false;
+        ws();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        return text[i++] === "]";
+      }
+    }
+    const m = /^-?[0-9][0-9.eE+-]*|^true|^false|^null/.exec(text.slice(i));
+    if (!m) return false;
+    i += m[0].length;
+    return true;
+  };
+  if (!value([])) return null;
+  ws();
+  return i === text.length ? spans : null;
+}
+
+/**
+ * {@link renameInReading} applied to the file's own text: only the string literals that name an old id (an Audit Note's
+ * `cards` entry, a reference's `card`) are replaced; key order, unknown keys, whitespace and every other byte stay as they
+ * were. `null` when the text cannot be edited that way (not JSON, or the result does not parse to exactly what
+ * `renameInReading` makes), and the caller then serializes the value instead.
+ */
+export function renameInReadingText(
+  text: string,
+  renames: ReadonlyMap<string, string>
+): string | null {
+  const spans = stringValueSpans(text);
+  if (!spans) return null;
+  let parsed: ReadingFile;
+  try {
+    parsed = JSON.parse(text) as ReadingFile;
+  } catch {
+    return null;
+  }
+  const hits = spans.filter(
+    (s) =>
+      (s.path.length === 4 && s.path[0] === "audit" && s.path[2] === "cards") ||
+      (s.path.length === 3 && s.path[0] === "references" && s.path[2] === "card")
+  );
+  let out = text;
+  for (const s of [...hits].sort((a, b) => b.start - a.start)) {
+    let current: string;
+    try {
+      current = JSON.parse(text.slice(s.start, s.end)) as string;
+    } catch {
+      return null;
+    }
+    const to = renames.get(current);
+    if (to !== undefined) out = out.slice(0, s.start) + JSON.stringify(to) + out.slice(s.end);
+  }
+  try {
+    if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(renameInReading(parsed, renames)))
+      return null;
+  } catch {
+    return null;
+  }
+  return out;
+}

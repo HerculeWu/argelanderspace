@@ -1883,6 +1883,42 @@ export function createApp(deps: AppDeps): Hono {
       }
       if ("invalidReading" in outcome)
         return c.json({ detail: "the rewritten reading.json does not fit its shape" }, 400);
+      if ("renamesMismatch" in outcome)
+        return c.json(
+          {
+            detail: `the renames do not match what this file changes: ${outcome.renamesMismatch.problem}; nothing was written`,
+            renames_mismatch: true,
+          },
+          400
+        );
+      if ("rolledBack" in outcome) {
+        const r = outcome.rolledBack;
+        // the second file moved under the writer between the two steps: a conflict in every way, nothing is changed
+        if (r.reason === "reading_moved")
+          return c.json(
+            { detail: "fingerprint mismatch", fingerprint: r.fingerprint, reading: r.reading },
+            409
+          );
+        return c.json(
+          {
+            detail: `the write failed (${r.code ?? "error"}) and was undone: argument.json and reading.json are both as they were`,
+            rolled_back: true,
+            fingerprint: r.fingerprint,
+            reading_fingerprint: r.reading,
+          },
+          500
+        );
+      }
+      if ("partial" in outcome)
+        return c.json(
+          {
+            detail: `argument.json was saved with the new card ids but reading.json could not be updated (${outcome.partial.code}) and still names the old ones`,
+            partial: true,
+            fingerprint: outcome.partial.fingerprint,
+            reading_fingerprint: outcome.partial.reading,
+          },
+          500
+        );
       if ("paperIdMismatch" in outcome) {
         // The file names another paper than the Work's cite key: refused like a schema problem, nothing written.
         return c.json(
@@ -1930,6 +1966,34 @@ export function createApp(deps: AppDeps): Hono {
       gone: c.req.queries("gone") ?? [],
       renamed: c.req.queries("renamed") ?? [],
     });
+    if (!answered.ok) {
+      const e = detail(answered.detail, answered.status);
+      return c.json(e.body, e.status);
+    }
+    return c.json(answered.impact);
+  });
+
+  // The same answer for a long list of ids (the page's clear names every card: a query string would be too long for a big
+  // graph): the ids come in the JSON body.
+  app.post("/api/works/:workId/argument/impact", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const body: unknown = await c.req.json().catch(() => null);
+    const ids = (v: unknown): string[] | null =>
+      v === undefined
+        ? []
+        : Array.isArray(v) && v.every((x) => typeof x === "string" && x.length <= 500)
+          ? (v as string[])
+          : null;
+    const input = (body ?? {}) as { gone?: unknown; renamed?: unknown };
+    const gone = ids(input.gone);
+    const renamed = ids(input.renamed);
+    if (gone === null || renamed === null) {
+      const e = detail('request body must be {"gone": string[], "renamed": string[]}', 400);
+      return c.json(e.body, e.status);
+    }
+    const parsed = { data: { gone, renamed } };
+    const answered = argumentImpact(argumentOps, workId, parsed.data);
     if (!answered.ok) {
       const e = detail(answered.detail, answered.status);
       return c.json(e.body, e.status);

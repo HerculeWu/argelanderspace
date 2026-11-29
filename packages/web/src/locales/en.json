@@ -2539,6 +2539,8 @@
       "writeConflict": "The argument graph was updated elsewhere, so this change was not written; the latest version has been loaded. Please try again.",
       "writeNotFound": "This work cannot be found; the change was not written.",
       "writeCorrupt": "The argument graph file cannot be read; the change was not written.",
+      "writeRolledBack": "Saving failed: neither file (argument.json, reading.json) was changed. Your edit is still in the form; try again.",
+      "writePartial": "The graph was saved with the new card ids, but reading.json could not follow and still names the old ones. The page shows what is on disk now; point the Audit Notes and reference entries of reading.json at the new ids, or the check will not agree.",
       "writeUnreachable": "Cannot reach the workbench service; the change was not written.",
       "writeError": "The service answered unexpectedly; the change was not written.",
       "invalidIntro": "The graph is not valid and was not saved: ",
@@ -2603,7 +2605,8 @@
         "readingFollows": "{{notes}} and {{references}} in this paper's reading.json follow the new id with this save.",
         "referenceEntries_one": "{{count}} reference entry",
         "referenceEntries_other": "{{count}} reference entries",
-        "readingUnusable": "This paper's reading.json cannot be read or does not fit its shape, so it was left as it is; whatever it names is not updated.",
+        "readingUnusable": "This paper's reading.json cannot be read or does not fit its shape, so it may hold Audit Notes or reference entries that name this card; it will not be rewritten when you save.",
+        "changed": "Something changed after the numbers above were shown, and they are updated. Please confirm once more.",
         "readingLeft": "Saved. This paper's reading.json cannot be read, so it was not updated: its notes may name the old id."
       },
       "clear": {

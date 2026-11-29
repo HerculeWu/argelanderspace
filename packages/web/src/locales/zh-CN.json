@@ -2539,6 +2539,8 @@
       "writeConflict": "论证图已在别处更新，这次改动没有写入；已为你重新载入最新内容，请再试一次。",
       "writeNotFound": "找不到这篇文献，改动没有写入。",
       "writeCorrupt": "论证图文件无法读取，改动没有写入。",
+      "writeRolledBack": "保存失败：两个文件（argument.json 与 reading.json）都没有被改动。你的改动还在表单里，可以再试一次。",
+      "writePartial": "论证图已按新 id 保存，但 reading.json 没能同步更新，仍指着旧 id。页面显示的是磁盘上现在的内容；请让 reading.json 里的 Audit Note 和参考文献条目改指新 id，之后检查才会一致。",
       "writeUnreachable": "无法连接到工作台服务，改动没有写入。",
       "writeError": "服务返回了意外的结果，改动没有写入。",
       "invalidIntro": "这张图不符合要求，没有保存：",
@@ -2603,7 +2605,8 @@
         "readingFollows": "本论文 reading.json 里的 {{notes}}、{{references}}会随这次保存改指新 id。",
         "referenceEntries_one": "{{count}} 条参考文献条目",
         "referenceEntries_other": "{{count}} 条参考文献条目",
-        "readingUnusable": "本论文的 reading.json 读不了或不合格式，所以保持原样；它里面点名的卡不会被更新。",
+        "readingUnusable": "本论文的 reading.json 读不了或不合格式，里面可能有指向这张卡的 Audit Note 或参考文献条目；保存后它不会被改写。",
+        "changed": "你看到上面的数目之后，有新的变化，数目已更新。请再确认一次。",
         "readingLeft": "已保存。本论文的 reading.json 读不了，所以没有更新：里面的提示可能还指着旧 id。"
       },
       "clear": {

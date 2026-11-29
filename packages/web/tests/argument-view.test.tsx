@@ -31,7 +31,11 @@ const FP2 = "b".repeat(64);
 const FP3 = "c".repeat(64);
 
 type Reply = { status: number; body: unknown };
-/** What `GET .../argument/impact` answers when nothing outside the card names it. */
+const impactQuery = (init: RequestInit | undefined): string => {
+  const b = JSON.parse(String(init?.body ?? "{}")) as { gone?: string[]; renamed?: string[] };
+  return [...(b.gone ?? []).map((id) => `gone=${id}`), ...(b.renamed ?? []).map((id) => `renamed=${id}`)].join("&");
+};
+/** What `POST .../argument/impact` answers when nothing outside the card names it. */
 const ZERO_IMPACT = { fingerprint: FP, gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } };
 /** What the stubbed server answers. Tests replace the members they care about. */
 const srv = {
@@ -83,7 +87,7 @@ beforeEach(() => {
       } else if (url.startsWith(`${base}?expected_fingerprint=`) && init?.method === "DELETE") {
         srv.dels.push(decodeURIComponent(url.split("=")[1] ?? ""));
         reply = srv.del();
-      } else if (url.startsWith(`${base}/impact?`)) reply = srv.impact(url.split("?")[1] ?? "");
+      } else if (url === `${base}/impact` && init?.method === "POST") reply = srv.impact(impactQuery(init));
       else if (url === `${base}/legacy`) reply = srv.legacy();
       else if (url === `${base}/check`) reply = srv.check();
       else if (url === `/api/paper/${DOC}/ir`) reply = { status: 200, body: IR };

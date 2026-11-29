@@ -18,6 +18,10 @@ export type CommitOutcome<T extends object = Record<never, never>> =
   | { kind: "not-found" }
   | { kind: "unusable" }
   | { kind: "corrupt" }
+  /** The second file (reading.json) could not be written and the first was undone: both files are as they were. */
+  | { kind: "rolled-back" }
+  /** `argument.json` was saved with the new ids, `reading.json` could not follow and still names the old ones. `file` is what was written; the fingerprints are what the two files hold now. */
+  | { kind: "partial"; file: SharedArgumentFile; fingerprint: string | null; readingFingerprint: string | null }
   | { kind: "error"; unreachable: boolean };
 
 /**
@@ -55,5 +59,7 @@ export async function commitArgumentEdit<T extends object = Record<never, never>
   const renames = (extra as { renames?: CardRename[] }).renames ?? [];
   const written = await putArgumentFile(workId, next, base.fingerprint, renames.length > 0 ? { renames, expectedReadingFingerprint: base.readingFingerprint ?? null } : undefined);
   if (written.kind === "ok") return { kind: "ok", file: next, fingerprint: written.fingerprint, ...(written.reading ? { reading: written.reading } : {}), ...(written.readingFingerprint !== undefined ? { readingFingerprint: written.readingFingerprint } : {}), ...(extra as unknown as T) };
+  if (written.kind === "partial") return { kind: "partial", file: next, fingerprint: written.fingerprint, readingFingerprint: written.readingFingerprint };
+  if (written.kind === "rolled-back") return { kind: "rolled-back" };
   return written;
 }

@@ -27,6 +27,10 @@ const FP2 = "b".repeat(64);
 
 type Reply = { status: number; body: unknown };
 const dangling = { notes: 0, references: 0 };
+const impactQuery = (init: RequestInit | undefined): string => {
+  const b = JSON.parse(String(init?.body ?? "{}")) as { gone?: string[]; renamed?: string[] };
+  return [...(b.gone ?? []).map((id) => `gone=${id}`), ...(b.renamed ?? []).map((id) => `renamed=${id}`)].join("&");
+};
 const impactOf = (over: Record<string, unknown> = {}) => ({ fingerprint: FP, gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling, rewritten: dangling }, ...over });
 const srv = {
   read: (): Reply => ({ status: 200, body: readOf(sharedFile()) }),
@@ -65,8 +69,8 @@ beforeEach(() => {
       } else if (url.startsWith(`${base}?expected_fingerprint=`) && method === "DELETE") {
         srv.dels.push(url.split("=")[1] ?? "");
         reply = { status: 200, body: { fingerprint: null, changed: true } };
-      } else if (url.startsWith(`${base}/impact?`)) {
-        srv.impacts.push(decodeURIComponent(url.split("?")[1] ?? ""));
+      } else if (url === `${base}/impact` && method === "POST") {
+        srv.impacts.push(impactQuery(init));
         reply = srv.impact();
       } else if (url === `${base}/legacy`) reply = srv.legacy();
       else if (url === `${base}/check`) {
@@ -409,5 +413,140 @@ describe("the End's rank is a radio group that the arrow keys move", () => {
     fireEvent.keyDown(q(container, '[data-ui="argument-rank-input"]')!, { key: "ArrowLeft" });
     await waitFor(() => expect(document.activeElement).toBe(option("main")));
     expect(option("main").getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("fix round 4: the two-file write fails, reading.json unreadable, the numbers move under the dialog", () => {
+  const startKindChange = async (c: HTMLElement) => {
+    select(c, "r-width");
+    await waitFor(() => expect(q(c, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(c, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(q(c, '[data-ui="argument-kind"]')).not.toBeNull());
+    pickKind(c, "Discussion");
+  };
+  const withReading = () => {
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { reading: { state: "ok", reading: { paper: { title: "T" } } }, reading_fingerprint: "r".repeat(64) }) });
+  };
+  const noticeText = () => [...document.querySelectorAll<HTMLElement>('[data-ui="argument-notice"]')].map((n) => n.textContent ?? "").join(" | ");
+
+  it("a write that was undone (rolled_back) says so: both files as they were, the draft stays, no 'added back' talk", async () => {
+    withReading();
+    srv.put = () => ({ status: 500, body: { detail: "the write failed (ENOSPC) and was undone: argument.json and reading.json are both as they were", rolled_back: true, fingerprint: FP, reading_fingerprint: "r".repeat(64) } });
+    const { container } = mount();
+    await ready(container);
+    await startKindChange(container);
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    await waitFor(() => expect(container.textContent).toContain("neither file (argument.json, reading.json) was changed"));
+    expect(container.textContent).not.toContain("deleted elsewhere");
+    expect(container.textContent).not.toContain("was not written");
+    expect(q(container, '[data-ui="save-argument"]')).not.toBeNull();
+    expect(q(container, '[data-ui="argument-kind"]')).not.toBeNull();
+  });
+
+  it("a write whose undo failed (partial) says argument.json holds the new id and reading.json the old one, and takes the server's state", async () => {
+    withReading();
+    srv.put = () => ({ status: 500, body: { detail: "x", partial: true, fingerprint: FP2, reading_fingerprint: "r".repeat(64) } });
+    const { container } = mount();
+    await ready(container);
+    await startKindChange(container);
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(noticeText()).toContain("still names the old ones"));
+    expect(noticeText()).not.toContain("was not written");
+    expect(noticeText()).not.toContain("deleted elsewhere");
+    // the next write names the fingerprint the server gave
+    await waitFor(() => expect(q(container, '[data-ui="save-argument"]')).toBeNull());
+  });
+
+  it("a reading.json that cannot be read: deleting a card asks first and says it may name the card and will not be rewritten", async () => {
+    srv.impact = () => ({ status: 200, body: impactOf({ gone: ["e-side"], reading: { state: "unusable", dangling, rewritten: dangling } }) });
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="delete-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    const body = q(document.body, '[data-ui="argument-impact-body"]')!.textContent!;
+    expect(body).toContain("reading.json cannot be read");
+    expect(body).toContain("may hold Audit Notes");
+    expect(body).toContain("will not be rewritten");
+    expect(srv.puts).toHaveLength(0);
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+  });
+
+  it("a reading.json that cannot be read: a kind change asks too", async () => {
+    srv.impact = () => ({ status: 200, body: impactOf({ renamed: ["r-width"], reading: { state: "unusable", dangling, rewritten: dangling } }) });
+    const { container } = mount();
+    await ready(container);
+    await startKindChange(container);
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    expect(srv.puts).toHaveLength(0);
+  });
+
+  /** The first look finds 3 references; by the time the person confirms there are 5. */
+  const moving = () => {
+    let calls = 0;
+    srv.impact = () => {
+      calls++;
+      return { status: 200, body: impactOf({ gone: ["e-side"], renamed: ["r-width"], citations: { state: "member", broken: calls <= 1 ? 3 : 5 } }) };
+    };
+  };
+  const expectReasked = async () => {
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-changed"]')).not.toBeNull());
+    const body = q(document.body, '[data-ui="argument-impact-body"]')!.textContent!;
+    expect(body).toContain("5 references");
+    expect(body).not.toContain("3 references");
+    expect(srv.puts).toHaveLength(0);
+    expect(srv.dels).toHaveLength(0);
+  };
+
+  it("a delete: the numbers read again at the click differ from the dialog's, so nothing is written, the dialog shows the new ones and asks again", async () => {
+    moving();
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="delete-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    expect(q(document.body, '[data-ui="argument-impact-body"]')!.textContent).toContain("3 references");
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await expectReasked();
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+  });
+
+  it("a kind change: the same re-ask", async () => {
+    moving();
+    const { container } = mount();
+    await ready(container);
+    await startKindChange(container);
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await expectReasked();
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+  });
+
+  it("a clear: the same re-ask, and the ids travel in the request body (a big graph does not make a long address)", async () => {
+    moving();
+    const { container } = mount();
+    await ready(container);
+    fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
+    fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await expectReasked();
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.dels).toEqual([FP]));
+    const calls = (fetch as unknown as { mock: { calls: [unknown, RequestInit | undefined][] } }).mock.calls;
+    const impactCalls = calls.filter(([u]) => String(u).endsWith("/argument/impact"));
+    expect(impactCalls.length).toBe(3); // the look, the re-read at the first confirm, the re-read at the second
+    for (const [u, init] of impactCalls) {
+      expect(String(u)).not.toContain("?");
+      expect(init?.method).toBe("POST");
+    }
   });
 });

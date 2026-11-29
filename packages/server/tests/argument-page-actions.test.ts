@@ -287,6 +287,91 @@ describe("PUT with renames", () => {
   });
 });
 
+describe("PUT with renames: the server judges the renames itself", () => {
+  const seed = () =>
+    seedFiles(
+      readingOf(
+        [{ cards: ["r-a", "r-b"], note: "one" }],
+        [
+          { card: "r-a", entry: "Smith 2020" },
+          { card: "r-c", entry: "Jones 2019" },
+        ]
+      )
+    );
+  const request = async (argument: unknown, renames: { from: string; to: string }[]) => {
+    const read = await get();
+    return put({
+      argument,
+      expected_fingerprint: read.fingerprint,
+      renames,
+      expected_reading_fingerprint: read.reading_fingerprint,
+    });
+  };
+  const untouched = async (run: () => Promise<Response>) => {
+    const before = [readFileSync(join(folder(), "argument.json")), readFileSync(join(folder(), "reading.json"))];
+    const res = await run();
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { renames_mismatch?: boolean }).renames_mismatch).toBe(true);
+    expect(readFileSync(join(folder(), "argument.json")).equals(before[0] as Buffer)).toBe(true);
+    expect(readFileSync(join(folder(), "reading.json")).equals(before[1] as Buffer)).toBe(true);
+  };
+
+  test("A: the argument unchanged, a rename to another existing card: refused, nothing written", async () => {
+    seed();
+    await untouched(() => request(graph(), [{ from: "r-a", to: "r-b" }]));
+  });
+  test("B: the argument unchanged, a rename to an id that does not exist: refused", async () => {
+    seed();
+    await untouched(() => request(graph(), [{ from: "r-a", to: "m-nope" }]));
+  });
+  test("C: a real kind change plus a second, invented rename: the whole write is refused", async () => {
+    seed();
+    await untouched(() =>
+      request(graph(["m-a", "r-b", "r-c"]), [
+        { from: "r-a", to: "m-a" },
+        { from: "r-b", to: "r-c" },
+      ])
+    );
+  });
+  test("a rename whose edges did not follow the card is refused", async () => {
+    seed();
+    const g = graph(["m-a", "r-b", "r-c"]);
+    g.edges = g.edges.map((e) => (e.from === "m-a" ? { ...e, from: "r-b", to: "r-c" } : e));
+    await untouched(() => request(g, [{ from: "r-a", to: "m-a" }]));
+  });
+  test("a rename that keeps the kind (same prefix) is refused", async () => {
+    seed();
+    await untouched(() => request(graph(["r-z", "r-b", "r-c"]), [{ from: "r-a", to: "r-z" }]));
+  });
+  test("the legitimate rename is applied, and only it; the answer says changed", async () => {
+    seed();
+    const res = await request(graph(["m-a", "r-b", "r-c"]), [{ from: "r-a", to: "m-a" }]);
+    expect(res.status).toBe(200);
+    const answered = (await res.json()) as Record<string, unknown>;
+    expect(answered.changed).toBe(true);
+    expect(answered.reading).toBe("rewritten");
+    const reading = JSON.parse(readFileSync(join(folder(), "reading.json"), "utf8"));
+    expect(reading.audit[0].cards).toEqual(["m-a", "r-b"]);
+    expect(reading.references.map((r: { card: string }) => r.card)).toEqual(["m-a", "r-c"]);
+  });
+  test("no renames: reading.json is never rewritten and an unchanged argument answers changed:false", async () => {
+    seed();
+    const before = readFileSync(join(folder(), "reading.json"));
+    const read = await get();
+    const res = await put({ argument: graph(), expected_fingerprint: read.fingerprint, renames: [] });
+    expect(((await res.json()) as { changed: boolean }).changed).toBe(false);
+    expect(readFileSync(join(folder(), "reading.json")).equals(before)).toBe(true);
+  });
+  test("reading.json keeps its key order, unknown keys and layout; only the ids change", async () => {
+    const text =
+      '{"x_future":{"a":[1,2]},\n  "audit":[{"note":"n","cards":["r-a","e-top"],"zz":1}],\n"paper":{"title":"T"},\n\t"references":[{"entry":"E","card":"r-a"}]}';
+    seedFiles(text);
+    const res = await request(graph(["m-a", "r-b", "r-c"]), [{ from: "r-a", to: "m-a" }]);
+    expect(res.status).toBe(200);
+    expect(readFileSync(join(folder(), "reading.json"), "utf8")).toBe(text.replaceAll("r-a", "m-a"));
+  });
+});
+
 describe("DELETE (the page's Clear)", () => {
   test("removes argument.json only: reading.json and figures/ stay; broadcasts once", async () => {
     seedFiles(readingOf([{ cards: ["r-a"], note: "one" }], []));

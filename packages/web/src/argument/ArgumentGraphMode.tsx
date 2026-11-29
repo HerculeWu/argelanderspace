@@ -337,7 +337,7 @@ export function ArgumentGraphMode({
 
   // ---- asking before a save or a delete leaves something dangling ----------------------------------------------------------- //
   /** The question "this will leave N things pointing at nothing, go on?" being asked (the app's Dialog). */
-  const [lossAsk, setLossAsk] = useState<{ title: string; lines: string[]; confirmLabel: string; resolve: (go: boolean) => void } | null>(null);
+  const [lossAsk, setLossAsk] = useState<{ title: string; lines: string[]; changed: boolean; confirmLabel: string; resolve: (go: boolean) => void } | null>(null);
   const lossAskRef = useRef(lossAsk);
   lossAskRef.current = lossAsk;
   useEffect(() => () => lossAskRef.current?.resolve(false), []);
@@ -347,11 +347,21 @@ export function ArgumentGraphMode({
    * the person first. Nothing found: true at once, no dialog. `always` asks even then (a clear).
    */
   const confirmLoss = async (spec: { title: string; ask: { gone: string[]; renamed: string[] }; confirmLabel: string; cards: string; intro?: string[]; always?: boolean }): Promise<boolean> => {
-    const load = await fetchArgumentImpact(workId, spec.ask);
-    const impact: ArgumentImpact | null = load.kind === "ok" ? load.impact : null;
-    if (!spec.always && impact && !impactNeedsAsking(impact)) return true;
-    const lines = [...(spec.intro ?? []), ...(impact ? impactLines(t, impact, spec.cards) : [t("argument.edit.impact.unknown")])];
-    return new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, confirmLabel: spec.confirmLabel, resolve }));
+    const linesOf = (load: Awaited<ReturnType<typeof fetchArgumentImpact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t("argument.edit.impact.unknown")])];
+    const first = await fetchArgumentImpact(workId, spec.ask);
+    if (!spec.always && first.kind === "ok" && !impactNeedsAsking(first.impact)) return true;
+    let lines = linesOf(first);
+    let changed = false;
+    // What the person agrees to is what they were shown: after the answer the numbers are read once more, and if they are not
+    // the ones on the dialog (something cited the card in between) nothing is written; the dialog shows the new ones and asks again.
+    for (;;) {
+      const go = await new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, changed, confirmLabel: spec.confirmLabel, resolve }));
+      if (!go) return false;
+      const now = linesOf(await fetchArgumentImpact(workId, spec.ask));
+      if (now.length === lines.length && now.every((line, i) => line === lines[i])) return true;
+      lines = now;
+      changed = true;
+    }
   };
   const answerLoss = (go: boolean) => {
     lossAskRef.current?.resolve(go);
@@ -372,6 +382,7 @@ export function ArgumentGraphMode({
     }
     // The card changing (or going) under the form is judged on the file the write runs on, not the one at click time: a Save
     // queued behind another write must not put the draft's old fields over what was written elsewhere meanwhile.
+    let madeId: string | null = null;
     const outcome = await writes.commit((f): CardEditResult<{ id: string; renames: { from: string; to: string }[] }> | StaleEdit => {
       if (entry.base) {
         const stored = f?.arguments.find((a) => a.id === entry.base!.id);
@@ -381,8 +392,18 @@ export function ArgumentGraphMode({
       const made = draftFile(f, cite, workTitle, entry.form, entry.base?.id ?? null, undefined, reserved?.id ?? null);
       const problems = fileProblems(made.file);
       if (problems.length > 0) return { ok: false, rejection: invalidRejection(problems) };
+      madeId = made.id;
       return { ok: true, file: made.file, id: made.id, renames: made.renames };
     });
+    if (outcome.kind === "partial" && madeId !== null) {
+      // the card is saved under its new id, reading.json still names the old one: the draft is done, the person is told what is left to do
+      settleUndo();
+      dropDraft(key);
+      setCreating(false);
+      setSelectedId(madeId);
+      writes.notify("danger", t("argument.edit.writePartial"), { ttl: 0 });
+      return { kind: "ok" };
+    }
     if (outcome.kind === "ok") {
       settleUndo();
       dropDraft(key);
@@ -801,6 +822,11 @@ export function ArgumentGraphMode({
           }
         >
           <div data-ui="argument-impact-body">
+            {lossAsk.changed && (
+              <p data-ui="argument-impact-changed" role="status">
+                <strong>{t("argument.edit.impact.changed")}</strong>
+              </p>
+            )}
             {lossAsk.lines.map((line, i) => (
               <p key={i} data-ui="argument-impact-line">
                 {line}

@@ -15,6 +15,8 @@ export function impactNeedsAsking(impact: ArgumentImpact): boolean {
   if (c.state === "unknown") return true;
   if ((c.broken ?? 0) > 0 || (c.unreadable ?? 0) > 0) return true;
   if (c.state === "member" && ((c.links ?? 0) > 0 || (c.notes ?? 0) > 0)) return true;
+  // a reading.json that cannot be read is a count that is not known: it may name this card, and it is not rewritten
+  if (impact.reading.state === "unusable") return true;
   return impact.reading.dangling.notes > 0 || impact.reading.dangling.references > 0;
 }
 

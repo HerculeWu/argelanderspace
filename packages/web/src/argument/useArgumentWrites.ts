@@ -78,6 +78,13 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
           latest.current = next;
           adopt(next);
         } else if (outcome.kind === "conflict") refresh();
+        else if (outcome.kind === "partial") {
+          // argument.json holds the new ids and reading.json the old ones: the page shows exactly that (the server's fingerprints), then reads both again
+          const next: ArgumentFolderRead = { ...from, argument: outcome.file, fingerprint: outcome.fingerprint, reading_fingerprint: outcome.readingFingerprint };
+          latest.current = next;
+          adopt(next);
+          refresh();
+        }
         return outcome;
       });
       queue.current = run.then(
@@ -107,6 +114,10 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
           return t("argument.edit.writeUnusable");
         case "corrupt":
           return t("argument.edit.writeCorrupt");
+        case "rolled-back":
+          return t("argument.edit.writeRolledBack");
+        case "partial":
+          return t("argument.edit.writePartial");
         case "error":
           return outcome.unreachable ? t("argument.edit.writeUnreachable") : t("argument.edit.writeError");
       }

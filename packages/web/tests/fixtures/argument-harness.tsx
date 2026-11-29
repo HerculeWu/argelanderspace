@@ -82,7 +82,7 @@ export function installServer() {
       }
       if (url === `${base}/legacy`) return json(200, { work_id: WORK_ID, legacy: null });
       if (url === `${base}/check`) return json(200, { ...srv.check, fingerprint: srv.fingerprint() ?? "none" });
-      if (url.startsWith(`${base}/impact?`)) return json(200, { fingerprint: srv.fingerprint(), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
+      if (url === `${base}/impact`) return json(200, { fingerprint: srv.fingerprint(), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
       return json(404, {});
     })
   );

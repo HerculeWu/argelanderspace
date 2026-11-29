@@ -45,7 +45,7 @@ beforeEach(() => {
         return json({ fingerprint: String(puts.length + 1).padStart(64, "0"), changed: true });
       }
       if (url === base) return json(readOf(served));
-      if (url.startsWith(`${base}/impact?`)) return json({ fingerprint: "a".repeat(64), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
+      if (url === `${base}/impact`) return json({ fingerprint: "a".repeat(64), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
       if (url === `${base}/legacy`) return json({ work_id: WORK_ID, legacy: null });
       if (url === `${base}/check`) return json({ findings: [], graphRules: "ran", fingerprint: "none" });
       return json({}, 404);

@@ -57,6 +57,10 @@ export type ArgumentFileWrite =
   | { kind: "not-found" }
   | { kind: "unusable" }
   | { kind: "corrupt" }
+  /** 500 `rolled_back`: the second file could not be written and the first was undone: both files are as they were (the draft stays; try again). */
+  | { kind: "rolled-back"; fingerprint: string | null; readingFingerprint: string | null }
+  /** 500 `partial`: `argument.json` holds the new ids, `reading.json` could not be updated and still names the old ones; these are the two files' fingerprints now. */
+  | { kind: "partial"; fingerprint: string | null; readingFingerprint: string | null }
   | { kind: "error"; unreachable: boolean };
 
 /**
@@ -85,12 +89,17 @@ export async function putArgumentFile(
     };
   } catch (error) {
     if (error instanceof HttpError) {
-      const b = (error.body ?? {}) as { detail?: unknown; fingerprint?: unknown; problems?: unknown; more?: unknown };
+      const b = (error.body ?? {}) as { detail?: unknown; fingerprint?: unknown; problems?: unknown; more?: unknown; rolled_back?: unknown; partial?: unknown; reading_fingerprint?: unknown };
       if (error.status === 404) return { kind: "not-found" };
       if (error.status === 409 && b.detail === "fingerprint mismatch") return { kind: "conflict", fingerprint: typeof b.fingerprint === "string" ? b.fingerprint : null };
       if (error.status === 409) return { kind: "unusable" };
       if (error.status === 400)
         return { kind: "invalid", problems: Array.isArray(b.problems) ? (b.problems as SharedArgumentProblem[]) : [], more: typeof b.more === "number" ? b.more : 0, detail: typeof b.detail === "string" ? b.detail : "" };
+      if (error.status === 500 && (b.rolled_back === true || b.partial === true)) {
+        const fp = typeof b.fingerprint === "string" ? b.fingerprint : null;
+        const rfp = typeof b.reading_fingerprint === "string" ? b.reading_fingerprint : null;
+        return b.partial === true ? { kind: "partial", fingerprint: fp, readingFingerprint: rfp } : { kind: "rolled-back", fingerprint: fp, readingFingerprint: rfp };
+      }
       if (error.status === 500 && typeof b.detail === "string" && b.detail.startsWith(ARGUMENT_FOLDER_UNREADABLE_PREFIX)) return { kind: "corrupt" };
       return { kind: "error", unreachable: error.status === 0 };
     }
@@ -173,12 +182,11 @@ export async function fetchArgumentCheck(workId: string, signal?: AbortSignal): 
   }
 }
 
-/** What saving a draft that removes or renames cards would leave dangling (`GET .../argument/impact`). */
+/** What saving a draft that removes or renames cards would leave dangling (`POST .../argument/impact`, the ids in the body: a clear names every card). */
 export type ArgumentImpactLoad = { kind: "ok"; impact: ArgumentImpact } | { kind: "error"; unreachable: boolean };
 export async function fetchArgumentImpact(workId: string, ask: { gone: readonly string[]; renamed: readonly string[] }, signal?: AbortSignal): Promise<ArgumentImpactLoad> {
-  const query = [...ask.gone.map((id) => `gone=${encodeURIComponent(id)}`), ...ask.renamed.map((id) => `renamed=${encodeURIComponent(id)}`)].join("&");
   try {
-    const body = await apiRequest<unknown>(`/api/works/${encodeURIComponent(workId)}/argument/impact?${query}`, {}, { signal });
+    const body = await apiRequest<unknown>(`/api/works/${encodeURIComponent(workId)}/argument/impact`, { method: "POST", json: { gone: ask.gone, renamed: ask.renamed } }, { signal });
     const parsed = ArgumentImpactSchema.safeParse(body);
     return parsed.success ? { kind: "ok", impact: parsed.data } : { kind: "error", unreachable: false };
   } catch (error) {
