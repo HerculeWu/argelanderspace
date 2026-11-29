@@ -37,7 +37,7 @@
  *   their targets, DELETE busy-checks (409, never waits).
  */
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
 import type {
@@ -50,7 +50,6 @@ import {
   ARGUMENT_FOLDER_UNREADABLE_PREFIX,
   ARGUMENT_GRAPH_UNREADABLE_PREFIX,
   ArgumentFolderPutRequestSchema,
-  ArgumentGraphSchema,
   DEFAULT_COPILOT_FILE_TOOLS,
   DOCUMENT_BUSY,
   DocDescriptionSchema,
@@ -72,6 +71,7 @@ import {
   AnnotationsError,
   ArgumentGraphFileError,
   ArgumentLibraryFileError,
+  argumentFolderPath,
   buildWriterExport,
   DocumentAssetError,
   discoverLiterature,
@@ -92,6 +92,7 @@ import {
   readManuscriptAsset,
   readPdfMetadataIfPresent,
   readPdfReadingPosition,
+  readRegularFile,
   type WriterExportBundle,
   WriterExportError,
   workToRef,
@@ -128,7 +129,7 @@ import {
   type AnnotationsRead,
   createAnnotationAccess,
 } from "./annotations-access.js";
-import { readArgumentGraph, writeArgumentGraph } from "./argument-graph-actions.js";
+import { readArgumentGraph } from "./argument-graph-actions.js";
 import {
   readArgumentFor,
   readLegacyArgumentGraph,
@@ -141,9 +142,14 @@ import {
   countReferences,
   readArgumentLibrary,
 } from "./argument-library-operations.js";
+import {
+  argumentImpact,
+  clearArgumentForPage,
+  writeArgumentWithRenames,
+} from "./argument-page-actions.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
-import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
+import { type ArgumentOpDeps, ArgumentUndoRegistry, checkAnswer } from "./copilot-argument-tool.js";
 import { mountCopilotRoutes } from "./copilot-routes.js";
 import { mountDiagnosticsRoutes } from "./diagnostics.js";
 import { badDiscoveryBibcode } from "./discovery-actions.js";
@@ -1708,11 +1714,8 @@ export function createApp(deps: AppDeps): Hono {
 
   // The Work's argument graph (ADR 0009). `:workId` is the URL-encoded Work id
   // (it holds `:` and `/`). GET: unknown Work 404; a Work without a graph reads
-  // as the empty graph at rev 0 (not 404). PUT: whole-graph replace with the
-  // persisted rev lock (mismatch → 409 with the current rev, nothing written);
-  // schema/structure failures 400 with the issue list. An unreadable graph file
-  // (corrupt JSON, schema-invalid, future version) is a 500 and is never
-  // overwritten. Writes serialize on argumentGraphLock.
+  // as the empty graph at rev 0 (not 404). An unreadable graph file (corrupt
+  // JSON, schema-invalid, future version) is a 500. PUT: refused (410), see below.
   const knownWork = (workId: string): boolean | "error" => {
     try {
       return LibraryStore.load(paths).get(workId) !== undefined;
@@ -1751,61 +1754,21 @@ export function createApp(deps: AppDeps): Hono {
     }
   });
 
-  app.put("/api/works/:workId/argument-graph", async (c) => {
-    const workId = c.req.param("workId");
-    const known = knownWork(workId);
-    if (known === "error") {
-      const e = detail("library could not be read", 500);
-      return c.json(e.body, e.status);
-    }
-    if (!known) {
-      const e = detail(`work ${pyRepr(workId)} not found`, 404);
-      return c.json(e.body, e.status);
-    }
-    const body: unknown = await c.req.json().catch(() => null);
-    const parsed = ArgumentGraphSchema.safeParse(body);
-    if (!parsed.success) {
-      const issues = parsed.error.issues
-        .slice(0, 20)
-        .map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-        .join("; ");
-      const e = detail(`request body is not a valid argument graph: ${issues}`, 400);
-      return c.json(e.body, e.status);
-    }
-    if (parsed.data.work_id !== workId) {
-      const e = detail("body work_id does not match the URL", 400);
-      return c.json(e.body, e.status);
-    }
-    try {
-      const outcome = await writeArgumentGraph(
-        paths.dataDir,
-        argumentGraphLock,
-        parsed.data,
-        () => argumentGraphChanged(workId),
-        () => knownWork(workId) // again, inside the lock: a Work merge may have removed it while the body was read
-      );
-      if ("gone" in outcome) {
-        const e = detail(`work ${pyRepr(workId)} not found`, 404);
-        return c.json(e.body, e.status);
-      }
-      if ("libraryUnreadable" in outcome) {
-        const e = detail("library could not be read", 500);
-        return c.json(e.body, e.status);
-      }
-      if ("conflictRev" in outcome) {
-        return c.json({ detail: "rev mismatch", rev: outcome.conflictRev }, 409);
-      }
-      return c.json(outcome.saved);
-    } catch (err) {
-      const e = argumentGraphFailure(err);
-      return c.json(e.body, e.status);
-    }
+  // The old graph format is read only (contract: the workbench neither rewrites nor deletes an old-format graph file).
+  // The page moved to the shared-schema `/argument` routes; a tab that was not refreshed may still call this write. It
+  // is refused, with nothing written and no directory made.
+  app.put("/api/works/:workId/argument-graph", (c) => {
+    const e = detail(
+      "the old-format argument graph is no longer writable; refresh the page (the graph is now edited in the shared format)",
+      410
+    );
+    return c.json(e.body, e.status);
   });
 
   // ---- GET/PUT /api/works/:workId/argument (shared schema, ADR 0017) ------------------ //
 
-  // The Work's argument folder in the shared sci-skills schema, `<dataDir>/argument-library/<cite key>/`. It stands
-  // BESIDE the old `/argument-graph` routes above (untouched until ticket 06). GET: unknown Work 404, a Work without a
+  // The Work's argument folder in the shared sci-skills schema, `<dataDir>/argument-library/<cite key>/`. The old
+  // `/argument-graph` routes above are read only. GET: unknown Work 404, a Work without a
   // cite key 409, a Work without an `argument.json` reads as `argument: null` (nothing is created). PUT: the body is
   // `{argument, expected_fingerprint}`; an `argument` that does not fit the schema is 400 with the problem list and
   // nothing written; a fingerprint that is not the file's current one is 409 with the current one and nothing written;
@@ -1868,6 +1831,7 @@ export function createApp(deps: AppDeps): Hono {
         argument: state.argument?.file ?? null,
         fingerprint: state.argument?.fingerprint ?? null,
         reading: state.reading,
+        reading_fingerprint: state.readingFingerprint,
         figures: state.figures,
       });
     } catch (err) {
@@ -1893,14 +1857,28 @@ export function createApp(deps: AppDeps): Hono {
       return c.json(e.body, e.status);
     }
     try {
-      const outcome = await writeArgumentForWork(
-        paths.dataDir,
-        argumentLibraryLock,
-        () => workCiteKey(workId), // again, inside the lock: the Work may have been merged away meanwhile
-        parsed.data.argument,
-        parsed.data.expected_fingerprint,
-        (key) => argumentChanged(workId, key, "put")
-      );
+      const renames = new Map((parsed.data.renames ?? []).map((r) => [r.from, r.to] as const));
+      const lookup = () => workCiteKey(workId); // again, inside the lock: the Work may have been merged away meanwhile
+      const outcome =
+        renames.size > 0
+          ? await writeArgumentWithRenames(
+              paths.dataDir,
+              argumentLibraryLock,
+              lookup,
+              parsed.data.argument,
+              parsed.data.expected_fingerprint,
+              renames,
+              parsed.data.expected_reading_fingerprint ?? null,
+              (key) => argumentChanged(workId, key, "put")
+            )
+          : await writeArgumentForWork(
+              paths.dataDir,
+              argumentLibraryLock,
+              lookup,
+              parsed.data.argument,
+              parsed.data.expected_fingerprint,
+              (key) => argumentChanged(workId, key, "put")
+            );
       if ("invalid" in outcome) {
         const shown = outcome.invalid.slice(0, SHARED_ARGUMENT_PROBLEM_LIMIT);
         return c.json(
@@ -1912,6 +1890,71 @@ export function createApp(deps: AppDeps): Hono {
           400
         );
       }
+      if ("invalidReading" in outcome)
+        return c.json({ detail: "the rewritten reading.json does not fit its shape" }, 400);
+      if ("renamesMismatch" in outcome)
+        return c.json(
+          {
+            detail: `the renames do not match what this file changes: ${outcome.renamesMismatch.problem}; nothing was written`,
+            renames_mismatch: true,
+          },
+          400
+        );
+      if ("rolledBack" in outcome) {
+        const r = outcome.rolledBack;
+        // the second file moved under the writer between the two steps: a conflict in every way, nothing is changed
+        if (r.reason === "reading_moved")
+          return c.json(
+            { detail: "fingerprint mismatch", fingerprint: r.fingerprint, reading: r.reading },
+            409
+          );
+        return c.json(
+          {
+            detail: `the write failed (${r.code ?? "error"}) and was undone: the contents of argument.json and reading.json are as they were`,
+            rolled_back: true,
+            fingerprint: r.fingerprint,
+            reading_fingerprint: r.reading,
+          },
+          500
+        );
+      }
+      // another writer changed argument.json under the write: theirs is never overwritten; a conflict for the page, which reads again
+      if ("outsideWrite" in outcome)
+        return c.json(
+          {
+            detail: "fingerprint mismatch",
+            fingerprint: outcome.outsideWrite.fingerprint,
+            reading_fingerprint: outcome.outsideWrite.reading,
+            argument_holds: "another writer's content",
+            reading_holds:
+              outcome.outsideWrite.readingHolds === "original"
+                ? "the content it had before this write"
+                : "another writer's content",
+          },
+          409
+        );
+      // the undo could not be confirmed: no claim is made about what argument.json holds; the page adopts a fresh read at once
+      if ("uncertain" in outcome)
+        return c.json(
+          {
+            detail: "fingerprint mismatch",
+            uncertain: true,
+            fingerprint: outcome.uncertain.fingerprint,
+            reading_fingerprint: outcome.uncertain.reading,
+            argument_holds: "not known; read it again",
+          },
+          409
+        );
+      if ("partial" in outcome)
+        return c.json(
+          {
+            detail: `argument.json was saved with the new card ids but reading.json could not be updated (${outcome.partial.code}) and still names the old ones`,
+            partial: true,
+            fingerprint: outcome.partial.fingerprint,
+            reading_fingerprint: outcome.partial.reading,
+          },
+          500
+        );
       if ("paperIdMismatch" in outcome) {
         // The file names another paper than the Work's cite key: refused like a schema problem, nothing written.
         return c.json(
@@ -1928,8 +1971,17 @@ export function createApp(deps: AppDeps): Hono {
           409
         );
       }
-      if ("saved" in outcome)
-        return c.json({ fingerprint: outcome.saved.fingerprint, changed: true });
+      if ("saved" in outcome) {
+        const saved = outcome.saved as typeof outcome.saved & {
+          reading?: string;
+          readingFingerprint?: string | null;
+        };
+        const reading =
+          saved.reading !== undefined
+            ? { reading: saved.reading, reading_fingerprint: saved.readingFingerprint }
+            : {};
+        return c.json({ fingerprint: outcome.saved.fingerprint, changed: true, ...reading });
+      }
       if ("unchanged" in outcome) {
         return c.json({ fingerprint: outcome.unchanged.fingerprint, changed: false });
       }
@@ -1938,6 +1990,91 @@ export function createApp(deps: AppDeps): Hono {
     } catch (err) {
       const e = argumentFolderFailure(err);
       return c.json(e.body, e.status);
+    }
+  });
+
+  // What a save that removes (`gone`) or gives a new id to (`renamed`) cards leaves dangling: the same numbers the
+  // replace/clear card shows (`citationStanding`), plus what the Work's own reading.json names. Read only.
+  app.get("/api/works/:workId/argument/impact", (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const answered = argumentImpact(argumentOps, workId, {
+      gone: c.req.queries("gone") ?? [],
+      renamed: c.req.queries("renamed") ?? [],
+    });
+    if (!answered.ok) {
+      const e = detail(answered.detail, answered.status);
+      return c.json(e.body, e.status);
+    }
+    return c.json(answered.impact);
+  });
+
+  // The same answer for a long list of ids (the page's clear names every card: a query string would be too long for a big
+  // graph): the ids come in the JSON body.
+  app.post("/api/works/:workId/argument/impact", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const body: unknown = await c.req.json().catch(() => null);
+    const ids = (v: unknown): string[] | null =>
+      v === undefined
+        ? []
+        : Array.isArray(v) && v.every((x) => typeof x === "string" && x.length <= 500)
+          ? (v as string[])
+          : null;
+    const input = (body ?? {}) as { gone?: unknown; renamed?: unknown };
+    const gone = ids(input.gone);
+    const renamed = ids(input.renamed);
+    if (gone === null || renamed === null) {
+      const e = detail('request body must be {"gone": string[], "renamed": string[]}', 400);
+      return c.json(e.body, e.status);
+    }
+    const parsed = { data: { gone, renamed } };
+    const answered = argumentImpact(argumentOps, workId, parsed.data);
+    if (!answered.ok) {
+      const e = detail(answered.detail, answered.status);
+      return c.json(e.body, e.status);
+    }
+    return c.json(answered.impact);
+  });
+
+  // The page's Clear: removes `argument.json` (reading.json and figures/ stay), the same function the `argument clear`
+  // operation ends in. `expected_fingerprint` (query) is what the page read; a bad file, a mismatch or a stored paper.id
+  // that is not the cite key writes nothing.
+  app.delete("/api/works/:workId/argument", async (c) => {
+    const workId = c.req.param("workId");
+    const expected = c.req.query("expected_fingerprint");
+    if (expected === undefined || !/^[0-9a-f]{64}$/.test(expected)) {
+      const e = detail("expected_fingerprint (the file's fingerprint) is required", 400);
+      return c.json(e.body, e.status);
+    }
+    const outcome = await clearArgumentForPage(argumentOps, workId, expected);
+    switch (outcome.kind) {
+      case "ok":
+        return c.json({ fingerprint: null, changed: !outcome.unchanged });
+      case "conflict":
+        return c.json({ detail: "fingerprint mismatch", fingerprint: outcome.fingerprint }, 409);
+      case "no_work": {
+        const e = detail(`work ${pyRepr(workId)} not found`, 404);
+        return c.json(e.body, e.status);
+      }
+      case "library_error": {
+        const e = detail("library could not be read", 500);
+        return c.json(e.body, e.status);
+      }
+      case "no_key": {
+        const e = detail("the Work has no cite key yet", 409);
+        return c.json(e.body, e.status);
+      }
+      case "unreadable": {
+        const e = detail(`${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (${outcome.problem})`, 500);
+        return c.json(e.body, e.status);
+      }
+      case "refused":
+        return c.json({ detail: outcome.detail }, 400);
+      default: {
+        const e = detail("the clear failed; its outcome is not known, read the graph again", 500);
+        return c.json(e.body, e.status);
+      }
     }
   });
 
@@ -1982,6 +2119,86 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ work_id: workId, legacy: readLegacyArgumentGraph(paths.dataDir, workId) });
     } catch (err) {
       const e = argumentGraphFailure(err);
+      return c.json(e.body, e.status);
+    }
+  });
+
+  // The page's "Check" (ticket 06): the same answer as the `argument check` operation (the bundled `library check` on the
+  // Work's folder plus the workbench's own findings), computed now and never stored. Read only; the script runs in the
+  // Project folder through the shared runner, and a request that goes away stops it.
+  app.get("/api/works/:workId/argument/check", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const known = knownWork(workId);
+    if (known === "error") {
+      const e = detail("library could not be read", 500);
+      return c.json(e.body, e.status);
+    }
+    if (!known) {
+      const e = detail(`work ${pyRepr(workId)} not found`, 404);
+      return c.json(e.body, e.status);
+    }
+    const answered = await checkAnswer(argumentOps, workId, c.req.raw.signal);
+    return c.json(
+      answered.payload,
+      answered.status === "ok" ? 200 : answered.status === "not_found" ? 404 : 500
+    );
+  });
+
+  // A figure image of the Work's argument folder, shown inside the card that cites it (ticket 06). `file` is a figure's
+  // own `file` field (`figures/<name>`): one level below the folder, an image extension, a regular file that is not a
+  // symbolic link. Anything else is a 404, whatever the reason (no path of the data directory is ever told).
+  const FIGURE_TYPES: Record<string, string> = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+  };
+  const FIGURE_MAX_BYTES = 25 * 1024 * 1024;
+  app.get("/api/works/:workId/argument/figure", async (c) => {
+    const notFound = () => c.json(detail("figure not found", 404).body, 404);
+    const resolved = workCiteKey(c.req.param("workId"));
+    // a library that cannot be read is a failure of the server's, never "no such figure" (as in the check route)
+    if ("libraryUnreadable" in resolved) {
+      const e = detail("library could not be read", 500);
+      return c.json(e.body, e.status);
+    }
+    if (!("key" in resolved)) return notFound();
+    const m = /^figures\/([^/\\\0]+)$/.exec(c.req.query("file") ?? "");
+    const name = m?.[1];
+    const type = name ? FIGURE_TYPES[extname(name).toLowerCase()] : undefined;
+    if (!name || !type || name === "." || name === "..") return notFound();
+    try {
+      const folder = argumentFolderPath(paths.dataDir, resolved.key);
+      const figures = join(folder, "figures");
+      const path = join(figures, name);
+      // No link is followed anywhere on the way (the paper's folder, `figures/`, the file): a link could lead out of the
+      // folder. A missing piece is just "not found".
+      for (const part of [folder, figures, path]) {
+        if (lstatSync(part).isSymbolicLink()) return notFound();
+      }
+      // a regular file only, within the limit (a pipe would block the read, a huge file would fill the memory)
+      const bytes = readRegularFile(path, FIGURE_MAX_BYTES);
+      if (bytes === null) return notFound();
+      return c.body(new Uint8Array(bytes), 200, {
+        "Content-Type": type,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        // an SVG opened on its own cannot run anything
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // not there, not a file, or too large: the figure is not served; anything else (permissions, I/O) is a failure
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR" || code === "ENOTREGULAR")
+        return notFound();
+      if (code === "ETOOBIG") {
+        const e = detail("figure too large", 413);
+        return c.json(e.body, 413);
+      }
+      const e = detail("figure could not be read", 500);
       return c.json(e.body, e.status);
     }
   });

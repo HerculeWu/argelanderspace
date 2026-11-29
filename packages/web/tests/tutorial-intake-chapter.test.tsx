@@ -126,7 +126,7 @@ describe("in the layer", () => {
     const { onViewAction, put } = setup(withReplay, "intake.interview", open(false));
     await tick(16);
     expect(card()?.getAttribute("data-state")).toBe("requires");
-    expect(ui("tutorial-requires")?.textContent).toContain("先回到Copilot 面板");
+    expect(ui("tutorial-requires")?.textContent).toContain("先回到 Copilot 面板");
     const writes = put.mock.calls.length;
     fireEvent.click(ui("tutorial-take-me-there")!);
     expect(onViewAction).toHaveBeenCalledTimes(1);

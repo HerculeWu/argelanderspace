@@ -277,7 +277,8 @@ describe("a Chinese graph in a real window", () => {
     // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B is +2436 B x 4/7 = +1392): 49724 -> 50122
     // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50122 -> 50491
     // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 50491 -> 50719
-    await withWindow(Number(process.env.GAP_WINDOW ?? 50_719), async () => {
+    // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 50719 -> 50738
+    await withWindow(Number(process.env.GAP_WINDOW ?? 50_738), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

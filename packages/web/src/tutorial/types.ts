@@ -124,6 +124,8 @@ export interface StepDefinition {
   readonly preparedText?: string;
   /** The step has a translated prepared text (`prepared.label`, `prepared.text`). */
   readonly preparedCopy?: boolean;
+  /** The prepared text is "label: value" lines for separate fields: each line is shown and copied on its own (the value alone). */
+  readonly preparedFields?: boolean;
   /** Something to do when the gate passes: read the environment again (step 0.2). */
   readonly onPass?: "recheckEnvironment";
 }

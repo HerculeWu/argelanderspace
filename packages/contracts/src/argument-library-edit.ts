@@ -10,11 +10,12 @@
  * the schema cannot state (cycles, a card nothing uses that is not an End, dangling edges in a replaced file) are not
  * checked here; `argument check` reports them.
  *
- * The old edits (`argument-edit.ts`, the draft-friendly ones the page still uses until ticket 06) are a different set and
- * are untouched.
+ * The page's edits are these same functions (ticket 06): the page and the operations write one set of edits. The old
+ * edits of the old graph format (`argument-edit.ts`) were removed with the old store.
  */
 
 import {
+  type ReadingFile,
   SHARED_ARGUMENT_PROBLEM_LIMIT,
   type SharedArgument,
   type SharedArgumentFile,
@@ -368,4 +369,184 @@ export function proposedFile(
   const problems = sharedArgumentProblems(file);
   if (problems.length > 0) return { ok: false, rejection: invalidRejection(problems) };
   return { ok: true, file };
+}
+
+// ---- The Work's own reading.json, when a card id goes ---------------------------------------- //
+
+/**
+ * How many entries of a `reading.json` name a card id: Audit Notes whose `cards` include one, and reference entries whose
+ * `card` is one. What a save that makes those ids disappear leaves dangling in the Work's own folder.
+ */
+export function readingMentions(
+  reading: ReadingFile,
+  ids: ReadonlySet<string>
+): { notes: number; references: number } {
+  return {
+    notes: (reading.audit ?? []).filter((a) => a.cards.some((c) => ids.has(c))).length,
+    references: (reading.references ?? []).filter((r) => ids.has(r.card)).length,
+  };
+}
+
+/**
+ * The `reading.json` after a card was renamed (a kind change gives a card an id with the new prefix): every Audit Note
+ * `cards` entry and every reference `card` that named an old id names the new one. Nothing else changes, unknown keys
+ * included; the same value is returned (not a copy) when nothing named an old id.
+ */
+export function renameInReading(
+  reading: ReadingFile,
+  renames: ReadonlyMap<string, string>
+): ReadingFile {
+  const { notes, references } = readingMentions(reading, new Set(renames.keys()));
+  if (notes === 0 && references === 0) return reading;
+  const next: ReadingFile = { ...reading };
+  if (reading.audit)
+    next.audit = reading.audit.map((a) => ({
+      ...a,
+      cards: a.cards.map((c) => renames.get(c) ?? c),
+    }));
+  if (reading.references)
+    next.references = reading.references.map((r) => ({
+      ...r,
+      card: renames.get(r.card) ?? r.card,
+    }));
+  return next;
+}
+
+// ---- The same rename, written into the file's own text ------------------------------------------ //
+
+type JsonPath = (string | number)[];
+interface StringSpan {
+  path: JsonPath;
+  start: number;
+  end: number;
+}
+
+/** The byte-range of every string value of a JSON text with its path (object keys are not values); null when it is not JSON. */
+function stringValueSpans(text: string): StringSpan[] | null {
+  const spans: StringSpan[] = [];
+  let i = 0;
+  const ws = () => {
+    while (i < text.length && " \t\r\n".includes(text[i] as string)) i++;
+  };
+  const str = (): [number, number] | null => {
+    if (text[i] !== '"') return null;
+    const start = i++;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\") i += 2;
+      else if (ch === '"') return [start, ++i];
+      else i++;
+    }
+    return null;
+  };
+  const value = (path: JsonPath): boolean => {
+    ws();
+    const ch = text[i];
+    if (ch === '"') {
+      const r = str();
+      if (!r) return false;
+      spans.push({ path, start: r[0], end: r[1] });
+      return true;
+    }
+    if (ch === "{") {
+      i++;
+      ws();
+      if (text[i] === "}") return ++i > 0;
+      for (;;) {
+        ws();
+        const k = str();
+        if (!k) return false;
+        let key: string;
+        try {
+          key = JSON.parse(text.slice(k[0], k[1])) as string;
+        } catch {
+          return false;
+        }
+        ws();
+        if (text[i++] !== ":") return false;
+        if (!value([...path, key])) return false;
+        ws();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        return text[i++] === "}";
+      }
+    }
+    if (ch === "[") {
+      i++;
+      ws();
+      if (text[i] === "]") return ++i > 0;
+      for (let n = 0; ; n++) {
+        if (!value([...path, n])) return false;
+        ws();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        return text[i++] === "]";
+      }
+    }
+    const m = /^-?[0-9][0-9.eE+-]*|^true|^false|^null/.exec(text.slice(i));
+    if (!m) return false;
+    i += m[0].length;
+    return true;
+  };
+  if (!value([])) return null;
+  ws();
+  return i === text.length ? spans : null;
+}
+
+/**
+ * {@link renameInReading} applied to the file's own text: only the string literals that name an old id (an Audit Note's
+ * `cards` entry, a reference's `card`) are replaced; key order, unknown keys, whitespace and every other byte stay as they
+ * were. `null` when the text cannot be edited that way (not JSON, or the result does not parse to exactly what
+ * `renameInReading` makes), and the caller then serializes the value instead.
+ */
+export function renameInReadingText(
+  text: string,
+  renames: ReadonlyMap<string, string>
+): string | null {
+  let spans: ReturnType<typeof stringValueSpans>;
+  try {
+    spans = stringValueSpans(text);
+  } catch {
+    return null; // nested too deeply for the scanner (RangeError): the caller writes the usual layout
+  }
+  if (!spans) return null;
+  let parsed: ReadingFile;
+  try {
+    parsed = JSON.parse(text) as ReadingFile;
+  } catch {
+    return null;
+  }
+  const hits = spans.filter(
+    (s) =>
+      (s.path.length === 4 && s.path[0] === "audit" && s.path[2] === "cards") ||
+      (s.path.length === 3 && s.path[0] === "references" && s.path[2] === "card")
+  );
+  // one scan, one join: the replaced values are collected in file order and the text is assembled once
+  const pieces: string[] = [];
+  let at = 0;
+  for (const s of [...hits].sort((a, b) => a.start - b.start)) {
+    let current: string;
+    try {
+      current = JSON.parse(text.slice(s.start, s.end)) as string;
+    } catch {
+      return null;
+    }
+    const to = renames.get(current);
+    if (to === undefined) continue;
+    pieces.push(text.slice(at, s.start), JSON.stringify(to));
+    at = s.end;
+  }
+  pieces.push(text.slice(at));
+  const out = pieces.join("");
+  try {
+    if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(renameInReading(parsed, renames)))
+      return null;
+  } catch {
+    return null;
+  }
+  return out;
 }

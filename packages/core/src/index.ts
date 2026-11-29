@@ -88,6 +88,7 @@ export * from "./pipelines/tex/ports.js";
 export * from "./pipelines/tex/source/macros.js";
 export * from "./pipelines/tex/source/tree.js";
 export * from "./plans/store.js";
+export { readRegularFile } from "./regular-file.js";
 export * from "./research/file.js";
 export * from "./research/fingerprint.js";
 export * from "./research/library.js";

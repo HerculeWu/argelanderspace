@@ -37,6 +37,7 @@ import {
   LibraryStore,
   libraryPaths,
   publishPdfDoc,
+  replaceArgumentGraph,
 } from "@argelanderspace/core";
 import { createShelfStore, type ShelfStore } from "@argelanderspace/infra";
 import type { Hono } from "hono";
@@ -270,14 +271,15 @@ async function textDoc(): Promise<string> {
 describe("adding a Work", () => {
   test("copies the chosen Docs byte for byte, only the chosen annotations, the graph and the note; the project is untouched", async () => {
     await annotateLatex();
-    const graph = await call("PUT", `/api/works/${encodeURIComponent(W_A)}/argument-graph`, {
+    // an old-format graph (the page can no longer write one: the old store is read only), written through the core store
+    const graph = replaceArgumentGraph(dataDir, {
       version: 1,
       rev: 0,
       work_id: W_A,
       arguments: [{ id: "arg-1", title: "Main claim" }],
       edges: [],
-    });
-    expect(graph.status).toBe(200);
+    } as never);
+    expect("saved" in graph).toBe(true);
     // The text Doc: generated, annotated, and a draft that was never generated.
     const text = await textDoc();
     expect(

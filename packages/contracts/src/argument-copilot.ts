@@ -293,3 +293,28 @@ export const CitationImpactSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unknown") }),
 ]);
 export type CitationImpact = z.infer<typeof CitationImpactSchema>;
+
+/**
+ * `GET /api/works/:workId/argument/impact?gone=<id>&renamed=<id>`: what a save that removes (`gone`) or gives a new id to
+ * (`renamed`) cards leaves dangling. `citations` is the replace/clear card's own count (only what this save adds); `reading`
+ * is the Work's own `reading.json`: entries naming a removed card dangle, those naming a renamed one are rewritten with the
+ * save. `unusable`: it exists but cannot be read or does not fit its shape, and is left alone.
+ */
+export const ArgumentImpactSchema = z.object({
+  fingerprint: z.string().nullable(),
+  gone: z.array(z.string()),
+  renamed: z.array(z.string()),
+  citations: CitationImpactSchema,
+  reading: z.object({
+    state: z.enum(["absent", "ok", "unusable"]),
+    dangling: z.object({
+      notes: z.number().int().nonnegative(),
+      references: z.number().int().nonnegative(),
+    }),
+    rewritten: z.object({
+      notes: z.number().int().nonnegative(),
+      references: z.number().int().nonnegative(),
+    }),
+  }),
+});
+export type ArgumentImpact = z.infer<typeof ArgumentImpactSchema>;

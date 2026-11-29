@@ -1,60 +1,56 @@
 /**
- * Argument graph adapter (ticket 03): maps a Work's argument graph (contracts
- * types) and its audit onto the shared layered canvas. Everything about what an
- * argument is lives here: kind colours, role colours and line styles, the audit
- * mark, tooltip content and the bilingual legend. The canvas itself does not
- * know the word "argument".
+ * Argument graph adapter: maps a Work's argument file (contracts types, shared schema) onto the shared layered canvas.
+ * Everything about what a card is lives here and in `canvasModel.ts`: kind colours, role colours and line styles, the
+ * marks, tooltip content and the bilingual legend. The canvas itself does not know the word "argument".
  */
-
-import type { ArgumentEdgeRole, ArgumentGraph, ArgumentKind } from "@argelanderspace/contracts";
-import { auditArgumentGraph } from "@argelanderspace/contracts";
+import type { SharedArgumentFile, SharedArgumentKind, SharedEdgeRole } from "@argelanderspace/contracts";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LayeredGraphCanvas, type LayeredCanvasStash } from "../graph/LayeredGraphCanvas";
 import { mdWithMath } from "../lib/mdWithMath";
-import { ARGUMENT_ROLES, ROLE_COLOR, auditCounts, buildArgumentCanvas } from "./canvasModel";
+import { ARGUMENT_ROLES, KIND_COLOR, KIND_GLYPH, ROLE_COLOR, type ArgumentCanvasMarks, buildArgumentCanvas } from "./canvasModel";
+import { KINDS } from "./model";
 
 export type { LayeredCanvasStash as ArgumentCanvasStash };
 
 export interface ArgumentGraphCanvasProps {
-  graph: ArgumentGraph;
+  file: SharedArgumentFile;
+  marks: ArgumentCanvasMarks;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   /** Per-scene persistence bag (dragged positions + viewport). */
   stash: LayeredCanvasStash;
   /** Identity of the scene (the Work). */
   sceneKey: string;
-  /** Drag from the selected argument's handle onto another: the role choice and the write belong to the caller. */
+  /** Drag from the selected card's handle onto another: the role choice and the write belong to the caller. */
   onConnect?: (from: string, to: string, at: { x: number; y: number }) => void;
-  /** Edge ids whose role text stays on while not highlighted. */
+  /** Edge keys whose role text stays on while not highlighted. */
   labelledEdges?: ReadonlySet<string>;
   /** Pixels at the right that a floating panel covers (the narrow-pane layout). */
   coverRight?: number;
 }
 
-export function ArgumentGraphCanvas({ graph, selectedId, onSelect, stash, sceneKey, onConnect, labelledEdges, coverRight }: ArgumentGraphCanvasProps) {
+export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, sceneKey, onConnect, labelledEdges, coverRight }: ArgumentGraphCanvasProps) {
   const { t } = useTranslation();
-  const audit = useMemo(() => auditArgumentGraph(graph), [graph]);
-  const roleName = (role: ArgumentEdgeRole) => t(`argument.canvas.role${role[0]!.toUpperCase()}${role.slice(1)}` as "argument.canvas.roleGrounds");
-  const kindName = (kind: ArgumentKind) =>
-    kind === "native" ? t("argument.canvas.kindNative") : kind === "end" ? t("argument.canvas.kindEnd") : t("argument.canvas.kindNormal");
-  const auditMark = t("argument.canvas.legendAudit");
+  const roleName = (role: SharedEdgeRole) => t(`argument.canvas.role${role[0]!.toUpperCase()}${role.slice(1)}` as "argument.canvas.roleGrounds");
+  const kindName = (kind: SharedArgumentKind) => t(`argument.view.kind.${kind}` as "argument.view.kind.native");
+  const findingMark = t("argument.canvas.legendFinding");
+  const draftMark = t("argument.canvas.legendDraft");
   const { nodes, edges } = useMemo(
-    () => buildArgumentCanvas(graph, audit, { roleName, kindName, auditMark }, labelledEdges),
-    [graph, audit, labelledEdges, t]
+    () => buildArgumentCanvas(file, marks, { roleName, kindName, findingMark, draftMark }, labelledEdges),
+    [file, marks, labelledEdges, t]
   );
-  const counts = useMemo(() => auditCounts(audit), [audit]);
-  const byId = useMemo(() => new Map(graph.arguments.map((a) => [a.id, a])), [graph]);
+  const byId = useMemo(() => new Map(file.arguments.map((a) => [a.id, a])), [file]);
 
   const legend = (
     <>
-      <div className="cg-leg-row">
-        <span className="lg-leg-node ag-leg-native" />
-        <span className="cg-leg-note">{kindName("native")}</span>
-        <span className="lg-leg-node ag-leg-normal" />
-        <span className="cg-leg-note">{kindName("normal")}</span>
-        <span className="lg-leg-node lg-leg-ring ag-leg-end" />
-        <span className="cg-leg-note">{kindName("end")}</span>
+      <div className="cg-leg-row ag-leg-kinds">
+        {KINDS.map((k) => (
+          <span key={k} className="ag-kind-chip small" style={{ "--kc": KIND_COLOR[k] } as React.CSSProperties}>
+            <i>{KIND_GLYPH[k]}</i>
+            {kindName(k)}
+          </span>
+        ))}
       </div>
       <div className="cg-leg-row">
         {ARGUMENT_ROLES.map((r) => (
@@ -74,7 +70,9 @@ export function ArgumentGraphCanvas({ graph, selectedId, onSelect, stash, sceneK
           <span className="cg-leg-note">{t("argument.canvas.legendCycle")}</span>
         </span>
         <span className="ag-leg-mark">!</span>
-        <span className="cg-leg-note">{auditMark}</span>
+        <span className="cg-leg-note">{findingMark}</span>
+        <span className="ag-leg-mark draft">✎</span>
+        <span className="cg-leg-note">{draftMark}</span>
       </div>
     </>
   );
@@ -97,7 +95,7 @@ export function ArgumentGraphCanvas({ graph, selectedId, onSelect, stash, sceneK
       renderTooltip={(id) => {
         const a = byId.get(id);
         if (!a) return null;
-        const n = counts.get(id) ?? 0;
+        const n = marks.findings.get(id) ?? 0;
         return (
           <>
             <strong>{a.title}</strong>
@@ -108,6 +106,7 @@ export function ArgumentGraphCanvas({ graph, selectedId, onSelect, stash, sceneK
             )}
             <div className="role">
               {kindName(a.kind)}
+              {a.rank ? ` · ${a.rank}` : ""}
               {n > 0 && <span className="ag-tip-audit">{` · ! ${n}`}</span>}
             </div>
           </>

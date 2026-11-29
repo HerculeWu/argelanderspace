@@ -14,7 +14,7 @@ import { useWorkShelf } from "../src/shelf/AddToShelf";
 import { dismissIngestPrompt, ingestPromptJob, resetIngestPromptsForTests, setIngestPromptProject, useIngestPrompt, useIngestPromptProject } from "../src/shelf/ingest-prompt";
 import { json, must, stubFetch } from "./shelf-fixtures";
 
-vi.mock("../src/api/ws", () => ({ onArgumentGraphChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
+vi.mock("../src/api/ws", () => ({ onArgumentChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
 vi.mock("../src/api/ws-instance", async () => {
   const { createFakeBus } = await import("../src/api/ws-bus");
   return { bus: createFakeBus() };

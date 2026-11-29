@@ -1,23 +1,26 @@
 /**
- * Argument graph -> layered canvas specs (pure). This is where the domain lives:
- * what Native / End / ordinary look like, which colour and line style each edge
- * role gets, which edges are on a cycle and which arguments carry an audit mark.
- * The audit comes from `@argelanderspace/contracts` (`auditArgumentGraph`); the
- * renderer sees only colours, dashes and badges.
+ * Argument file -> layered canvas specs (pure). This is where the domain lives: what the six kinds look like, which colour
+ * and line style each edge role gets, which edges are on a cycle and which cards carry a mark. Figures are never nodes: a
+ * figure is shown inside the card that cites it, so the canvas holds cards only. The renderer sees only colours, dashes and
+ * badges.
  */
-
-import type { Argument, ArgumentAudit, ArgumentEdge, ArgumentEdgeRole, ArgumentGraph, ArgumentKind } from "@argelanderspace/contracts";
+import type { SharedArgument, SharedArgumentFile, SharedArgumentKind, SharedEdge, SharedEdgeRole } from "@argelanderspace/contracts";
 import type { LayeredEdgeSpec, LayeredNodeSpec } from "../graph/LayeredGraphCanvas";
+import { ROLES, edgeKey } from "./model";
 
-export const ARGUMENT_ROLES: ArgumentEdgeRole[] = ["grounds", "warrant", "backing", "rebuttal"];
+export const ARGUMENT_ROLES: readonly SharedEdgeRole[] = ROLES;
 
 /** Colour tokens live in argelander.css (`--ag-*`). */
-export const KIND_COLOR: Record<ArgumentKind, string> = {
+export const KIND_COLOR: Record<SharedArgumentKind, string> = {
   native: "var(--ag-native)",
+  intro: "var(--ag-intro)",
+  method: "var(--ag-method)",
+  result: "var(--ag-result)",
+  discussion: "var(--ag-discussion)",
   end: "var(--ag-end)",
-  normal: "var(--ag-normal)",
 };
-export const ROLE_COLOR: Record<ArgumentEdgeRole, string> = {
+export const KIND_GLYPH: Record<SharedArgumentKind, string> = { native: "N", intro: "I", method: "M", result: "R", discussion: "D", end: "E" };
+export const ROLE_COLOR: Record<SharedEdgeRole, string> = {
   grounds: "var(--ag-grounds)",
   warrant: "var(--ag-warrant)",
   backing: "var(--ag-backing)",
@@ -26,57 +29,90 @@ export const ROLE_COLOR: Record<ArgumentEdgeRole, string> = {
 const CYCLE_COLOR = "var(--danger)";
 const MARK_COLOR = "var(--warn)";
 const MARK_TEXT_COLOR = "var(--ag-mark-fg)";
+const DRAFT_COLOR = "var(--accent)";
 
-/** Argument ids are arbitrary strings, so the edge id is a JSON encoding: two different edges never share one. */
-export const argumentEdgeId = (e: Pick<ArgumentEdge, "from" | "to" | "role">): string => JSON.stringify([e.from, e.to, e.role]);
-
-/** How many audit findings name each argument (graph-level `noEnd` names none). */
-export function auditCounts(audit: ArgumentAudit): Map<string, number> {
-  const m = new Map<string, number>();
-  const add = (id: string) => m.set(id, (m.get(id) ?? 0) + 1);
-  for (const c of audit.cycles) for (const id of c.arguments) add(id);
-  for (const id of audit.noPathToEnd) add(id);
-  for (const id of audit.endWithOutEdge) add(id);
-  for (const id of audit.nativeWithInEdge) add(id);
-  for (const i of audit.incomplete) add(i.id);
-  return m;
-}
-
-/** Ids of the edges inside a cycle's strongly connected component. */
-export function cycleEdgeIds(audit: ArgumentAudit): Set<string> {
-  return new Set(audit.cycles.flatMap((c) => c.edges.map(argumentEdgeId)));
+/** The edge keys inside a cycle: both ends in one strongly connected component of two or more cards. */
+export function cycleEdgeKeys(file: Pick<SharedArgumentFile, "arguments" | "edges">): Set<string> {
+  const ids = new Set(file.arguments.map((a) => a.id));
+  const out = new Map<string, string[]>(file.arguments.map((a) => [a.id, []]));
+  for (const e of file.edges) if (ids.has(e.from) && ids.has(e.to)) out.get(e.from)!.push(e.to);
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const component = new Map<string, number>();
+  const sizes: number[] = [];
+  let counter = 0;
+  const visit = (v: string) => {
+    index.set(v, counter);
+    low.set(v, counter);
+    counter++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of out.get(v) ?? []) {
+      if (!index.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w)) low.set(v, Math.min(low.get(v)!, index.get(w)!));
+    }
+    if (low.get(v) === index.get(v)) {
+      const id = sizes.length;
+      let size = 0;
+      let w: string;
+      do {
+        w = stack.pop()!;
+        onStack.delete(w);
+        component.set(w, id);
+        size++;
+      } while (w !== v);
+      sizes.push(size);
+    }
+  };
+  for (const a of file.arguments) if (!index.has(a.id)) visit(a.id);
+  return new Set(file.edges.filter((e) => component.has(e.from) && component.get(e.from) === component.get(e.to) && sizes[component.get(e.from)!]! > 1).map(edgeKey));
 }
 
 export interface ArgumentCanvasText {
-  roleName: (role: ArgumentEdgeRole) => string;
-  kindName: (kind: ArgumentKind) => string;
-  /** Names the audit mark ("has audit findings"); also part of the accessible name of a flagged argument. */
-  auditMark: string;
+  roleName: (role: SharedEdgeRole) => string;
+  kindName: (kind: SharedArgumentKind) => string;
+  /** Names the finding mark ("has check findings"); also part of the accessible name of a flagged card. */
+  findingMark: string;
+  /** Names the draft mark ("unsaved draft"). */
+  draftMark: string;
+}
+
+export interface ArgumentCanvasMarks {
+  /** How many findings (check, and kind against graph) name each card. */
+  findings: ReadonlyMap<string, number>;
+  /** The cards that have an unsaved draft. */
+  drafts: ReadonlySet<string>;
 }
 
 export function buildArgumentCanvas(
-  graph: Pick<ArgumentGraph, "arguments" | "edges">,
-  audit: ArgumentAudit,
+  file: Pick<SharedArgumentFile, "arguments" | "edges">,
+  marks: ArgumentCanvasMarks,
   text: ArgumentCanvasText,
-  /** Edge ids whose role label stays on even when the edge is not lit. */
+  /** Edge keys whose role label stays on even when the edge is not lit. */
   labelled: ReadonlySet<string> = new Set()
 ): { nodes: LayeredNodeSpec[]; edges: LayeredEdgeSpec[] } {
-  const marks = auditCounts(audit);
-  const onCycle = cycleEdgeIds(audit);
-  const nodes = graph.arguments.map(
-    (a: Argument): LayeredNodeSpec => ({
+  const onCycle = cycleEdgeKeys(file);
+  const nodes = file.arguments.map((a: SharedArgument): LayeredNodeSpec => {
+    const drafted = marks.drafts.has(a.id);
+    const flagged = (marks.findings.get(a.id) ?? 0) > 0;
+    return {
       id: a.id,
       label: a.title,
-      // kind and the audit finding are said in words too, not only by colour and badge
-      name: [a.title, text.kindName(a.kind), ...(marks.has(a.id) ? [text.auditMark] : [])].join(", "),
+      // kind, rank and the marks are said in words too, not only by colour and badge
+      name: [a.title, text.kindName(a.kind), ...(a.rank ? [a.rank] : []), ...(drafted ? [text.draftMark] : []), ...(flagged ? [text.findingMark] : [])].join(", "),
       color: KIND_COLOR[a.kind],
       ringed: a.kind === "end",
-      pin: a.kind === "native" ? "first" : a.kind === "end" ? "last" : undefined,
-      mark: marks.has(a.id) ? { text: "!", label: text.auditMark, color: MARK_COLOR, textColor: MARK_TEXT_COLOR } : undefined,
-    })
-  );
-  const edges = graph.edges.map((e): LayeredEdgeSpec => {
-    const id = argumentEdgeId(e);
+      // Natives sit on the bottom row; an End is where its own chain closes, so it is not pinned to the top
+      pin: a.kind === "native" ? "first" : undefined,
+      mark: drafted ? { text: "✎", label: text.draftMark, color: DRAFT_COLOR, textColor: "var(--bg-deep)" } : flagged ? { text: "!", label: text.findingMark, color: MARK_COLOR, textColor: MARK_TEXT_COLOR } : undefined,
+    };
+  });
+  const edges = file.edges.map((e: SharedEdge): LayeredEdgeSpec => {
+    const id = edgeKey(e);
     const cyc = onCycle.has(id);
     return {
       id,

@@ -159,39 +159,6 @@ describe("what the response may contain", () => {
   });
 });
 
-describe("PUT on a Work that a merge removes while the body is still arriving", () => {
-  test("404, nothing written, the survivor and the orphan file are untouched", async () => {
-    const before = putGraph(C, "C v1");
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const edited = { ...before, arguments: [{ ...before.arguments[0], title: "C v2 (late)" }] };
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        await gate;
-        controller.enqueue(new TextEncoder().encode(JSON.stringify(edited)));
-        controller.close();
-      },
-    });
-    const put = app.request(`/api/works/${encodeURIComponent(C)}/argument-graph`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body,
-      // node fetch needs duplex for streamed bodies
-      duplex: "half",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await importBridge(); // C is merged into A and its graph moved while the PUT body has not arrived
-    release();
-    const res = await put;
-    expect(res.status).toBe(404);
-    expect(existsSync(argumentGraphPath(dataDir, C))).toBe(false);
-    const survivor = (await (await getGraph(A)).json()) as ArgumentGraph;
-    expect(survivor.arguments[0]?.title).toBe("C v1");
-  });
-});
-
 describe("library.json saved, library.bib failed", () => {
   test("500 with the notes (relative paths) instead of a silent merge; the graph did follow", async () => {
     const paths = libraryPaths(dataDir);

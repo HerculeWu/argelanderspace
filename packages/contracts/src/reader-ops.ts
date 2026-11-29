@@ -864,8 +864,12 @@ export const READER_OPERATION_ACTIONS = [
 export function copilotContextObjects(context: {
   plan?: { rev: number; plans: { id: string }[]; detail: { planId: string } | null } | null;
   library?: { selectedRefId: string | null } | null;
-  /** The argument graph view: the Work, at the graph's revision (like a manuscript at its rev). */
-  argument?: { work: { id: string }; rev: number | null } | null;
+  /**
+   * The argument graph view: the Work. A current page names its file by a content fingerprint, not a revision (so rev 0);
+   * a page of the old format that a saved conversation recorded carries the `rev` it was captured at, and a reload must
+   * reproduce exactly that number, so it is returned as it was.
+   */
+  argument?: { work: { id: string }; rev?: number | null; fingerprint?: unknown } | null;
   reader?: { docId: string } | null;
   pdf?: { docId: string } | null;
   textSource?: { docId: string } | null;
@@ -886,7 +890,10 @@ export function copilotContextObjects(context: {
         rev: 0,
       },
     ];
-  if (context.argument) return [{ id: context.argument.work.id, rev: context.argument.rev ?? 0 }];
+  if (context.argument) {
+    const { work, fingerprint, rev } = context.argument;
+    return [{ id: work.id, rev: fingerprint === undefined ? (rev ?? 0) : 0 }];
+  }
   if (context.library?.selectedRefId) return [{ id: context.library.selectedRefId, rev: 0 }];
   if (context.reader) return [{ id: context.reader.docId, rev: 0 }];
   if (context.pdf) return [{ id: context.pdf.docId, rev: 0 }];

@@ -1,4 +1,4 @@
-import type { WsHostSwitchConfirmation, WsHostTutorialResult, WsArgumentGraphChanged, WsWriterChanged, WsTextSourceChanged, WsTextDocPublished, WsMailChanged } from "@argelanderspace/contracts";
+import type { WsHostSwitchConfirmation, WsHostTutorialResult, WsArgumentChanged, WsWriterChanged, WsTextSourceChanged, WsTextDocPublished, WsMailChanged } from "@argelanderspace/contracts";
 import type { CopilotSubscription, JobListener } from "./ws-bus";
 import { bus } from "./ws-instance";
 
@@ -62,11 +62,24 @@ export const onPlanChanged = (cb: PlanListener): (() => void) => bus.on("plan.ch
 export const onAnnotationChanged = (cb: AnnotationListener): (() => void) => bus.on("annotation.changed", docIdOf(cb));
 
 /**
- * A Work's argument graph was written (`PUT`, or its file changed on disk); the message names the Work. `onResync` fires on
- * every (re)connect, when a change may have been missed (the view reads once more).
+ * A Work's argument folder changed (the page's own `PUT`, or `argument.json`, `reading.json` or `figures/` changed on disk:
+ * a research skill writing the folder is the same as a hand edit). `work_id` is null when no Work carries the folder's key;
+ * the view then reads once more to be safe. `onResync` fires on every (re)connect.
  */
-export function onArgumentGraphChanged(cb: (msg: WsArgumentGraphChanged) => void, onResync?: () => void): () => void {
-  const offs = [bus.on("argument-graph.changed", cb), ...(onResync ? [bus.onResync(onResync)] : [])];
+export function onArgumentChanged(cb: (msg: WsArgumentChanged) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("argument.changed", cb), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
+ * A Work's old-format argument graph file changed (`argument-graphs/<id>.json`: the Shelf takes cards along, the Work merge
+ * writes it; ADR 0009). The argument view shows that graph read only while the Work has no file of the new format, and reads
+ * it again on this.
+ */
+export function onLegacyArgumentGraphChanged(cb: (workId: string | null) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("argument-graph.changed", (msg) => cb((msg as { work_id?: string | null }).work_id ?? null)), ...(onResync ? [bus.onResync(onResync)] : [])];
   return () => {
     for (const off of offs) off();
   };

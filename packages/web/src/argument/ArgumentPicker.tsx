@@ -5,11 +5,17 @@
  * near group is empty it shows all by itself. Arguments that already have the role (or, for "used by", the chosen role) are
  * the caller's to leave out.
  */
-import type { Argument, ArgumentEdgeRole } from "@argelanderspace/contracts";
+import type { SharedEdgeRole as ArgumentEdgeRole } from "@argelanderspace/contracts";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionButton, Select } from "../ui";
 import { ARGUMENT_ROLES } from "./canvasModel";
+
+/** What the picker needs to list a card. */
+export interface PickerItem {
+  id: string;
+  title: string;
+}
 
 export function ArgumentPicker({
   near,
@@ -24,8 +30,8 @@ export function ArgumentPicker({
   uiKey,
 }: {
   /** The arguments one layer away in this direction (a subset of `all`). */
-  near: Argument[];
-  all: Argument[];
+  near: PickerItem[];
+  all: PickerItem[];
   nearLabel: string;
   /** How many near arguments there are, in this direction's words ("one layer below" / "one layer above"). */
   countLabel: (n: number) => string;
@@ -45,7 +51,7 @@ export function ArgumentPicker({
   const scopeId = useId();
   const showAll = wide || near.length === 0;
   const rest = all.filter((a) => !near.includes(a));
-  const opt = (a: Argument, group?: string) => ({ value: a.id, label: a.title || "—", group });
+  const opt = (a: PickerItem, group?: string) => ({ value: a.id, label: a.title || "—", group });
   const argumentOptions = [
     { value: "", label: t("argument.edit.pickArg") },
     ...(showAll ? [...near.map((a) => opt(a, nearLabel)), ...rest.map((a) => opt(a, t("argument.edit.pickOther")))] : near.map((a) => opt(a))),

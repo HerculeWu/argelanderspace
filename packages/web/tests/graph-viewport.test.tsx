@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArgumentGraphCanvas } from "../src/argument/ArgumentGraphCanvas";
 import { type CanvasNode, GraphCanvas } from "../src/graph/GraphCanvas";
 import { ZOOM_MAX, ZOOM_MIN } from "../src/graph/useGraphViewport";
-import { ARGUMENT_FIXTURES } from "./fixtures/argument-graphs";
+import { sharedFile } from "./fixtures/argument-files";
 
 class RO {
   observe() {}
@@ -23,7 +23,7 @@ afterEach(() => {
 
 const NODES: CanvasNode[] = ["A", "B"].map((id, i) => ({ id, title: `Paper ${id}`, label: `Doe ’2${i}`, year: 2020 + i, citations: 3, filled: true, diamond: false, seed: false, venue: "ApJ", roleTag: null }));
 const force = () => render(<GraphCanvas nodes={NODES} edges={[["A", "B"]]} selectedId={null} onSelect={() => {}} stash={{}} layoutKey="k" heading="h" note="n" />);
-const layered = (stash: Record<string, unknown> = {}) => render(<ArgumentGraphCanvas graph={ARGUMENT_FIXTURES.clean()} selectedId={null} onSelect={() => {}} stash={stash} sceneKey="w" />);
+const layered = (stash: Record<string, unknown> = {}) => render(<ArgumentGraphCanvas file={sharedFile()} marks={{ findings: new Map(), drafts: new Set() }} selectedId={null} onSelect={() => {}} stash={stash} sceneKey="w" />);
 const zoom = () => Number.parseInt(document.querySelector(".zoom-value")?.textContent ?? "0", 10);
 
 describe.each([

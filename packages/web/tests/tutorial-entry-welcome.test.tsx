@@ -163,6 +163,18 @@ describe("messages", () => {
     expect(button("welcome-restart-tutorial")?.disabled).toBe(false);
   });
 
+  it("sample 7 project against bundled sample 8 shows the warning; 8 against 8 does not", async () => {
+    tutorial = { ...READY, sample: { bundled: 8, project: 7 } };
+    await welcome();
+    expect(q('[data-ui="tutorial-outdated-sample"]')).not.toBeNull();
+  });
+
+  it("a project of the bundled sample number shows no warning", async () => {
+    tutorial = { ...READY, sample: { bundled: 8, project: 8 } };
+    await welcome();
+    expect(q('[data-ui="tutorial-outdated-sample"]')).toBeNull();
+  });
+
   it("a failure the host announces: a danger message below the hero naming the folder; a click tries again and clears it", async () => {
     await welcome();
     fireEvent.click(button("welcome-start-tutorial")!);

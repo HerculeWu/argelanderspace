@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, URL as NodeURL } from "node:url";
+import { sharedArgumentProblems } from "@argelanderspace/contracts";
 import { describe, expect, it } from "vitest";
 import {
   SAMPLE_ANNOTATION_IDS,
   SAMPLE_ARGUMENT_IDS,
   SAMPLE_CELL_IDS,
+  SAMPLE_CITE_KEYS,
   SAMPLE_CONVERSATION,
   SAMPLE_COPILOT_CELL_ID,
   SAMPLE_COPILOT_TASK_ID,
@@ -67,12 +69,10 @@ describe("the tutorial sample ids", () => {
     expect(cells[cells.length - 1]).toBe(SAMPLE_LAST_CELL_ID);
   });
 
-  it("names Jerabkova's End argument and the unlinked Native argument", () => {
-    const dir = join(LIT, "argument-graphs");
-    const files = readdirSync(dir);
-    expect(files).toHaveLength(1);
-    const graph = json(join(dir, files[0] as string));
-    expect(graph.work_id).toBe(SAMPLE_WORK_IDS.jerabkova2021);
+  it("names Jerabkova's End card and the unlinked Native card (the shared-schema file of the argument library)", () => {
+    const dir = join(LIT, "argument-library", SAMPLE_CITE_KEYS.jerabkova2021);
+    const graph = json(join(dir, "argument.json"));
+    expect(graph.paper.id).toBe(SAMPLE_CITE_KEYS.jerabkova2021);
     const kind = (id: string) =>
       graph.arguments.find((a: { id: string }) => a.id === id)?.kind as string | undefined;
     expect(kind(SAMPLE_ARGUMENT_IDS.end)).toBe("end");
@@ -82,6 +82,9 @@ describe("the tutorial sample ids", () => {
         e.from === SAMPLE_ARGUMENT_IDS.orphanNative || e.to === SAMPLE_ARGUMENT_IDS.orphanNative
     );
     expect(touched).toBe(false);
+    // the file is valid in the shared schema (the check and the page read it), and reading.json lets the check run to its graph rules
+    expect(sharedArgumentProblems(graph)).toEqual([]);
+    expect(json(join(dir, "reading.json")).paper.title).toBeTruthy();
   });
 
   it("names the preset Copilot conversation, its three user messages, and the Task and cell it made", () => {

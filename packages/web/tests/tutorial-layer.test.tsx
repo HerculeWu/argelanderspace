@@ -243,6 +243,30 @@ describe("prepared text", () => {
   });
 });
 
+describe("prepared fields (5.5)", () => {
+  it("each line of the title and fields has its own copy, which copies the value without its label", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    });
+    setup({ initial: fakeProgress({ position: "argument.create" }) });
+    await tick(16);
+    const copies = Array.from(document.querySelectorAll('[data-ui="copy-tutorial-text"]'));
+    expect(copies).toHaveLength(4);
+    fireEvent.click(copies[0]!);
+    await tick(0);
+    expect(writeText).toHaveBeenLastCalledWith("尾部延伸到几百 pc 外");
+    fireEvent.click(copies[2]!);
+    await tick(0);
+    const last = String(writeText.mock.calls[writeText.mock.calls.length - 1]![0]);
+    expect(last).toMatch(/^Röser 与 Meingast/);
+    expect(last).not.toContain("Grounds");
+  });
+});
+
 describe("leaving and the capsule", () => {
   it("× asks with a dialog; staying keeps the card; leaving folds the rail into the capsule, which resumes", async () => {
     const { put } = setup({ initial: fakeProgress({ position: "tour.pane-views" }) });

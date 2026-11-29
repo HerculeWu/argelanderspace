@@ -136,8 +136,12 @@ describe("WS /ws", () => {
     expect(changed).toMatchObject({ type: "plan.changed", cause: "external" });
   });
 
-  test("PUT /api/works/:id/argument-graph broadcasts argument-graph.changed(put) naming the Work", async () => {
-    const { ready, done } = collectUntil((m) => m.type === "argument-graph.changed");
+  test("PUT /api/works/:id/argument-graph is refused (old format is read only) and broadcasts nothing", async () => {
+    const messages: { type: string }[] = [];
+    const { ready, done } = collectUntil((m) => {
+      messages.push(m);
+      return m.type === "plan.changed";
+    });
     await ready;
     const res = await fetch(
       `http://127.0.0.1:${port}/api/works/${encodeURIComponent(KNOWN_WORK_ID)}/argument-graph`,
@@ -153,9 +157,12 @@ describe("WS /ws", () => {
         }),
       }
     );
-    expect(res.status).toBe(200);
-    const changed = (await done).find((m) => m.type === "argument-graph.changed");
-    expect(changed).toMatchObject({ cause: "put", work_id: KNOWN_WORK_ID });
+    expect(res.status).toBe(410);
+    // a marker that arrives after any broadcast the refused write could have made
+    mkdirSync(statusDirFor(dataDir), { recursive: true });
+    writeFileSync(join(statusDirFor(dataDir), "plans.json"), '{"version":1,"rev":0,"plans":[]}');
+    await done;
+    expect(messages.some((m) => m.type === "argument-graph.changed")).toBe(false);
   });
 
   test("an external write to a graph file broadcasts argument-graph.changed(external) with the decoded id", async () => {

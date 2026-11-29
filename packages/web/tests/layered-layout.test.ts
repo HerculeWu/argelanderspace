@@ -7,7 +7,7 @@ import { edgePath, focusChain, pairFan } from "../src/graph/layered/geometry";
 import { ROW_GAP, type LayeredLayoutNode, layeredLayout } from "../src/graph/layered/layout";
 import { type Box, boxesHit, labelBox, placeEdgeLabels, placeNodeLabels } from "../src/graph/layered/placement";
 import { LABEL_FONT_MAX, labelWidth, textUnits, wrapLabel } from "../src/graph/layered/text";
-import { argumentEdgeId } from "../src/argument/canvasModel";
+import { edgeKey as argumentEdgeId } from "../src/argument/model";
 import { ARGUMENT_FIXTURES } from "./fixtures/argument-graphs";
 
 function input(key: keyof typeof ARGUMENT_FIXTURES) {

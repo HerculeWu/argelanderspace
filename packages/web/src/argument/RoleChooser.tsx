@@ -5,7 +5,7 @@
  * taken in the capture phase and consumed: it closes this popover only, never also the panel behind it. Closing by Esc or
  * the Cancel button (or choosing) asks for the focus to go back to the canvas node the drag started from.
  */
-import type { ArgumentEdgeRole } from "@argelanderspace/contracts";
+import type { SharedEdgeRole as ArgumentEdgeRole } from "@argelanderspace/contracts";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionButton } from "../ui";

@@ -197,9 +197,10 @@ export const ArgumentGraphSchema = z
 // ---- WebSocket message (server → client) ------------------------------------------ //
 
 /**
- * Fired after a successful `PUT /api/works/:id/argument-graph` or when the
- * poller spotted an external write to a Work's graph file. `work_id` names the
- * Work (the raw id, not the file-name encoding).
+ * Fired when the Shelf's take or a Work merge wrote an old-format graph file, or the poller spotted an external write to
+ * one (the `PUT` is refused since the old format is read only; `cause: "put"` is kept so older recordings still parse).
+ * No page listens to it any more (the argument view follows `argument.changed`); kept for compatibility. `work_id`
+ * names the Work (the raw id, not the file-name encoding).
  */
 export const WsArgumentGraphChangedSchema = z.object({
   type: z.literal("argument-graph.changed"),

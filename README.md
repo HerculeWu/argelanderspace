@@ -81,7 +81,7 @@ step's claim is used by the next. With the graph in front of you, you can:
 - see which steps rest on outside work and which are the paper's own results,
   so you know where to push when you referee it or build on it;
 - jump from any step to its passage in the paper;
-- let the audit point out circular reasoning and steps that lead nowhere;
+- let the check point out circular reasoning and steps that lead nowhere;
 - come back to a paper months later and recall it in minutes, without
   rereading it.
 

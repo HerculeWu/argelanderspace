@@ -3217,6 +3217,51 @@
         "root stroke-linecap round",
         "root stroke-linejoin round"
       ]
+    },
+    "remove-argument-ground": {
+      "set": "dazzle-line-icons",
+      "file": "trash.svg",
+      "originalHash": "ee71c06713db40da2823e1f7e9656016c8d550d801a65853bb9b7e5de5f39661",
+      "normalizedHash": "eff543f9291c71383b9a469a041e50ea7cceda4151729acd441e2f225c899b93",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
+    },
+    "rerun-check": {
+      "set": "dazzle-line-icons",
+      "file": "refresh-cw.svg",
+      "originalHash": "bb426c04af1057f6c9b92acebf503f1b244e8c1196674388110e874774b8b7e7",
+      "normalizedHash": "b2ba9363d6c8cd06a0ef51bb7807f80ba953573937ab14f913d8b3dd3a1fda06",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
+    },
+    "argument-more-menu": {
+      "set": "dazzle-line-icons",
+      "file": "dots-horizontal.svg",
+      "originalHash": "002ce5873fd748d62e25c334860d10d765ce1d168363778891937256a63d7fb9",
+      "normalizedHash": "a9c4ca40f1f573cb47ab58c4cd92621a0f8135149b09b7ca342b1ea9eb083699",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
     }
   }
 }

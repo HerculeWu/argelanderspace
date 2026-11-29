@@ -161,6 +161,18 @@ describe("GET /api/tutorial", () => {
     });
   });
 
+  test("the bundled sample's own marker is 8: a project made from sample 7 differs from it (the page shows “example out of date”), one made from 8 does not", async () => {
+    const real = join(import.meta.dirname, "..", "..", "..", "tutorial-sample");
+    const old = marked("project-7", 7);
+    writeProgressBytes(JSON.stringify(progress(old)));
+    const h = await browserServer({ sample: real });
+    const got = (await h.get()).body as TutorialState;
+    expect(got.sample).toEqual({ bundled: 8, project: 7 });
+    const fresh = marked("project-8", 8);
+    writeProgressBytes(JSON.stringify(progress(fresh)));
+    expect(((await h.get()).body as TutorialState).sample).toEqual({ bundled: 8, project: 8 });
+  });
+
   test("the bound folder as the page shows it: `display`, with the server's home directory written as `~`", async () => {
     const project = join(homedir(), "ArgelanderSpace-Tutorial");
     mkdirSync(project, { recursive: true });

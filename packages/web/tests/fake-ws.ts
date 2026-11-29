@@ -7,7 +7,7 @@
  *
  * and import `fakeBus` from "./fake-ws" to emit.
  */
-import type { WsArgumentGraphChanged } from "@argelanderspace/contracts";
+import type { WsArgumentChanged } from "@argelanderspace/contracts";
 import { createFakeBus } from "../src/api/ws-bus";
 
 export const fakeBus = createFakeBus();
@@ -15,8 +15,12 @@ export const fakeBus = createFakeBus();
 /** The exports of `api/ws` the argument graph view, the Library page and the Shell's settings use, on `fakeBus`. */
 export function wsModule() {
   return {
-    onArgumentGraphChanged: (cb: (msg: WsArgumentGraphChanged) => void, onResync?: () => void) => {
-      const offs = [fakeBus.on("argument-graph.changed", cb), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
+    onArgumentChanged: (cb: (msg: WsArgumentChanged) => void, onResync?: () => void) => {
+      const offs = [fakeBus.on("argument.changed", cb), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
+      return () => offs.forEach((off) => off());
+    },
+    onLegacyArgumentGraphChanged: (cb: (workId: string | null) => void, onResync?: () => void) => {
+      const offs = [fakeBus.on("argument-graph.changed", (msg) => cb((msg as { work_id?: string | null }).work_id ?? null)), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
       return () => offs.forEach((off) => off());
     },
     onLibraryChanged: (cb: () => void) => fakeBus.on("library.changed", () => cb()),
@@ -34,6 +38,10 @@ export function wsModule() {
   };
 }
 
-/** A change of one Work's graph, as the server broadcasts it. */
-export const graphChanged = (workId: string, cause: "put" | "external" = "external") =>
-  fakeBus.emit("argument-graph.changed", { work_id: workId, cause, at: "2026-10-12T00:00:00.000Z" });
+/** A change of one Work's argument folder, as the server broadcasts it (`workId` null: no Work carries the key). */
+export const argumentChanged = (workId: string | null, cause: "put" | "external" = "external", key = "2024Zhang.....1X") =>
+  fakeBus.emit("argument.changed", { work_id: workId, key, cause, at: "2026-11-29T00:00:00.000Z" });
+
+/** A change of one Work's old-format argument graph file (`argument-graphs/<id>.json`), as the server broadcasts it. */
+export const legacyArgumentGraphChanged = (workId: string | null) =>
+  fakeBus.emit("argument-graph.changed", { work_id: workId, cause: "external", at: "2026-11-29T00:00:00.000Z" } as never);

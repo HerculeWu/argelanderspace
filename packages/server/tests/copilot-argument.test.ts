@@ -10,11 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ARGUMENT_PAGE_FULL_MAX,
-  type ArgumentGraph,
   type ArgumentPage,
   buildArgumentPage,
   type ConversationSnapshot,
   type PageContext,
+  type SharedArgument,
+  type SharedArgumentFile,
   type WsServerMessage,
 } from "@argelanderspace/contracts";
 import type { MetadataSources } from "@argelanderspace/core";
@@ -180,36 +181,60 @@ afterEach(async () => {
 
 // ---- page + conversation helpers -------------------------------------------------------------------- //
 const WORK = "doi:10.1000/w1";
-const graphOf = (count: number, fieldChars = 0, rev = 3): ArgumentGraph => ({
+/** A fingerprint for "revision" n (the page carries a content fingerprint; the tests count versions of the file). */
+const fp = (n: number): string => String(n).padStart(64, "0");
+/** `count` cards: card 0 is the main End, the others Results; a chain of Grounds edges. `rev` rides in `paper.id` (the helper reads it back). */
+const graphOf = (count: number, fieldChars = 0, rev = 3): SharedArgumentFile => ({
   version: 1,
-  rev,
-  work_id: WORK,
-  arguments: Array.from({ length: count }, (_, i) => ({
-    id: `a${i}`,
-    title: `Argument ${i}`,
-    claim: fieldChars ? `claim ${i} `.padEnd(fieldChars, "x") : `Claim ${i}`,
-    grounds: `Grounds ${i}`,
-    warrant: "",
-    backing: "",
-    qualifier: "",
-    rebuttal: "",
-    warrant_implicit: false,
-    kind: i === 0 ? ("end" as const) : i === count - 1 ? ("native" as const) : ("normal" as const),
-    sources: [],
-  })),
-  edges: Array.from({ length: count - 1 }, (_, i) => ({
-    from: `a${i + 1}`,
-    to: `a${i}`,
+  paper: { id: `rev${rev}`, title: "A synthetic paper" },
+  arguments: Array.from({ length: count }, (_, i): SharedArgument => {
+    const base = {
+      id: i === 0 ? "e-0" : `r-${i}`,
+      title: `Argument ${i}`,
+      claim: fieldChars ? `claim ${i} `.padEnd(fieldChars, "x") : `Claim ${i}`,
+      grounds: [{ text: "Grounds without a number." }],
+      warrant: "A warrant.",
+      warrant_implicit: false,
+      backing: "",
+      qualifier: "",
+      rebuttal: "",
+      sources: [],
+      cites: [],
+    };
+    return i === 0
+      ? {
+          ...base,
+          kind: "end" as const,
+          rank: "main" as const,
+          sentence: "The sentence.",
+          reader: "Readers",
+        }
+      : { ...base, kind: "result" as const };
+  }),
+  figures: [],
+  edges: Array.from({ length: Math.max(0, count - 1) }, (_, i) => ({
+    from: `r-${i + 1}`,
+    to: i === 0 ? "e-0" : `r-${i}`,
     role: "grounds" as const,
   })),
 });
 const argumentPage = (
-  graph: ArgumentGraph | null,
+  graph: SharedArgumentFile | null,
   selectedId: string | null = null,
   phase: Parameters<typeof buildArgumentPage>[0]["phase"] = "ready"
-) => buildArgumentPage({ workId: WORK, title: "Work number 1", phase, graph, selectedId });
+) =>
+  buildArgumentPage({
+    workId: WORK,
+    title: "Work number 1",
+    phase,
+    graph,
+    fingerprint: graph ? fp(Number(graph.paper.id.slice(3))) : null,
+    selectedId,
+  });
+const arg = (page: PageContext | undefined | null) => page?.argument as ArgumentPage | undefined;
 function viewing(argument: ArgumentPage, revision = 1, viewId: string = randomUUID()): PageContext {
-  const complete = argument.phase === "ready" || argument.phase === "empty";
+  const complete =
+    argument.phase === "ready" || argument.phase === "empty" || argument.phase === "legacy";
   return {
     version: 1,
     viewId,
@@ -267,25 +292,25 @@ const observations = (context: TranscriptContext) =>
 
 describe("argument graph page", () => {
   test("a whole page is accepted, reaches the model whole, and is summarised on the message", async () => {
-    const context = viewing(argumentPage(graphOf(3), "a1"));
+    const context = viewing(argumentPage(graphOf(3), "r-1"));
     script = [() => ({ text: "ok" })];
     const snapshot = await send(await create(), context);
     const sent = userEnvelope(seen[0] as TranscriptContext).context;
-    expect(sent.argument?.partial).toBe(false);
-    expect(sent.argument?.graph?.arguments).toHaveLength(3);
-    expect(sent.argument?.selectedId).toBe("a1");
+    expect(arg(sent)?.partial).toBe(false);
+    expect(arg(sent)?.graph?.arguments).toHaveLength(3);
+    expect(arg(sent)?.selectedId).toBe("r-1");
     const message = snapshot.messages.find((m) => m.role === "user");
     expect(message?.context?.argument).toEqual({
       state: "ready",
-      rev: 3,
+      fingerprint: fp(3),
       arguments: 3,
+      figures: 0,
       edges: 2,
-      findings: expect.any(Number),
-      selectedId: "a1",
+      selectedId: "r-1",
       selectedTitle: "Argument 1",
       partial: false,
     });
-    expect(message?.context?.objects).toEqual([{ id: WORK, rev: 3, name: "Work number 1" }]);
+    expect(message?.context?.objects).toEqual([{ id: WORK, rev: 0, name: "Work number 1" }]);
     expect(message?.context?.status).toBe("complete");
     expect(
       JSON.stringify((seen[0] as TranscriptContext).messages.filter((m) => m.role === "system"))
@@ -295,11 +320,11 @@ describe("argument graph page", () => {
   test("a graph above the budget is published partial: every argument listed, the selected one in full", async () => {
     const graph = graphOf(60, 2000);
     expect(JSON.stringify(graph).length).toBeGreaterThan(ARGUMENT_PAGE_FULL_MAX);
-    const context = viewing(argumentPage(graph, "a5"));
+    const context = viewing(argumentPage(graph, "r-5"));
     script = [() => ({ text: "ok" })];
     const snapshot = await send(await create(), context);
-    const sent = userEnvelope(seen[0] as TranscriptContext).context.argument;
-    expect(sent).toMatchObject({ partial: true, graph: null, selectedId: "a5" });
+    const sent = arg(userEnvelope(seen[0] as TranscriptContext).context);
+    expect(sent).toMatchObject({ partial: true, graph: null, selectedId: "r-5" });
     expect(sent?.outline).toHaveLength(60);
     expect(sent?.edges).toHaveLength(59);
     expect(sent?.selected?.claim.length).toBe(2000);
@@ -307,7 +332,7 @@ describe("argument graph page", () => {
     expect(snapshot.messages.find((m) => m.role === "user")?.context?.argument).toMatchObject({
       partial: true,
       arguments: 60,
-      selectedId: "a5",
+      selectedId: "r-5",
     });
   });
 
@@ -325,15 +350,18 @@ describe("argument graph page", () => {
     }
   );
 
-  test("an empty graph is a complete page", async () => {
-    const context = viewing(argumentPage(graphOf(0)));
+  test("a Work with no argument file is a complete page; so is one that shows an old-format graph", async () => {
+    const legacy = viewing(argumentPage(null, null, "legacy"));
+    expect(legacy.status).toBe("complete");
+    expect((await put(legacy)).status).toBe(200);
+    const context = viewing(argumentPage(null, null, "empty"));
     expect(context.argument?.phase).toBe("empty");
     expect(context.status).toBe("complete");
     expect((await put(context)).status).toBe(200);
   });
 
   test("the page is strict: an unknown field, a wrong coverage or a mismatched count is refused", async () => {
-    const good = viewing(argumentPage(graphOf(2), "a0"));
+    const good = viewing(argumentPage(graphOf(2), "e-0"));
     expect((await put({ ...good, argument: { ...good.argument, extra: 1 } } as never)).status).toBe(
       400
     );
@@ -342,7 +370,7 @@ describe("argument graph page", () => {
       (
         await put({
           ...good,
-          argument: { ...good.argument, counts: { arguments: 5, edges: 1 } },
+          argument: { ...good.argument, counts: { arguments: 5, figures: 0, edges: 1 } },
         } as never)
       ).status
     ).toBe(400);
@@ -350,7 +378,7 @@ describe("argument graph page", () => {
       (await put({ ...good, argument: { ...good.argument, selectedId: "nope" } } as never)).status
     ).toBe(400);
     // a partial page that still carries the graph, and a whole page that carries an outline
-    const partial = argumentPage(graphOf(60, 2000), "a1");
+    const partial = argumentPage(graphOf(60, 2000), "r-1");
     expect((await put(viewing({ ...partial, graph: graphOf(60, 2000) }))).status).toBe(400);
     expect((await put(viewing({ ...argumentPage(graphOf(2)), outline: [] }))).status).toBe(400);
     // a Work title that is not a string
@@ -369,9 +397,9 @@ describe("argument graph page", () => {
     // long claims: a listing of this graph is shorter than the graph, so the task's held copy is not repeated
     const graph = graphOf(4, 3000);
     const viewId = randomUUID();
-    const first = viewing(argumentPage(graph, "a1"), 1, viewId);
-    const second = viewing(argumentPage(graph, "a2"), 2, viewId);
-    const third = viewing(argumentPage(graphOf(4, 3000, 4), "a2"), 3, viewId);
+    const first = viewing(argumentPage(graph, "r-1"), 1, viewId);
+    const second = viewing(argumentPage(graph, "r-2"), 2, viewId);
+    const third = viewing(argumentPage(graphOf(4, 3000, 4), "r-2"), 3, viewId);
     script = [
       async () => {
         expect((await put(second)).status).toBe(200);
@@ -390,20 +418,20 @@ describe("argument graph page", () => {
     expect(selection?.page.argument).toMatchObject({
       partial: true,
       graph: null,
-      selectedId: "a2",
-      selected: { id: "a2" },
+      selectedId: "r-2",
+      selected: { id: "r-2" },
     });
     expect(selection?.page.argument?.note).toContain("its text is not repeated");
     // request 3: a new revision is not held, so it comes whole
     const latest = observations(seen[2] as TranscriptContext).at(-1);
-    expect(latest?.page.argument).toMatchObject({ partial: false, selectedId: "a2" });
-    expect(latest?.page.argument?.graph?.rev).toBe(4);
+    expect(latest?.page.argument).toMatchObject({ partial: false, selectedId: "r-2" });
+    expect(arg(latest?.page)?.fingerprint).toBe(fp(4));
   });
 
   test("a revision change in an empty graph never writes a page the history cannot read back", async () => {
     const viewId = randomUUID();
-    const first = viewing(argumentPage(graphOf(0, 0, 3)), 1, viewId);
-    const second = viewing(argumentPage(graphOf(0, 0, 3)), 2, viewId);
+    const first = viewing(argumentPage(null, null, "empty"), 1, viewId);
+    const second = viewing(argumentPage(null, null, "empty"), 2, viewId);
     script = [
       async () => {
         expect((await put(second)).status).toBe(200);
@@ -418,7 +446,7 @@ describe("argument graph page", () => {
     expect(observation?.page.argument).toMatchObject({
       phase: "empty",
       partial: false,
-      graph: { rev: 3 },
+      graph: null,
     });
     // a new host on the same data directory: the conversation lists and loads
     await host.close();
@@ -434,7 +462,7 @@ describe("argument graph page", () => {
     "an observation of a %s page is written and read back",
     async (phase) => {
       const viewId = randomUUID();
-      const first = viewing(argumentPage(graphOf(3), "a1"), 1, viewId);
+      const first = viewing(argumentPage(graphOf(3), "r-1"), 1, viewId);
       const second = viewing(argumentPage(null, null, phase), 2, viewId);
       script = [
         async () => {
@@ -445,7 +473,7 @@ describe("argument graph page", () => {
       ];
       const id = await create();
       await send(id, first);
-      expect(observations(seen[1] as TranscriptContext).at(-1)?.page.argument?.phase).toBe(phase);
+      expect(arg(observations(seen[1] as TranscriptContext).at(-1)?.page)?.phase).toBe(phase);
       await host.close();
       host = new CopilotHost(join(root, "data"), settings, () => {});
       expect((await host.list()).unreadable).toEqual([]);
@@ -459,11 +487,11 @@ describe("argument graph page", () => {
     const g = (rev: number) => graphOf(4, 3000, rev);
     const first = viewing(argumentPage(null, null, "loading"), 1, viewId);
     const steps = [
-      viewing(argumentPage(g(5), "a1"), 2, viewId),
-      viewing(argumentPage(g(5), "a2"), 3, viewId),
-      viewing(argumentPage(g(5), "a3"), 4, viewId),
-      viewing(argumentPage(g(6), "a3"), 5, viewId),
-      viewing(argumentPage(g(6), "a1"), 6, viewId),
+      viewing(argumentPage(g(5), "r-1"), 2, viewId),
+      viewing(argumentPage(g(5), "r-2"), 3, viewId),
+      viewing(argumentPage(g(5), "r-3"), 4, viewId),
+      viewing(argumentPage(g(6), "r-3"), 5, viewId),
+      viewing(argumentPage(g(6), "r-1"), 6, viewId),
     ];
     script = steps.map((context) => async () => {
       expect((await put(context)).status).toBe(200);
@@ -472,8 +500,8 @@ describe("argument graph page", () => {
     script.push(() => ({ text: "done" }));
     await send(await create(), first);
     const forms = steps.map((_, i) => {
-      const page = observations(seen[i + 1] as TranscriptContext).at(-1)?.page.argument;
-      return `${page?.partial ? "partial" : "whole"}:${page?.rev}`;
+      const page = arg(observations(seen[i + 1] as TranscriptContext).at(-1)?.page);
+      return `${page?.partial ? "partial" : "whole"}:${Number(page?.fingerprint)}`;
     });
     expect(forms).toEqual(["whole:5", "partial:5", "partial:5", "whole:6", "partial:6"]);
   });

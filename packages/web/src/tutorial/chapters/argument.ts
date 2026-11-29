@@ -1,4 +1,4 @@
-import type { ArgumentEdge } from "@argelanderspace/contracts";
+import { type ArgumentPage, type SharedEdge as ArgumentEdge, isCurrentArgumentPage } from "@argelanderspace/contracts";
 import { SAMPLE_ARGUMENT_IDS, SAMPLE_WORK_IDS } from "../sample-ids";
 import type { ChapterDefinition, GateRun, Requirement, WorkbenchSnapshot } from "../types";
 
@@ -9,16 +9,17 @@ const ORPHAN = SAMPLE_ARGUMENT_IDS.orphanNative;
 const WORK_NAME = { work: "Jerabkova 2021" } as const;
 
 /** Jerabkova 2021's argument graph page, when the active pane shows it. */
-const graphPage = (s: WorkbenchSnapshot) => {
+const graphPage = (s: WorkbenchSnapshot): ArgumentPage | null => {
   const page = s.page.argument;
-  return page && page.work.id === WORK ? page : null;
+  return page && isCurrentArgumentPage(page) && page.work.id === WORK ? page : null;
 };
 const selected = (s: WorkbenchSnapshot) => graphPage(s)?.selectedId ?? null;
-/** The argument the user created in 5.5 while it still has no path to the End: a finding other than the orphan's. */
+/** The card the user created in 5.5 while nothing uses it yet (a sink that is not the End): a card other than the orphan. */
 const selectedIsUnlinkedNew = (s: WorkbenchSnapshot) => {
   const page = graphPage(s);
   const id = page?.selectedId ?? null;
-  return id !== null && id !== ORPHAN && (page?.audit?.noPathToEnd.includes(id) ?? false);
+  if (id === null || id === ORPHAN || id === END || !page?.graph) return false;
+  return !page.graph.edges.some((e) => e.from === id);
 };
 const selectedIsOrphan = (s: WorkbenchSnapshot) => selected(s) === ORPHAN;
 
@@ -30,10 +31,11 @@ function baselineOf<T>(run: GateRun, name: string, read: (s: WorkbenchSnapshot) 
   if (run.memo[name] === undefined || run.memo[name] === null) run.memo[name] = read(run.baseline) ?? read(now);
   return (run.memo[name] as T | null) ?? null;
 }
-const revOf = (s: WorkbenchSnapshot) => graphPage(s)?.rev ?? null;
+/** The file has no revision, only a content fingerprint: any write to it changes it. */
+const revOf = (s: WorkbenchSnapshot) => graphPage(s)?.fingerprint ?? null;
 const edgesOf = (s: WorkbenchSnapshot): { count: number; list: readonly ArgumentEdge[] | null } | null => {
   const page = graphPage(s);
-  if (!page || page.rev === null) return null;
+  if (!page || page.fingerprint === null) return null;
   return { count: page.counts.edges, list: page.edges ?? page.graph?.edges ?? null };
 };
 const edgeKey = (e: ArgumentEdge) => `${e.from}>${e.to}:${e.role}`;
@@ -42,16 +44,16 @@ const edgeKey = (e: ArgumentEdge) => `${e.from}>${e.to}:${e.role}`;
 const WORK_DETAIL = { ui: "work-detail", key: WORK } as const;
 const OPEN_GRAPH = { ui: "open-argument-graph", within: WORK_DETAIL } as const;
 const GRAPH_VIEW = { ui: "argument-graph-view", key: WORK } as const;
-const OUTLINE = { ui: "argument-outline" } as const;
+/** The canvas itself: there is no card list beside it (prototype decision 10). */
+const CANVAS = { ui: "argument-canvas" } as const;
 const END_NODE = { ui: "argument-node", key: END } as const;
 const DETAIL = { ui: "argument-detail" } as const;
-const AUDIT_SUMMARY = { ui: "argument-audit-summary" } as const;
-const AUDIT_POPOVER = { ui: "argument-audit-popover" } as const;
+const CHECK_SUMMARY = { ui: "argument-check-summary" } as const;
+const CHECK_POPOVER = { ui: "argument-check-popover" } as const;
 const CREATE = { ui: "create-argument" } as const;
 /** The panel of an argument being created carries the key "new". */
 const NEW_PANEL = { ui: "argument-detail", key: "new" } as const;
 const NEW_TITLE = { ui: "argument-title-input", within: NEW_PANEL } as const;
-const ORPHANS = { ui: "argument-outline-orphans" } as const;
 /** "Let another argument use it…" in the selected argument's panel, and the picker it opens. */
 const ADD_USE = { ui: "add-argument-use" } as const;
 const USE_PICKER = { ui: "argument-picker", key: "use" } as const;
@@ -72,7 +74,7 @@ const ON_GRAPH: Requirement = {
   takeMeThere: { action: "open_argument_graph", workId: WORK },
 };
 
-/** Chapter 5, "argument" (appendix A): Jerabkova 2021's argument graph, its audit finding, and the user's fix. */
+/** Chapter 5, "argument" (appendix A): Jerabkova 2021's argument graph (shared schema), its check finding, and the user's fix. */
 export const ARGUMENT: ChapterDefinition = {
   id: "argument",
   n: 5,
@@ -87,7 +89,7 @@ export const ARGUMENT: ChapterDefinition = {
     {
       id: "argument.read",
       kind: "look",
-      anchors: [OUTLINE],
+      anchors: [CANVAS],
       requires: ON_GRAPH,
     },
     {
@@ -100,7 +102,7 @@ export const ARGUMENT: ChapterDefinition = {
     {
       id: "argument.audit",
       kind: "look",
-      anchors: [AUDIT_SUMMARY, AUDIT_POPOVER],
+      anchors: [CHECK_SUMMARY, CHECK_POPOVER],
       requires: ON_GRAPH,
     },
     {
@@ -113,16 +115,17 @@ export const ARGUMENT: ChapterDefinition = {
       gate: (s, run) => {
         const base = baselineOf(run, "rev", revOf, s);
         const rev = revOf(s);
-        return base !== null && rev !== null && rev > base;
+        return base !== null && rev !== null && rev !== base;
       },
       requires: ON_GRAPH,
       preparedCopy: true,
+      preparedFields: true,
     },
     {
       id: "argument.link-end",
       kind: "do",
-      // The new argument waits under "no path to an End" in the outline; once it is selected, its panel's control.
-      anchors: [ORPHANS, { ...ADD_USE, when: selectedIsUnlinkedNew }, { ...USE_PICKER, when: selectedIsUnlinkedNew }, ROLE_CHOOSER],
+      // The new card is selected after it is saved (its panel is open); there, its control.
+      anchors: [DETAIL, { ...ADD_USE, when: selectedIsUnlinkedNew }, { ...USE_PICKER, when: selectedIsUnlinkedNew }, ROLE_CHOOSER],
       // One edge more than at the start, and (when the page lists its edges) a new one: some argument used by the End as
       // Grounds.
       gate: (s, run) => {
@@ -139,10 +142,8 @@ export const ARGUMENT: ChapterDefinition = {
       id: "argument.link-native",
       kind: "do",
       anchors: [ORPHAN_NODE, { ...ADD_USE, when: selectedIsOrphan }, { ...USE_PICKER, when: selectedIsOrphan }, ROLE_CHOOSER],
-      gate: (s) => {
-        const audit = graphPage(s)?.audit;
-        return Boolean(audit) && audit!.total === 0;
-      },
+      // the Native is used by some card of the paper (an edge from it)
+      gate: (s) => !!graphPage(s)?.graph?.edges.some((e) => e.from === ORPHAN),
       requires: ON_GRAPH,
     },
     {

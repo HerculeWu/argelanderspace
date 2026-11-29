@@ -1,23 +1,20 @@
 /**
- * The argument graph view (ticket 04) at the component seam in happy-dom: the pure outline and finding list, the
- * reading panel's display rules, the three load/fail states, the live refresh that keeps the selection, the audit
- * list, source opening, the entries and the deep link. The server is a stubbed global fetch (the real `api/` module
- * runs); the WebSocket is a listener set the test fires. Layout, fit and pixels are checked in a real browser.
+ * The argument graph view on the shared schema (ticket 06) at the component seam in happy-dom: the six kinds on the canvas
+ * (figures are not nodes), the card panel (Grounds with sources, figures inside the card, an End's rank and Sentence), the
+ * check popover with its three graph-rule states and the Audit Notes kept apart, kind against graph, the draft rules (Save only
+ * when the file fits the schema and says which item does not; the draft survives closing and selecting; leaving asks once),
+ * the fingerprint conflict that keeps the text, delete and undo, the old-format graph read only, and the states. The server
+ * is a stubbed global fetch (the real `api/` module runs); the WebSocket is the real routing table the test fires.
  */
-import { type Argument, type ArgumentGraph, ArgumentPageSchema, auditArgumentGraph } from "@argelanderspace/contracts";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/i18n";
 import i18n from "../src/i18n";
-import { buildOutline, type OutlineRow } from "../src/argument/outline";
-import { listFindings } from "../src/argument/findings";
 import { ArgumentGraphMode } from "../src/argument/ArgumentGraphMode";
-import { ArgumentPanel, sourceAnchor } from "../src/argument/ArgumentPanel";
-import { captureArgumentPage } from "../src/argument/page";
-import { argumentBus, argumentUrl, parseArgumentHash } from "../src/lib/argument-route";
+import type { ArgumentPage } from "../src/argument/page";
 import type { LibraryRef } from "../src/library/types";
-import { ARGUMENT_FIXTURES } from "./fixtures/argument-graphs";
-import { fakeBus, graphChanged } from "./fake-ws";
+import { FP, KEY, legacyGraph, readOf, sharedFile, withKindMismatches } from "./fixtures/argument-files";
+import { argumentChanged } from "./fake-ws";
 
 vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());
 
@@ -28,655 +25,565 @@ class RO {
 }
 
 const WORK_ID = "arxiv:0000.00001";
-const WORK: LibraryRef = { id: WORK_ID, title: "合成星团论文", authors: "Zhang, Li & Wang", year: 2024, venue: "ApJ", type: "article", cite: "zhang2024", tags: [], pdf: false, read: false, star: false, doc_ids: ["arxiv-0000.00001", "pdf-7c1e-synthetic"] };
+const DOC = "arxiv-0000.00001";
+const WORK: LibraryRef = { id: WORK_ID, title: "合成星团论文", authors: "Zhang, Li & Wang", year: 2024, venue: "ApJ", type: "article", cite: "zhang2024", tags: [], pdf: false, read: false, star: false, doc_ids: [DOC] };
+const FP2 = "b".repeat(64);
+const FP3 = "c".repeat(64);
 
-/** What the stubbed server answers for `GET /api/works/:id/argument-graph`. */
-let reply: () => { status: number; body: unknown } = () => ({ status: 200, body: ARGUMENT_FIXTURES.clean() });
-const requested: string[] = [];
+type Reply = { status: number; body: unknown };
+const impactQuery = (init: RequestInit | undefined): string => {
+  const b = JSON.parse(String(init?.body ?? "{}")) as { gone?: string[]; renamed?: string[] };
+  return [...(b.gone ?? []).map((id) => `gone=${id}`), ...(b.renamed ?? []).map((id) => `renamed=${id}`)].join("&");
+};
+/** What `POST .../argument/impact` answers when nothing outside the card names it. */
+const ZERO_IMPACT = { fingerprint: FP, gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } };
+/** What the stubbed server answers. Tests replace the members they care about. */
+const srv = {
+  read: (): Reply => ({ status: 200, body: readOf(sharedFile()) }),
+  legacy: (): Reply => ({ status: 200, body: { work_id: WORK_ID, legacy: null } }),
+  check: (): Reply => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } }),
+  impact: (_query: string): Reply => ({ status: 200, body: ZERO_IMPACT }),
+  del: (): Reply => ({ status: 200, body: { fingerprint: null, changed: true } }),
+  dels: [] as string[],
+  put: (_body: { argument: { arguments: { id: string; title: string }[] }; expected_fingerprint: string | null }): Reply => ({ status: 200, body: { fingerprint: FP2, changed: true } }),
+  puts: [] as { argument: ReturnType<typeof sharedFile>; expected_fingerprint: string | null }[],
+  requests: [] as string[],
+};
+const reset = () => {
+  srv.read = () => ({ status: 200, body: readOf(sharedFile()) });
+  srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: null } });
+  srv.check = () => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } });
+  srv.impact = () => ({ status: 200, body: ZERO_IMPACT });
+  srv.del = () => ({ status: 200, body: { fingerprint: null, changed: true } });
+  srv.dels = [];
+  srv.put = () => ({ status: 200, body: { fingerprint: FP2, changed: true } });
+  srv.puts = [];
+  srv.requests = [];
+};
+const IR = {
+  docId: DOC,
+  sections: [{ id: "sec-3-2", level: 2, number: "3.2", heading: "Setup", blocks: [{ id: "fig-4", type: "figure", number: "4" }], children: [] }],
+  refsManifest: [],
+  bib: [],
+  citationsByBlock: {},
+};
+
 beforeEach(() => {
-  void i18n.changeLanguage("zh-CN");
+  void i18n.changeLanguage("en");
   vi.stubGlobal("ResizeObserver", RO);
-  requested.length = 0;
+  reset();
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      requested.push(String(input));
-      const { status, body } = reply();
-      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      srv.requests.push(`${init?.method ?? "GET"} ${url}`);
+      const base = `/api/works/${encodeURIComponent(WORK_ID)}/argument`;
+      let reply: Reply = { status: 404, body: {} };
+      if (url === base && (init?.method ?? "GET") === "GET") reply = srv.read();
+      else if (url === base && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        srv.puts.push(body);
+        reply = srv.put(body);
+      } else if (url.startsWith(`${base}?expected_fingerprint=`) && init?.method === "DELETE") {
+        srv.dels.push(decodeURIComponent(url.split("=")[1] ?? ""));
+        reply = srv.del();
+      } else if (url === `${base}/impact` && init?.method === "POST") reply = srv.impact(impactQuery(init));
+      else if (url === `${base}/legacy`) reply = srv.legacy();
+      else if (url === `${base}/check`) reply = srv.check();
+      else if (url === `/api/paper/${DOC}/ir`) reply = { status: 200, body: IR };
+      return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } });
     })
   );
 });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.clean() });
 });
 
-const clean = ARGUMENT_FIXTURES.clean;
-const ui = (root: ParentNode, id: string) => [...root.querySelectorAll(`[data-ui="${id}"]`)];
-const byKey = (root: ParentNode, id: string, key: string) => ui(root, id).find((e) => e.getAttribute("data-ui-key") === key) as HTMLElement | undefined;
+const q = (root: ParentNode, selector: string) => root.querySelector<HTMLElement>(selector);
+const ui = (root: ParentNode, id: string) => [...root.querySelectorAll<HTMLElement>(`[data-ui="${id}"]`)];
+const byKey = (root: ParentNode, id: string, key: string) => ui(root, id).find((e) => e.getAttribute("data-ui-key") === key);
 
-function openAll(graph: ArgumentGraph): OutlineRow[] {
-  const audit = auditArgumentGraph(graph);
-  const open = new Map<string, boolean>();
-  for (let round = 0; round < 40; round++) {
-    const o = buildOutline(graph, audit, open);
-    const closed = [...o.ends, ...o.orphans].filter((r) => r.expandable && !r.open);
-    if (closed.length === 0) return [...o.ends, ...o.orphans];
-    for (const r of closed) open.set(r.key, true);
-  }
-  throw new Error("outline did not settle");
+function mount(props: Partial<Parameters<typeof ArgumentGraphMode>[0]> = {}) {
+  const onExit = vi.fn();
+  const onOpenDoc = vi.fn();
+  const pages: (ArgumentPage | null)[] = [];
+  const onPage = (p: ArgumentPage | null) => pages.push(p);
+  const view = render(<ArgumentGraphMode workId={WORK_ID} work={WORK} onExit={onExit} onOpenDoc={onOpenDoc} onPage={onPage} {...props} />);
+  return { ...view, onExit, onOpenDoc, pages };
 }
+const ready = async (c: HTMLElement) => waitFor(() => expect(ui(c, "argument-node").length).toBeGreaterThan(0));
+const select = (c: HTMLElement, id: string) => fireEvent.keyDown(byKey(c, "argument-node", id)!, { key: "Enter" });
+const panel = (c: HTMLElement) => q(c, '[data-ui="argument-detail"]');
+const type = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
+const field = (c: HTMLElement, key: string) => byKey(c, "argument-field-input", key) as HTMLTextAreaElement;
 
-describe("outline", () => {
-  it("roots at the End arguments, opens two levels by default, and tags each row with the role it plays", () => {
-    const g = clean();
-    const o = buildOutline(g, auditArgumentGraph(g), new Map());
-    expect(o.noEnd).toBe(false);
-    const roots = o.ends.filter((r) => r.depth === 0).map((r) => r.id);
-    expect(roots).toEqual(["e1", "e2"]); // graph order
-    // default: two levels are open, so the End, what supports it, and what supports that are in view; no deeper
-    expect(Math.max(...o.ends.map((r) => r.depth))).toBe(2);
-    expect(o.ends.filter((r) => r.depth === 0).every((r) => r.open)).toBe(true);
-    expect(o.ends.filter((r) => r.depth === 1).slice(0, 2).map((r) => [r.id, r.role])).toEqual([["m4", "grounds"], ["m5", "grounds"]]);
-    expect(o.ends.find((r) => r.depth === 2 && r.id === "m2")).toMatchObject({ role: "grounds", expandable: true, open: false });
-    expect(o.orphans).toEqual([]);
+describe("the canvas", () => {
+  it("draws the cards only: six nodes for six cards, the figure and the table are not nodes", async () => {
+    const { container } = mount();
+    await ready(container);
+    expect(ui(container, "argument-node")).toHaveLength(6);
+    expect(byKey(container, "argument-node", "f-width")).toBeUndefined();
+    expect(ui(container, "argument-edge")).toHaveLength(7);
+    expect(q(container, '[data-ui="argument-graph-view"]')!.getAttribute("data-format")).toBe("shared");
+    expect(q(container, '[data-ui="argument-graph-counts"]')!.textContent).toContain("6");
   });
 
-  it("expands a row on demand and shows the same argument in several places", () => {
-    const g = clean();
-    const audit = auditArgumentGraph(g);
-    const first = buildOutline(g, audit, new Map());
-    expect(first.ends.some((r) => r.id === "m1" && r.depth === 3)).toBe(false);
-    const m2 = first.ends.find((r) => r.id === "m2")!; // e1 > m4 > m2
-    const opened = buildOutline(g, audit, new Map([[m2.key, true]]));
-    expect(opened.ends.filter((r) => r.depth === 3).map((r) => [r.id, r.role])).toEqual([["m1", "grounds"]]);
-    // m4 supports both End arguments: it appears under e1 and under e2, with different keys
-    expect(opened.ends.filter((r) => r.id === "m4").length).toBe(2);
-    expect(new Set(opened.ends.map((r) => r.key)).size).toBe(opened.ends.length);
+  it("has no card list on the left (prototype decision 10): the canvas and the check are all there is", async () => {
+    const { container } = mount();
+    await ready(container);
+    expect(q(container, '[data-ui="argument-side"]')).toBeNull();
+    expect(q(container, '[data-ui="argument-outline"]')).toBeNull();
+    expect(q(container, '[data-ui="argument-check-summary"]')).not.toBeNull();
   });
 
-  it("marks an argument already on the path as a cycle and does not expand it", () => {
-    const rows = openAll(ARGUMENT_FIXTURES.flawed());
-    const loops = rows.filter((r) => r.cycle);
-    expect(loops.length).toBeGreaterThan(0);
-    expect(loops.every((r) => !r.expandable && !r.open)).toBe(true);
-    // the cycle m1 -> m2 -> m4 -> m1 closes at m1 under e1/m4/m2/m1/m4 (m4 repeats)
-    expect(loops.some((r) => r.id === "m4")).toBe(true);
-  });
-
-  it("groups the arguments with no path to an End on their own", () => {
-    const g = ARGUMENT_FIXTURES.flawed();
-    const o = buildOutline(g, auditArgumentGraph(g), new Map());
-    expect(o.orphans.filter((r) => r.depth === 0).map((r) => r.id)).toEqual(["m6"]);
-    expect(o.noEnd).toBe(false);
-  });
-
-  it("with no End argument says so and lists every argument", () => {
-    const g = clean();
-    g.arguments = g.arguments.map((a): Argument => (a.kind === "end" ? { ...a, kind: "normal" } : a));
-    const o = buildOutline(g, auditArgumentGraph(g), new Map());
-    expect(o.noEnd).toBe(true);
-    expect(o.ends).toEqual([]);
-    expect(o.orphans.filter((r) => r.depth === 0).map((r) => r.id)).toEqual(g.arguments.map((a) => a.id));
-  });
-
-  it("an empty graph has nothing to say", () => {
-    const g = ARGUMENT_FIXTURES.empty();
-    expect(buildOutline(g, auditArgumentGraph(g), new Map())).toEqual({ ends: [], orphans: [], noEnd: false });
+  it("the legend names the six kinds", async () => {
+    const { container } = mount();
+    await ready(container);
+    const legend = q(container, '[data-ui="graph-legend"]')!;
+    for (const name of ["Native", "Intro", "Method", "Result", "Discussion", "End"]) expect(legend.textContent).toContain(name);
   });
 });
 
-describe("findings list", () => {
-  it("lists what the contracts audit reports, with the arguments each names", () => {
-    const g = ARGUMENT_FIXTURES.flawed();
-    const f = listFindings(auditArgumentGraph(g));
-    expect(f.map((x) => x.kind)).toEqual(expect.arrayContaining(["cycle", "noPathToEnd", "endWithOutEdge", "nativeWithInEdge", "incomplete"]));
-    expect(f.find((x) => x.kind === "cycle")!.ids).toEqual(expect.arrayContaining(["m1", "m2", "m4"]));
-    expect(f.find((x) => x.kind === "incomplete" && x.ids[0] === "x1")).toMatchObject({ missing: ["claim", "grounds", "warrant"] });
+describe("the card panel", () => {
+  it("shows a Result's Grounds one by one with their sources, and the figure a Ground names inside the card", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    expect(panel(container)!.getAttribute("data-mode")).toBe("read");
+    expect(ui(panel(container)!, "argument-ground")).toHaveLength(2);
+    const figure = byKey(panel(container)!, "card-figure", "f-width")!;
+    expect(figure.querySelector("img")!.getAttribute("src")).toBe(`/api/works/${encodeURIComponent(WORK_ID)}/argument/figure?file=${encodeURIComponent(`figures/${KEY}-f-width.png`)}`);
+    expect(figure.textContent).toContain("Fig. 4: tail width against age");
+    // a figure is shown only where a Ground names it; a table whose `file` is only a label shows its caption, no image request
+    expect(byKey(panel(container)!, "card-figure", "t-runs")).toBeUndefined();
+    expect(q(panel(container)!, '[data-ui="argument-warrant-implicit"]')).not.toBeNull();
   });
-  it("a clean graph has none; a graph with no End has the one graph-level finding", () => {
-    expect(listFindings(auditArgumentGraph(clean()))).toEqual([]);
-    const g = clean();
-    g.arguments = g.arguments.map((a): Argument => (a.kind === "end" ? { ...a, kind: "normal" } : a));
-    expect(listFindings(auditArgumentGraph(g)).filter((x) => x.kind === "noEnd")).toEqual([{ kind: "noEnd", ids: [] }]);
+
+  it("a Source that resolves against the main Doc opens it at that place; one that does not stays text", async () => {
+    const { container, onOpenDoc } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(ui(panel(container)!, "open-argument-source").length).toBeGreaterThan(0));
+    // the Ground's source "Sect. 3.2" and the card's sources "Fig. 4" and "Sect. 3.2" resolve; "f-width" is a figure id, not a place
+    const links = ui(panel(container)!, "open-argument-source").map((b) => b.textContent);
+    expect(links).toEqual(expect.arrayContaining(["Sect. 3.2", "Fig. 4"]));
+    fireEvent.click(ui(panel(container)!, "open-argument-source").find((b) => b.textContent === "Fig. 4")!);
+    expect(onOpenDoc).toHaveBeenCalledWith(DOC, "fig-4");
+    expect(ui(panel(container)!, "argument-source-text").map((e) => e.textContent)).toContain("f-width");
+  });
+
+  it("an End shows its rank, reader and Sentence", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-main");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    expect(q(panel(container)!, '[data-ui="argument-rank"]')!.textContent).toBe("main");
+    expect(q(panel(container)!, '[data-ui="argument-reader"]')!.textContent).toBe("Cluster dynamicists");
+    expect(q(panel(container)!, '[data-ui="argument-sentence"]')!.textContent).toContain("tidal tails widen as clusters age");
+    select(container, "m-sim");
+    await waitFor(() => expect(q(panel(container)!, '[data-ui="end-fields"]')).toBeNull());
+  });
+
+  it("lists what feeds each element and what uses the card", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "d-mech");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    expect(ui(panel(container)!, "argument-link").length).toBeGreaterThanOrEqual(3); // r-width (Grounds), n-prior (Rebuttal), e-main (used by)
   });
 });
 
-describe("page for the Copilot", () => {
-  it("carries the work, the whole graph and the selected argument; a selection that is gone is dropped", () => {
-    const g = clean();
-    expect(captureArgumentPage({ workId: WORK_ID, title: "T", graph: g, phase: "ready", selectedId: "m1" })).toMatchObject({ work: { id: WORK_ID, title: "T" }, phase: "ready", selectedId: "m1" });
-    expect(captureArgumentPage({ workId: WORK_ID, title: "T", graph: g, phase: "ready", selectedId: "nope" }).selectedId).toBeNull();
-    expect(captureArgumentPage({ workId: WORK_ID, title: "T", graph: null, phase: "corrupt", selectedId: "m1" })).toMatchObject({ graph: null, selectedId: null });
+describe("the check and its three graph-rule states", () => {
+  const open = async (c: HTMLElement) => {
+    await waitFor(() => expect(q(c, '[data-ui="argument-check-summary"]')!.getAttribute("data-state")).toBe("done"));
+    fireEvent.click(q(c, '[data-ui="argument-check-summary"]')!);
+    return q(c, '[data-ui="argument-check-popover"]')!;
+  };
+  it("ran: a clean result says the graph rules ran and that there are no findings", async () => {
+    const { container } = mount();
+    const pop = await open(container);
+    expect(q(pop, '[data-ui="argument-check-rules"]')!.getAttribute("data-rules")).toBe("ran");
+    expect(q(pop, '[data-ui="argument-check-clean"]')).not.toBeNull();
+    expect(q(container, '[data-ui="argument-check-summary"]')!.textContent).toBe("Check passed");
+  });
+  it("partial: not a clean result, and with no reading.json it says why", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "error", source: "library_check", message: "reading.json: cannot read (ENOENT)", cards: [] }], graphRules: "partial", fingerprint: FP } });
+    const { container } = mount();
+    const pop = await open(container);
+    const rules = q(pop, '[data-ui="argument-check-rules"]')!;
+    expect(rules.getAttribute("data-rules")).toBe("partial");
+    expect(rules.textContent).toContain("did not run");
+    expect(rules.textContent).toContain("no reading.json");
+    expect(q(pop, '[data-ui="argument-check-clean"]')).toBeNull();
+    expect(ui(pop, "argument-audit-finding")[0]!.textContent).toContain("ENOENT");
+    expect(q(container, '[data-ui="argument-check-summary"]')!.getAttribute("data-rules")).toBe("partial");
+  });
+  it("not_run: says the graph rules did not run and is not a result", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [], graphRules: "not_run", fingerprint: FP } });
+    const { container } = mount();
+    const pop = await open(container);
+    expect(q(pop, '[data-ui="argument-check-rules"]')!.getAttribute("data-rules")).toBe("not_run");
+    expect(q(pop, '[data-ui="argument-check-clean"]')).toBeNull();
+    expect(q(container, '[data-ui="argument-check-summary"]')!.textContent).not.toBe("Check passed");
+  });
+  it("partial / not_run: the page gives its own localized reason; the server's English note (written for the agent) is not shown", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [], graphRules: "not_run", fingerprint: FP, note: "The graph rules did not run: the script timed out after 60 s. Treat findings as incomplete." } });
+    const { container } = mount();
+    const pop = await open(container);
+    const rules = q(pop, '[data-ui="argument-check-rules"]')!;
+    expect(rules.textContent).toContain("did not run");
+    expect(pop.textContent).not.toContain("timed out after 60 s");
+    expect(pop.textContent).not.toContain("Treat findings as incomplete");
+  });
+  it("a finding that names a card selects it on the canvas", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "error", source: "library_check", message: "argument.json: nothing uses r-width", cards: ["r-width"] }], graphRules: "ran", fingerprint: FP } });
+    const { container } = mount();
+    const pop = await open(container);
+    fireEvent.click(ui(pop, "argument-audit-finding")[0]!);
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    expect(panel(container)!.getAttribute("data-ui-key")).toBe("r-width");
+    expect(q(panel(container)!, '[data-ui="argument-findings"]')!.textContent).toContain("nothing uses r-width");
+  });
+  it("keeps the author's Audit Notes (reading.json) apart from the check's findings", async () => {
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { reading: { state: "ok", reading: { paper: { title: "T" }, audit: [{ cards: ["d-mech"], note: "The abstract departs from the body here." }] } } }) });
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "warning", source: "library_check", message: "a warning from the script", cards: [] }], graphRules: "ran", fingerprint: FP } });
+    const { container } = mount();
+    const pop = await open(container);
+    expect(ui(pop, "argument-audit-finding").map((e) => e.textContent)).toEqual(["a warning from the script"]);
+    expect(ui(pop, "argument-audit-note")).toHaveLength(1);
+    expect(q(pop, '[data-ui="argument-audit-notes"]')!.textContent).toContain("Audit Notes");
+    // the same note is on the card that it names
+    fireEvent.click(ui(pop, "argument-audit-note")[0]!);
+    await waitFor(() => expect(q(panel(container)!, '[data-ui="audit-note"]')).not.toBeNull());
+    expect(q(panel(container)!, '[data-ui="audit-note"]')!.textContent).toContain("departs from the body");
+  });
+  it("no 'audit' wording for a computed result (the check is called the check)", async () => {
+    const { container } = mount();
+    await open(container);
+    expect(q(container, '[data-ui="argument-check-summary"]')!.textContent!.toLowerCase()).not.toContain("audit");
+  });
+  it("a check that could not run says so and keeps nothing stale", async () => {
+    srv.check = () => ({ status: 500, body: {} });
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-check-summary"]')!.getAttribute("data-state")).toBe("failed"));
+    fireEvent.click(q(container, '[data-ui="argument-check-summary"]')!);
+    expect(q(container, '[data-ui="argument-check-failed"]')).not.toBeNull();
   });
 });
 
-const panel = (id: string, graph = clean(), extra: Partial<Parameters<typeof ArgumentPanel>[0]> = {}) => {
-  const argument = graph.arguments.find((a) => a.id === id)!;
-  const findings = listFindings(auditArgumentGraph(graph)).filter((f) => f.ids.some((x) => x === id));
-  return render(
-    <ArgumentPanel graph={graph} argument={argument} findings={findings} describe={(f) => `finding:${f.kind}`} workDocIds={["arxiv-0000.00001"]} onSelect={() => {}} onClose={() => {}} onOpenSource={() => {}} onSave={async () => ({ kind: "ok" })} onDiscardNew={() => {}} onDelete={() => {}} onAddEdge={() => {}} onRemoveEdge={() => {}} onReload={async () => null} onDirtyChange={() => {}} {...extra} />
-  );
-};
-
-describe("reading panel", () => {
-  it("shows the kind badge, the short title and the six elements that have content, Markdown and math rendered", () => {
-    const { container } = panel("m3");
-    expect(container.querySelector('[data-ui="argument-kind-badge"]')!.textContent).toBe("普通");
-    expect(container.querySelector('[data-ui="argument-detail-title"]')!.textContent).toBe("尾部样本的污染率");
-    const keys = ui(container, "argument-field").map((e) => e.getAttribute("data-ui-key"));
-    // m3 has claim, qualifier and warrant text and Grounds in-edges; backing and rebuttal are empty and hidden
-    expect(keys).toEqual(["claim", "grounds", "warrant", "qualifier"]);
-    expect(container.querySelector(".katex")).not.toBeNull();
-  });
-
-  it("an empty required element says it is not filled in, an empty optional one is hidden, and an in-edge fills the element", () => {
-    const { container } = panel("m2");
-    // m2: claim + warrant text, Grounds comes from the in-edge m1 -> m2 only
-    const grounds = byKey(container, "argument-field", "grounds")!;
-    expect(grounds.querySelector('[data-ui="argument-field-empty"]')).toBeNull();
-    expect(within(grounds).getByText("候选成员样本")).toBeTruthy();
-    expect(ui(container, "argument-field").map((e) => e.getAttribute("data-ui-key"))).toEqual(["claim", "grounds", "warrant"]);
-    cleanup();
-    const bare = ARGUMENT_FIXTURES.flawed();
-    const { container: c2 } = panel("x1", bare);
-    for (const k of ["claim", "grounds", "warrant"]) expect(byKey(c2, "argument-field", k)!.querySelector('[data-ui="argument-field-empty"]')!.textContent).toBe("未填写");
-    expect(ui(c2, "argument-field").length).toBe(3);
-  });
-
-  it("marks an implicit Warrant, and only then", () => {
-    const { container } = panel("n1");
-    expect(container.querySelector('[data-ui="argument-warrant-implicit"]')!.textContent).toBe("（隐含）");
-    cleanup();
-    const { container: c2 } = panel("n2");
-    expect(c2.querySelector('[data-ui="argument-warrant-implicit"]')).toBeNull();
-  });
-
-  it("arguments feeding an element sit inside it and select the other argument; 'used by' lists the uses with their role", () => {
-    const onSelect = vi.fn();
-    const { container } = panel("m4", clean(), { onSelect });
-    const rebuttal = byKey(container, "argument-field", "rebuttal")!;
-    fireEvent.click(within(rebuttal).getByText("尾部样本的污染率"));
-    expect(onSelect).toHaveBeenCalledWith("m3");
-    const usedBy = container.querySelector('[data-ui="argument-used-by"]')!;
-    expect([...usedBy.querySelectorAll(".ag-role-chip")].map((c) => c.textContent)).toEqual(["作为 Grounds", "作为 Grounds"]);
-    fireEvent.click(within(usedBy as HTMLElement).getByText("星团正在瓦解"));
-    expect(onSelect).toHaveBeenLastCalledWith("e1");
-  });
-
-  it("says when nothing uses the argument, and when it has no sources", () => {
-    const { container } = panel("e1");
-    expect(container.querySelector('[data-ui="argument-used-by"]')!.textContent).toContain("还没有论证使用它的 Claim。");
-    cleanup();
-    const { container: c2 } = panel("x1", ARGUMENT_FIXTURES.flawed());
-    expect(c2.querySelector('[data-ui="argument-sources"]')!.textContent).toContain("没有出处。");
-  });
-
-  it("lists the audit findings that name the argument", () => {
-    const { container } = panel("m1", ARGUMENT_FIXTURES.flawed());
-    expect(ui(container, "argument-finding").map((e) => e.textContent)).toContain("finding:cycle");
-    cleanup();
-    const { container: c2 } = panel("m1");
-    expect(c2.querySelector('[data-ui="argument-findings"]')).toBeNull();
-  });
-
-  it("a source opens only when it has a target whose Doc still belongs to the Work; anything else is plain text", () => {
-    const onOpenSource = vi.fn();
-    // the clean fixture's m4 has sources with a LaTeX Doc target; m6 (flawed) has one with a deleted Doc
-    const { container } = panel("m4", clean(), { onOpenSource });
-    const links = ui(container, "open-argument-source");
-    expect(links.map((e) => e.textContent)).toEqual(["Figure 3", "Section 5"]);
-    fireEvent.click(links[0]!);
-    expect(onOpenSource).toHaveBeenCalledWith({ doc_id: "arxiv-0000.00001", anchor: "fig-3" });
-    cleanup();
-    const flawed = ARGUMENT_FIXTURES.flawed();
-    const { container: c2 } = panel("m6", flawed, { workDocIds: ["arxiv-0000.00001"] });
-    expect(ui(c2, "open-argument-source").map((e) => e.textContent)).toEqual(["Section 5"]);
-    expect(ui(c2, "argument-source-text").map((e) => e.textContent)).toEqual(["Appendix B（正文已删除）"]);
-    cleanup();
-    const { container: c3 } = panel("m4", clean(), { workDocIds: [] }); // the Work lost every Doc
-    expect(ui(c3, "open-argument-source")).toEqual([]);
-    expect(ui(c3, "argument-source-text").length).toBe(2);
-  });
-
-  it("a PDF target goes to the page anchor, a shared-IR target to its structural anchor", () => {
-    expect(sourceAnchor({ doc_id: "d", anchor: "sec-3" })).toBe("sec-3");
-    expect(sourceAnchor({ doc_id: "d", page: 9 })).toBe("page-9");
-  });
-
-  it("renders unsafe Markdown safely", () => {
-    const g = clean();
-    g.arguments = g.arguments.map((a) => (a.id === "m3" ? { ...a, claim: '<img src=x onerror="alert(1)"> [x](javascript:alert(1))' } : a));
-    const { container } = panel("m3", g);
-    const claim = byKey(container, "argument-field", "claim")!;
-    expect(claim.querySelector("img")).toBeNull();
-    expect([...claim.querySelectorAll("a")].every((a) => !(a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(true);
+describe("kind against graph", () => {
+  it("lists a card nothing uses that is not an End, and a Native that is fed, in the popover and on the card", async () => {
+    srv.read = () => ({ status: 200, body: readOf(withKindMismatches()) });
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-check-summary"]')!.getAttribute("data-state")).toBe("done"));
+    fireEvent.click(q(container, '[data-ui="argument-check-summary"]')!);
+    const rows = ui(container, "argument-kind-mismatch");
+    expect(rows.map((r) => r.getAttribute("data-ui-key")).sort()).toEqual(["n-prior", "r-loose"]);
+    fireEvent.click(byKey(container, "argument-kind-mismatch", "r-loose")!);
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    expect(q(panel(container)!, '[data-ui="argument-findings"]')!.textContent).toContain("its kind is not End");
   });
 });
 
-const mount = (props: Partial<Parameters<typeof ArgumentGraphMode>[0]> = {}) =>
-  render(<ArgumentGraphMode workId={WORK_ID} work={WORK} onExit={() => {}} onOpenDoc={() => {}} {...props} />);
-const ready = async (container: HTMLElement) => {
-  await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-view"]')!.getAttribute("data-phase")).toBe("ready"));
-};
-const fire = (workId: string) => act(() => graphChanged(workId));
+describe("editing: a draft stays until it is discarded, and Save needs a file that fits the schema", () => {
+  const edit = async (c: HTMLElement, id: string) => {
+    await ready(c);
+    select(c, id);
+    await waitFor(() => expect(panel(c)).not.toBeNull());
+    fireEvent.click(q(c, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(panel(c)!.getAttribute("data-mode")).toBe("edit"));
+  };
+  const saveButton = (c: HTMLElement) => q(c, '[data-ui="save-argument"]') as HTMLButtonElement;
 
-describe("view states", () => {
-  it("reads the graph of the work by its encoded id and shows the header, outline, canvas", async () => {
+  it("Save is off until something changes, off while the schema is broken (naming the item), on again when it fits", async () => {
     const { container } = mount();
-    expect(container.querySelector('[data-ui="argument-graph-loading"]')).not.toBeNull();
+    await edit(container, "m-sim");
+    expect(saveButton(container).disabled).toBe(true);
+    type(field(container, "warrant"), "");
+    expect(saveButton(container).disabled).toBe(true);
+    const problems = q(container, '[data-ui="argument-schema-problems"]')!;
+    expect(problems.textContent).toContain("Warrant: cannot be empty");
+    type(field(container, "warrant"), "A new warrant.");
+    expect(saveButton(container).disabled).toBe(false);
+    expect(q(container, '[data-ui="argument-schema-ok"]')).not.toBeNull();
+    // a Ground that states a number needs its source: Grounds item 1
+    fireEvent.change(ui(container, "argument-ground-text")[0]!, { target: { value: "It is 29 pc." } });
+    expect(saveButton(container).disabled).toBe(true);
+    expect(q(container, '[data-ui="argument-schema-problems"]')!.textContent).toContain("Grounds item 1: states a number, so it needs a source");
+    fireEvent.change(ui(container, "argument-ground-source")[0]!, { target: { value: "Sect. 3.2" } });
+    expect(saveButton(container).disabled).toBe(false);
+  });
+
+  it("the draft survives closing the panel and selecting another card; leaving the page asks once", async () => {
+    const { container, onExit } = mount();
+    await edit(container, "m-sim");
+    type(field(container, "claim"), "A changed claim.");
+    expect(q(container, '[data-ui="argument-draft-count"]')!.getAttribute("data-count")).toBe("1");
+    // close the panel: no question, the draft stays
+    fireEvent.click(q(container, '[data-ui="close-argument-detail"]')!);
+    await waitFor(() => expect(panel(container)).toBeNull());
+    expect(q(container, '[data-ui="argument-leave-dialog"]')).toBeNull();
+    expect(q(container, '[data-ui="argument-draft-count"]')!.getAttribute("data-count")).toBe("1");
+    // another card, then back: the text is still in the draft
+    select(container, "r-width");
+    await waitFor(() => expect(panel(container)!.getAttribute("data-ui-key")).toBe("r-width"));
+    expect(panel(container)!.getAttribute("data-mode")).toBe("read");
+    select(container, "m-sim");
+    await waitFor(() => expect(panel(container)!.getAttribute("data-ui-key")).toBe("m-sim"));
+    expect(panel(container)!.getAttribute("data-mode")).toBe("edit");
+    expect(field(container, "claim").value).toBe("A changed claim.");
+    // leaving the page asks; staying keeps the draft, discarding goes
+    fireEvent.click(q(container, '[data-ui="argument-return-to-library"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-leave-dialog"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="keep-editing-argument"]')!);
+    expect(onExit).not.toHaveBeenCalled();
+    expect(field(container, "claim").value).toBe("A changed claim.");
+    fireEvent.click(q(container, '[data-ui="argument-return-to-library"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="discard-argument-drafts"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="discard-argument-drafts"]')!);
+    await waitFor(() => expect(onExit).toHaveBeenCalledTimes(1));
+  });
+
+  it("an opened-but-untouched form leaves without a question; 'discard draft' drops a typed one", async () => {
+    const { container, onExit } = mount();
+    await edit(container, "m-sim");
+    fireEvent.click(q(container, '[data-ui="argument-return-to-library"]')!);
+    await waitFor(() => expect(onExit).toHaveBeenCalledTimes(1));
+    expect(q(document.body, '[data-ui="argument-leave-dialog"]')).toBeNull();
+    type(field(container, "claim"), "typed");
+    fireEvent.click(q(container, '[data-ui="discard-argument-draft"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-draft-count"]')).toBeNull());
+    expect(panel(container)!.getAttribute("data-mode")).toBe("read");
+  });
+
+  it("Save writes the whole file naming the fingerprint that was read, then the card reads again", async () => {
+    const { container } = mount();
+    await edit(container, "m-sim");
+    type(byKey(container, "argument-field-input", "claim")!, "A changed claim.");
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    expect(srv.puts[0]!.expected_fingerprint).toBe(FP);
+    expect(srv.puts[0]!.argument.arguments.find((a) => a.id === "m-sim")).toMatchObject({ claim: "A changed claim." });
+    expect(srv.puts[0]!.argument.arguments).toHaveLength(6);
+    await waitFor(() => expect(panel(container)!.getAttribute("data-mode")).toBe("read"));
+    expect(q(container, '[data-ui="argument-draft-count"]')).toBeNull();
+    expect(q(panel(container)!, '[data-ui="argument-detail-title"]')!.textContent).toBe("N-body runs follow the cluster");
+    // the next write names the fingerprint the server answered with
+    srv.put = () => ({ status: 200, body: { fingerprint: FP3, changed: true } });
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    type(byKey(container, "argument-field-input", "claim")!, "Again.");
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(srv.puts).toHaveLength(2));
+    expect(srv.puts[1]!.expected_fingerprint).toBe(FP2);
+  });
+
+  it("a fingerprint conflict keeps the person's text and re-applies it onto the card as it is now", async () => {
+    const { container } = mount();
+    await edit(container, "m-sim");
+    type(field(container, "claim"), "My changed claim.");
+    // somebody else changed the same card, and the file moved on
+    const theirs = sharedFile();
+    theirs.arguments.find((a) => a.id === "m-sim")!.title = "Their title";
+    srv.put = () => ({ status: 409, body: { detail: "fingerprint mismatch", fingerprint: FP3 } });
+    srv.read = () => ({ status: 200, body: readOf(theirs, { fingerprint: FP3 }) });
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    expect(field(container, "claim").value).toBe("My changed claim.");
+    expect(saveButton(container).disabled).toBe(true);
+    // re-apply: the file is read again, the text stays, saving works against the new version
+    fireEvent.click(q(container, '[data-ui="reload-argument-graph"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).toBeNull());
+    expect(field(container, "claim").value).toBe("My changed claim.");
+    expect(saveButton(container).disabled).toBe(false);
+    srv.put = () => ({ status: 200, body: { fingerprint: FP2, changed: true } });
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(srv.puts).toHaveLength(2));
+    expect(srv.puts[1]!.expected_fingerprint).toBe(FP3);
+    expect(srv.puts[1]!.argument.arguments.find((a) => a.id === "m-sim")).toMatchObject({ claim: "My changed claim.", title: "Their title" });
+  });
+
+  it("a card changed elsewhere while its draft is open shows the conflict at once and keeps the draft", async () => {
+    const { container } = mount();
+    await edit(container, "m-sim");
+    type(field(container, "claim"), "Mine");
+    const theirs = sharedFile();
+    theirs.arguments.find((a) => a.id === "m-sim")!.claim = "Theirs";
+    srv.read = () => ({ status: 200, body: readOf(theirs, { fingerprint: FP3 }) });
+    act(() => argumentChanged(WORK_ID));
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    expect(field(container, "claim").value).toBe("Mine");
+  });
+
+  it("a Result that breaks the schema on the server (400) keeps the draft and says which item", async () => {
+    const { container } = mount();
+    await edit(container, "m-sim");
+    type(field(container, "claim"), "x");
+    srv.put = () => ({ status: 400, body: { detail: "request body is not a valid argument file", problems: [{ path: "/arguments/1/warrant", message: "is empty" }], more: 0 } });
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-invalid"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-save-invalid"]')!.textContent).toContain("Warrant: cannot be empty");
+    expect(field(container, "claim").value).toBe("x");
+  });
+
+  it("a new card in a Work that has a file is a Result with a fresh id; the id is not typed", async () => {
+    const { container } = mount();
     await ready(container);
-    expect(requested).toEqual([`/api/works/${encodeURIComponent(WORK_ID)}/argument-graph`]);
-    expect(container.querySelector('[data-ui="argument-graph-title"]')!.textContent).toBe("Zhang · 2024 — 合成星团论文");
-    expect(container.querySelector('[data-ui="argument-graph-counts"]')!.textContent).toBe("11 个论证 · 13 条边");
-    expect(container.querySelector('[data-ui="argument-outline"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="argument-canvas"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="argument-detail"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-audit-summary"]')!.textContent).toBe("审计通过");
+    fireEvent.click(q(container, '[data-ui="create-argument"]')!);
+    await waitFor(() => expect(panel(container)!.getAttribute("data-ui-key")).toBe("new"));
+    type(q(panel(container)!, '[data-ui="argument-title-input"]')!, "A new result");
+    type(field(container, "claim"), "New claim");
+    type(field(container, "warrant"), "Because");
+    fireEvent.change(ui(container, "argument-ground-text")[0]!, { target: { value: "No digits" } });
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    const added = srv.puts[0]!.argument.arguments[srv.puts[0]!.argument.arguments.length - 1]!;
+    expect(added.id).toMatch(/^r-[a-z0-9]{5}$/);
+    await waitFor(() => expect(panel(container)!.getAttribute("data-ui-key")).toBe(added.id));
   });
 
-  it("the new-argument and clear controls are present and live (ticket 05)", async () => {
+  it("making another End main demotes the old main in the same write and says so before saving", async () => {
     const { container } = mount();
-    await ready(container);
-    for (const id of ["create-argument", "clear-argument-graph"]) {
-      const b = container.querySelector<HTMLButtonElement>(`[data-ui="${id}"]`)!;
-      expect(b.disabled).toBe(false);
-    }
-  });
-
-  it("an empty graph shows the explanation and the new-argument entry, no outline or canvas, no Copilot button", async () => {
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.empty() });
-    const { container } = mount();
-    await ready(container);
-    expect(container.querySelector('[data-ui="argument-graph-empty"]')).not.toBeNull();
-    expect(container.querySelector<HTMLButtonElement>('[data-ui="create-first-argument"]')!.disabled).toBe(false);
-    expect(container.querySelector('[data-ui="argument-outline"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-canvas"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-audit-summary"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-graph-empty"]')!.textContent).not.toMatch(/Copilot.*(按钮|button)/);
-  });
-
-  it("an unknown Work (404) is a state of its own, with a way back", async () => {
-    reply = () => ({ status: 404, body: { detail: "work 'x' not found" } });
-    const onExit = vi.fn();
-    const { container } = mount({ work: null, onExit });
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-not-found"]')).not.toBeNull());
-    expect(container.querySelector('[data-ui="argument-graph-title"]')!.textContent).toBe(WORK_ID);
-    expect(container.querySelector('[data-ui="argument-graph-empty"]')).toBeNull();
-    fireEvent.click(container.querySelector('[data-ui="argument-graph-not-found"] [data-ui="argument-not-found-return"]')!);
-    expect(onExit).toHaveBeenCalled();
-  });
-
-  it("an unreadable graph file is an error state, never an empty graph, and can be retried", async () => {
-    reply = () => ({ status: 500, body: { detail: "argument graph file is unreadable (corrupt)" } });
-    const { container } = mount();
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-corrupt"]')).not.toBeNull());
-    expect(container.querySelector('[data-ui="argument-graph-empty"]')).toBeNull();
-    expect(container.querySelector('[data-ui="create-argument"]')).toBeNull();
-    reply = () => ({ status: 200, body: clean() });
-    fireEvent.click(container.querySelector('[data-ui="retry-argument-graph"]')!);
-    await ready(container);
-    expect(container.querySelector('[data-ui="argument-graph-corrupt"]')).toBeNull();
-  });
-
-  it("another failure (server error, no answer) is a retryable error, told apart from a corrupt file", async () => {
-    reply = () => ({ status: 500, body: { detail: "library could not be read" } });
-    const { container } = mount();
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-error"]')).not.toBeNull());
-    expect(container.querySelector('[data-ui="argument-graph-corrupt"]')).toBeNull();
+    await edit(container, "e-side");
+    fireEvent.click(byKey(container, "argument-rank-option", "main")!);
+    expect(q(container, '[data-ui="argument-demote-note"]')!.textContent).toContain("Tails widen as clusters age");
+    fireEvent.click(saveButton(container));
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    const ranks = Object.fromEntries(srv.puts[0]!.argument.arguments.filter((a: { id: string }) => a.id.startsWith("e-")).map((a: { id: string; rank?: string }) => [a.id, a.rank]));
+    expect(ranks).toEqual({ "e-main": "secondary", "e-side": "main" });
   });
 });
 
-describe("selection, audit and refresh", () => {
-  it("selecting from the outline opens the panel and the canvas lights the chain; closing clears it", async () => {
+describe("delete and undo", () => {
+  it("deletes a card with its edges in one write and can undo it onto the file the delete produced", async () => {
     const { container } = mount();
     await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const p = container.querySelector('[data-ui="argument-detail"]')!;
-    expect(p.getAttribute("data-ui-key")).toBe("m4");
-    expect(byKey(container, "argument-outline-item", "m4")!.className).toContain("sel");
-    fireEvent.click(p.querySelector('[data-ui="close-argument-detail"]')!);
-    expect(container.querySelector('[data-ui="argument-detail"]')).toBeNull();
+    select(container, "e-side");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    expect(srv.puts[0]!.argument.arguments.some((a) => a.id === "e-side")).toBe(false);
+    expect(srv.puts[0]!.argument.edges.some((e) => e.to === "e-side")).toBe(false);
+    await waitFor(() => expect(q(container, '[data-ui="argument-notice-action"]')).not.toBeNull());
+    srv.put = () => ({ status: 200, body: { fingerprint: FP3, changed: true } });
+    fireEvent.click(q(container, '[data-ui="argument-notice-action"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(2));
+    expect(srv.puts[1]!.expected_fingerprint).toBe(FP2);
+    expect(srv.puts[1]!.argument.arguments.map((a) => a.id)).toEqual(sharedFile().arguments.map((a) => a.id));
+    expect(srv.puts[1]!.argument.edges).toEqual(sharedFile().edges);
   });
 
-  it("the outline folds and unfolds, and flags rows with findings", async () => {
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.flawed() });
+  it("the only main End cannot be deleted: the schema refuses and nothing is sent that would break the file", async () => {
     const { container } = mount();
     await ready(container);
-    const rowsOf = (id: string) => ui(container, "argument-outline-row").filter((e) => e.getAttribute("data-ui-key") === id).length;
-    const before = rowsOf("m1");
-    const m2Row = ui(container, "argument-outline-item").find((e) => e.getAttribute("data-ui-key") === "m2")!;
-    fireEvent.click(m2Row.querySelector('[data-ui="toggle-argument-outline-node"]')!);
-    expect(rowsOf("m1")).toBe(before + 1); // m2 is supported by m1
-    expect(container.querySelector('[data-ui="argument-outline-flag"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="argument-outline-orphans"]')!.textContent).toBe("未通往 End 的论证");
-    fireEvent.click(ui(container, "argument-outline-item").find((e) => e.getAttribute("data-ui-key") === "m2")!.querySelector('[data-ui="toggle-argument-outline-node"]')!);
-    expect(rowsOf("m1")).toBe(before);
-  });
-
-  it("with no End the outline says it cannot expand from a conclusion and lists all arguments", async () => {
-    const g = clean();
-    g.arguments = g.arguments.map((a): Argument => (a.kind === "end" ? { ...a, kind: "normal" } : a));
-    reply = () => ({ status: 200, body: g });
-    const { container } = mount();
-    await ready(container);
-    expect(container.querySelector('[data-ui="argument-outline-no-end"]')!.textContent).toContain("没有 End 论证");
-    expect(ui(container, "argument-outline-item").filter((e) => e.getAttribute("style")?.includes("padding-left: 8px")).length).toBe(g.arguments.length);
-  });
-
-  it("the audit badge shows the count; its list names each finding and a click selects the argument", async () => {
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.flawed() });
-    const { container } = mount();
-    await ready(container);
-    const badge = container.querySelector<HTMLElement>('[data-ui="argument-audit-summary"]')!;
-    const n = listFindings(auditArgumentGraph(ARGUMENT_FIXTURES.flawed())).length;
-    expect(badge.textContent).toBe(`${n} 项审计发现`);
-    expect(container.querySelector('[data-ui="argument-audit-popover"]')).toBeNull();
-    fireEvent.click(badge);
-    const rows = ui(container, "argument-audit-finding") as HTMLButtonElement[];
-    expect(rows.length).toBe(n);
-    const incomplete = rows.find((r) => r.textContent!.includes("「光度函数的转折」不完整：缺 Claim、Grounds、Warrant"))!;
-    expect(incomplete).toBeDefined();
-    fireEvent.click(incomplete);
-    expect(container.querySelector('[data-ui="argument-detail"]')!.getAttribute("data-ui-key")).toBe("x1");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(container.querySelector('[data-ui="argument-audit-popover"]')).toBeNull();
-  });
-
-  it("a change event for this Work reads the graph again and keeps the selection while the argument exists", async () => {
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const changed = clean();
-    changed.rev = 8;
-    changed.arguments = changed.arguments.map((a) => (a.id === "m4" ? { ...a, title: "尾部形态已更名" } : a));
-    reply = () => ({ status: 200, body: changed });
-    fire("some-other-work");
-    expect(requested.length).toBe(1); // another Work's event is not ours
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-detail-title"]')!.textContent).toBe("尾部形态已更名"));
-    expect(container.querySelector('[data-ui="argument-detail"]')!.getAttribute("data-ui-key")).toBe("m4");
-  });
-
-  it("drops the selection when the argument is gone after a refresh, and shows a graph that became corrupt", async () => {
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m3")!);
-    expect(container.querySelector('[data-ui="argument-detail"]')).not.toBeNull();
-    const smaller = clean();
-    smaller.arguments = smaller.arguments.filter((a) => a.id !== "m3");
-    smaller.edges = smaller.edges.filter((e) => e.from !== "m3" && e.to !== "m3");
-    reply = () => ({ status: 200, body: smaller });
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-detail"]')).toBeNull());
-    reply = () => ({ status: 500, body: { detail: "argument graph file is unreadable (corrupt)" } });
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-corrupt"]')).not.toBeNull());
-  });
-
-  it("an identical re-read does not disturb the view (the server's own write fires twice)", async () => {
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const panelEl = container.querySelector('[data-ui="argument-detail"]');
-    fire(WORK_ID);
-    await waitFor(() => expect(requested.length).toBe(2));
-    expect(container.querySelector('[data-ui="argument-detail"]')).toBe(panelEl);
-  });
-
-  it("opening a source hands the Doc and its anchor to the reading pane", async () => {
-    const onOpenDoc = vi.fn();
-    const { container } = mount({ onOpenDoc });
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    fireEvent.click(ui(container, "open-argument-source")[0]!);
-    expect(onOpenDoc).toHaveBeenCalledWith("arxiv-0000.00001", "fig-3");
-    cleanup();
-    reply = () => ({ status: 200, body: clean() });
-    const { container: c2 } = mount({ onOpenDoc });
-    await ready(c2);
-    fireEvent.click(byKey(c2, "argument-outline-row", "m3")!); // m3 > n4 (Page 9 source) ; select n4 through the panel link
-    fireEvent.click(within(byKey(c2, "argument-field", "grounds")!).getByText("银河系模型给出场星密度"));
-    fireEvent.click(ui(c2, "open-argument-source").find((e) => e.textContent === "Page 9")!);
-    expect(onOpenDoc).toHaveBeenLastCalledWith("pdf-7c1e-synthetic", "page-9");
-  });
-
-  it("publishes the page (work, graph, selection) and withdraws it when it goes away", async () => {
-    const onPage = vi.fn();
-    const { container, unmount } = mount({ onPage });
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const last = onPage.mock.calls.slice(-1)[0]![0];
-    expect(last).toMatchObject({ phase: "ready", work: { id: WORK_ID, title: "合成星团论文" }, selectedId: "m4" });
-    expect(last.graph.arguments.length).toBe(11);
-    unmount();
-    expect(onPage.mock.calls.slice(-1)[0]![0]).toBeNull();
-  });
-
-  it("speaks English with the English catalog", async () => {
-    await i18n.changeLanguage("en");
-    const { container } = mount();
-    await ready(container);
-    expect(container.querySelector('[data-ui="argument-graph-counts"]')!.textContent).toBe("11 arguments · 13 edges");
-    expect(container.querySelector('[data-ui="argument-audit-summary"]')!.textContent).toBe("Audit passed");
+    select(container, "e-main");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-notice"]')).not.toBeNull());
+    expect(srv.puts).toHaveLength(0);
   });
 });
 
-describe("review fixes (round A)", () => {
-  const tooltipOf = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby")!.split(" ").pop()!)!.textContent;
-
-  it("the new-argument and clear controls are live and carry their names (ticket 05 connected them)", async () => {
+describe("what the file does while the view is open", () => {
+  it("a change on disk (an agent wrote the file) refreshes the canvas and keeps the selection", async () => {
     const { container } = mount();
     await ready(container);
-    for (const [id, name] of [["create-argument", "argument.edit.newArgTooltip"], ["clear-argument-graph", "argument.edit.clearTooltip"]] as const) {
-      const b = container.querySelector<HTMLButtonElement>(`[data-ui="${id}"]`)!;
-      expect(b.disabled).toBe(false);
-      expect(tooltipOf(b)).toBe(i18n.t(name));
-    }
-    cleanup();
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.empty() });
-    const { container: empty } = mount();
-    await ready(empty);
-    const first = empty.querySelector<HTMLButtonElement>('[data-ui="create-first-argument"]')!;
-    expect(first.disabled).toBe(false);
-    expect(tooltipOf(first)).toBe(i18n.t("argument.edit.newArgTooltip"));
+    select(container, "r-width");
+    await waitFor(() => expect(panel(container)).not.toBeNull());
+    const next = sharedFile();
+    next.arguments.find((a) => a.id === "r-width")!.title = "A title an agent wrote";
+    next.arguments.push({ ...next.arguments[1]!, id: "m-new", title: "Added by an agent" });
+    next.edges.push({ from: "m-new", to: "e-side", role: "grounds" });
+    srv.read = () => ({ status: 200, body: readOf(next, { fingerprint: FP3 }) });
+    act(() => argumentChanged(WORK_ID));
+    await waitFor(() => expect(ui(container, "argument-node")).toHaveLength(7));
+    expect(panel(container)!.getAttribute("data-ui-key")).toBe("r-width");
+    await waitFor(() => expect(q(panel(container)!, '[data-ui="argument-detail-title"]')!.textContent).toBe("A title an agent wrote"));
   });
 
-  it("a passed audit is a plain badge, not a button; the list closes after a pick and Escape returns the focus to the badge", async () => {
+  it("a failed refresh keeps the file on screen and says it may be out of date", async () => {
     const { container } = mount();
     await ready(container);
-    const passed = container.querySelector<HTMLElement>('[data-ui="argument-audit-summary"]')!;
-    expect(passed.tagName).not.toBe("BUTTON");
-    expect(passed.querySelector("button")).toBeNull();
-    expect(passed.getAttribute("data-state")).toBe("passed");
-    cleanup();
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.flawed() });
-    const { container: c2 } = mount();
-    await ready(c2);
-    const badge = c2.querySelector<HTMLButtonElement>('[data-ui="argument-audit-summary"]')!;
-    expect(badge.tagName).toBe("BUTTON");
-    fireEvent.click(badge);
-    // a pick selects the argument and closes the list that would cover the panel
-    fireEvent.click(ui(c2, "argument-audit-finding").find((r) => r.textContent!.includes("不完整"))! as HTMLElement);
-    expect(c2.querySelector('[data-ui="argument-detail"]')).not.toBeNull();
-    expect(c2.querySelector('[data-ui="argument-audit-popover"]')).toBeNull();
-    // Escape closes an open list and puts the focus back on the badge
-    fireEvent.click(badge);
-    expect(c2.querySelector('[data-ui="argument-audit-popover"]')).not.toBeNull();
-    (ui(c2, "argument-audit-finding")[0] as HTMLElement).focus();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(c2.querySelector('[data-ui="argument-audit-popover"]')).toBeNull();
-    expect(document.activeElement).toBe(badge);
-  });
-
-  it("findings of one kind have different keys", async () => {
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.flawed() });
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(container.querySelector('[data-ui="argument-audit-summary"]')!);
-    const keys = ui(container, "argument-audit-finding").map((r) => r.getAttribute("data-ui-key"));
-    expect(new Set(keys).size).toBe(keys.length);
-    expect(keys.filter((k) => k!.startsWith("incomplete:")).length).toBeGreaterThan(1);
-  });
-
-  it("several sources of one Doc, and text-only sources, each have their own key", async () => {
-    const g = clean();
-    const m4 = g.arguments.find((a) => a.id === "m4")!;
-    m4.sources = [
-      { text: "Figure 3", target: { doc_id: "arxiv-0000.00001", anchor: "fig-3" } },
-      { text: "Section 2", target: { doc_id: "arxiv-0000.00001", anchor: "sec-2" } },
-      { text: "Appendix" },
-      { text: "Appendix B" },
-    ];
-    reply = () => ({ status: 200, body: g });
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const open = ui(container, "open-argument-source").map((e) => e.getAttribute("data-ui-key"));
-    const text = ui(container, "argument-source-text").map((e) => e.getAttribute("data-ui-key"));
-    expect(open).toEqual(["0", "1"]);
-    expect(text).toEqual(["2", "3"]);
-  });
-
-  it("the not-found button and the header's back button are not the exploration's data-ui", async () => {
-    reply = () => ({ status: 404, body: { detail: "work not found" } });
-    const { container } = mount();
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-not-found"]')).not.toBeNull());
-    expect(container.querySelector('[data-ui="return-to-library"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-graph-not-found"] [data-ui="argument-not-found-return"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="argument-graph-header"] [data-ui="argument-return-to-library"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="return-to-work"]')).toBeNull();
-    // icons are configured per data-ui (ui/icons.json): the renamed back button still draws its arrow, not its label
-    expect(container.querySelector('[data-ui="argument-return-to-library"] svg')).not.toBeNull();
-  });
-
-  it("an outline row's title carries a tooltip with the whole title (the row truncates it)", async () => {
-    const { container } = mount();
-    await ready(container);
-    const row = byKey(container, "argument-outline-row", "m4")!;
-    const text = row.querySelector<HTMLElement>(".ag-out-text")!;
-    expect(text.getAttribute("title")).toBe(text.textContent);
-    expect(row.querySelector(".ag-sr-only")).toBeNull();
-    expect(row.querySelector(".visually-hidden")).not.toBeNull();
-  });
-
-  it("a refresh that fails for a transient reason keeps the graph on screen with a notice; Retry clears it", async () => {
-    const { container } = mount();
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    reply = () => ({ status: 503, body: { detail: "busy" } });
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-refresh-failed"]')).not.toBeNull());
-    expect(container.querySelector('[data-ui="argument-graph-error"]')).toBeNull();
-    expect(container.querySelector('[data-ui="argument-canvas"]')).not.toBeNull();
-    expect(container.querySelector('[data-ui="argument-detail"]')!.getAttribute("data-ui-key")).toBe("m4");
-    reply = () => ({ status: 200, body: clean() });
-    fireEvent.click(container.querySelector('[data-ui="retry-argument-graph-refresh"]')!);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-refresh-failed"]')).toBeNull());
-    expect(container.querySelector('[data-ui="argument-detail"]')).not.toBeNull();
-  });
-
-  it("Retry shows it is working while the read is in flight, cannot be pressed twice, and goes away on success", async () => {
-    const { container } = mount();
-    await ready(container);
-    reply = () => ({ status: 503, body: { detail: "busy" } });
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="retry-argument-graph-refresh"]')).not.toBeNull());
-    const button = () => container.querySelector<HTMLButtonElement>('[data-ui="retry-argument-graph-refresh"]')!;
-    expect(button().disabled).toBe(false);
-    expect(button().textContent).toBe("重试");
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const fetchMock = vi.fn(async () => {
-      await gate;
-      return new Response(JSON.stringify(clean()), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    fireEvent.click(button());
-    await waitFor(() => expect(button().disabled).toBe(true));
-    expect(button().getAttribute("aria-busy")).toBe("true");
-    expect(button().textContent).toBe("重试中…");
-    fireEvent.click(button());
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    release();
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-refresh-failed"]')).toBeNull());
-  });
-
-  it("a missing Work (404) and an unreadable file still replace the graph; the first read has no graph to keep", async () => {
-    const { container } = mount();
-    await ready(container);
-    reply = () => ({ status: 404, body: { detail: "gone" } });
-    fire(WORK_ID);
-    await waitFor(() => expect(container.querySelector('[data-ui="argument-graph-not-found"]')).not.toBeNull());
-    cleanup();
-    reply = () => ({ status: 503, body: { detail: "busy" } });
-    const { container: first } = mount();
-    await waitFor(() => expect(first.querySelector('[data-ui="argument-graph-error"]')).not.toBeNull());
-    expect(first.querySelector('[data-ui="argument-graph-refresh-failed"]')).toBeNull();
-  });
-
-  it("a reconnect of the socket reads the graph once more", async () => {
-    const { container } = mount();
-    await ready(container);
-    expect(requested.length).toBe(1);
-    const changed = clean();
-    changed.rev = 9;
-    changed.arguments = changed.arguments.map((a) => (a.id === "m4" ? { ...a, title: "重连后的标题" } : a));
-    reply = () => ({ status: 200, body: changed });
-    act(() => fakeBus.emit("hello", { jobs: [] }));
-    await waitFor(() => expect(requested.length).toBe(2));
-    fireEvent.click(await waitFor(() => byKey(container, "argument-outline-row", "m4")!));
-    expect(container.querySelector('[data-ui="argument-detail-title"]')!.textContent).toBe("重连后的标题");
-  });
-
-  it("publishes the contract's page: whole graph, rev, audit, selection; a graph with no arguments is empty", async () => {
-    const onPage = vi.fn();
-    const { container } = mount({ onPage });
-    await ready(container);
-    fireEvent.click(byKey(container, "argument-outline-row", "m4")!);
-    const page = onPage.mock.calls.slice(-1)[0]![0];
-    expect(page).toMatchObject({ phase: "ready", partial: false, selectedId: "m4", counts: { arguments: 11, edges: 13 }, audit: { total: 0 } });
-    expect(ArgumentPageSchema.safeParse(page).success).toBe(true);
-    cleanup();
-    reply = () => ({ status: 200, body: ARGUMENT_FIXTURES.empty() });
-    const onEmpty = vi.fn();
-    const { container: empty } = mount({ onPage: onEmpty });
-    await ready(empty);
-    // the page is published by a passive effect, which can land after the commit that `ready` saw
-    await waitFor(() => expect(onEmpty.mock.calls.slice(-1)[0]![0]).toMatchObject({ phase: "empty", counts: { arguments: 0, edges: 0 } }));
-    for (const [status, body, phase] of [[404, { detail: "x" }, "not-found"], [500, { detail: "argument graph file is unreadable (corrupt)" }, "corrupt"], [503, {}, "error"]] as const) {
-      cleanup();
-      reply = () => ({ status, body });
-      const spy = vi.fn();
-      mount({ onPage: spy });
-      await waitFor(() => expect(spy.mock.calls.slice(-1)[0]![0]).toMatchObject({ phase }));
-    }
+    srv.read = () => ({ status: 503, body: {} });
+    act(() => argumentChanged(WORK_ID));
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-refresh-failed"]')).not.toBeNull());
+    expect(ui(container, "argument-node")).toHaveLength(6);
   });
 });
 
-describe("deep link", () => {
-  it("encodes and decodes the work id, and rejects what is not a graph link", () => {
-    expect(argumentUrl(WORK_ID)).toBe("/#argument/arxiv%3A0000.00001");
-    expect(parseArgumentHash("#argument/arxiv%3A0000.00001")).toBe(WORK_ID);
-    expect(parseArgumentHash("#argument/a%2Fb")).toBe("a/b");
-    expect(parseArgumentHash("#explore/x")).toBeNull();
-    expect(parseArgumentHash("#argument/")).toBeNull();
-    expect(parseArgumentHash("#argument/%E0%A4%A")).toBeNull(); // malformed percent-encoding
+describe("a Work with only an old-format graph", () => {
+  beforeEach(() => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: legacyGraph() } });
   });
+  it("shows it read only on the canvas, marked as the old format, with no way to edit it", async () => {
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-banner"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-graph-view"]')!.getAttribute("data-format")).toBe("legacy");
+    expect(q(container, '[data-ui="argument-legacy-banner"]')!.textContent).toContain("Old format, read only");
+    expect(q(container, '[data-ui="argument-legacy-banner"]')!.textContent).toContain("read the paper again");
+    expect(ui(container, "argument-node")).toHaveLength(3);
+    expect(q(container, '[data-ui="create-argument"]')).toBeNull();
+    select(container, "a2");
+    await waitFor(() => expect(q(container, '[data-ui="argument-detail-legacy"]')).not.toBeNull());
+    expect(q(container, '[data-ui="edit-argument"]')).toBeNull();
+    expect(q(container, '[data-ui="delete-argument"]')).toBeNull();
+    expect(srv.requests.some((r) => r.startsWith("PUT"))).toBe(false);
+  });
+  it("publishes a legacy page to the Copilot", async () => {
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-banner"]')).not.toBeNull());
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("legacy"));
+  });
+});
 
-  it("a request waits for a Library page to register, and goes to the one that is open", () => {
-    const open = vi.fn();
-    argumentBus.request("w-late", { push: false });
-    const off = argumentBus.register({ isOpen: () => false, workId: () => null, open, exit: vi.fn() });
-    return Promise.resolve().then(() => {
-      expect(open).toHaveBeenCalledWith("w-late", { push: false });
-      const exit = vi.fn();
-      const off2 = argumentBus.register({ isOpen: () => true, workId: () => null, open: vi.fn(), exit });
-      argumentBus.exit();
-      expect(exit).toHaveBeenCalled();
-      off2();
-      off();
-    });
+describe("the states", () => {
+  it("a Work with no file and no old graph is empty, and the first card is its main End", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-empty"]')).not.toBeNull());
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("empty"));
+    fireEvent.click(q(container, '[data-ui="create-first-argument"]')!);
+    await waitFor(() => expect(panel(container)!.getAttribute("data-ui-key")).toBe("new"));
+    expect(q(panel(container)!, '[data-ui="argument-rank-input"]')).not.toBeNull();
+    expect(byKey(container, "argument-rank-option", "main")!.getAttribute("aria-checked")).toBe("true");
+  });
+  it("a damaged file is an error, never an empty graph, and says the workbench will not change it", async () => {
+    srv.read = () => ({ status: 500, body: { detail: "argument file is unreadable (corrupt)" } });
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-corrupt"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-graph-empty"]')).toBeNull();
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("corrupt"));
+  });
+  it("a Work with no cite key cannot have an argument file yet", async () => {
+    srv.read = () => ({ status: 409, body: { detail: "work has no cite key yet" } });
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-unusable"]')).not.toBeNull());
+  });
+  it("a missing Work", async () => {
+    srv.read = () => ({ status: 404, body: { detail: "gone" } });
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-not-found"]')).not.toBeNull());
+  });
+});
+
+describe("the page the Copilot sees", () => {
+  it("is the Work's file by fingerprint, follows the selection and a change on disk", async () => {
+    const { container, pages } = mount();
+    await ready(container);
+    await waitFor(() => expect(pages[pages.length - 1]).toMatchObject({ phase: "ready", fingerprint: FP, selectedId: null, partial: false, counts: { arguments: 6, figures: 2, edges: 7 } }));
+    select(container, "m-sim");
+    await waitFor(() => expect(pages[pages.length - 1]?.selectedId).toBe("m-sim"));
+    const changed = sharedFile();
+    changed.arguments.find((a) => a.id === "m-sim")!.claim = "The claim an agent wrote in the meantime.";
+    srv.read = () => ({ status: 200, body: readOf(changed, { fingerprint: FP3 }) });
+    expect(within(container).queryByText("The claim an agent wrote in the meantime.")).toBeNull();
+    act(() => argumentChanged(null));
+    await waitFor(() => expect(pages[pages.length - 1]?.fingerprint).toBe(FP3));
+    // the selected card's panel shows the new text, the old text is gone, and the selection is kept
+    await waitFor(() => expect(within(container).queryByText("The claim an agent wrote in the meantime.")).not.toBeNull());
+    expect(within(container).queryByText("Claim of N-body runs follow the cluster")).toBeNull();
+    expect(pages[pages.length - 1]?.selectedId).toBe("m-sim");
   });
 });

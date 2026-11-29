@@ -5,16 +5,30 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { fetchLegacyGraph } from "../api/argument";
 import { fetchLibrary } from "../api/library";
 import { Icon } from "../lib/icons";
 import { ActionButton } from "../ui";
-import { useArgumentGraph } from "./useArgumentGraph";
+import { useArgumentFile } from "./useArgumentFile";
 
 export function WorkArgumentEntry({ workId, live, onOpen }: { workId: string; live: boolean; onOpen: (workId: string) => void }) {
   const { t } = useTranslation();
-  const { state } = useArgumentGraph(workId, live);
-  const count = state.phase === "ready" ? state.graph.arguments.length : null;
-  const label = !live ? t("argument.view.entry") : count === null ? t("argument.view.entry") : count > 0 ? t("argument.view.entryCount", { count }) : t("argument.view.entryNone");
+  const { state } = useArgumentFile(workId, live);
+  const count = state.phase === "ready" ? (state.read.argument?.arguments.length ?? 0) : null;
+  // A Work with no file of its own may still have a graph in the old format (read only): the button says so, not "none".
+  const [oldCards, setOldCards] = useState<number | null>(null);
+  const noFile = live && state.phase === "ready" && state.read.argument === null;
+  useEffect(() => {
+    setOldCards(null);
+    if (!noFile) return;
+    const controller = new AbortController();
+    void fetchLegacyGraph(workId, controller.signal).then(
+      (loaded) => !controller.signal.aborted && setOldCards(loaded.kind === "ok" && loaded.graph ? loaded.graph.arguments.length : 0),
+      () => undefined
+    );
+    return () => controller.abort();
+  }, [noFile, workId]);
+  const label = !live ? t("argument.view.entry") : count === null ? t("argument.view.entry") : count > 0 ? t("argument.view.entryCount", { count }) : oldCards !== null && oldCards > 0 ? t("argument.view.entryLegacy", { count: oldCards }) : t("argument.view.entryNone");
   return (
     <>
       <ActionButton

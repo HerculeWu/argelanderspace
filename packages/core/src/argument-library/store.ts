@@ -23,6 +23,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
+  fchmodSync,
+  fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -252,6 +255,17 @@ function readReading(file: string): {
   };
 }
 
+/** The exact bytes of a Work's `reading.json`, `null` when there is none or it cannot be read. */
+export function readReadingBytes(dataDir: string, key: string): Buffer | null {
+  try {
+    return readRegularFile(
+      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE)
+    );
+  } catch {
+    return null;
+  }
+}
+
 function listFigures(dir: string): string[] {
   try {
     return readdirSync(dir, { withFileTypes: true })
@@ -301,6 +315,42 @@ export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderSt
  * write leaves no half-written temp file and no folder this very call created and that is still empty. Cleaning up is
  * best effort: it must never replace the error that matters.
  */
+/** The permission bits of the file a write replaces (through a link: of what it points at); `null`: there is none yet. */
+function modeOf(file: string): number | null {
+  try {
+    return statSync(file).mode & 0o777;
+  } catch {
+    return null;
+  }
+}
+
+/** The temp files this module names (`.<file>.<16 hex>.tmp`) and how old one must be before it counts as left behind. */
+const STALE_TEMP = /^\.(?:argument|reading)\.json\.[0-9a-f]{16}\.tmp$/;
+const STALE_TEMP_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * Removes temp files of this module's naming that an interrupted write left in `dir` (a process killed between the
+ * staging and the rename), when they are older than ten minutes. Best effort, and only after a write succeeded: a write in
+ * flight owns a young temp file, and nothing else is ever touched.
+ */
+function sweepStaleTemps(dir: string): void {
+  try {
+    const now = Date.now();
+    for (const name of readdirSync(dir)) {
+      if (!STALE_TEMP.test(name)) continue;
+      try {
+        const path = join(dir, name);
+        const st = lstatSync(path);
+        if (st.isFile() && now - st.mtimeMs > STALE_TEMP_AGE_MS) rmSync(path, { force: true });
+      } catch {
+        /* gone already, or not ours to remove */
+      }
+    }
+  } catch {
+    /* the write that matters has succeeded */
+  }
+}
+
 function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
   // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
   const created = mkdirSync(dir, { recursive: true });
@@ -308,15 +358,18 @@ function writeAtomically(libraryDir: string, dir: string, file: string, text: st
   // or written through, and only a file this call created is ever removed.
   const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
   let tmpCreated = false;
+  const mode = modeOf(file);
   try {
     const fd = openSync(tmp, "wx", 0o666);
     tmpCreated = true;
     try {
+      if (mode !== null) fchmodSync(fd, mode);
       writeFileSync(fd, text, "utf8");
     } finally {
       closeSync(fd);
     }
     renameSync(tmp, file);
+    sweepStaleTemps(dir);
   } catch (err) {
     if (tmpCreated) {
       try {
@@ -510,6 +563,285 @@ export function writeReadingFile(
   const text = serializeArgumentFile(value);
   writeAtomically(libraryDir, dir, file, text);
   return { saved: { fingerprint: argumentFingerprint(text) } };
+}
+
+export type WriteArgumentAndReadingOutcome =
+  | { saved: { fingerprint: string; reading: string | null } }
+  | { unchanged: { fingerprint: string; reading: string | null } }
+  | { invalid: SharedArgumentProblem[] }
+  /** The reading value is not one the workbench accepts: nothing was written. */
+  | { invalidReading: string[] }
+  /** Either file is not what the writer read: nothing was written. `reading` is set when it is the reading file that moved. */
+  | { conflict: { fingerprint: string | null; reading?: string | null } }
+  /**
+   * The second step failed (or `reading.json` was changed from outside between the two steps) and the first was undone:
+   * `argument.json` holds the bytes it held before, checked by fingerprint. Nothing was changed on balance. `reason` is
+   * `reading_moved` (`reading` is its fingerprint now, a conflict in every way but the timing) or `write_failed`
+   * (`code` is the errno).
+   */
+  | {
+      rolledBack: {
+        reason: "reading_moved" | "write_failed";
+        code?: string;
+        fingerprint: string | null;
+        reading: string | null;
+      };
+    }
+  /**
+   * The second step failed and the first could not be undone either: `argument.json` is saved with the new ids and
+   * `reading.json` is not updated, so it still names the old ones. `fingerprint` and `reading` are what the two files
+   * hold now (`null`: unreadable or absent), `code` is the errno of the step that failed.
+   */
+  | { partial: { code: string; fingerprint: string | null; reading: string | null } }
+  /**
+   * Between the two steps another writer changed `argument.json` (so what it holds is theirs, not the one this call wrote):
+   * nothing was rolled back, so their content is not overwritten. `fingerprint` is `argument.json`'s now; `reading` is
+   * `reading.json`'s now, `readingHolds` whose content that is (`original`: as the writer read it, `theirs`: changed from
+   * outside too). A conflict in every way; the writer reads both files again.
+   */
+  | {
+      outsideWrite: {
+        fingerprint: string | null;
+        reading: string | null;
+        readingHolds: "original" | "theirs";
+      };
+    }
+  /**
+   * The undo wrote the old `argument.json` back and then could not confirm it (another writer struck right after, or it
+   * cannot be read): what `argument.json` holds is not known, and no claim is made about it. `fingerprint` and `reading`
+   * are what the two files read as at that moment. The writer reads both files again.
+   */
+  | { uncertain: { fingerprint: string | null; reading: string | null } };
+
+/**
+ * The hooks a test uses to make a step of {@link writeArgumentAndReading} fail or to change the disk between two steps.
+ * Not part of the production call.
+ */
+export interface TwoFileWriteHooks {
+  /** Runs after `argument.json` was renamed and before the reading file is checked and renamed. */
+  betweenSteps?: () => void;
+  /** Runs where the rollback would write the old `argument.json` back; a throw makes the rollback fail. */
+  beforeRollback?: () => void;
+}
+
+function stageTemp(
+  dir: string,
+  file: string,
+  content: string | Buffer,
+  mode: number | null
+): string {
+  const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
+  const fd = openSync(tmp, "wx", 0o666);
+  try {
+    if (mode !== null) fchmodSync(fd, mode);
+    writeFileSync(fd, content);
+    fsyncSync(fd);
+  } catch (err) {
+    closeSync(fd);
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+  closeSync(fd);
+  return tmp;
+}
+
+function errnoOf(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : "UNKNOWN";
+}
+
+function fingerprintOfFile(file: string): string | null {
+  try {
+    const bytes = readRegularFile(file);
+    return bytes === null ? null : argumentFingerprint(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `argument.json` and `reading.json` written as one step (a card's id changed: the Work's own Audit Notes and references
+ * must follow it). Both fingerprints are compared and both values checked before either file is touched, so a mismatch of
+ * either writes neither. The caller holds the library lock. `reading: null` leaves `reading.json` alone (it is absent, or
+ * the caller decided not to touch it); an existing `reading.json` that cannot be used throws, as every reading write does.
+ * `reading.text`, when given, is the exact text to write (the caller kept the file's own layout); it must parse to
+ * `reading.value`, otherwise the value is serialized the usual way.
+ *
+ * Order, so that the second step is one rename: both new files are first written under temp names inside the folder and
+ * fsynced (a failure here removes them and leaves the folder as it was); then `argument.json` is renamed, `reading.json`
+ * is checked against the fingerprint the writer read once more, and renamed. If that last check or rename fails the old
+ * `argument.json` bytes are written back the same way (and its fingerprint checked): the outcome is `rolledBack`, nothing
+ * changed on balance. Only when that fails too is it `partial`.
+ */
+export function writeArgumentAndReading(
+  dataDir: string,
+  key: string,
+  argument: unknown,
+  expectedArgument: string | null,
+  reading: { value: unknown; expected: string | null; text?: string } | null,
+  hooks: TwoFileWriteHooks = {}
+): WriteArgumentAndReadingOutcome {
+  const folder = argumentFolderName(key);
+  const problems = sharedArgumentProblems(argument);
+  if (problems.length > 0) return { invalid: problems };
+  if (reading !== null) {
+    const parsed = ReadingFileSchema.safeParse(reading.value);
+    if (!parsed.success)
+      return {
+        invalidReading: parsed.error.issues
+          .slice(0, 20)
+          .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+      };
+  }
+  assertNoLookalike(dataDir, folder);
+  const libraryDir = argumentLibraryDir(dataDir);
+  const dir = join(libraryDir, folder);
+  const argumentFile = join(dir, ARGUMENT_FILE);
+  const readingFile = join(dir, READING_FILE);
+  const argumentBytes = readBytes(argumentFile);
+  let heldArgument: unknown;
+  if (argumentBytes !== null) heldArgument = parseArgumentBytes(argumentBytes, argumentFile);
+  const argumentNow = argumentBytes === null ? null : argumentFingerprint(argumentBytes);
+  if (argumentNow !== expectedArgument) return { conflict: { fingerprint: argumentNow } };
+  let readingNow: string | null = null;
+  let heldReading: unknown;
+  if (reading !== null) {
+    const readingBytes = readBytes(readingFile);
+    readingNow = readingBytes === null ? null : argumentFingerprint(readingBytes);
+    if (readingNow !== reading.expected)
+      return { conflict: { fingerprint: argumentNow, reading: readingNow } };
+    if (readingBytes !== null) {
+      try {
+        heldReading = JSON.parse(readingBytes.toString("utf8"));
+      } catch {
+        throw new ArgumentLibraryFileError(
+          "corrupt",
+          `argument library: ${readingFile} is not valid JSON`,
+          { reason: "not_json" },
+          readingFile
+        );
+      }
+      if (!ReadingFileSchema.safeParse(heldReading).success)
+        throw new ArgumentLibraryFileError(
+          "corrupt",
+          `argument library: ${readingFile} does not fit the reading.json shape`,
+          { reason: "schema", problems: [], more: 0 },
+          readingFile
+        );
+    }
+  }
+  const writeArgument = argumentBytes === null || !isDeepStrictEqual(heldArgument, argument);
+  const argumentText = serializeArgumentFile(argument);
+  const argumentFp = writeArgument ? argumentFingerprint(argumentText) : (argumentNow as string);
+  if (reading === null) {
+    if (!writeArgument) return { unchanged: { fingerprint: argumentFp, reading: null } };
+    writeAtomically(libraryDir, dir, argumentFile, argumentText);
+    return { saved: { fingerprint: argumentFp, reading: null } };
+  }
+  const writeReading = readingNow === null || !isDeepStrictEqual(heldReading, reading.value);
+  let readingText = serializeArgumentFile(reading.value);
+  if (reading.text !== undefined) {
+    try {
+      if (isDeepStrictEqual(JSON.parse(reading.text), reading.value)) readingText = reading.text;
+    } catch {
+      /* the usual serialization stands */
+    }
+  }
+  const readingFp = writeReading ? argumentFingerprint(readingText) : (readingNow as string);
+  if (!writeArgument && !writeReading)
+    return { unchanged: { fingerprint: argumentFp, reading: readingFp } };
+  if (!writeReading) {
+    writeAtomically(libraryDir, dir, argumentFile, argumentText);
+    return { saved: { fingerprint: argumentFp, reading: readingFp } };
+  }
+  if (!writeArgument) {
+    writeAtomically(libraryDir, dir, readingFile, readingText);
+    return { saved: { fingerprint: argumentFp, reading: readingFp } };
+  }
+
+  // both files change: stage both, then two renames
+  const staged: string[] = [];
+  const argumentMode = modeOf(argumentFile);
+  try {
+    staged.push(stageTemp(dir, argumentFile, argumentText, argumentMode));
+    staged.push(stageTemp(dir, readingFile, readingText, modeOf(readingFile)));
+    renameSync(staged[0] as string, argumentFile);
+    staged[0] = "";
+  } catch (err) {
+    for (const t of staged) if (t) rmSync(t, { force: true });
+    throw err;
+  }
+  const readingTmp = staged[1] as string;
+  const undo = (
+    reason: "reading_moved" | "write_failed",
+    code: string | undefined
+  ): WriteArgumentAndReadingOutcome => {
+    rmSync(readingTmp, { force: true });
+    // The old bytes go back only over the content this call wrote itself. Anything else in `argument.json` now is
+    // another writer's, and is never replaced (not even to restore "the original").
+    const ours = fingerprintOfFile(argumentFile);
+    if (ours !== argumentFp) {
+      const readingNow2 = fingerprintOfFile(readingFile);
+      return {
+        outsideWrite: {
+          fingerprint: ours,
+          reading: readingNow2,
+          readingHolds: readingNow2 === reading.expected ? "original" : "theirs",
+        },
+      };
+    }
+    try {
+      hooks.beforeRollback?.();
+      const back = stageTemp(dir, argumentFile, argumentBytes as Buffer, argumentMode);
+      try {
+        renameSync(back, argumentFile);
+      } catch (err) {
+        rmSync(back, { force: true });
+        throw err;
+      }
+    } catch (err) {
+      const now = fingerprintOfFile(argumentFile);
+      if (now === argumentFp)
+        return {
+          partial: {
+            code: code ?? errnoOf(err),
+            fingerprint: now,
+            reading: fingerprintOfFile(readingFile),
+          },
+        };
+      return { uncertain: { fingerprint: now, reading: fingerprintOfFile(readingFile) } };
+    }
+    const verified = fingerprintOfFile(argumentFile);
+    if (verified !== argumentNow)
+      return { uncertain: { fingerprint: verified, reading: fingerprintOfFile(readingFile) } };
+    return {
+      rolledBack: {
+        reason,
+        ...(code !== undefined ? { code } : {}),
+        fingerprint: argumentNow,
+        reading: fingerprintOfFile(readingFile),
+      },
+    };
+  };
+  try {
+    hooks.betweenSteps?.();
+  } catch (err) {
+    return undo("write_failed", errnoOf(err));
+  }
+  // either file changed from outside since the first step (argument.json no longer the content this call wrote, or
+  // reading.json no longer the one the writer read): the second rename is not made; `undo` tells which of the two it was
+  if (
+    fingerprintOfFile(argumentFile) !== argumentFp ||
+    fingerprintOfFile(readingFile) !== reading.expected
+  )
+    return undo("reading_moved", undefined);
+  try {
+    renameSync(readingTmp, readingFile);
+  } catch (err) {
+    return undo("write_failed", errnoOf(err));
+  }
+  sweepStaleTemps(dir);
+  return { saved: { fingerprint: argumentFp, reading: readingFp } };
 }
 
 // ---- The old format, read only -------------------------------------------------------------------- //

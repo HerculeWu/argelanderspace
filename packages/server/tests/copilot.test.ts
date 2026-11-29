@@ -365,6 +365,58 @@ test.each(["missing-context", "bad-objects", "bad-envelope", "wrong-reference"])
   }
 );
 
+test.each(["old", "current"])(
+  "a conversation whose page was an argument graph page of the %s format reloads",
+  async (format) => {
+    const snapshot = await create();
+    const work = { id: "doi:10.1/old", title: "W" };
+    const base = page();
+    const argument =
+      format === "old"
+        ? {
+            work,
+            phase: "ready",
+            rev: 4,
+            counts: { arguments: 1, edges: 0 },
+            partial: false,
+            selectedId: null,
+          }
+        : buildArgumentPage({
+            workId: work.id,
+            title: work.title,
+            phase: "legacy",
+            graph: null,
+            fingerprint: null,
+            selectedId: null,
+          });
+    const context = {
+      ...base,
+      view: "library",
+      status: "complete",
+      plan: null,
+      library: null,
+      argument,
+    } as unknown as PageContext;
+    expect((await send(snapshot.conversation.id, context)).status).toBe(202);
+    await settled(snapshot.conversation.id);
+    await host.close();
+    const path = historyPath(snapshot);
+    const bytes = readFileSync(path, "utf8");
+    const reference = bytes
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((entry) => entry.type === "custom" && entry.customType === "argelander.context.v1");
+    // What the page recorded: the old page's own rev (as an earlier version wrote it), a current page's 0.
+    expect(reference.data.context.objects).toEqual([
+      { id: work.id, rev: format === "old" ? 4 : 0 },
+    ]);
+    buildApp();
+    expect((await request(`/conversations/${snapshot.conversation.id}`)).status).toBe(200);
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+  }
+);
+
 test("closing during auth capture blocks provider admission", async () => {
   const snapshot = await create();
   const original = settings.captureConversation.bind(settings);
@@ -440,8 +492,9 @@ test("request output reservation permits a model whose maximum output equals its
   // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 52481 -> 52879
   // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 52879 -> 53248
   // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 53248 -> 53476
-  model.contextWindow = 53_476;
-  model.maxTokens = 53_476;
+  // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 53476 -> 53495
+  model.contextWindow = 53_495;
+  model.maxTokens = 53_495;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();
@@ -755,17 +808,41 @@ test("a page the history would refuse, seen during a run, is logged as a bare fa
     phase: "ready",
     graph: {
       version: 1,
-      rev: 2,
-      work_id: "work:observed-private-title-2024",
-      arguments: [],
+      paper: { id: "2024Test.....1X", title: "T" },
+      arguments: [
+        {
+          id: "e-0",
+          kind: "end",
+          title: "T",
+          claim: "c",
+          grounds: [{ text: "g" }],
+          warrant: "w",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+          rank: "main",
+          sentence: "s",
+          reader: "r",
+        },
+      ],
+      figures: [],
       edges: [],
     },
+    fingerprint: "a".repeat(64),
     selectedId: null,
   });
   host.publish({
     ...a,
     revision: 2,
-    argument: { ...good, phase: "empty", partial: true, counts: { arguments: 0, edges: 0 } },
+    argument: {
+      ...good,
+      phase: "empty",
+      partial: true,
+      counts: { arguments: 0, figures: 0, edges: 0 },
+    },
   } as PageContext);
   await settled(snapshot.conversation.id);
   expect(attempts).toBe(2);

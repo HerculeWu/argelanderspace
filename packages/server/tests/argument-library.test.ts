@@ -131,6 +131,7 @@ describe("GET", () => {
       argument: null,
       fingerprint: null,
       reading: { state: "absent" },
+      reading_fingerprint: null,
       figures: [],
     });
     expect(ArgumentFolderReadSchema.safeParse(body).success).toBe(true);
@@ -541,7 +542,7 @@ describe("the old format", () => {
     expect(statSync(oldFile, { bigint: true }).mtimeNs).toBe(mtime);
   });
 
-  test("the old routes still work beside the new ones", async () => {
+  test("the old read route works beside the new ones; its write is refused", async () => {
     const old = await app.request(
       `/api/works/${encodeURIComponent(KNOWN_WORK_ID)}/argument-graph`,
       {
@@ -550,11 +551,11 @@ describe("the old format", () => {
         body: JSON.stringify(oldGraph()),
       }
     );
-    expect(old.status).toBe(200);
+    expect(old.status).toBe(410);
     const read = await app.request(
       `/api/works/${encodeURIComponent(KNOWN_WORK_ID)}/argument-graph`
     );
-    expect(((await read.json()) as { rev: number }).rev).toBe(1);
+    expect(((await read.json()) as { rev: number }).rev).toBe(0);
     // and the new store is still empty for that Work
     expect(
       ((await (await get(KNOWN_WORK_ID)).json()) as { argument: unknown }).argument

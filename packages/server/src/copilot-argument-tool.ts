@@ -13,8 +13,9 @@
  * kind `replace_argument_graph`): the model cannot approve it. An empty graph is not a valid argument file, so clearing
  * removes `argument.json` (`reading.json` and `figures/` stay).
  *
- * The page still shows the old-format graph (ticket 06 moves it): what the page published is the user's view, and every
- * read and write of this tool is of the new store.
+ * The page shows the Work's argument file, the same store this tool reads and writes (ticket 06; a Work that has only an
+ * old-format graph shows it read only, `read_legacy` gives it): what the page published is the user's view, and every
+ * read and write of this tool is of that store.
  */
 import {
   ARGUMENT_READ_MAX_BYTES,
@@ -1825,8 +1826,8 @@ async function navigate(
       argumentId: typeof rest.id === "string" && rest.id ? rest.id : null,
     };
   if (action !== "exit") {
-    // The Work must exist. What a select names is a card of the graph the page shows (the old-format graph until the
-    // page moves to the shared schema), so the id is the view's to check, not this tool's.
+    // The Work must exist. What a select names is a card of the file the page shows; the view checks the id against what
+    // it shows (it may be newer than anything this tool has read), so the id is the view's to check, not this tool's.
     const known = context.argument.work(workId);
     if (known === "error")
       return unavailable(toolCallId, action, workId, { kind: "library_error" });
@@ -2403,4 +2404,4 @@ async function replaceOrClear(
 
 /** Added to the base instruction when the tool exists: short, the tool description holds the actions. */
 export const ARGUMENT_PROMPT =
-  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide holds the method. page.argument is what the Library page shows (an old-format graph until the page moves): argument read gives the current argument file, read_legacy the old-format graph. Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";
+  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide holds the method. page.argument is what the Library page shows: the Work's argument file (argument read gives the same file with its fingerprint), or read only an old-format graph when the Work has no file (read_legacy). Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";

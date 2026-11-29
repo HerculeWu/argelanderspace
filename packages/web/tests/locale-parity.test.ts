@@ -84,8 +84,6 @@ const SAME_IN_BOTH: Record<string, string> = {
   "mail.add.protocolSmtp": "protocol name",
   "writer.types.latex": "format name LaTeX",
   "writer.field.latexSource": "format name LaTeX",
-  "argument.edit.sourceDocFormat.pdf": "format name PDF",
-  "argument.edit.sourceDocFormat.latex": "format name LaTeX",
   "settings.tex.source.path": "the PATH environment variable",
   "providers.apiKey": "technical term, kept in English in neighbouring zh strings",
   "providers.baseUrl": "technical field name matching the provider config",
@@ -98,9 +96,11 @@ const SAME_IN_BOTH: Record<string, string> = {
   "settings.services.contactPlaceholder": "example e-mail address",
   "writer.comments.forCell": "format string: separator and {{type}}",
   "copilot.tools.result.diff": "format string: +added −removed",
-  "argument.view.audit.cycleArrow": "format string: arrow",
   "argument.view.panel.untitled": "placeholder dash",
-  "argument.edit.issue.other": "format string: {{message}} only",
+  "argument.problem.fields.id": "field name id",
+  "copilot.argument.counts": "format string of interpolations",
+  "argument.legacy.kind.native": "domain term Native",
+  "argument.legacy.kind.end": "domain term End",
   "tutorial.ui.rail.chapterLabel": "format string of interpolations",
   "tutorial.ui.rail.stepRow": "format string of interpolations",
   "copilot.shelfCard.skipLine": "format string of interpolations",
@@ -113,8 +113,6 @@ const SAME_IN_BOTH: Record<string, string> = {
   "tutorial.steps.copilot.agent.skill": "skill names, code tokens",
   "tutorial.steps.intake.agent.skill": "skill names, code tokens",
   // Toulmin-model terms the domain language keeps in English (CONTEXT.md)
-  "argument.canvas.kindNative": "domain term Native",
-  "argument.canvas.kindEnd": "domain term End",
   "argument.canvas.roleGrounds": "Toulmin term",
   "argument.canvas.roleWarrant": "Toulmin term",
   "argument.canvas.roleBacking": "Toulmin term",
@@ -181,4 +179,13 @@ it("every zh-CN value equal to its en value is on the allowlist", () => {
 it("the same-in-both allowlist has no stale entries", () => {
   const stale = Object.keys(SAME_IN_BOTH).filter((k) => !(k in zh && k in en && zh[k] === en[k]));
   expect(stale).toEqual([]);
+});
+
+it("the argument picker's counts read as a label and a number, not as a number in front of a number word (\"1 one layer above\")", () => {
+  const en = JSON.parse(readFileSync(fileURLToPath(new NodeURL("../src/locales/en.json", import.meta.url)), "utf8"));
+  for (const key of ["pickCountBelow", "pickCountAbove"] as const) {
+    const text = String(en.argument.edit[key]).replace("{{n}}", "1");
+    expect(text).not.toMatch(/\b1 one\b/);
+    expect(text).toMatch(/^One layer (below|above): 1$/);
+  }
 });
