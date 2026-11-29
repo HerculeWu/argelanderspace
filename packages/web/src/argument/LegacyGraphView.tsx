@@ -51,7 +51,7 @@ export function LegacyGraphView({ graph, workId, onOpenSource, onReread }: { gra
       <div className="ag-legacy-banner" data-ui="argument-legacy-banner">
         <InlineMessage tone="warning" title={t("argument.legacy.title")}>
           {t("argument.legacy.body", { rev: graph.rev })}
-          {onReread && <div className="ag-legacy-reread"><ActionButton mode="text" label={t("copilot.skill.reread")} tooltip={t("copilot.skill.rereadTooltip")} data-ui="argument-reread" onClick={onReread}><Icon name="sparkles" cls="ico-sm" />{t("copilot.skill.reread")}</ActionButton></div>}
+          {onReread && <div className="ag-legacy-reread"><ActionButton mode="text" label={t("copilot.skill.reread")} tooltip={t("copilot.skill.rereadTooltip")} data-ui="argument-reread" onClick={onReread}>{t("copilot.skill.reread")}</ActionButton></div>}
         </InlineMessage>
       </div>
       <div className="view-row ag-view-row" data-layout={a ? "side" : "none"}>

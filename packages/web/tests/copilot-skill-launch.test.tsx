@@ -32,27 +32,32 @@ let created: string[];
 let messageStatus: number;
 let messageBody: unknown;
 let pending: number;
+let running = false;
+let providers: CopilotProvider[] | null;
+let discarded: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
 const calls = (suffix: string, method = "POST") => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith(suffix) && (init?.method ?? "GET") === method);
 const sent = () => calls("/messages").map(([, init]) => JSON.parse(init.body as string) as { text: string; launch?: { skill: string; objects?: { kind: string; id: string; label?: string }[] } });
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  marked = false; skills = listing(); created = []; messageStatus = 202; messageBody = { messageId: "m", runId: "r" }; pending = 0;
+  marked = false; running = false; providers = [ready]; discarded = []; skills = listing(); created = []; messageStatus = 202; messageBody = { messageId: "m", runId: "r" }; pending = 0;
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => { pending++; try { return await answer(url, init); } finally { pending--; } });
   vi.stubGlobal("fetch", fetchMock);
 });
 const answer = async (url: string, init?: RequestInit) => {
   const where = String(url);
-  if (where.endsWith("/providers")) return json({ version: 1, providers: [ready] });
+  if (where.endsWith("/providers")) return providers ? json({ version: 1, providers }) : json({ code: "unavailable" }, 503);
   if (where.endsWith("/research-skills")) return json(skills);
+  if (where.endsWith("/discard-empty")) { discarded.push(where.split("/conversations/")[1]!.split("/")[0]!); return json({ discarded: true }); }
   if (where.endsWith("/conversations") && init?.method === "POST") { const id = `00000000-0000-4000-8000-0000000000${created.length + 10}`; created.push(id); return json(fresh(id), 201); }
   if (where.endsWith("/conversations")) return json({ version: 1, conversations: [existing.conversation] });
   if (where.endsWith("/messages")) return json(messageBody, messageStatus);
   if (where.includes("/views/")) return json({ saved: true });
   const id = where.split("/conversations/")[1];
   const shown: ConversationSnapshot = marked ? { ...existing, messages: [{ id: "00000000-0000-4000-8000-0000000000a1", role: "user", text: "Start the research skill read-a-paper.", launch: { skill: "read-a-paper", commit: "46f4b764", objects: [{ kind: "work", id: "doi:10.1000/w1", label: "A paper about tails" }] } }] } : existing;
-  return json(id && created.includes(id) ? fresh(id) : shown);
+  const live: ConversationSnapshot = running ? { ...shown, conversation: { ...shown.conversation, run: { id: "00000000-0000-4000-8000-0000000000b1", status: "running", error: null } } } : shown;
+  return json(id && created.includes(id) ? fresh(id) : live);
 };
 afterEach(async () => { cleanup(); await waitFor(() => expect(pending).toBe(0)); vi.unstubAllGlobals(); });
 
@@ -117,7 +122,88 @@ test("keyboard: the button opens it, arrows move, Escape closes and returns to t
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(document.querySelector('[data-ui="copilot-skill-menu"]')).toBeNull();
   expect(document.activeElement).toBe(document.querySelector('[data-ui="copilot-skill-menu-button"]'));
+  // Tab closes it and the focus is on the button (not lost to the title bar)
+  const menu2 = await openMenu();
+  await waitFor(() => expect(menu2.contains(document.activeElement)).toBe(true));
+  fireEvent.keyDown(menu2, { key: "Tab" });
+  expect(document.querySelector('[data-ui="copilot-skill-menu"]')).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector('[data-ui="copilot-skill-menu-button"]'));
+  // Enter on an entry chooses it: the chip appears, the menu closes
+  const menu3 = await openMenu();
+  const items = () => [...menu3.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  await waitFor(() => expect(document.activeElement).toBe(items()[0]));
+  fireEvent.keyDown(items()[0]!, { key: "Enter" });
+  expect(document.querySelector('[data-ui="copilot-skill-menu"]')).toBeNull();
+  expect(document.querySelector('[data-ui="copilot-skill-chip"]')?.textContent).toContain("build-argument-library");
 });
+
+test("with the permission off the focus goes to \"open settings\" and the arrows reach it and the reasons; Enter on it opens the settings", async () => {
+  skills = listing("off");
+  const openSettings = vi.fn();
+  render(panel(undefined, "off", openSettings));
+  const menu = await openMenu();
+  const settings = await waitFor(() => { const found = menu.querySelector<HTMLElement>('[data-ui="copilot-skill-open-settings"]'); expect(found).not.toBeNull(); return found!; });
+  await waitFor(() => expect(document.activeElement).toBe(settings));
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(option("build-argument-library"));
+  fireEvent.keyDown(menu, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(settings);
+  fireEvent.keyDown(settings, { key: "Enter" });
+  expect(openSettings).toHaveBeenCalledTimes(1);
+});
+
+test("the dismiss and chip-remove buttons are icon buttons from the catalog (name, tooltip), and the skill buttons are text only", async () => {
+  const view = render(panel({ seq: 0, skill: "" }));
+  await screen.findByText("Copilot");
+  view.rerender(panel({ seq: 1, skill: "find-papers" }));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')).not.toBeNull());
+  const dismiss = document.querySelector<HTMLElement>('[data-ui="copilot-skill-notice-dismiss"]')!;
+  expect(dismiss.querySelector("svg")).not.toBeNull();
+  expect(dismiss.getAttribute("aria-label")).toBe("Dismiss this notice");
+  const button = document.querySelector<HTMLElement>('[data-ui="copilot-skill-menu-button"]')!;
+  expect(button.querySelector("svg")).toBeNull();
+  expect(button.textContent).toBe("Skills");
+  fireEvent.click(button);
+  await waitFor(() => expect(option("read-a-paper")).not.toBeNull());
+  fireEvent.click(option("read-a-paper"));
+  const remove = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-ui="copilot-skill-chip-remove"]'); expect(found).not.toBeNull(); return found!; });
+  expect(remove.querySelector("svg")).not.toBeNull();
+  expect(remove.getAttribute("aria-label")).toBe("Remove read-a-paper");
+});
+
+test("with a chip, Enter starts a NEW conversation even while the shown conversation is running: it never steers it", async () => {
+  running = true;
+  render(panel());
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-stop"]')).not.toBeNull());
+  await openMenu();
+  await waitFor(() => expect(option("read-a-paper")).not.toBeNull());
+  fireEvent.click(option("build-paper-argument"));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-chip"]')).not.toBeNull());
+  const input = document.querySelector<HTMLTextAreaElement>('[data-ui="copilot-input"]')!;
+  fireEvent.change(input, { target: { value: "use the second version" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  // one message, in a NEW conversation, carrying the skill; none went to the running one
+  expect(created).toHaveLength(1);
+  expect(String(calls("/messages")[0]![0])).toContain(`/conversations/${created[0]}/messages`);
+  expect(String(calls("/messages")[0]![0])).not.toContain(existing.conversation.id);
+  expect(sent()[0]).toMatchObject({ text: "Start the research skill build-paper-argument.\n\nuse the second version", launch: { skill: "build-paper-argument" } });
+});
+
+test("with a chip and no usable model, Enter does not stay silent: the card says no model could be picked", async () => {
+  providers = [];
+  render(panel());
+  await openMenu();
+  await waitFor(() => expect(option("read-a-paper")).not.toBeNull());
+  fireEvent.click(option("read-a-paper"));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-chip"]')).not.toBeNull());
+  fireEvent.keyDown(document.querySelector('[data-ui="copilot-input"]')!, { key: "Enter" });
+  const card = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-ui="copilot-skill-unavailable"]'); expect(found).not.toBeNull(); return found!; });
+  expect(card.getAttribute("data-reason")).toBe("no_provider");
+  expect(created).toEqual([]); expect(sent()).toEqual([]);
+});
+
+
 
 test("choosing a skill puts a chip in the input; Send opens a NEW conversation and sends the start message with the skill, the typed words after it", async () => {
   render(panel());
@@ -196,20 +282,66 @@ test("a skill that cannot start (permission off, not ready) is a card that says 
 });
 
 test("a refusal by the server (the copy changed since the list was read) is the same card with the server's reason", async () => {
-  messageStatus = 400; messageBody = { code: "capabilities", reason: "altered" };
+  messageStatus = 400; messageBody = { code: "skill_unavailable", reason: "altered" };
   const view = render(panel({ seq: 0, skill: "" }));
   await screen.findByText("Copilot");
   view.rerender(panel({ seq: 1, skill: "read-a-paper" }));
   await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("altered"));
 });
 
-test("a start that does not fit the window is the panel's capacity message, not a silent cut", async () => {
+test("a start that does not fit the window names the skill and why, leaves no empty conversation, and is not a silent cut", async () => {
   messageStatus = 400; messageBody = { code: "capacity" };
   const view = render(panel({ seq: 0, skill: "" }));
   await screen.findByText("Copilot");
   view.rerender(panel({ seq: 1, skill: "write-paper" }));
-  await waitFor(() => expect(document.querySelector('[data-ui="copilot-error"]')).not.toBeNull());
-  expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')).toBeNull();
+  const card = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-ui="copilot-skill-unavailable"]'); expect(found).not.toBeNull(); return found!; });
+  expect(card.getAttribute("data-reason")).toBe("capacity");
+  expect(card.textContent).toContain("write-paper cannot start now");
+  expect(card.textContent).toContain("about 20 KB");
+  expect(card.textContent).toContain("Nothing was sent");
+  // the empty conversation the attempt made is removed (the server removes it only if it has no message)
+  await waitFor(() => expect(discarded).toEqual(created));
+  expect(created).toHaveLength(1);
+});
+
+test("a refusal by the server also removes the empty conversation, and the card names the skill and the reason", async () => {
+  messageStatus = 400; messageBody = { code: "skill_unavailable", reason: "altered" };
+  const view = render(panel({ seq: 0, skill: "" }));
+  await screen.findByText("Copilot");
+  view.rerender(panel({ seq: 1, skill: "read-a-paper" }));
+  await waitFor(() => expect(discarded).toEqual(created));
+  expect(created).toHaveLength(1);
+  const card = document.querySelector<HTMLElement>('[data-ui="copilot-skill-unavailable"]')!;
+  expect(card.textContent).toContain("read-a-paper cannot start now");
+  expect(card.textContent).toContain("differ from the pinned copy");
+});
+
+test("the card tells apart: model settings unreadable (retry), no model, a window too small, an unknown server error", async () => {
+  const view = render(panel({ seq: 0, skill: "" }));
+  await screen.findByText("Copilot");
+  // no provider
+  providers = [];
+  view.rerender(panel({ seq: 1, skill: "read-a-paper" }));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("no_provider"));
+  expect(document.querySelector('[data-ui="open-provider-settings"]')).not.toBeNull();
+  // a window that cannot hold the instruction: the models are there, none fits
+  providers = [{ ...ready, models: ready.models.map((model) => ({ ...model, fits: false })) }];
+  view.rerender(panel({ seq: 2, skill: "read-a-paper" }));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("window_small"));
+  expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')!.textContent).toContain("about 20 KB");
+  // the catalog cannot be read
+  providers = null;
+  view.rerender(panel({ seq: 3, skill: "read-a-paper" }));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("catalog_failed"));
+  expect(document.querySelector('[data-ui="copilot-skill-retry-catalog"]')).not.toBeNull();
+  // a reason this page does not know is not shown as a missing model capability
+  providers = [ready];
+  messageStatus = 400; messageBody = { code: "skill_unavailable", reason: "from_a_newer_server" };
+  view.rerender(panel({ seq: 4, skill: "read-a-paper" }));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("failed"));
+  expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')!.textContent).not.toMatch(/capab/i);
+  expect(created).toHaveLength(created.length);
+  expect(discarded).toEqual(created);
 });
 
 test("the message that started a skill shows a mark with the skill and the objects the page gave; the skill's text is not in the panel", async () => {

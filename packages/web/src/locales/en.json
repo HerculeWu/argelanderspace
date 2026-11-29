@@ -2100,7 +2100,7 @@
         "both": "The Copilot may also call these"
       },
       "userOnlyMark": "Only you can start this skill",
-      "foot": "Sending opens a new conversation that carries the skill's text; other conversations never get it.",
+      "foot": "Sending opens a new conversation that carries the skill's text; the Copilot does not offer it in other conversations.",
       "loading": "Reading the list…",
       "listFailed": "The list of research skills could not be read.",
       "fileToolsOff": "File and command permission is off. Research skills read files and run scripts, so none can start.",
@@ -2126,8 +2126,15 @@
       "chipRemove": "Remove {{skill}}",
       "launchMark": "Research skill {{skill}}",
       "unavailableTitle": "{{skill}} cannot start now",
-      "noModelBody": "No model that can run it is set up. Set one up in the model settings, then start it again.",
-      "failedBody": "It could not be started. Nothing was sent.",
+      "notice": {
+        "list_failed": "The list of research skills could not be read, so it was not started. Nothing was sent.",
+        "catalog_failed": "The model settings could not be read, so no model could be picked. Retry; nothing was sent.",
+        "no_provider": "No model that can run it is set up. Set one up in the model settings, then start it again. Nothing was sent.",
+        "window_small": "It needs about {{kb}} KB of a model's window, and no model you can use has a window that holds it. Set up a larger one. Nothing was sent.",
+        "chosen_small": "It needs about {{kb}} KB of a model's window, and the model you chose is too small for it. Choose a larger one. Nothing was sent.",
+        "capacity": "It needs about {{kb}} KB of a model's window, and this model's window cannot hold it. Choose a model with a larger window. Nothing was sent.",
+        "failed": "It could not be started ({{reason}}). Nothing was sent."
+      },
       "dismiss": "Dismiss this notice",
       "reread": "Re-read this paper",
       "rereadTooltip": "Open a new Copilot conversation that starts the read-a-paper skill on this paper"

@@ -16,6 +16,8 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
 }
 export const listConversations = () => request<CopilotConversationList>("/conversations");
 export const createConversation = (model: ConversationModel | null) => request<ConversationSnapshot>("/conversations", "POST", { model });
+/** Removes the empty conversation a refused research-skill start left (the server removes only one with no message and no run). */
+export const discardEmptyConversation = (id: string) => request<{ discarded: true }>(`/conversations/${id}/discard-empty`, "POST");
 export const fetchConversation = (id: string) => request<ConversationSnapshot>(`/conversations/${id}`);
 export const selectConversationModel = (id: string, model: ConversationModel) => request<ConversationSnapshot>(`/conversations/${id}/model`, "PUT", model);
 export const publishPageContext = (context: PageContext) => request<{ saved: true }>(`/views/${context.viewId}`, "PUT", context);

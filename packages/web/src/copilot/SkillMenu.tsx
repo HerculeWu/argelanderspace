@@ -2,8 +2,10 @@
  * The Copilot input's research-skill entry (sci-skills-alignment ticket 11, prototype decision 9: a button beside the input
  * that opens a menu in two groups, "only you start" and "the Copilot may also call"). A skill that cannot start stays in the
  * list, grey, and says why; choosing one that can puts it in the input as a chip (the panel then starts a new conversation
- * with it on Send). Keyboard: the button opens it, the arrow keys, Home and End move between the entries, Enter chooses,
- * Escape closes and gives the focus back.
+ * with it on Send). Keyboard: the button opens it, the arrow keys, Home and End move between everything in it (the entries and
+ * the "open settings" button when the permission is off), Enter chooses, Escape or Tab closes it and gives the focus back to
+ * the button. The button is text only (DESIGN.md: a text button takes no icon; the prototype's icon-only star has no
+ * Dazzle artwork, and a lucide exception is the user's to give: reported on the ticket).
  */
 import type { ResearchSkillEntry, ResearchSkillListing, SkillUnavailableReason } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
@@ -49,10 +51,12 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const items = () => [...(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  // the entries, and the "open settings" button of the permission note: all of them are reached with the arrow keys
+  const items = () => [...(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [data-menu-action]') ?? [])];
   useEffect(() => {
     if (!open) return;
     const all = items();
+    // the first entry that can be chosen; with none (the permission is off) the first thing that can be done, the settings button, else the first reason
     (all.find((item) => item.getAttribute("aria-disabled") !== "true") ?? all[0])?.focus();
     const close = (event: MouseEvent) => { if (!list.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false); };
     window.addEventListener("mousedown", close);
@@ -68,7 +72,9 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
     else if (event.key === "ArrowUp") go(at <= 0 ? all.length - 1 : at - 1);
     else if (event.key === "Home") go(0);
     else if (event.key === "End") go(all.length - 1);
-    else if (event.key === "Tab") shut(false);
+    else if (event.key === "Tab") { event.preventDefault(); shut(); }
+    // Enter (and Space) on an entry chooses it, as the button's own key would; done here so it is one rule for every browser
+    else if ((event.key === "Enter" || event.key === " ") && at >= 0) { event.preventDefault(); all[at]?.click(); }
   };
   const groups: { key: "userOnly" | "both"; skills: ResearchSkillEntry[] }[] = [
     { key: "userOnly", skills: listing?.skills.filter((skill) => skill.userOnly) ?? [] },
@@ -78,13 +84,13 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
   return <div className="copilot-skill-wrap">
     <ActionButton ref={trigger} unstyled mode="text" label={t("copilot.skill.menu")} tooltip={t("copilot.skill.menuTooltip")} data-ui="copilot-skill-menu-button" className="btn ghost copilot-skill-button" aria-haspopup="menu" aria-expanded={open} disabled={disabled}
       onClick={() => { if (!open) onOpen(); setOpen(!open); }}>
-      <Icon name="sparkles" cls="ico-sm" /><span className="copilot-skill-button-text">{t("copilot.skill.menuShort")}</span>
+      {t("copilot.skill.menuShort")}
     </ActionButton>
     {open && <div ref={list} className="pane-tool-menu copilot-skill-menu" role="menu" aria-label={t("copilot.skill.menu")} data-ui="copilot-skill-menu" onKeyDown={onKey}>
       {failed && <p className="copilot-skill-note" role="alert" data-ui="copilot-skill-menu-failed">{t("copilot.skill.listFailed")}</p>}
       {listing?.fileTools === "off" && <div className="copilot-skill-note" role="status" data-ui="copilot-skill-file-tools-off">
         <span>{t("copilot.skill.fileToolsOff")}</span>
-        {onOpenFileToolsSettings && <Button data-ui="copilot-skill-open-settings" onClick={() => { shut(false); onOpenFileToolsSettings(); }}>{t("copilot.intake.openFileToolsSettings")}</Button>}
+        {onOpenFileToolsSettings && <Button data-ui="copilot-skill-open-settings" data-menu-action="" onClick={() => { shut(false); onOpenFileToolsSettings(); }}>{t("copilot.intake.openFileToolsSettings")}</Button>}
       </div>}
       {!listing && !failed && <p className="copilot-skill-note" role="status">{t("copilot.skill.loading")}</p>}
       {groups.map((group) => group.skills.length > 0 && <div key={group.key} role="group" aria-label={t(group.key === "userOnly" ? "copilot.skill.group.userOnly" : "copilot.skill.group.both")} data-ui="copilot-skill-group" data-ui-key={group.key}>

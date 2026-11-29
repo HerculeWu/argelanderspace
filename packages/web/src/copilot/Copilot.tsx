@@ -7,7 +7,7 @@ import { FileToolCard } from "./FileToolCard";
 import { SubsessionBlock } from "./Subsession";
 import { MailSendUndo, MailSummary, sortByUndoStart } from "./MailConfirmation";
 import { type ConfirmationGuards, type ConfirmationProblemScope, kindOf } from "./confirmations";
-import { CopilotApiError, createConversation, decideConfirmation, fetchConversation, fetchResearchSkills, listConversations, postViewActionResult, publishPageContext, resumeConversation, selectConversationModel, sendCopilotMessage, compactConversation, stopConversation, undoOperation } from "../api/copilot";
+import { CopilotApiError, createConversation, discardEmptyConversation, decideConfirmation, fetchConversation, fetchResearchSkills, listConversations, postViewActionResult, publishPageContext, resumeConversation, selectConversationModel, sendCopilotMessage, compactConversation, stopConversation, undoOperation } from "../api/copilot";
 import type { ResearchSkillListing, SkillLaunchObject, SkillUnavailableReason } from "@argelanderspace/contracts";
 import { SKILL_REASON_KEYS, SkillMenu } from "./SkillMenu";
 import type { SkillRequest } from "./skill-launch";
@@ -198,6 +198,9 @@ function WriterSummary({ summary, title }: { summary: { mode: "list" | "editor";
 
 const isApplied = (operation: CopilotOperation) => operation.status === "ok" || operation.status === "noop";
 
+/** Why a research skill did not start, with what the card needs to say it (the skill is always named). */
+interface SkillNotice { skill: string; why: SkillUnavailableReason | "list_failed" | "catalog_failed" | "no_provider" | "window_small" | "chosen_small" | "capacity" | "failed"; /** The skill's start size, for the window messages. */ bytes?: number; /** With `failed`: the error code the server or the network gave. */ code?: string }
+
 export type CopilotViewActionHandler = (action: CopilotViewAction) => Promise<ViewActionOutcome>;
 
 export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, settingsAsked = 0, intakeAsked, skillAsked, conversationAsked, fileTools, onOpenFileToolsSettings, viewReady = true, onAttention, guards }: { open: boolean; /** A request from a page button to start a research skill (sci-skills-alignment ticket 11, see skill-launch.ts): each new `seq` opens a new conversation and sends one fixed message that starts the skill, or shows a card saying why it cannot start. */ skillAsked?: SkillRequest; /** A request from the Library to move in an existing project (project-intake ticket 06): each new `seq` reads the model catalog afresh; with a usable model and the file permission not off it opens a new conversation and sends one fixed message, otherwise a card in the panel says what is missing and the user starts it by hand. A request that arrives while another is in flight is dropped. */ intakeAsked?: IntakeRequest; /** A request to show one saved conversation (the tutorial replay's "take me there"): each new `seq` re-reads the list and, when it holds `id`, shows that conversation as picking it in the list does. Nothing is sent or created; an unknown id changes nothing. */ conversationAsked?: ConversationRequest; /** The Copilot file and command permission as the settings last gave it; `undefined` when not known (then nothing is held back). `off`: a move-in reads files, so it waits behind a card until the user turns the permission on. */ fileTools?: CopilotFileToolsSetting; /** Opens the settings page at the Copilot group, where that permission is. */ onOpenFileToolsSettings?: () => void; /** Counts the requests to open the provider settings dialog from elsewhere (the settings page's entry): each new count opens it, as the panel's own settings button does. */ settingsAsked?: number; /** The page's own guards before an approval takes something open away (unsaved draft protection); false keeps the card. A missing guard lets the approval through. */ guards?: Partial<ConfirmationGuards>; context: PageContext; onClose: () => void; onViewAction?: CopilotViewActionHandler; /** Shows the panel itself: an explicit request to open its settings must be visible. */ onOpenPanel?: () => void; /** False until this tab knows its view id is its own: nothing subscribes or publishes before. */ viewReady?: boolean; /** True while a confirmation waits for the user, so a collapsed panel can say so. */ onAttention?: (waiting: boolean) => void }) {
@@ -232,7 +235,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   /** The skill the user picked in the menu: sent with the next message, which then opens a new conversation. */
   const [chip, setChip] = useState<string | null>(null);
   /** Why a start did not happen (a card in the panel); nothing was sent. */
-  const [skillNotice, setSkillNotice] = useState<{ skill: string; why: SkillUnavailableReason | "no_model" | "failed" } | null>(null);
+  const [skillNotice, setSkillNotice] = useState<SkillNotice | null>(null);
   const refreshSkills = async () => { try { const list = await fetchResearchSkills(); if (alive.current) { setSkills(list); setSkillsFailed(false); } return list; } catch { if (alive.current) setSkillsFailed(true); return null; } };
   const fileToolsRef = useRef(fileTools); fileToolsRef.current = fileTools;
   // False once the panel is gone: an intake chain in flight stops at its next step.
@@ -507,7 +510,8 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     return creating.current;
   };
   const send = async () => {
-    if (chip && !running) { await sendChip(); return; }
+    // With a skill chip, Send always starts the skill in a NEW conversation: it never steers a running one (a start is not a steer) and does not wait for it.
+    if (chip) { await sendChip(); return; }
     if (!text.trim() || stopping || (!!id && !connected) || !thinkingValid || !begin()) return;
     try {
       const conversationId = await ensureConversation();
@@ -534,56 +538,70 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       else if (code !== "too_short") setError(code);
     } finally { setManualStartedAt(null); void refreshCurrent.current?.(); }
   };
-  /** Move in an existing project (project-intake ticket 06): always a new conversation, then one fixed message in the user's name, visible like any other. The caller holds `begin()`. */
-  const sendIntake = async (kind: IntakeKind, wanted: ConversationModel) => {
+  /**
+   * The one way a fixed message starts a NEW conversation (the Library's move-in and a research skill's start): create it on `wanted`,
+   * publish the page, send the message in the user's name (with `launch` for a skill), show the conversation. The caller holds `begin()`.
+   * A refusal leaves the conversation on screen as it was (the card or the message) and, for a start that was refused before it wrote anything, removes the empty conversation just made
+   * (the server removes only one with no message and no run). Returns `sent` or the error that refused it.
+   */
+  const startFixed = async (wanted: ConversationModel, text: string, launch?: { skill: string; objects?: SkillLaunchObject[] }): Promise<{ sent: true } | { sent: false; error: unknown }> => {
+    let created: string | null = null;
     try {
-      const created = (await createConversation(wanted)).conversation.id;
-      if (!alive.current) return;
-      setId(created); setList(false); setText(""); retry.current = null; resumeAttempt.current = null;
+      created = (await createConversation(wanted)).conversation.id;
+      if (!alive.current) return { sent: true };
       const clientMessageId = crypto.randomUUID();
-      await enqueue(async () => { const sent = await publishLatest(); await sendCopilotMessage(created, { clientMessageId, text: t(kind === "resume" ? "copilot.intake.resumeMessage" : "copilot.intake.startMessage"), viewId: sent.viewId, contextRevision: sent.revision }); });
+      const target = created;
+      // Sent first, shown after: a refusal (the window, the copy) never shows a new empty conversation whose first reading would clear the message.
+      await enqueue(async () => { const sent = await publishLatest(); await sendCopilotMessage(target, { clientMessageId, text, viewId: sent.viewId, contextRevision: sent.revision, ...(launch ? { launch: { skill: launch.skill, ...(launch.objects?.length ? { objects: launch.objects } : {}) } } : {}) }); });
+      if (!alive.current) return { sent: true };
+      setId(created); setList(false); setText(""); setChip(null); retry.current = null; resumeAttempt.current = null; setIntake(null);
       following.current = true;
       await refreshList();
-    } catch (reason) { if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null; setError(reason instanceof CopilotApiError ? reason.code : "unavailable"); }
+      return { sent: true };
+    } catch (reason) {
+      if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null;
+      if (created) { try { await discardEmptyConversation(created); } catch { /* it stays in the list, empty */ } await refreshList(); }
+      return { sent: false, error: reason };
+    }
+  };
+  const sendIntake = async (kind: IntakeKind, wanted: ConversationModel) => {
+    const result = await startFixed(wanted, t(kind === "resume" ? "copilot.intake.resumeMessage" : "copilot.intake.startMessage"));
+    if (!result.sent) setError(result.error instanceof CopilotApiError ? result.error.code : "unavailable");
   };
   /**
    * Starts a research skill: a NEW conversation and one message in the user's name that carries the skill and the objects the page gave (ticket 11).
-   * The caller holds `begin()`. A skill that cannot start (the file permission is off, no model can run it, the copy is altered) is a card in the panel and nothing is sent; true when the start was sent.
+   * The caller holds `begin()`. A skill that cannot start (the file permission is off, no model can run it, the copy is altered, the window is too small) is a card in the panel that names the skill and says why; nothing is sent and no empty conversation is left.
+   * True when the start was sent.
    */
   const launchSkill = async (skill: string, objects: SkillLaunchObject[] | undefined, extra: string): Promise<boolean> => {
     setSkillNotice(null);
+    const refuse = (notice: Omit<SkillNotice, "skill">) => { setSkillNotice({ skill, ...notice }); return false; };
     try {
       const list = await refreshSkills();
       if (!alive.current) return false;
       const entry = list?.skills.find((item) => item.name === skill);
-      if (!entry) { setSkillNotice({ skill, why: "failed" }); return false; }
-      if (entry.unavailable) { setSkillNotice({ skill, why: entry.unavailable }); return false; }
+      if (!entry) return refuse({ why: "list_failed" });
+      if (entry.unavailable) return refuse({ why: entry.unavailable });
       const read = await refreshCatalog();
       if (!alive.current) return false;
-      const wanted = read && intakeModel(read);
-      if (!wanted) { setSkillNotice({ skill, why: "no_model" }); return false; }
-      const created = (await createConversation(wanted)).conversation.id;
-      if (!alive.current) return false;
-      const clientMessageId = crypto.randomUUID();
-      const message = t("copilot.skill.startMessage", { skill }) + (extra.trim() ? `\n\n${extra.trim()}` : "");
-      // Sent first, shown after: a refusal (the window, the copy) leaves the conversation on screen as it was, with the card or the message, and not a new empty one whose first reading would clear the message.
-      await enqueue(async () => { const sent = await publishLatest(); await sendCopilotMessage(created, { clientMessageId, text: message, viewId: sent.viewId, contextRevision: sent.revision, launch: { skill, ...(objects?.length ? { objects } : {}) } }); });
-      if (!alive.current) return true;
-      setId(created); setList(false); setText(""); setChip(null); retry.current = null; resumeAttempt.current = null; setIntake(null);
-      following.current = true;
-      await refreshList();
-      return true;
-    } catch (reason) {
-      if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null;
-      const why = reason instanceof CopilotApiError ? (reason.body as { reason?: unknown } | null)?.reason : undefined;
-      if (typeof why === "string" && why in SKILL_REASON_KEYS) setSkillNotice({ skill, why: why as SkillUnavailableReason });
-      else setError(reason instanceof CopilotApiError ? reason.code : "unavailable");
-      return false;
+      if (!read) return refuse({ why: "catalog_failed" });
+      const current = snapshot?.conversation.model ?? draftRef.current;
+      const wanted = intakeModel(read);
+      if (!wanted) return refuse({ why: windowBlocksIntake(read, current, autoModel.current) ? (chosenTooSmall(read, current, autoModel.current) ? "chosen_small" : "window_small") : "no_provider", bytes: entry.bytes });
+      const result = await startFixed(wanted, t("copilot.skill.startMessage", { skill }) + (extra.trim() ? `\n\n${extra.trim()}` : ""), { skill, ...(objects?.length ? { objects } : {}) });
+      if (result.sent) return true;
+      const code = result.error instanceof CopilotApiError ? result.error.code : "unavailable";
+      const body = result.error instanceof CopilotApiError ? (result.error.body as { reason?: unknown } | null) : null;
+      if (code === "skill_unavailable" && typeof body?.reason === "string" && body.reason in SKILL_REASON_KEYS) return refuse({ why: body.reason as SkillUnavailableReason });
+      if (code === "capacity") return refuse({ why: "capacity", bytes: entry.bytes });
+      return refuse({ why: "failed", code });
+    } catch {
+      return refuse({ why: "failed", code: "unavailable" });
     }
   };
   /** Send with a skill chip in the input: the typed text goes after the start message, in the user's own words. */
   const sendChip = async () => {
-    if (!chip || stopping || !thinkingValid || !begin()) return;
+    if (!chip || !begin()) return;
     try { await launchSkill(chip, undefined, text); } finally { end(); }
   };
   // A request from a page button: what the Library's intake entries do for a move-in, for one research skill.
@@ -652,6 +670,10 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     } catch (reason) { if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null; setError(reason instanceof CopilotApiError ? reason.code : "unavailable"); }
     finally { end(); }
   };
+  /** What the card says about a skill that did not start: its own reason, in words that name what to do. */
+  const skillNoticeBody = (notice: SkillNotice): string => notice.why in SKILL_REASON_KEYS ? t(SKILL_REASON_KEYS[notice.why as SkillUnavailableReason])
+    : notice.why === "failed" ? t("copilot.skill.notice.failed", { reason: errorCopy(notice.code ?? "unavailable") })
+    : t(`copilot.skill.notice.${notice.why as Exclude<SkillNotice["why"], SkillUnavailableReason | "failed">}`, { kb: Math.round((notice.bytes ?? 0) / 1000) });
   const errorCopy = (code: string | null) => t(code === "storage" ? "copilot.errors.storage" : code === "capabilities" ? "copilot.errors.capabilities" : code === "capacity" ? "copilot.errors.capacity" : code === "provider_capacity" ? "copilot.errors.providerCapacity" : code === "credentials" ? "copilot.errors.credentials" : code === "busy" ? "copilot.errors.busy" : code === "stale" ? "copilot.errors.stale" : code === "clipboard" ? "copilot.errors.clipboard" : code === "rate_limit" ? "copilot.errors.rateLimit" : code === "transient" ? "copilot.errors.transient" : code === "quota" ? "copilot.errors.quota" : "copilot.errors.unavailable");
   const failCopy = async (value: string) => { try { await navigator.clipboard.writeText(value); } catch { setError("clipboard"); } };
   return <aside className="copilot" data-ui="copilot-sidebar" aria-label={t("copilot.title")} hidden={!open}>
@@ -684,10 +706,11 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {undoResult && <div className={undoResult.kind === "failed" ? "copilot-notice error" : "copilot-notice"} data-ui="copilot-undo-result" data-status={undoResult.kind} role={undoResult.kind === "failed" ? "alert" : "status"}><span>{t(undoResult.kind === "restored" ? "copilot.undo.restored" : "copilot.undo.failed", { title: undoResult.label })}</span><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-result-dismiss" className="btn icon ghost" onClick={() => setUndoResult(null)} /></div>}
       {runStatus === "interrupted" && <div className="copilot-notice" data-ui="copilot-run-result" role="status" data-status="interrupted"><span data-ui="copilot-interrupted">{t("copilot.interrupted")}</span></div>}
       {skillNotice && <div className="copilot-notice" data-ui="copilot-skill-unavailable" data-reason={skillNotice.why} role="alert">
-        <span><strong>{t("copilot.skill.unavailableTitle", { skill: skillNotice.skill })}</strong><br />{skillNotice.why === "no_model" ? t("copilot.skill.noModelBody") : skillNotice.why === "failed" ? t("copilot.skill.failedBody") : t(SKILL_REASON_KEYS[skillNotice.why])}</span>
+        <span><strong>{t("copilot.skill.unavailableTitle", { skill: skillNotice.skill })}</strong><br />{skillNoticeBody(skillNotice)}</span>
         {skillNotice.why === "file_tools_off" && <Button appearance="primary" data-ui="copilot-skill-open-settings-card" disabled={!onOpenFileToolsSettings} onClick={() => onOpenFileToolsSettings?.()}>{t("copilot.intake.openFileToolsSettings")}</Button>}
-        {skillNotice.why === "no_model" && <Button appearance="primary" data-ui="open-provider-settings" onClick={() => setSettings(true)}>{t("copilot.intake.openSettings")}</Button>}
-        <button type="button" className="btn icon ghost" aria-label={t("copilot.skill.dismiss")} title={t("copilot.skill.dismiss")} data-ui="copilot-skill-notice-dismiss" onClick={() => setSkillNotice(null)}><Icon name="x" cls="ico-sm" /></button>
+        {(skillNotice.why === "no_provider" || skillNotice.why === "window_small") && <Button appearance="primary" data-ui="open-provider-settings" onClick={() => setSettings(true)}>{t("copilot.intake.openSettings")}</Button>}
+        {skillNotice.why === "catalog_failed" && <Button appearance="primary" data-ui="copilot-skill-retry-catalog" disabled={busy} onClick={() => { setSkillNotice(null); void refreshCatalog(); }}>{t("common.retry")}</Button>}
+        <ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("copilot.skill.dismiss")} tooltip={t("copilot.skill.dismiss")} data-ui="copilot-skill-notice-dismiss" className="btn icon ghost" onClick={() => setSkillNotice(null)} />
       </div>}
       {intake?.setup && <div ref={intakeCard} className="copilot-notice" data-ui={{ "catalog-failed": "copilot-intake-catalog-failed", "no-provider": "copilot-no-provider", "window-small": "copilot-window-small-card", "chosen-small": "copilot-chosen-small-card", "file-tools-off": "copilot-file-tools-off", ready: "copilot-provider-ready" }[intakeCardKind]} role="status">
         {intakeCardKind === "catalog-failed"
@@ -716,7 +739,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {id && !connected && <p role="status" data-ui="copilot-disconnected">{t("copilot.disconnected")}</p>}
       {error && !(autoFailed && error === "capacity") && <p role="alert" data-ui="copilot-error">{errorCopy(error)} <Button onClick={() => { void refreshCatalog(); void refreshList(); void refreshCurrent.current?.(); }}>{t("common.retry")}</Button></p>}
       <div className="copilot-composer-box">
-        {chip && <div className="copilot-skill-chip-line" data-ui="copilot-skill-chip"><span className="copilot-skill-chip"><Icon name="sparkles" cls="ico-sm" /><code>{chip}</code>{skills?.skills.find((item) => item.name === chip)?.userOnly && <Icon name="user" cls="ico-sm" />}<button type="button" className="btn icon ghost" aria-label={t("copilot.skill.chipRemove", { skill: chip })} title={t("copilot.skill.chipRemove", { skill: chip })} data-ui="copilot-skill-chip-remove" onClick={() => { setChip(null); textarea.current?.focus(); }}><Icon name="x" cls="ico-sm" /></button></span><span className="copilot-skill-chip-hint">{t("copilot.skill.chipHint")}</span></div>}
+        {chip && <div className="copilot-skill-chip-line" data-ui="copilot-skill-chip"><span className="copilot-skill-chip"><Icon name="sparkles" cls="ico-sm" /><code>{chip}</code>{skills?.skills.find((item) => item.name === chip)?.userOnly && <Icon name="user" cls="ico-sm" />}<ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("copilot.skill.chipRemove", { skill: chip })} tooltip={t("copilot.skill.chipRemove", { skill: chip })} data-ui="copilot-skill-chip-remove" className="btn icon ghost" onClick={() => { setChip(null); textarea.current?.focus(); }} /></span><span className="copilot-skill-chip-hint">{t("copilot.skill.chipHint")}</span></div>}
         <textarea ref={textarea} data-ui="copilot-input" aria-label={t("copilot.input")} placeholder={t(compacting ? "copilot.compaction.lockedPlaceholder" : running ? "copilot.steerHint" : "copilot.input")} disabled={compacting} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
         }} />
@@ -726,7 +749,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
             options={[{ value: "", label: t("copilot.model"), disabled: true }, ...providers.flatMap((item) => item.models.filter((model) => model.tools).map((model) => ({ value: `${item.id}\n${model.id}`, label: fitsWindow(model) ? model.name : t("copilot.windowSmallTag", { name: model.name }), group: item.name })))]} />
           <span className="copilot-spacer" />
           <SkillMenu listing={skills} failed={skillsFailed} disabled={busy || compacting || stopping} onOpen={() => void refreshSkills()} onChoose={(name) => { setChip(name); textarea.current?.focus(); }} {...(onOpenFileToolsSettings ? { onOpenFileToolsSettings } : {})} />
-          <ComposerAction kind={stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : busy || (!text.trim() && !(chip && !running)) || !thinkingValid || (!!id && !connected)} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
+          <ComposerAction kind={stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : chip ? busy : (busy || !text.trim() || !thinkingValid || (!!id && !connected))} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
         </div>
       </div>
       <div className="copilot-composer-foot"><Select variant="inline" data-ui="copilot-thinking" aria-label={t("copilot.thinking")} value={choice?.thinking ?? "default"} disabled={busy || compacting || !model || (levels.length <= 1 && thinkingValid)}

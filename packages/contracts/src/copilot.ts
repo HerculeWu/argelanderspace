@@ -188,6 +188,17 @@ export type PageContext = z.infer<typeof PageContextSchema>;
  * their `label` is page text (a title), shown to the user and handed to the model as data, never as an instruction.
  */
 export const SKILL_LAUNCH_LABEL_MAX = 120;
+const SKILL_LABEL_UNSAFE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is removed
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]+/g;
+/**
+ * A page label as the host keeps it and the panel shows it: control characters, bidirectional controls, zero-width
+ * characters and line or paragraph separators become a space (the panel's mark and the model's data never carry them), trimmed.
+ */
+export const cleanSkillLabel = (text: string): string => text.replace(SKILL_LABEL_UNSAFE, " ").trim();
+/** `cleanSkillLabel`, cut to at most `SKILL_LAUNCH_LABEL_MAX` code points (the unit the schema counts in), never through a surrogate pair. */
+export const shortenSkillLabel = (text: string): string =>
+  [...cleanSkillLabel(text)].slice(0, SKILL_LAUNCH_LABEL_MAX).join("");
 export const SKILL_LAUNCH_OBJECTS_MAX = 5;
 export const SkillLaunchObjectSchema = z
   .object({
