@@ -2498,7 +2498,9 @@
         "main": "main",
         "secondary": "secondary",
         "side": "side"
-      }
+      },
+      "entryLegacy_one": "Argument graph (old format, {{count}} argument)",
+      "entryLegacy_other": "Argument graph (old format, {{count}} arguments)"
     },
     "edit": {
       "edit": "Edit",

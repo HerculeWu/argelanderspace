@@ -1758,8 +1758,8 @@ export function createApp(deps: AppDeps): Hono {
 
   // ---- GET/PUT /api/works/:workId/argument (shared schema, ADR 0017) ------------------ //
 
-  // The Work's argument folder in the shared sci-skills schema, `<dataDir>/argument-library/<cite key>/`. It stands
-  // BESIDE the old `/argument-graph` routes above (untouched until ticket 06). GET: unknown Work 404, a Work without a
+  // The Work's argument folder in the shared sci-skills schema, `<dataDir>/argument-library/<cite key>/`. The old
+  // `/argument-graph` routes above are read only. GET: unknown Work 404, a Work without a
   // cite key 409, a Work without an `argument.json` reads as `argument: null` (nothing is created). PUT: the body is
   // `{argument, expected_fingerprint}`; an `argument` that does not fit the schema is 400 with the problem list and
   // nothing written; a fingerprint that is not the file's current one is 409 with the current one and nothing written;

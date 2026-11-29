@@ -2498,7 +2498,9 @@
         "main": "主要",
         "secondary": "次要",
         "side": "旁支"
-      }
+      },
+      "entryLegacy_one": "论证图（旧格式，{{count}} 个论证）",
+      "entryLegacy_other": "论证图（旧格式，{{count}} 个论证）"
     },
     "edit": {
       "edit": "编辑",

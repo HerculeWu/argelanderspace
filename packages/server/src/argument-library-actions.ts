@@ -1,6 +1,6 @@
 /**
- * Reads and writes of a Work's shared-schema argument folder (ADR 0017): thin wrappers over the core store, beside the
- * old argument-graph actions (which stay until ticket 06). A write resolves the Work's cite key and saves inside the
+ * Reads and writes of a Work's shared-schema argument folder (ADR 0017): thin wrappers over the core store (the old
+ * format is read only: `argument-graph-actions.ts`). A write resolves the Work's cite key and saves inside the
  * app's argument-library lock, so "the Work is still here, this is its key" and the save are one critical section; an
  * unreadable existing file throws (the route answers 500) and is never overwritten.
  *

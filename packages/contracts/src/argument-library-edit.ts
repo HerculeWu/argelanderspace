@@ -11,7 +11,7 @@
  * checked here; `argument check` reports them.
  *
  * The page's edits are these same functions (ticket 06): the page and the operations write one set of edits. The old
- * edits (`argument-edit.ts`, for the old graph format) are a different set and are no longer used by the page.
+ * edits of the old graph format (`argument-edit.ts`) were removed with the old store.
  */
 
 import {

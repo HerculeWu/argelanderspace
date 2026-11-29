@@ -79,6 +79,22 @@ describe("work detail entry", () => {
   });
 });
 
+describe("a work whose only graph is in the old format", () => {
+  it("says so (old format, how many arguments) instead of 'no graph'", async () => {
+    const legacy = { version: 1, rev: 3, work_id: "w-bare", arguments: [{ id: "a1", title: "T", claim: "", grounds: "", warrant: "", backing: "", qualifier: "", rebuttal: "", warrant_implicit: false, kind: "normal", sources: [] }, { id: "a2", title: "U", claim: "", grounds: "", warrant: "", backing: "", qualifier: "", rebuttal: "", warrant_implicit: false, kind: "end", sources: [] }], edges: [] };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/works/") && url.endsWith("/argument/legacy") && !url.includes("0000.00001")) return new Response(JSON.stringify({ work_id: "w-bare", legacy }), { status: 200 });
+      return (base as typeof fetch)(input, init);
+    }));
+    const { container } = mount();
+    await waitFor(() => expect(entry(container)).not.toBeNull());
+    fireEvent.click(container.querySelectorAll<HTMLElement>(".side-ref")[1]!);
+    await waitFor(() => expect(entry(container)!.textContent).toBe("论证图（旧格式，2 个论证）"));
+  });
+});
+
 describe("work detail footer without a backend", () => {
   it("each disabled entry is followed by its own explanation: the explore note beside the explore button, the graph's below the graph's", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));

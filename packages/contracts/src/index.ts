@@ -4,7 +4,6 @@ export * from "./annotations.js";
 export * from "./api.js";
 export * from "./argument-catalog.js";
 export * from "./argument-copilot.js";
-export * from "./argument-edit.js";
 export * from "./argument-graph.js";
 export * from "./argument-library.js";
 export * from "./argument-library-catalog.js";

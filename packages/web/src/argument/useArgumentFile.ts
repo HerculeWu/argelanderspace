@@ -12,7 +12,7 @@
  * back (it may have started before that write); the server broadcasts after every write, so a read that started after
  * the adopt follows and is the server's current word.
  */
-import type { ArgumentFolderRead, SharedArgumentFile } from "@argelanderspace/contracts";
+import type { ArgumentFolderRead } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ArgumentFileLoad, fetchArgumentFile } from "../api/argument";
 import { onArgumentChanged } from "../api/ws";
@@ -104,6 +104,3 @@ export function useArgumentFile(workId: string, enabled = true) {
 
   return { state, reload: () => read(true), refresh: () => read(false), refreshFailed, refreshing, adopt };
 }
-
-/** The file the state holds (null when none, or while the state is not `ready`). */
-export const fileOf = (state: ArgumentFileState): SharedArgumentFile | null => (state.phase === "ready" ? state.read.argument : null);

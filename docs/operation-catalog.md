@@ -200,7 +200,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## 论证图领域（票 08；票 05 改到共享 schema）
 
-条目在 `packages/contracts/src/argument-catalog.ts`，参数是 `argument-copilot.ts` 里各动作的 schema 去掉 `action`（该文件把各动作各自命名，union 由它们组成），处理器在 `packages/server/src/argument-operations.ts`，共用的读、写、确认序列与措辞在 `copilot-argument-tool.ts`。纯编辑在 `contracts/src/argument-library-edit.ts`。**票 05（sci-skills 对齐，2026-11-29）把整个领域从旧存储换成共享 schema 的新存储**（`argument-library/`，见 [argument-graph](argument-graph.md)「操作与 CLI 已切换到共享 schema」），页面仍在旧存储上，到票 06 前两处暂时不一致。
+条目在 `packages/contracts/src/argument-catalog.ts`，参数是 `argument-copilot.ts` 里各动作的 schema 去掉 `action`（该文件把各动作各自命名，union 由它们组成），处理器在 `packages/server/src/argument-operations.ts`，共用的读、写、确认序列与措辞在 `copilot-argument-tool.ts`。纯编辑在 `contracts/src/argument-library-edit.ts`。**票 05（sci-skills 对齐，2026-11-29）把整个领域从旧存储换成共享 schema 的新存储**（`argument-library/`，见 [argument-graph](argument-graph.md)「操作与 CLI 已切换到共享 schema」），页面已随票 06 切到同一份新存储；旧格式的图只读保留。
 
 **进目录的与不进的**：进的是 Copilot `argument` 工具的业务动作——`read`、`create`、`update`、`delete`、`undo_delete`、`add_edge`、`remove_edge`、`replace`、`clear`，以及票 05 新增的 `read_reading`、`write_reading`（读写 Work 的 `reading.json`）、`check`（运行论证检查并返回发现）、`read_legacy`（旧格式图的只读读取）；打开论证图是 05 的 `argument.open`（`open argument-graph`）。不进的：`select`、`exit`（只改变某个浏览器标签正显示的东西，CLI 没有对应的「标签」）和 `guide`（方法全文是 Copilot 一侧的；外部 agent 的方法在 skill 里）。领域没有新增：新操作都在 `argument` 下。
 
