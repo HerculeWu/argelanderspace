@@ -75,7 +75,12 @@ describe("what waits on the user: nothing the user must decide is left out", () 
 
   it("a narrative that is not signed by the user decides nothing", () => {
     expect(
-      listed([`✗ ${STORAGE}: laid out the routes, waiting for the user`, SIGNED_SHIFT, SIGNED_CONTROL, GO])
+      listed([
+        `✗ ${STORAGE}: laid out the routes, waiting for the user`,
+        SIGNED_SHIFT,
+        SIGNED_CONTROL,
+        GO,
+      ])
     ).toEqual([`need:${STORAGE}`]);
   });
 
@@ -83,9 +88,9 @@ describe("what waits on the user: nothing the user must decide is left out", () 
     expect(
       listed([`✗ ${STORAGE} → agent: used scratch space`, SIGNED_SHIFT, SIGNED_CONTROL, GO])
     ).toEqual([`need:${STORAGE}`]);
-    expect(listed([`${STORAGE} — agent: used scratch space`, SIGNED_SHIFT, SIGNED_CONTROL, GO])).toEqual([
-      `need:${STORAGE}`,
-    ]);
+    expect(
+      listed([`${STORAGE} — agent: used scratch space`, SIGNED_SHIFT, SIGNED_CONTROL, GO])
+    ).toEqual([`need:${STORAGE}`]);
   });
 
   it("a Need that names another Verification is listed and says what it waits on", () => {
@@ -133,12 +138,17 @@ describe("what waits on the user: nothing the user must decide is left out", () 
     ).toEqual(["GO"]);
     // a head that fits exactly one item settles it
     expect(
-      listed(['whether to keep the shift — user, 2026-11-21: "keep"'], { for_user: [SHIFT], needs: [] })
+      listed(['whether to keep the shift — user, 2026-11-21: "keep"'], {
+        for_user: [SHIFT],
+        needs: [],
+      })
     ).toEqual(["GO"]);
   });
 
   it("the user's decisions settle their items, the go ends the list", () => {
-    expect(listed([SIGNED_SHIFT, SIGNED_CONTROL, `✗ ${STORAGE} — user, 2026-11-21: "ok"`, GO])).toEqual([]);
+    expect(
+      listed([SIGNED_SHIFT, SIGNED_CONTROL, `✗ ${STORAGE} — user, 2026-11-21: "ok"`, GO])
+    ).toEqual([]);
   });
 
   it("an item is settled by words, not by letters inside other words", () => {

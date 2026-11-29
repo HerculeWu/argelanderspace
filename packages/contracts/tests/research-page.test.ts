@@ -22,6 +22,7 @@ const base = {
 };
 const ready = {
   phase: "ready" as const,
+  listState: "ok",
   proposals: 2,
   open: {
     name: "tail-widths",
@@ -43,7 +44,13 @@ describe("the research page context", () => {
   });
 
   test("a page that is still loading is not complete, and a complete page needs its research field", () => {
-    const loading = { phase: "loading", proposals: 0, open: null, selected: null };
+    const loading = {
+      phase: "loading",
+      listState: "loading",
+      proposals: 0,
+      open: null,
+      selected: null,
+    };
     expect(
       PageContextSchema.safeParse({ ...base, status: "complete", research: loading }).success
     ).toBe(false);
@@ -51,6 +58,31 @@ describe("the research page context", () => {
       PageContextSchema.safeParse({ ...base, status: "unavailable", research: loading }).success
     ).toBe(true);
     expect(PageContextSchema.safeParse({ ...base, status: "complete" }).success).toBe(false);
+  });
+
+  test("a failed list and a cut name or id are said, not hidden or refused", () => {
+    const failed = {
+      phase: "failed",
+      listState: "failed",
+      proposals: 0,
+      open: null,
+      selected: null,
+    };
+    expect(
+      PageContextSchema.safeParse({ ...base, status: "unavailable", research: failed }).success
+    ).toBe(true);
+    // a failed list is not a complete page
+    expect(
+      PageContextSchema.safeParse({ ...base, status: "complete", research: failed }).success
+    ).toBe(false);
+    expect(
+      ResearchPageSchema.safeParse({
+        ...ready,
+        listState: "symbolic_link",
+        open: { ...ready.open, name: "n".repeat(200), nameCut: true, latest: null },
+        selected: { id: "C".repeat(600), idCut: true, kind: "conjecture" },
+      }).success
+    ).toBe(true);
   });
 
   test("carries no text of a file: only ids, names, categories and counts, and nothing more", () => {
