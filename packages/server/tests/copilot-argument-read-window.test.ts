@@ -237,8 +237,8 @@ describe("a Chinese graph in a real window", () => {
     });
     mkdirSync(dirname(fileOf()), { recursive: true });
     writeFileSync(fileOf(), JSON.stringify(graph, null, 2));
-    // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7): the instruction and tool schemas take almost all of it
-    await withWindow(Number(process.env.GAP_WINDOW ?? 48_069), async () => {
+    // 45 000 + 512 tokens (release-0.2 ticket 09: search_ads, footprint +896 B x 4/7) + 777 (sci-skills-alignment ticket 10: the subsession tool, footprint +1359 B x 4/7) + 65 (its repair round: the subsession description, footprint +114 B x 4/7) + 1715 (sci-skills-alignment ticket 08: the argument_library tool, footprint +3002 B x 4/7) + 139 (its repair round: the tool's parameter schema got the bounds of the catalog's zod, footprint +243 B x 4/7, final footprint 86667 B): the instruction and tool schemas take almost all of it
+    await withWindow(Number(process.env.GAP_WINDOW ?? 48_208), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

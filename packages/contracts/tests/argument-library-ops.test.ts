@@ -89,6 +89,28 @@ describe("the argument_library domain", () => {
     ).toMatchObject({ success: false });
   });
 
+  it("a link, an end and a note keep the keys a person added: what read hands back is accepted as it is", () => {
+    const link = {
+      from: { paper: "a", card: "e-x", page: 3 },
+      to: { paper: "b", card: "n-y" },
+      role: "grounds",
+      comment: "by hand",
+    };
+    const note = { paper: "a", card: "c", note: "text", seen: true };
+    const links = parseCatalogCall("argument_library", {
+      action: "write_links",
+      expectedFingerprint: null,
+      links: [link],
+    });
+    const notes = parseCatalogCall("argument_library", {
+      action: "write_notes",
+      expectedFingerprint: null,
+      notes: [note],
+    });
+    expect(links).toMatchObject({ success: true, params: { links: [link] } });
+    expect(notes).toMatchObject({ success: true, params: { notes: [note] } });
+  });
+
   it("derives flat CLI options; arrays take JSON text", () => {
     const op = (name: string) => ops.find((o) => o.name === name);
     expect(

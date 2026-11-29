@@ -26,22 +26,27 @@ export const keyAcceptedUpstream = (key: string): boolean => UPSTREAM_KEY_RULE.t
 
 const Text = z.string().min(1).max(20000);
 
-/** One end of a link or the card of a note: a member's key and a card id of that member's `argument.json`. */
+/**
+ * One end of a link or the card of a note: a member's key and a card id of that member's `argument.json`. The link list is
+ * a file people and agents also write by hand, and the workbench keeps what it does not know: `read` hands back an item
+ * with its unknown keys and `write_links` / `write_notes` accept it as read (so a read followed by a write of the same
+ * values leaves the file's bytes alone), instead of forcing the caller to drop what someone wrote.
+ */
 export const LinkEndSchema = z
   .object({ paper: z.string().min(1).max(256), card: z.string().min(1).max(256) })
-  .strict();
+  .loose();
 export type LinkEnd = z.infer<typeof LinkEndSchema>;
 
 /** A cross-paper link: `from` is the cited paper's argument, `to` the card that cites it. */
 export const LinkSchema = z
   .object({ from: LinkEndSchema, to: LinkEndSchema, role: z.enum(LINK_ROLES) })
-  .strict();
+  .loose();
 export type Link = z.infer<typeof LinkSchema>;
 
 /** An Audit Note of the library, on one card of one member. */
 export const NoteSchema = z
   .object({ paper: z.string().min(1).max(256), card: z.string().min(1).max(256), note: Text })
-  .strict();
+  .loose();
 export type Note = z.infer<typeof NoteSchema>;
 
 /** A member as `papers` lists it: `dir` is the folder, relative to the link list's directory. */
@@ -160,7 +165,14 @@ export const ReferenceFileSchema = z.object({
   count: z.number().int().nonnegative().nullable(),
   /** Why `count` is `null`. */
   problem: z
-    .enum(["unreadable", "not_json", "bad_shape", "unknown_version", "symbolic_link"])
+    .enum([
+      "unreadable",
+      "not_json",
+      "bad_shape",
+      "unknown_version",
+      "symbolic_link",
+      "not_regular_file",
+    ])
     .optional(),
 });
 export type ReferenceFile = z.infer<typeof ReferenceFileSchema>;
@@ -187,6 +199,12 @@ export const MemberLeftOutSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("check_failed"), problems: z.array(z.string()) }),
   /** The check could not be run (no bundled scripts here, or the call was refused); the lines say what happened. */
   z.object({ reason: z.literal("check_unavailable"), detail: z.string() }),
+  /**
+   * The member's `dir` does not name a folder inside the argument library (absolute, with `..`, through a symbolic link,
+   * or resolving elsewhere): the bundled script's merge would refuse the whole list, so the member is left out and the
+   * others are merged. Fix `dir` by hand.
+   */
+  z.object({ reason: z.literal("dir_outside_library"), detail: z.string() }),
 ]);
 export type MemberLeftOut = z.infer<typeof MemberLeftOutSchema>;
 
@@ -195,9 +213,14 @@ export const LibraryMemberSchema = z.object({
   dir: z.string(),
   label: z.string(),
   year: z.number().int().nullable(),
-  /** The Work that carries this key now; `null` when none does (merged away or deleted). */
+  /**
+   * The Work that carries this key now; `null` when none does (merged away or deleted) — unless `workState` is
+   * `unreadable`, when the literature library could not be read and nothing is known about the Work.
+   */
   workId: z.string().nullable(),
   title: z.string().nullable(),
+  /** `found`, `none` (no Work has this key), or `unreadable` (the Works could not be read: unknown, not "none"). */
+  workState: z.enum(["found", "none", "unreadable"]),
   /** In the current `library.json`: `true`, `false`, or `null` when there is no readable `library.json`. */
   inLibrary: z.boolean().nullable(),
   leftOut: MemberLeftOutSchema.optional(),
@@ -214,7 +237,6 @@ export const StaleReasonSchema = z.discriminatedUnion("kind", [
     what: z.enum(["entry", "identity", "arguments", "figures", "edges", "references", "audit"]),
   }),
   z.object({ kind: z.literal("links_changed") }),
-  z.object({ kind: z.literal("notes_changed") }),
 ]);
 export type StaleReason = z.infer<typeof StaleReasonSchema>;
 
@@ -227,12 +249,18 @@ export const LibraryJsonStateSchema = z.discriminatedUnion("state", [
     fingerprint: z.string(),
     reasons: z.array(StaleReasonSchema),
   }),
-  /** Not told: an input could not be read, so nothing can be said about it; `inputs` names them. */
+  /**
+   * Not told: an input could not be read, so nothing can be said about it; `unreadable` names them. `problem:
+   * "unknown_version"`: library.json has a `version` this build does not know (`version` says which), so its content
+   * cannot be compared.
+   */
   z.object({
     state: z.literal("unknown"),
     fingerprint: z.string(),
     unreadable: z.array(z.string()),
     reasons: z.array(StaleReasonSchema),
+    problem: z.literal("unknown_version").optional(),
+    version: z.unknown().optional(),
   }),
   /** `library.json` itself cannot be used. */
   z.object({ state: z.literal("unreadable"), reason: z.enum(["unreadable", "not_json", "shape"]) }),
@@ -290,6 +318,8 @@ export const ArgumentLibraryReadResultSchema = z.union([
       /** Names of the files directly in `shorts/` and `writing/` (listed, never read here). */
       shorts: z.array(z.string()),
       writing: z.array(z.string()),
+      /** Which of the two folders exist but could not be listed (their array is then empty, which is not "no files"). */
+      unreadableFolders: z.array(z.enum(["shorts", "writing"])).optional(),
     })
     .strict(),
   ArgumentLibraryFailureSchema,

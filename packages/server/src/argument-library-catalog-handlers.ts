@@ -14,6 +14,7 @@ import {
   type RemovalImpact,
   readArgumentLibrary,
   rebuildLibrary,
+  removalStillHolds,
   removeMemberNow,
   type WriteResult,
   writeLinks,
@@ -22,7 +23,7 @@ import {
 import { cardChannel } from "./confirm-card.js";
 import { type CardContent, type ConfirmedOperation, runConfirmed } from "./confirmed-operation.js";
 import type { OperationCall, OperationRuntime } from "./operation-catalog.js";
-import { needsCard, workbenchRequired } from "./workbench-required.js";
+import { cardWorkbenchRequired } from "./workbench-required.js";
 
 export const NO_ARGUMENT_LIBRARY: Failure = {
   ok: false,
@@ -41,6 +42,7 @@ export function removalCard(impact: RemovalImpact): RemoveCard {
       action: "argument_library_remove_member",
       label: impact.label,
       work: impact.work,
+      workUnknown: impact.workUnreadable,
       links: impact.links,
       notes: impact.notes,
       references: impact.references,
@@ -51,12 +53,6 @@ export function removalCard(impact: RemovalImpact): RemoveCard {
     ids: { key: impact.key },
   };
 }
-
-const changed = (key: string): Failure => ({
-  ok: false,
-  status: "expired",
-  detail: `the link list or the places that cite ${JSON.stringify(key)} changed after the card was shown; nothing was removed. Read the library again and ask only if it is still wanted`,
-});
 
 /**
  * `remove_member` as the shared sequence sees it ({@link runConfirmed}): a member that is not in the list the writer read
@@ -82,10 +78,8 @@ export function removeMemberOperation(
       };
     },
     recheck: async (state) => {
-      const now = describeRemoval(deps, state.key, state.fingerprint);
-      if (!now.ok || now.impact.digest !== state.digest)
-        return { ok: false, answer: changed(state.key) };
-      return { ok: true, state };
+      const held = removalStillHolds(describeRemoval(deps, state.key, state.fingerprint), state);
+      return held.ok ? { ok: true, state } : { ok: false, answer: held.answer };
     },
     apply: async (state, gate) => {
       if (!gate.admit()) return null;
@@ -109,12 +103,7 @@ function runRemoveMember(
       {
         nothing: REMOVED_NOTHING,
         preflight: () =>
-          runtime.confirm
-            ? null
-            : workbenchRequired(
-                needsCard("removing a member of the argument library"),
-                REMOVED_NOTHING
-              ),
+          runtime.confirm ? null : cardWorkbenchRequired("argument_library.remove_member"),
       }
     )
   );

@@ -12,11 +12,14 @@ type RemoveMemberConfirmation = Extract<CopilotConfirmation, { action: "argument
 function RemoveMemberBody({ card }: { card: RemoveMemberConfirmation }) {
   const { t } = useTranslation();
   const { known, unknown } = card.references;
+  const files = t("copilot.confirmation.libraryMemberFiles", { count: unknown });
   return <>
     <h3 data-ui="copilot-confirmation-title">{t("copilot.confirmation.removeLibraryMember", { label: card.label })}</h3>
-    {card.work && <p data-ui="copilot-confirmation-work">{t("copilot.confirmation.libraryMemberWork", { title: card.work.title || card.work.id })}</p>}
-    <p data-ui="copilot-confirmation-scope">{t("copilot.confirmation.libraryMemberScope", { links: card.links, notes: card.notes })}</p>
-    <p role="status" data-ui="copilot-confirmation-count">{unknown === 0 ? t("copilot.confirmation.libraryMemberReferences", { count: known }) : known === 0 ? t("copilot.confirmation.libraryMemberReferencesUnknownOnly", { unknown }) : t("copilot.confirmation.libraryMemberReferencesUnknown", { count: known, unknown })}</p>
+    {card.work
+      ? <p data-ui="copilot-confirmation-work">{t("copilot.confirmation.libraryMemberWork", { title: card.work.title || card.work.id })}</p>
+      : card.workUnknown && <p data-ui="copilot-confirmation-work-unknown">{t("copilot.confirmation.libraryMemberWorkUnknown")}</p>}
+    <p data-ui="copilot-confirmation-scope">{t("copilot.confirmation.libraryMemberScope", { links: t("copilot.confirmation.libraryMemberLinks", { count: card.links }), notes: t("copilot.confirmation.libraryMemberNotes", { count: card.notes }) })}</p>
+    <p role="status" data-ui="copilot-confirmation-count">{unknown === 0 ? t("copilot.confirmation.libraryMemberReferences", { count: known }) : known === 0 ? t("copilot.confirmation.libraryMemberReferencesUnknownOnly", { files }) : t("copilot.confirmation.libraryMemberReferencesUnknown", { count: known, files })}</p>
     <div className="copilot-confirmation-meta">{card.object.id}</div>
   </>;
 }

@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { argumentLibraryDir, libraryPaths, readLinkList } from "@argelanderspace/core";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ArgumentLibraryDeps } from "../src/argument-library-operations.js";
 import {
@@ -190,6 +191,104 @@ describe("the tool", () => {
       status: "unsupported",
     });
     expect(readFileSync(join(argumentLibraryDir(dataDir), "links.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("what a person wrote by hand in the link list", () => {
+  const params = () => (tool() as unknown as { parameters: never }).parameters;
+  const valid = (args: Parsed) =>
+    validateToolArguments(
+      { name: "argument_library", description: "", parameters: params() },
+      { type: "toolCall", id: "t", name: "argument_library", arguments: args as never }
+    );
+
+  test("a link and a note keep their unknown keys: read, then write them as read, leaves the file's bytes alone", async () => {
+    const file = join(argumentLibraryDir(dataDir), "links.json");
+    const list = {
+      papers: [
+        { key: A, dir: A },
+        { key: "other2020", dir: "other2020", extra: 1 },
+      ],
+      links: [
+        {
+          from: { paper: A, card: "e-main", page: 3 },
+          to: { paper: "other2020", card: "n-x" },
+          role: "grounds",
+          comment: "checked by hand",
+        },
+      ],
+      notes: [{ paper: A, card: "e-main", note: "A note.", seen: true }],
+      mine: "kept",
+    };
+    writeFileSync(file, json(list));
+    const before = readFileSync(file);
+    const t = tool();
+    const read = (await call(t, { action: "read" })).payload as {
+      links: unknown[];
+      notes: unknown[];
+    };
+    expect(read.links).toEqual(list.links);
+    expect(read.notes).toEqual(list.notes);
+    // the tool's own parameter schema takes them as read
+    expect(() =>
+      valid({ action: "write_links", links: read.links, expectedFingerprint: null })
+    ).not.toThrow();
+    expect(() =>
+      valid({ action: "write_notes", notes: read.notes, expectedFingerprint: null })
+    ).not.toThrow();
+    const links = await call(t, {
+      action: "write_links",
+      links: read.links,
+      expectedFingerprint: fingerprint(),
+    });
+    const notes = await call(t, {
+      action: "write_notes",
+      notes: read.notes,
+      expectedFingerprint: fingerprint(),
+    });
+    expect([links.status, notes.status]).toEqual(["noop", "noop"]);
+    expect(readFileSync(file)).toEqual(before);
+    // the papers are never written by these two
+    const changed = await call(t, {
+      action: "write_notes",
+      notes: [],
+      expectedFingerprint: fingerprint(),
+    });
+    expect(changed.status).toBe("ok");
+    expect(JSON.parse(readFileSync(file, "utf8")).papers).toEqual(list.papers);
+  });
+
+  test("the hand-written schema has the bounds the catalog's zod has", () => {
+    const ok = { action: "add_member", workId: "w", expectedFingerprint: null };
+    expect(() => valid(ok)).not.toThrow();
+    for (const bad of [
+      { ...ok, label: "x".repeat(201) },
+      { ...ok, label: "" },
+      { ...ok, year: 3001 },
+      { ...ok, year: -1 },
+      { action: "remove_member", key: "", expectedFingerprint: null },
+      { action: "card", id: "" },
+      { action: "card", id: "x".repeat(601) },
+      { action: "references", id: "" },
+      {
+        action: "write_notes",
+        notes: [{ paper: "p", card: "c", note: "" }],
+        expectedFingerprint: null,
+      },
+      {
+        action: "write_notes",
+        notes: [{ paper: "p", card: "c", note: "x".repeat(20001) }],
+        expectedFingerprint: null,
+      },
+      { action: "write_links", links: new Array(5001).fill({}), expectedFingerprint: null },
+      { action: "write_notes", notes: new Array(5001).fill({}), expectedFingerprint: null },
+      {
+        action: "write_links",
+        links: [{ from: { paper: "", card: "c" }, to: { paper: "p", card: "c" }, role: "grounds" }],
+        expectedFingerprint: null,
+      },
+    ])
+      expect(() => valid(bad as Parsed), JSON.stringify(bad).slice(0, 80)).toThrow();
   });
 });
 

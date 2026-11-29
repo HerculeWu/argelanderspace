@@ -253,6 +253,7 @@ const requests: { [A in ConfirmationAction]: Extract<ConfirmationRequest, { acti
     key: "Smith2021",
     label: "Smith et al. 2021",
     work: { id: "doi:10.1/x", title: "A paper" },
+    workUnknown: false,
     links: 2,
     notes: 1,
     references: { target: { key: "Smith2021", card: null }, known: 3, unknown: 1, files: [] },

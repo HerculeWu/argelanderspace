@@ -5,11 +5,23 @@
  * (the pinned copy in the repository) run by the same runner as `sci run-script-write`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { argumentLibraryDir, libraryPaths, readLinkList } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ARGUMENT_LIBRARY_HANDLERS } from "../src/argument-library-catalog-handlers.js";
+import {
+  ARGUMENT_LIBRARY_HANDLERS,
+  removalCard,
+} from "../src/argument-library-catalog-handlers.js";
 import {
   type ArgumentLibraryDeps,
   addMember,
@@ -22,6 +34,9 @@ import {
   writeLinks,
   writeNotes,
 } from "../src/argument-library-operations.js";
+import { copilotRequestOf } from "../src/confirmed-operation.js";
+import type { Workbench } from "../src/copilot.js";
+import { confirmationCard, createConfirmationKinds } from "../src/copilot-confirmations/index.js";
 import { AsyncLock } from "../src/lock.js";
 import { createSciScriptRunner } from "../src/sci-scripts.js";
 import { KNOWN_WORK_ID, makeDataDir } from "./helpers.js";
@@ -521,6 +536,89 @@ describe("staleness (content, not modification time)", () => {
     expect(await state()).toMatchObject({ state: "unknown", unreadable: [B] });
   });
 
+  describe("an Audit Note that was removed from an input is noticed (the library holds more than the inputs now give)", () => {
+    const edit = (key: string, file: string, change: (v: Record<string, unknown>) => void) => {
+      const path = join(libraryDir, key, file);
+      const value = JSON.parse(readFileSync(path, "utf8"));
+      change(value);
+      writeFileSync(path, json(value));
+    };
+    const audit = async () => {
+      const s = await state();
+      return s.state === "stale" ? s.reasons : s;
+    };
+
+    test("the only note of links.json deleted: stale, not current", async () => {
+      await built();
+      await writeNotes(deps, {
+        notes: [{ paper: B, card: "e-main", note: "B restates A more strongly." }],
+        expectedFingerprint: fingerprint(),
+      });
+      await rebuild();
+      expect(await state()).toMatchObject({ state: "current" });
+      await writeNotes(deps, { notes: [], expectedFingerprint: fingerprint() });
+      expect(await audit()).toEqual([{ kind: "member_changed", key: B, what: "audit" }]);
+    });
+
+    test("the audit of reading.json deleted: stale", async () => {
+      await built();
+      edit(A, "reading.json", (v) => {
+        v.audit = [{ cards: ["e-main"], note: "The abstract departs from the body." }];
+      });
+      await rebuild();
+      expect(await state()).toMatchObject({ state: "current" });
+      edit(A, "reading.json", (v) => {
+        v.audit = [];
+      });
+      expect(await audit()).toEqual([{ kind: "member_changed", key: A, what: "audit" }]);
+    });
+
+    test("two notes on one card, the second deleted: stale", async () => {
+      await built();
+      await writeNotes(deps, {
+        notes: [
+          { paper: B, card: "e-main", note: "First." },
+          { paper: B, card: "e-main", note: "Second." },
+        ],
+        expectedFingerprint: fingerprint(),
+      });
+      await rebuild();
+      expect(await state()).toMatchObject({ state: "current" });
+      await writeNotes(deps, {
+        notes: [{ paper: B, card: "e-main", note: "First." }],
+        expectedFingerprint: fingerprint(),
+      });
+      expect(await audit()).toEqual([{ kind: "member_changed", key: B, what: "audit" }]);
+    });
+
+    test("the cycle note merge appends for a real cross-paper cycle does not make it stale", async () => {
+      await built();
+      await writeLinks(deps, {
+        links: [
+          { from: { paper: A, card: "e-main" }, to: { paper: B, card: "e-main" }, role: "grounds" },
+          { from: { paper: B, card: "e-main" }, to: { paper: A, card: "e-main" }, role: "grounds" },
+        ],
+        expectedFingerprint: fingerprint(),
+      });
+      const result = await rebuild();
+      expect(result.cycles).toHaveLength(1);
+      const library = JSON.parse(readFileSync(join(libraryDir, "library.json"), "utf8"));
+      expect(JSON.stringify(library.arguments)).toContain("Circular dependency across papers");
+      expect(await state()).toMatchObject({ state: "current" });
+    });
+
+    test("an extra note that is not a cycle note, appended by hand to library.json, is stale", async () => {
+      await built();
+      const file = join(libraryDir, "library.json");
+      const library = JSON.parse(readFileSync(file, "utf8"));
+      library.arguments[0].audit.push("Something added by hand.");
+      writeFileSync(file, json(library));
+      expect(await audit()).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: "member_changed", what: "audit" })])
+      );
+    });
+  });
+
   test("no library.json: absent; a broken one: unreadable; read never writes or rebuilds", async () => {
     paper(A);
     await add(KNOWN_WORK_ID);
@@ -531,6 +629,121 @@ describe("staleness (content, not modification time)", () => {
     writeFileSync(join(libraryDir, "library.json"), "nope");
     expect(await state()).toEqual({ state: "unreadable", reason: "not_json" });
     expect(readFileSync(join(libraryDir, "library.json"), "utf8")).toBe("nope");
+  });
+});
+
+describe("a member's dir is the one folder read, checked and merged", () => {
+  const writeList = (papers: object[], extra: object = {}) =>
+    writeFileSync(join(libraryDir, "links.json"), json({ papers, links: [], notes: [], ...extra }));
+  const edit = (dir: string, file: string, change: (v: Record<string, unknown>) => void) => {
+    const path = join(libraryDir, dir, file);
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    change(value);
+    writeFileSync(path, json(value));
+  };
+  const reasonsOf = async () => {
+    const s = (await read()).library;
+    return s.state === "stale" ? s.reasons : s.state;
+  };
+  const firstClaim = (v: Record<string, unknown>, text: string) => {
+    const first = (v.arguments as { claim: string }[])[0];
+    if (first) first.claim = text;
+  };
+
+  test("a dir that names another folder inside the library: that folder makes it stale, the key's folder is not looked at", async () => {
+    paper("other-folder", "Other");
+    paper(A, "The key folder");
+    paper(B);
+    writeList([
+      { key: A, dir: "other-folder" },
+      { key: B, dir: B },
+    ]);
+    await rebuild();
+    expect(await reasonsOf()).toBe("current");
+    edit(A, "argument.json", (v) => firstClaim(v, "Changed in the wrong folder."));
+    expect(await reasonsOf()).toBe("current");
+    edit("other-folder", "argument.json", (v) => firstClaim(v, "Changed in the member's folder."));
+    expect(await reasonsOf()).toEqual([{ kind: "member_changed", key: A, what: "arguments" }]);
+  });
+
+  test("a member whose check cannot run is left out by read as rebuild leaves it out, not reported as a missing member", async () => {
+    paper(A);
+    paper(B);
+    writeList([{ key: A, dir: A }]);
+    await rebuild();
+    writeList([
+      { key: A, dir: A },
+      { key: B, dir: B },
+    ]);
+    const without = await readArgumentLibrary({ ...deps, sci: undefined });
+    expect(without.ok && without.members[1]?.leftOut).toMatchObject({
+      reason: "check_unavailable",
+    });
+    expect(without.ok && without.library).toMatchObject({ state: "current" });
+    const rebuilt = await rebuildLibrary({
+      ...deps,
+      sci: { run: async () => ({ ok: false, status: "rejected", detail: "no" }) } as never,
+    });
+    expect(rebuilt).toMatchObject({
+      ok: false,
+      status: "rejected",
+      detail: expect.stringContaining("check_unavailable"),
+    });
+  });
+
+  test("a dir that is absolute, has .., or goes through a link: the member is left out with its own reason, the others merge, and read agrees with rebuild", async () => {
+    paper(A);
+    const copyPaper = (to: string) => {
+      mkdirSync(to, { recursive: true });
+      cpSync(join(libraryDir, A), to, { recursive: true });
+    };
+    copyPaper(join(root, "outside-abs"));
+    copyPaper(join(dataDir, "outside-dd"));
+    copyPaper(join(root, "outside-ln"));
+    symlinkSync(join(root, "outside-ln"), join(libraryDir, "linked"));
+    writeList(
+      [
+        { key: A, dir: A },
+        { key: "abskey", dir: join(root, "outside-abs") },
+        { key: "ddkey", dir: "../outside-dd" },
+        { key: "lnkey", dir: "linked" },
+      ],
+      {
+        links: [
+          {
+            from: { paper: A, card: "e-main" },
+            to: { paper: "lnkey", card: "e-main" },
+            role: "grounds",
+          },
+        ],
+        notes: [{ paper: "abskey", card: "e-main", note: "A note on a member that is left out." }],
+      }
+    );
+    const before = await read();
+    for (const key of ["abskey", "ddkey", "lnkey"])
+      expect(before.members.find((m) => m.key === key)?.leftOut).toMatchObject({
+        reason: "dir_outside_library",
+      });
+    const result = await rebuild();
+    expect(result.included).toEqual([A]);
+    expect(result.excluded.map((e) => [e.key, e.leftOut.reason])).toEqual([
+      ["abskey", "dir_outside_library"],
+      ["ddkey", "dir_outside_library"],
+      ["lnkey", "dir_outside_library"],
+    ]);
+    expect(result.droppedLinks).toBe(1);
+    expect(result.droppedNotes).toBe(1);
+    expect(
+      JSON.parse(readFileSync(join(libraryDir, "library.json"), "utf8")).papers.map(
+        (p: { key: string }) => p.key
+      )
+    ).toEqual([A]);
+    // read agrees: current, and it lists the same members as left out, for the same reason
+    const after = await read();
+    expect(after.library).toMatchObject({ state: "current" });
+    expect(after.members.filter((m) => m.leftOut).map((m) => [m.key, m.leftOut?.reason])).toEqual(
+      result.excluded.map((e) => [e.key, e.leftOut.reason])
+    );
   });
 });
 
@@ -565,6 +778,32 @@ describe("read", () => {
     expect(state.shorts).toEqual([`${A}.md`]);
     expect(state.writing).toEqual([]);
     expect(state.linkList).toEqual({ state: "ok", fingerprint: fingerprint() });
+  });
+
+  test("a shorts/ that cannot be listed is said so, not shown as empty; only a missing folder is empty", async () => {
+    paper(A);
+    await add(KNOWN_WORK_ID);
+    expect(await read()).toMatchObject({ shorts: [], writing: [] });
+    expect(await read()).not.toHaveProperty("unreadableFolders");
+    writeFileSync(join(libraryDir, "shorts"), "a file where the folder should be");
+    mkdirSync(join(libraryDir, "writing"));
+    expect(await read()).toMatchObject({ shorts: [], writing: [], unreadableFolders: ["shorts"] });
+  });
+
+  test("a library.json of a version this build does not know is unknown, never current", async () => {
+    paper(A);
+    await add(KNOWN_WORK_ID);
+    await rebuild();
+    expect((await read()).library).toMatchObject({ state: "current" });
+    const file = join(libraryDir, "library.json");
+    const library = JSON.parse(readFileSync(file, "utf8"));
+    library.version = 2;
+    writeFileSync(file, json(library));
+    expect((await read()).library).toMatchObject({
+      state: "unknown",
+      problem: "unknown_version",
+      version: 2,
+    });
   });
 
   test("a member whose Work is gone is listed with no Work; with no scripts the check is said to be unavailable", async () => {
@@ -737,6 +976,155 @@ describe("remove_member through the CLI's card channel", () => {
     };
     expect(await remove(runtime)).toMatchObject({ ok: false, status: "expired" });
     expect(readFileSync(join(libraryDir, "links.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("remove_member: what is looked at again after the click (changed, or an error when it cannot be read)", () => {
+  async function setUp() {
+    paper(A);
+    paper(B);
+    await add(KNOWN_WORK_ID);
+    await add(B_WORK);
+    mkdirSync(join(root, "proposals", "p"), { recursive: true });
+    writeFileSync(
+      join(root, "proposals", "p", "round-1.json"),
+      json({ version: 1, cards: [{ id: `${A}:e-main`, kind: "library" }], edges: [] })
+    );
+  }
+  const kind = () =>
+    createConfirmationKinds({ argumentLibrary: deps } as unknown as Workbench)
+      .argument_library_remove_member;
+  /** The card for removing A as it is now, and what the click's check says of it later. */
+  function card() {
+    const described = describeRemoval(deps, A, fingerprint());
+    if (!described.ok) throw new Error(described.answer.detail);
+    return confirmationCard(
+      kind() as never,
+      "c1",
+      "r1",
+      copilotRequestOf(removalCard(described.impact), "call") as never
+    );
+  }
+  const check = (shown: ReturnType<typeof card>) => kind().check(shown as never);
+  const linksFile = () => join(libraryDir, "links.json");
+
+  test("nothing changed: valid; the link list or the references changed, or the list is gone: changed", async () => {
+    await setUp();
+    expect(await check(card())).toBe("valid");
+    const shown = card();
+    writeFileSync(
+      join(root, "proposals", "p", "round-2.json"),
+      json({ version: 1, cards: [], edges: [] })
+    );
+    expect(await check(shown)).toBe("valid"); // a file without a citation does not move the count
+    writeFileSync(
+      join(root, "proposals", "p", "round-2.json"),
+      json({ version: 1, cards: [{ id: `${A}:e-main`, kind: "library" }], edges: [] })
+    );
+    expect(await check(shown)).toBe("changed");
+    const second = card();
+    await writeNotes(deps, {
+      notes: [{ paper: B, card: "e-main", note: "n" }],
+      expectedFingerprint: fingerprint(),
+    });
+    expect(await check(second)).toBe("changed");
+    const third = card();
+    rmSync(linksFile());
+    expect(await check(third)).toBe("changed");
+  });
+
+  test("a link list that cannot be read is a system error, never a change (and so is one that is not usable)", async () => {
+    await setUp();
+    const shown = card();
+    const bytes = readFileSync(linksFile());
+    rmSync(linksFile());
+    mkdirSync(linksFile()); // EISDIR on read
+    expect(await check(shown)).toEqual({ error: expect.stringContaining("could not be read") });
+    rmSync(linksFile(), { recursive: true });
+    writeFileSync(linksFile(), "{ not json");
+    expect(await check(shown)).toEqual({ error: expect.stringContaining("not valid JSON") });
+    writeFileSync(linksFile(), bytes);
+    expect(await check(shown)).toBe("valid");
+  });
+
+  test("a proposal or Paper file that can no longer be read moves the count's unknown figure: that is a change the card told of", async () => {
+    await setUp();
+    const shown = card();
+    rmSync(join(root, "proposals", "p", "round-1.json"));
+    mkdirSync(join(root, "proposals", "p", "round-1.json")); // a folder named like a round file: unknown
+    expect(await check(shown)).toBe("changed");
+  });
+
+  test("the literature library cannot be read: the card says the Work is unknown; a card that knew the Work gets an error, not a change", async () => {
+    await setUp();
+    const known = card();
+    expect(known).toMatchObject({ work: { id: KNOWN_WORK_ID } });
+    expect(known).toMatchObject({ workUnknown: false });
+    const works = join(dataDir, "library", "library.json");
+    const good = readFileSync(works);
+    writeFileSync(works, "{ not json");
+    expect(await check(known)).toEqual({ error: expect.stringContaining("literature library") });
+    const unknown = card();
+    expect(unknown).toMatchObject({ work: null, workUnknown: true });
+    expect(await check(unknown)).toBe("valid"); // unreadable then and now: what the card showed
+    writeFileSync(works, good);
+    expect(await check(unknown)).toBe("changed"); // readable now: the card's "unknown" is out of date
+  });
+
+  test("read does not call a Work 'none' when the literature library cannot be read", async () => {
+    await setUp();
+    expect((await read()).members.map((m) => [m.workId, m.workState])).toEqual([
+      [KNOWN_WORK_ID, "found"],
+      [B_WORK, "found"],
+    ]);
+    writeFileSync(join(dataDir, "library", "library.json"), "{ not json");
+    expect((await read()).members.map((m) => [m.workId, m.workState])).toEqual([
+      [null, "unreadable"],
+      [null, "unreadable"],
+    ]);
+  });
+
+  test("through the CLI's card channel: the link list or the Works unreadable after the click answer error and remove nothing; a changed list answers expired", async () => {
+    await setUp();
+    const remove = (during: () => void) =>
+      ARGUMENT_LIBRARY_HANDLERS["argument_library.remove_member"](
+        {
+          library: {} as never,
+          argumentLibrary: deps,
+          confirm: {
+            ask: () => {
+              during();
+              return Promise.resolve({ answer: "approved", settle: () => {} });
+            },
+          },
+        } as never,
+        { key: A, expectedFingerprint: fingerprint() },
+        {}
+      );
+    const before = readFileSync(linksFile());
+    expect(
+      await remove(() => {
+        rmSync(linksFile());
+        mkdirSync(linksFile());
+      })
+    ).toMatchObject({ ok: false, status: "error" });
+    rmSync(linksFile(), { recursive: true });
+    writeFileSync(linksFile(), before);
+    const works = join(dataDir, "library", "library.json");
+    const good = readFileSync(works);
+    expect(await remove(() => writeFileSync(works, "{ not json"))).toMatchObject({
+      ok: false,
+      status: "error",
+      detail: expect.stringContaining("literature library"),
+    });
+    writeFileSync(works, good);
+    expect(
+      await remove(() => {
+        writeFileSync(linksFile(), json({ ...JSON.parse(before.toString()), note: "changed" }));
+      })
+    ).toMatchObject({ ok: false, status: "expired" });
+    expect(readdirSync(libraryDir).filter((n) => n.startsWith("."))).toEqual([]);
+    expect(JSON.parse(readFileSync(linksFile(), "utf8")).papers).toHaveLength(2);
   });
 });
 

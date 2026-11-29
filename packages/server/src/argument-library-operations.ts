@@ -39,9 +39,10 @@ import {
   libraryCounts,
   libraryJsonState,
   libraryPaperKeys,
+  libraryVersionProblem,
   listLibraryFolder,
   type MemberInputs,
-  namesTarget,
+  memberFolderProblem,
   parseReferenceTarget,
   readLibraryJson,
   readLinkList,
@@ -152,20 +153,34 @@ function scriptProblems(stderr: string, dir: string): string[] {
 
 type CheckAnswer = { ok: true } | { ok: false; leftOut: MemberLeftOut };
 
+/**
+ * What can be said of a member without running the script: its key is one the upstream rule takes, and its `dir` names a
+ * folder inside the argument library. The read, the staleness comparison and the rebuild all start here, so they leave
+ * out the same members for the same reason.
+ */
+function screenMember(deps: ArgumentLibraryDeps, entry: MemberEntry): MemberLeftOut | null {
+  if (!keyAcceptedUpstream(entry.key))
+    return {
+      reason: "upstream_key_rule",
+      detail: `the upstream script accepts only keys of letters, digits, ".", "_" and "-" (${UPSTREAM_KEY_RULE}); ${JSON.stringify(entry.key)} is not accepted yet, so this paper cannot join library.json until the script's rule is widened`,
+    };
+  const problem = memberFolderProblem(deps.paths.dataDir, entry.dir);
+  if (problem !== null)
+    return {
+      reason: "dir_outside_library",
+      detail: `${problem}; the member is left out of library.json and the others are merged: fix "dir" in ${LINK_LIST_FILE}`,
+    };
+  return null;
+}
+
 /** `library check` on one member's folder. */
 async function checkMember(
   deps: ArgumentLibraryDeps,
   entry: MemberEntry,
   signal?: AbortSignal
 ): Promise<CheckAnswer> {
-  if (!keyAcceptedUpstream(entry.key))
-    return {
-      ok: false,
-      leftOut: {
-        reason: "upstream_key_rule",
-        detail: `the upstream script accepts only keys of letters, digits, ".", "_" and "-" (${UPSTREAM_KEY_RULE}); ${JSON.stringify(entry.key)} is not accepted yet, so this paper cannot join library.json until the script's rule is widened`,
-      },
-    };
+  const screened = screenMember(deps, entry);
+  if (screened !== null) return { ok: false, leftOut: screened };
   if (!deps.sci)
     return {
       ok: false,
@@ -218,16 +233,16 @@ export async function readArgumentLibrary(
   for (const entry of papers) {
     const work = works === "error" ? undefined : works.find((w) => w.citeKey === entry.key);
     const inLibrary = inLibraryKeys === null ? null : inLibraryKeys.has(entry.key);
-    let leftOut: MemberLeftOut | undefined;
-    if (inLibrary !== true) {
-      // Not in `library.json`: the script's own check says whether it could be, or why not.
+    // The key rule and `dir` apply to every member; the script's own check says why one that is not in `library.json`
+    // could not be (or that it only has not been rebuilt in yet). One already in it passed the check when it went in.
+    let leftOut: MemberLeftOut | undefined = screenMember(deps, entry) ?? undefined;
+    if (leftOut === undefined && inLibrary !== true) {
       const checked = await checkMember(deps, entry, signal);
       leftOut = checked.ok ? { reason: "not_rebuilt" } : checked.leftOut;
     }
-    // What a rebuild would merge: not a member the script rejects (its key, its check). One that is in `library.json`
-    // already passed the check when it went in; only a key the script does not take is excluded then too.
-    const rejected = leftOut?.reason === "upstream_key_rule" || leftOut?.reason === "check_failed";
-    if (!rejected && keyAcceptedUpstream(entry.key)) included.add(entry.key);
+    // What a rebuild would merge: every member that is not left out for a reason of its own (the same ones the rebuild
+    // lists as excluded); only "not rebuilt yet" is a member that goes in.
+    if (leftOut === undefined || leftOut.reason === "not_rebuilt") included.add(entry.key);
     members.push({
       key: entry.key,
       dir: entry.dir,
@@ -235,6 +250,7 @@ export async function readArgumentLibrary(
       year: typeof entry.year === "number" ? entry.year : null,
       workId: work?.id ?? null,
       title: work?.title ?? null,
+      workState: works === "error" ? "unreadable" : work ? "found" : "none",
       inLibrary,
       ...(leftOut ? { leftOut } : {}),
     });
@@ -254,14 +270,32 @@ export async function readArgumentLibrary(
     };
   else {
     const inputs = new Map<string, MemberInputs | null>();
-    for (const key of included)
-      if (inLibraryKeys?.has(key)) inputs.set(key, readMemberInputs(dataDir, key));
+    for (const entry of papers)
+      if (included.has(entry.key) && inLibraryKeys?.has(entry.key))
+        inputs.set(entry.key, readMemberInputs(dataDir, entry));
     state = libraryJsonState(
       library.fingerprint,
       compareLibrary({ library: library.library, list: list.list, included, inputs })
     );
+    const version = libraryVersionProblem(library.library);
+    // a library.json of a version this build does not know cannot be compared with its inputs: unknown, not current
+    if (version !== null && state.state === "current")
+      state = {
+        state: "unknown",
+        fingerprint: library.fingerprint,
+        unreadable: [LIBRARY_FILE],
+        reasons: [],
+        problem: "unknown_version",
+        version: version.version,
+      };
   }
   const counts = library.state === "ok" ? libraryCounts(library.library) : null;
+  const shorts = listLibraryFolder(dataDir, SHORTS_DIR);
+  const writing = listLibraryFolder(dataDir, WRITING_DIR);
+  const unreadableFolders = [
+    ...("unreadable" in shorts ? (["shorts"] as const) : []),
+    ...("unreadable" in writing ? (["writing"] as const) : []),
+  ];
   return {
     ok: true,
     status: "ok",
@@ -290,8 +324,9 @@ export async function readArgumentLibrary(
       edges: counts?.edges ?? null,
       crossEdges: counts?.crossEdges ?? null,
     },
-    shorts: listLibraryFolder(dataDir, SHORTS_DIR),
-    writing: listLibraryFolder(dataDir, WRITING_DIR),
+    shorts: "names" in shorts ? shorts.names : [],
+    writing: "names" in writing ? writing.names : [],
+    ...(unreadableFolders.length > 0 ? { unreadableFolders } : {}),
   };
 }
 
@@ -406,6 +441,8 @@ export interface RemovalImpact {
   key: string;
   label: string;
   work: { id: string; title: string } | null;
+  /** The literature library could not be read: `work: null` is then "not known", never "no such Work". */
+  workUnreadable: boolean;
   links: number;
   notes: number;
   references: ReferenceCount;
@@ -414,10 +451,22 @@ export interface RemovalImpact {
   digest: string;
 }
 
-function impactDigest(fingerprint: string, key: string, references: ReferenceCount): string {
+function impactDigest(
+  fingerprint: string,
+  key: string,
+  references: ReferenceCount,
+  workUnreadable: boolean
+): string {
   return createHash("sha256")
     .update(
-      JSON.stringify([fingerprint, key, references.known, references.unknown, references.files])
+      JSON.stringify([
+        fingerprint,
+        key,
+        references.known,
+        references.unknown,
+        references.files,
+        workUnreadable,
+      ])
     )
     .digest("hex");
 }
@@ -446,6 +495,7 @@ export function describeRemoval(
     };
   const entry = list.list.papers.find((p) => p.key === key) as MemberEntry;
   const works = loadWorks(deps);
+  const workUnreadable = works === "error";
   const work = works === "error" ? undefined : works.find((w) => w.citeKey === key);
   const references = readReferenceCount(deps.projectRoot, { key });
   const links = list.list.links.filter((l) => l.from.paper === key || l.to.paper === key).length;
@@ -456,14 +506,47 @@ export function describeRemoval(
       key,
       label: entry.label ?? key,
       work: work ? { id: work.id, title: work.title } : null,
+      workUnreadable,
       links,
       notes,
       references,
       fingerprint: list.fingerprint,
-      digest: impactDigest(list.fingerprint, key, references),
+      digest: impactDigest(list.fingerprint, key, references, workUnreadable),
     },
   };
 }
+
+/**
+ * Is the removal still what the card showed, after the click or at a background check? A change the card tells of (the
+ * link list, the numbers of the references, the Work) is `expired`; something that could not be looked at is a system
+ * `error`, never a change: the link list or the literature library cannot be read now though it could be then.
+ */
+export function removalStillHolds(
+  now: RemovalDescription,
+  shown: { key: string; digest: string; workUnreadable: boolean }
+): { ok: true } | { ok: false; answer: Failure } {
+  if (!now.ok) {
+    // the link list could not be read (or is not usable): a system error. A list that is gone, has another fingerprint
+    // or no longer holds the member is a change.
+    return { ok: false, answer: now.answer.status === "error" ? now.answer : CHANGED(shown.key) };
+  }
+  if (now.impact.digest === shown.digest) return { ok: true };
+  if (now.impact.workUnreadable && !shown.workUnreadable)
+    return {
+      ok: false,
+      answer: fail(
+        "error",
+        "the literature library could not be read now, so it is not known whether the card is still right; nothing was removed"
+      ),
+    };
+  return { ok: false, answer: CHANGED(now.impact.key) };
+}
+
+const CHANGED = (key: string): Failure =>
+  fail(
+    "expired",
+    `the link list or the places that cite ${JSON.stringify(key)} changed after the card was shown; nothing was removed. Read the library again and ask only if it is still wanted`
+  );
 
 /** The write of `remove_member`, after the card was approved (or called directly by a test): the member, its links and notes go. */
 export async function removeMemberNow(
@@ -726,6 +809,3 @@ export function countReferences(deps: ArgumentLibraryDeps, id: string): Referenc
   if (target === null) return fail("invalid", "name a key (`<key>`) or a card (`<key>:<card id>`)");
   return { ok: true, status: "ok", references: readReferenceCount(deps.projectRoot, target) };
 }
-
-/** Whether a card name belongs to the member (re-exported for the confirmation text). */
-export { namesTarget };

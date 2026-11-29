@@ -432,8 +432,9 @@ test("request output reservation permits a model whose maximum output equals its
   // + 512 for search_ads (release-0.2 ticket 09: footprint +896 B)
   // + 777 for the subsession tool (sci-skills-alignment ticket 10: footprint +1359 B) and + 65 for its repair round (the description says the unfinished report lists the writes: footprint +114 B, final footprint 83422 B): +842 in all
   // + 1_715 for the argument_library tool (sci-skills-alignment ticket 08: footprint +3002 B, final footprint 86424 B)
-  model.contextWindow = 50_826;
-  model.maxTokens = 50_826;
+  // + 139 for its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B)
+  model.contextWindow = 50_965;
+  model.maxTokens = 50_965;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();

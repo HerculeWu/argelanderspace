@@ -20,7 +20,6 @@
  * temporary file renamed over the target; a change that leaves the bytes as they are writes nothing. The caller holds the
  * argument-library lock; a write from another process at the same moment is unsupported (I013), as for `argument.json`.
  */
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -31,13 +30,10 @@ import {
   type MemberEntry,
   type Note,
 } from "@argelanderspace/contracts";
-import { argumentLibraryDir } from "./store.js";
+import { argumentFingerprint, argumentLibraryDir } from "./store.js";
 
 export const linkListPath = (dataDir: string): string =>
   join(argumentLibraryDir(dataDir), LINK_LIST_FILE);
-
-export const linkListFingerprint = (bytes: Uint8Array | string): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 /** The parts of the file the workbench works with. */
 export interface LinkListContent {
@@ -134,7 +130,7 @@ export function readLinkList(dataDir: string): LinkListRead {
       ],
     };
   }
-  const fingerprint = linkListFingerprint(bytes);
+  const fingerprint = argumentFingerprint(bytes);
   let parsed: unknown;
   try {
     parsed = JSON.parse(bytes.toString("utf8"));
@@ -220,5 +216,5 @@ export function writeLinkList(
     }
     throw err;
   }
-  return { saved: { fingerprint: linkListFingerprint(text) } };
+  return { saved: { fingerprint: argumentFingerprint(text) } };
 }

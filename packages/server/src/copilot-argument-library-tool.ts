@@ -55,10 +55,10 @@ export interface ArgumentLibraryToolContext extends ToolHostContext {
 const lit = <T extends string>(values: readonly T[]) =>
   Type.Unsafe<T>({ type: "string", enum: [...values] });
 
-const end = Type.Object(
-  { paper: Type.String(), card: Type.String() },
-  { additionalProperties: false }
-);
+// Unknown keys of a link or a note ride along (the link list is also written by hand): read hands them back and the
+// write takes them as read. Bounds as the catalog's zod (`argument-library-ops.ts`).
+const text = (max: number) => Type.String({ minLength: 1, maxLength: max });
+const end = Type.Object({ paper: text(256), card: text(256) });
 
 const parameters = Type.Object(
   {
@@ -70,24 +70,19 @@ const parameters = Type.Object(
         description: "Optional idempotency key (writes).",
       })
     ),
-    workId: Type.Optional(Type.String()),
-    key: Type.Optional(Type.String()),
-    id: Type.Optional(Type.String()),
-    label: Type.Optional(Type.String()),
-    year: Type.Optional(Type.Integer()),
+    workId: Type.Optional(Type.String({ minLength: 1 })),
+    key: Type.Optional(Type.String({ minLength: 1 })),
+    id: Type.Optional(text(600)),
+    label: Type.Optional(text(200)),
+    year: Type.Optional(Type.Integer({ minimum: 0, maximum: 3000 })),
     expectedFingerprint: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     links: Type.Optional(
-      Type.Array(
-        Type.Object({ from: end, to: end, role: lit(LINK_ROLES) }, { additionalProperties: false })
-      )
+      Type.Array(Type.Object({ from: end, to: end, role: lit(LINK_ROLES) }), { maxItems: 5000 })
     ),
     notes: Type.Optional(
-      Type.Array(
-        Type.Object(
-          { paper: Type.String(), card: Type.String(), note: Type.String() },
-          { additionalProperties: false }
-        )
-      )
+      Type.Array(Type.Object({ paper: text(256), card: text(256), note: text(20000) }), {
+        maxItems: 5000,
+      })
     ),
   },
   { additionalProperties: false }

@@ -1,13 +1,19 @@
 import { readLinkList } from "@argelanderspace/core";
-import { type ArgumentLibraryDeps, describeRemoval } from "../argument-library-operations.js";
+import {
+  type ArgumentLibraryDeps,
+  describeRemoval,
+  removalStillHolds,
+} from "../argument-library-operations.js";
 import type { Workbench } from "../copilot.js";
 import { type ConfirmationKind, detailOf } from "./kind.js";
 
 /**
  * Removing a member from the Project's argument library (sci-skills-alignment ticket 08): bound to the link list's
- * fingerprint and to the reference count the card showed (`objectDigest`). A change to the link list or to a proposal or
- * Paper file that cites the member ends the card; a file that cannot be read is part of the count (unknown), so an
- * unreadable proposal is not a change, and a system error while looking is reported, never taken for a change.
+ * fingerprint, to the reference count the card showed and to what it said of the Work (`objectDigest`). A change to the
+ * link list, or to the number of places that cite the member, ends the card (`changed`): a proposal or Paper file that
+ * becomes unreadable or readable again moves the count's `unknown` figure, which the card told, so that too is a change.
+ * What cannot be looked at is not a change: a link list that cannot be read (or is not usable), or a literature library
+ * that cannot be read when the card knew the Work, is reported as `{ error }`.
  */
 export function argumentLibraryRemoveKind(workbench: Workbench | undefined) {
   return {
@@ -20,8 +26,17 @@ export function argumentLibraryRemoveKind(workbench: Workbench | undefined) {
       if (!deps) return "changed";
       try {
         // the card was made from the link list at the fingerprint it names inside its digest: read it as it is now
-        const now = describeRemoval(deps, card.object.id, currentFingerprint(deps));
-        return now.ok && now.impact.digest === card.objectDigest ? "valid" : "changed";
+        const held = removalStillHolds(
+          describeRemoval(deps, card.object.id, currentFingerprint(deps)),
+          {
+            key: card.object.id,
+            digest: card.objectDigest,
+            workUnreadable: card.workUnknown === true,
+          }
+        );
+        if (held.ok) return "valid";
+        // a file that cannot be read is a system error, never a change (as for every other kind)
+        return held.answer.status === "error" ? { error: held.answer.detail } : "changed";
       } catch (error) {
         return { error: detailOf(error) };
       }

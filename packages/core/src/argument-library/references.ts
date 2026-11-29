@@ -46,11 +46,23 @@ export function namesTarget(name: string, target: ReferenceTarget): boolean {
   return target.card === undefined || name === `${prefix}${target.card}`;
 }
 
-/** The backticked names (`` `…` ``) of a text that are the target. */
-function backticked(text: string, target: ReferenceTarget): number {
+/**
+ * The backticked card names of the two upstream scripts: a proposal's `CARD_REF` (`research-proposal/scripts/proposal.mjs`)
+ * and a Paper's `LIBRARY_REF` (`build-paper-argument/scripts/paper-argument.mjs`). Same shape as theirs — no whitespace
+ * inside the backticks, a name that starts like a URL (`//`) is not a card, the Paper pattern also refuses a leading `/` —
+ * except that the key part is any run of characters other than whitespace, backtick and `:` (theirs is
+ * `[A-Za-z0-9._-]+`), so a key with `&`, `+` or a non-ASCII letter, which this workbench keeps, is counted too.
+ */
+const CARD_REF = /`([^`\s:]+):([^`\s]+)`/g;
+const LIBRARY_REF = /`([^`\s:]+):([^`\s/][^`\s]*)`/g;
+
+/** The backticked names of a text that are the target. */
+function backticked(text: string, target: ReferenceTarget, pattern: RegExp): number {
   let count = 0;
-  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
-    if (namesTarget((match[1] as string).trim(), target)) count += 1;
+  for (const match of text.matchAll(pattern)) {
+    const [, key, id] = match as unknown as [string, string, string];
+    if (id.startsWith("//")) continue;
+    if (namesTarget(`${key}:${id}`, target)) count += 1;
   }
   return count;
 }
@@ -106,7 +118,7 @@ export function countInProposal(round: unknown, target: ReferenceTarget): number
   // a library card's own `id` is counted above; everything else is text
   const isLibraryId = (owner: Record<string, unknown>, key: string) =>
     key === "id" && owner.kind === "library";
-  for (const text of strings(round, isLibraryId)) count += backticked(text, target);
+  for (const text of strings(round, isLibraryId)) count += backticked(text, target, CARD_REF);
   return count;
 }
 
@@ -131,7 +143,7 @@ export function countInPaperArgument(argument: unknown, target: ReferenceTarget)
       }
   }
   // a Ground's bare `source` and the `sources` list are counted above: only the backticked forms are left in text
-  for (const text of strings(argument)) count += backticked(text, target);
+  for (const text of strings(argument)) count += backticked(text, target, LIBRARY_REF);
   return count;
 }
 
@@ -144,8 +156,10 @@ function countFile(
 ): ReferenceFile {
   let text: string;
   try {
-    if (lstatSync(absolute).isSymbolicLink())
+    const stat = lstatSync(absolute);
+    if (stat.isSymbolicLink())
       return { kind, path: relative, count: null, problem: "symbolic_link" };
+    if (!stat.isFile()) return { kind, path: relative, count: null, problem: "not_regular_file" };
     text = readFileSync(absolute, "utf8");
   } catch {
     return { kind, path: relative, count: null, problem: "unreadable" };
@@ -179,7 +193,8 @@ function entries(dir: string): Dirent[] | null {
 /**
  * The files that can cite a member, found under the Project folder: `proposals/<name>/round-N.json` and
  * `papers/<paper>/argument.json`. A folder that is missing has none; one that cannot be listed is reported as an unknown
- * (its path with `unreadable`); a symbolic link in place of a folder or a file is reported, not followed.
+ * (its path with `unreadable`); a symbolic link in place of `proposals/`, `papers/`, a folder or a file is reported, not
+ * followed; a thing with a file's name that is not a regular file (a folder, a FIFO) is an unknown too, never skipped.
  */
 function referenceFiles(
   projectRoot: string
@@ -190,6 +205,16 @@ function referenceFiles(
     kind: ReferenceFile["kind"],
     wanted: (file: string) => boolean
   ) => {
+    try {
+      if (lstatSync(join(projectRoot, top)).isSymbolicLink()) {
+        found.push({ kind, relative: top, problem: "symbolic_link" });
+        return;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      found.push({ kind, relative: top, problem: "unreadable" });
+      return;
+    }
     const names = entries(join(projectRoot, top));
     if (names === null) {
       found.push({ kind, relative: top, problem: "unreadable" });
@@ -206,9 +231,12 @@ function referenceFiles(
         found.push({ kind, relative: `${top}/${folder.name}`, problem: "unreadable" });
         continue;
       }
-      for (const file of inner)
-        if (wanted(file.name) && (file.isFile() || file.isSymbolicLink()))
-          found.push({ kind, relative: `${top}/${folder.name}/${file.name}` });
+      for (const file of inner) {
+        if (!wanted(file.name)) continue;
+        const relative = `${top}/${folder.name}/${file.name}`;
+        if (file.isFile() || file.isSymbolicLink()) found.push({ kind, relative });
+        else found.push({ kind, relative, problem: "not_regular_file" });
+      }
     }
   };
   walk("proposals", "proposal", (name) => /^round-\d+\.json$/.test(name));

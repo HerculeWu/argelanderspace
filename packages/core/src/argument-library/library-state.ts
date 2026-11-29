@@ -10,8 +10,8 @@
  * their fields unchanged and the id prefixed `<key>:`, its edges, its reference entries and Audit Notes (the paper's own,
  * then the link list's), the member entry (dir, label, year) and identity (title, authors, doi, arxiv, bibcode), and the
  * cross-paper links. A difference in any of these is a reason, named; nothing is rewritten. What the comparison does not
- * cover — the cycle notes `merge` appends to a card's Audit Notes, a link or note naming a card that no longer exists — is
- * not judged here (`merge` reports those when it runs). The test suite pins this comparison to the real script: a library
+ * cover — a link or note naming a card that no longer exists — is not judged here (`merge` reports those when it runs).
+ * The cycle notes `merge` appends after a card's Audit Notes are the only thing allowed beyond what the inputs give. The test suite pins this comparison to the real script: a library
  * the script just wrote is "current", and each kind of change to an input makes it "stale".
  *
  * A member whose folder cannot be read cannot be compared: it is listed as unreadable, and when nothing else is stale the
@@ -19,12 +19,12 @@
  */
 
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { LibraryJsonState, StaleReason } from "@argelanderspace/contracts";
 import type { LinkListContent } from "./link-list.js";
-import { argumentLibraryDir, readArgumentFolder } from "./store.js";
+import { argumentLibraryDir, readArgumentFolderAt } from "./store.js";
 
 export const LIBRARY_FILE = "library.json";
 export const SHORTS_DIR = "shorts";
@@ -71,6 +71,17 @@ export function libraryPaperKeys(library: Json): string[] {
   );
 }
 
+/**
+ * The `version` of a `library.json` this build does not know (`library.mjs` writes 1): its content cannot be compared
+ * with what a rebuild would write, so the read says "unknown", never "current". An absent `version` is not a value and
+ * is accepted, as for the proposal and Paper files of the reference count.
+ */
+export function libraryVersionProblem(library: Json): { version: unknown } | null {
+  return library.version === undefined || library.version === 1
+    ? null
+    : { version: library.version };
+}
+
 /** The counts of a library, for the stats. */
 export function libraryCounts(library: Json): { cards: number; edges: number; crossEdges: number } {
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -96,10 +107,65 @@ export interface MemberInputs {
   };
 }
 
-/** The inputs of a member, or `null` (unreadable, invalid, or no `argument.json` / `reading.json`). Only reads. */
-export function readMemberInputs(dataDir: string, key: string): MemberInputs | null {
+/**
+ * Why a member's `dir` may not name its folder, or `null`. The same limits as the runner's merge guard (`sci-scripts.ts`,
+ * "the folders a link list names"): the folder and its two files lie inside the argument library, so `merge` never reads
+ * what the link list's author pointed elsewhere. Stricter in one respect: no part of the path below the library is a
+ * symbolic link (the runner accepts one that resolves back inside). The read, the staleness check and the rebuild all
+ * ask this one function, so they look at the same folder and agree on which members are left out.
+ */
+export function memberFolderProblem(dataDir: string, dir: string): string | null {
+  if (dir === "" || isAbsolute(dir) || /^[A-Za-z]:/.test(dir))
+    return `${JSON.stringify(dir)} is an absolute path; "dir" is relative to the argument library`;
+  if (dir.split(/[\\/]+/).includes(".."))
+    return `${JSON.stringify(dir)} contains ".."; "dir" must name a folder inside the argument library`;
+  const library = resolve(argumentLibraryDir(dataDir));
+  const folder = resolve(library, dir);
+  const inside = relative(library, folder);
+  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+    return `${JSON.stringify(dir)} does not name a folder inside the argument library`;
+  // no component below the library may be a link (a missing one is for the script's check to report)
+  let at = library;
+  for (const part of inside.split(sep)) {
+    at = join(at, part);
+    try {
+      if (lstatSync(at).isSymbolicLink())
+        return `${JSON.stringify(dir)} goes through a symbolic link; the member's folder must be a real folder inside the argument library`;
+    } catch {
+      return null;
+    }
+  }
+  for (const file of ["argument.json", "reading.json"]) {
+    try {
+      if (lstatSync(join(folder, file)).isSymbolicLink())
+        return `${JSON.stringify(dir)}: ${file} is a symbolic link; it must be a regular file inside the argument library`;
+    } catch {
+      /* missing: the check says so */
+    }
+  }
   try {
-    const state = readArgumentFolder(dataDir, key);
+    const realFolder = realpathSync.native(folder);
+    const realLibrary = realpathSync.native(library);
+    const rel = relative(realLibrary, realFolder);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+      return `${JSON.stringify(dir)} resolves to a place outside the argument library`;
+  } catch {
+    /* not there yet */
+  }
+  return null;
+}
+
+/**
+ * The inputs of a member read from the folder its `dir` names (the same one `library check` and `merge` read), or `null`
+ * (unreadable, invalid, or no `argument.json` / `reading.json`). Only reads; the caller has checked
+ * {@link memberFolderProblem}.
+ */
+export function readMemberInputs(
+  dataDir: string,
+  entry: { key: string; dir: string }
+): MemberInputs | null {
+  try {
+    const state = readArgumentFolderAt(resolve(argumentLibraryDir(dataDir), entry.dir), entry.key);
     if (state.argument === null || state.reading.state !== "ok") return null;
     const file = state.argument.file as unknown as {
       arguments: Json[];
@@ -134,6 +200,20 @@ function sourceCard(card: unknown, key: string): Json | null {
 
 const stringList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+/** What `merge` appends to every card of a cross-paper cycle (`library.mjs`), after the notes it takes from the inputs. */
+const CYCLE_NOTE = "Circular dependency across papers, through:";
+
+/**
+ * A card's Audit Notes in `library.json` against what the inputs give: exactly those, in order, and after them only the
+ * cycle notes `merge` itself appends. Anything else — a note whose source was deleted, one added by hand — is a
+ * difference.
+ */
+function auditMatches(actual: unknown, expected: string[]): boolean {
+  const have = stringList(actual);
+  if (!isDeepStrictEqual(have.slice(0, expected.length), expected)) return false;
+  return have.slice(expected.length).every((note) => note.startsWith(CYCLE_NOTE));
+}
 
 export interface StalenessInput {
   library: Json;
@@ -227,8 +307,7 @@ export function compareLibrary({ library, list, included, inputs }: StalenessInp
       const id = source.id as string;
       if (!isDeepStrictEqual(stringList(card.references), refsOf(id))) referencesDiffer = true;
       const expected = [...ownAudit(id), ...listAudit(id)];
-      if (!isDeepStrictEqual(stringList(card.audit).slice(0, expected.length), expected))
-        auditDiffers = true;
+      if (!auditMatches(card.audit, expected)) auditDiffers = true;
     }
     // an audit note of reading.json on a figure: figures carry `audit` too
     for (const f of (Array.isArray(library.figures) ? library.figures : []) as unknown[]) {
@@ -236,8 +315,7 @@ export function compareLibrary({ library, list, included, inputs }: StalenessInp
       if (source === null || !isObject(f)) continue;
       const id = source.id as string;
       const expected = [...ownAudit(id), ...listAudit(id)];
-      if (!isDeepStrictEqual(stringList(f.audit).slice(0, expected.length), expected))
-        auditDiffers = true;
+      if (!auditMatches(f.audit, expected)) auditDiffers = true;
     }
     if (referencesDiffer) changed(key, "references");
     if (auditDiffers) changed(key, "audit");
@@ -261,27 +339,24 @@ export function libraryJsonState(fingerprint: string, result: Staleness): Librar
   return { state: "current", fingerprint };
 }
 
-/** File names directly in `shorts/` (or `writing/`), sorted; empty when there is no such folder. */
+/**
+ * File names directly in `shorts/` (or `writing/`), sorted. Only a missing folder is empty; any other failure (a file
+ * in its place, no permission) is reported as it is, so the caller does not take it for "nothing there".
+ */
 export function listLibraryFolder(
   dataDir: string,
   folder: typeof SHORTS_DIR | typeof WRITING_DIR
-): string[] {
+): { names: string[] } | { unreadable: string } {
   try {
-    return readdirSync(join(argumentLibraryDir(dataDir), folder), { withFileTypes: true })
-      .filter((e) => e.isFile() || e.isDirectory())
-      .map((e) => e.name)
-      .sort();
-  } catch {
-    return [];
-  }
-}
-
-/** `mtimeNs:size` for the watch; `-` when absent. */
-export function libraryFileStamp(path: string): string {
-  try {
-    const st = statSync(path, { bigint: true });
-    return `${st.mtimeNs}:${st.size}`;
-  } catch {
-    return "-";
+    return {
+      names: readdirSync(join(argumentLibraryDir(dataDir), folder), { withFileTypes: true })
+        .filter((e) => e.isFile() || e.isDirectory())
+        .map((e) => e.name)
+        .sort(),
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { names: [] };
+    return { unreadable: typeof code === "string" ? code : "UNKNOWN" };
   }
 }

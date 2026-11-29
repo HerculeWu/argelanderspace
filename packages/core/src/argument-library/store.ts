@@ -31,7 +31,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   type ArgumentGraph,
@@ -249,7 +249,15 @@ function listFigures(dir: string): string[] {
 export function readArgumentFolder(dataDir: string, key: string): ArgumentFolderState {
   const folder = argumentFolderName(key);
   assertNoLookalike(dataDir, folder);
-  const dir = join(argumentLibraryDir(dataDir), folder);
+  return readArgumentFolderAt(join(argumentLibraryDir(dataDir), folder), key);
+}
+
+/**
+ * The same read of a folder given by its path (a member's `dir` of the link list, which need not be the key's folder
+ * name). The caller has judged that the path is a folder of the argument library.
+ */
+export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderState {
+  const folder = basename(dir);
   const file = join(dir, ARGUMENT_FILE);
   const bytes = readBytes(file);
   return {

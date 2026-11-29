@@ -518,6 +518,8 @@ export const CopilotArgumentLibraryRemoveConfirmationSchema = z
     label: z.string(),
     /** The Work that carries the key now, when one does. */
     work: z.object({ id: z.string(), title: z.string() }).strict().nullable(),
+    /** `true`: the literature library could not be read, so `work: null` means "not known", not "no such Work" (`false`: `work` is the Work, or there is none). */
+    workUnknown: z.boolean(),
     links: z.number().int().nonnegative(),
     notes: z.number().int().nonnegative(),
     references: ReferenceCountSchema,

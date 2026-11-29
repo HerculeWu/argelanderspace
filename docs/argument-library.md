@@ -25,9 +25,12 @@
 }
 ```
 
-- **成员** = `papers` 的一项：`key` 是 Work 的引用键（与 Work 的对应靠 `cite_key === key`；Work 被合并掉或删除后，成员仍在清单里，读时标出「没有 Work 带这个键」）；`dir` 是 `argumentFolderName(key)`（相对清单所在目录）；`label`、`year` 可省，省了就是上游的默认（键；`reading.json` 里的年份）。
+- **成员** = `papers` 的一项：`key` 是 Work 的引用键（与 Work 的对应靠 `cite_key === key`；Work 被合并掉或删除后，成员仍在清单里，读时标出「没有 Work 带这个键」`workState: "none"`；文献库本身读不了时标 `workState: "unreadable"`，那是「不知道」，不是「没有」，`workId` 为 `null` 不能当作后者）；`dir` 是 `argumentFolderName(key)`（相对清单所在目录）；`label`、`year` 可省，省了就是上游的默认（键；`reading.json` 里的年份）。
+- **`dir` 是读、检查、合并的同一个文件夹。** 过期判断、`library check` 与 `library merge` 都按各成员的 `papers[].dir` 找文件夹（不是按引用键推出的文件夹名；手写清单可以让 `dir` 指到库内别的文件夹）。`dir` 须是相对路径、不含 `..`、解析后落在论证库目录内，且从库往下的路径里没有符号链接，`argument.json`、`reading.json` 也不是符号链接（core `memberFolderProblem`；比运行器的合并护栏——解析后落在库内的链接也放行——更严一档）。不合格的成员 `read` 与 `rebuild` **一致地**列为 `dir_outside_library` 并说明原因，其余成员照常合并，不会因它让整次重建被运行器拒绝；改好 `dir` 后重建即可。
 - 成员是**用户显式选定**的：`add_member` 一次一个 Work；不会把「有论证图的全部 Work」自动当作成员（CONTEXT）。
-- 工作台读写时**原样保留**清单里的未知键（顶层、成员、连接、记录都是）。写入是上游同样的文本（`JSON.stringify(v, null, 2)` 加换行），先写同目录的点开头临时文件再改名；写出的字节与原文件相同则不写。
+- 工作台读写时**原样保留**清单里的未知键（顶层、成员、连接、连接的端点、记录都是）：`read` 给出的连接与记录带着它们，原样传回 `write_links` / `write_notes` 被接受，文件字节不变（schema 对这三种项是透传的，不是严格的）；这两个写操作永远不动 `papers`。写入是上游同样的文本（`JSON.stringify(v, null, 2)` 加换行），先写同目录的点开头临时文件再改名；写出的字节与原文件相同则不写。
+- `links.json` 本身是符号链接时（现状，与票 04 对 `argument.json` 一致）：读按链接指向的内容读；写用同目录临时文件改名，把链接换成一个普通文件，链接的目标不动。
+- `add_member` 对键的比较是字符串精确的：与已有成员只差大小写的键（两个 Work 的引用键只差大小写）被当作**另一个**成员加入，不算 `noop`。在区分大小写的文件系统上它们是两个文件夹；在不区分的文件系统上两者指向同一个文件夹，合并出两份相同内容。这是现行为，未做裁决。
 - 清单读不出、不是 JSON、没有可用的 `papers`/`links`/`notes` 时，读如实报告（`linkList.state: "invalid"`，原因类别 `unreadable` / `not_json` / `shape` 与问题清单）；**任何写都拒绝**（`error`），不重置、不修复、不覆盖。
 - 成员的 `key` 原样存储，哪怕上游脚本的 `KEY` 规则（`^[A-Za-z0-9._-]+$`）暂不接受它（含 `&`、`+`、非 ASCII 字母的引用键）：这样的键让上游的 `check` 与 `merge` 拒绝整份清单里的该项，所以见下文「重建」。
 
@@ -37,7 +40,7 @@
 
 | 操作 | effect | 确认 | 做什么 |
 |---|---|---|---|
-| `read` | read | none | 成员（Work、是否在 `library.json`、没进去的原因）、连接、Audit Note、`library.json` 的状态、统计、`shorts/` 与 `writing/` 的文件名、`links.json` 的指纹 |
+| `read` | read | none | 成员（Work 与 `workState`、是否在 `library.json`、没进去的原因）、连接、Audit Note、`library.json` 的状态、统计、`shorts/` 与 `writing/` 的文件名（读不了的那个文件夹列在 `unreadableFolders`，不当作空）、`links.json` 的指纹 |
 | `add_member` `{workId, label?, year?, expectedFingerprint}` | write | none | Work 的引用键加入 `papers`；已是成员则 `noop` |
 | `remove_member` `{key, expectedFingerprint}` | write | **card** | 成员连同它的连接与 Audit Note 移出清单；卡上写明会有几处引用失效 |
 | `write_links` `{links, expectedFingerprint}` | write | none | 整体替换 `links`；两端必须是成员且不在同一篇 |
@@ -50,18 +53,20 @@
 
 **哪些要确认卡，以及为什么**：只有 `remove_member`。它让清单丢掉成员的连接与 Audit Note（那是用户的判断，重建不回来），并使提案与 Paper 里对它的卡片的引用悬空，而这两样都不能由输入重建。`write_links` / `write_notes` 虽然整体替换，但调用方必须带着刚读到的指纹，它改的只是清单里的判断，不涉及清单之外的任何文件，所以不设卡；如果用户希望「覆盖非空清单」也要卡，加一个条件确认即可（`conditional` 的先例是 `argument.replace`），本票没有这样定。`rebuild` 只是用输入重写 `library.json`，与票 03 对 `library merge` 的补定（e）一致，不设卡。
 
-**确认卡的内容与绑定**：卡片种类 `argument_library_remove_member`（contracts `copilot.ts`；服务端 `copilot-confirmations/argument-library-remove.ts`；页面 `copilot/confirmations/argument-library-remove.tsx`）。卡上有成员的标签与 Work、将随之移出的连接数与 Audit Note 数、**引用计数**（`known` 与 `unknown`：有文件读不了时写「至少 N 处，另有 M 个文件读不了」，从不写成 0）。`objectDigest` 绑定 `links.json` 的指纹与引用计数（含各文件的计数），所以批准前清单有变、有提案或 Paper 文件的引用数变了，卡作废（`expired`，什么都没移除）；点击时的检查读不了数据是系统错误，不当作「已变化」。经 CLI 时卡片出现在运行中的工作台里（退出码 3 拒绝、4 中断、130 Ctrl-C，工作台未运行 `workbench_required`，见 [operation-catalog](operation-catalog.md)「确认卡」）。
+**确认卡的内容与绑定**：卡片种类 `argument_library_remove_member`（contracts `copilot.ts`；服务端 `copilot-confirmations/argument-library-remove.ts`；页面 `copilot/confirmations/argument-library-remove.tsx`）。卡上有成员的标签与 Work、将随之移出的连接数与 Audit Note 数、**引用计数**（`known` 与 `unknown`：有文件读不了时写「至少 N 处，另有 M 个文件读不了」，从不写成 0）。`objectDigest` 绑定 `links.json` 的指纹、引用计数（含各文件的计数）与 Work 的状态。卡上的 Work：文献库读不了时 `work: null` 加 `workUnknown: true`，写作「文献：不知道」，不写成「没有这个 Work」。批准前、点击时的检查（Copilot 的卡 `check`，CLI 卡通道的 `recheck`，共用 `removalStillHolds`）区分三种：**没变**——放行；**变了**——链接清单不在了、指纹变了、成员已不在其中，或引用数（含 `known`、`unknown` 与各文件的计数）变了，或卡上写着文献库读不了而现在读得了：Copilot `changed`、CLI `expired`，什么都没移除；**读不了**——链接清单读不了或不合格式、文献库读不了而卡上写的是已知的 Work：这是系统错误，Copilot 给 `{ error }`（页面显示「确认时的检查无法读取…」，不当作用户的改动），CLI 答 `error`，同样什么都没移除。提案或 Paper 文件读不了、或读不了的又能读了，改变的是卡上告知的 `unknown` 数与文件列表，所以算「变了」，不是读不了。经 CLI 时卡片出现在运行中的工作台里（退出码 3 拒绝、4 中断、130 Ctrl-C，工作台未运行 `workbench_required`，见 [operation-catalog](operation-catalog.md)「确认卡」）。
 
 ## 重建 `library.json`
 
 `rebuild` 的步骤（`rebuildLibrary`）：读清单 → 对每个成员逐个运行 `library check <成员文件夹>`（经 `sci run-script` 的运行器，随包脚本，读检查的护栏同 `sci`）→ 通过的成员进入合并；**不通过的不进 `library.json`，逐条列出原因**（脚本自己的 `error:` 行，去掉数据目录的绝对路径前缀）→ 只涉及留下的成员的连接与 Audit Note 照常合并，涉及被排除成员的不合并，数目如实报告（`droppedLinks`、`droppedNotes`）→ 经 `sci run-script-write` 运行 `library merge`。脚本对输入是「全部合格才写」，所以有被排除的成员时，合并的输入是同目录里的一个**点开头的临时清单**（`.links.json.rebuild.<pid>.<时间>.json`，保证 `dir` 的相对含义不变，用完删除，不会被监视当作文献文件夹）；**没有任何要排除的就直接把真正的 `links.json` 交给脚本**，所以输出与直接运行随包脚本逐字节相同（测试以两种方式钉住：无排除时与脚本对同一清单的输出比对，有排除时与脚本对一份手工过滤的清单的输出比对）。写入在运行器里原子（临时输出改名，运行器自己加论证库锁），不自动重建，也不因读而重建。
 
-**成员校验的四种「没进来」**（`read` 的 `members[].leftOut.reason`）：
+**成员校验的五种「没进来」**（`read` 的 `members[].leftOut.reason`；`read` 与 `rebuild` 的判断是同一个，一个成员不会在 `read` 里「只差重建」而在 `rebuild` 里被排除，反之亦然）：
+
+- `dir_outside_library`：成员的 `dir` 不合格（见上文），说明为具体原因。先于其余各项判断。
 
 - `check_failed`：`library check` 不通过，`problems` 是脚本的逐条原因（缺 `reading.json`、不合 schema、有环而没有 Audit Note 点名……）。
 - `upstream_key_rule`：成员的引用键不满足上游 `KEY` 规则（含 `&`、`+`、非 ASCII 字母），说明为「上游 key 规则暂不接受」。**不绕过、不改随包脚本**（契约第七款；Q7 的代价就是上游要放宽字符集）：这样的成员留在清单里、读时如实报告、重建时被排除；上游放宽后（随包副本换成新提交）无需改动数据，重建即可。
 - `not_rebuilt`：通过检查，只是 `library.json` 是在它加入之前做的（或还没有 `library.json`）。
-- `check_unavailable`：没有随包脚本，或检查的调用被运行器拒绝（`detail` 说明），不能判断。
+- `check_unavailable`：没有随包脚本，或检查的调用被运行器拒绝（`detail` 说明），不能判断。`rebuild` 不合并这样的成员，`read` 同样把它算作排除（不报成「成员缺失」）。
 
 ## `library.json` 是否过期
 
@@ -69,17 +74,19 @@
 
 **做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（论文自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
 
-不比较的：`merge` 追加在卡片 Audit Note 末尾的跨文献环说明，以及指向已不存在的卡片的连接或记录（`merge` 运行时会报告）。**这个比较与脚本的输出形状绑在一起**：上游改了形状会让所有库变成「过期」（假阳性，安全方向）；测试用真脚本的输出钉住它（刚重建 → `current`；改论证、改身份、改 Audit Note、改连接、增删成员 → 各自 `stale` 并点名），并验证只改 mtime 不改内容仍是 `current`。
+Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit Note 必须恰好是输入给出的（论文自己的、再接链接清单的，按顺序），之后只允许出现 `merge` 自己追加的跨文献环说明（以 `Circular dependency across papers, through:` 开头，取自随包 `library.mjs` 的输出）；输入里删掉的记录、手动加进去的条目都算差别，不会因为「前面的都对」而漏判。每个成员读的是它自己的 `dir` 文件夹（同上）。`library.json` 的 `version` 不是 1（缺省不算一个值）时内容不能与重建结果比较，报 `unknown`（`problem: "unknown_version"`，带 `version`），不报 `current`。
+
+不比较的：指向已不存在的卡片的连接或记录（`merge` 运行时会报告）。**这个比较与脚本的输出形状绑在一起**：上游改了形状会让所有库变成「过期」（假阳性，安全方向）；测试用真脚本的输出钉住它（刚重建 → `current`；改论证、改身份、改 Audit Note、改连接、增删成员 → 各自 `stale` 并点名），并验证只改 mtime 不改内容仍是 `current`。
 
 ## 引用计数
 
 给定一个键或 `<键>:<卡片 id>`，数出 Project 根下引用它的处数（core `argument-library/references.ts`：纯函数 `countInProposal`、`countInPaperArgument` 加读取层 `readReferenceCount`）。**口径**：
 
 - 范围：`proposals/<名>/round-N.json`（逐个，只认这个文件名形式）与 `papers/<paper>/argument.json`。进度记录（`round-N.progress.md`）、`table.md`、各 Version 不计。
-- 提案：`kind: "library"` 的卡片，其 `id` 点名目标，每张一处；以及任何文本里**反引号**中的 `<键>:<卡片 id>`，每次出现一处（库卡片自己的 `id` 字段不重复数）。
+- 提案：`kind: "library"` 的卡片，其 `id` 点名目标，每张一处；以及任何文本里**反引号**中的 `<键>:<卡片 id>`，每次出现一处（库卡片自己的 `id` 字段不重复数）。反引号里的形状对齐上游脚本：提案是 `proposal.mjs` 的 `CARD_REF`，Paper 是 `paper-argument.mjs` 的 `LIBRARY_REF`——反引号内不含空白，`<卡片 id>` 以 `//` 开头的（网址）不算，Paper 一侧还排除以 `/` 开头的；与上游不同只在键的部分：上游是 `[A-Za-z0-9._-]+`，这里是除空白、反引号与 `:` 外的任意字符，所以含 `&`、`+`、非 ASCII 字母的键也能数到。
 - Paper 论证图：每个 `grounds[].source` 点名目标算一处，每个 `sources` 条目点名目标算一处，文本里反引号中的 `<键>:<卡片 id>` 每次一处。同一张卡片在两处被点名就是两处。
 - 目标是键时数该成员的所有卡片（名字以 `<键>:` 开头）；是卡片时要求整个名字相等。名字按**字符串**比较，不由键构造正则，所以含 `&`、`+`、非 ASCII 字母的键与别的键一样可靠；`Smith2021b:x` 不算 `Smith2021` 的引用。
-- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
+- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随；包括顶层的 `proposals/`、`papers/` 本身是链接）、名字像 `round-N.json` / `argument.json` 却不是普通文件（文件夹、FIFO；不打开），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`/`not_regular_file`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
 
 这是供票 05（重读文献前的告知）、票 07（合并 Work、文献仓取入时的告知）与本票 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
 

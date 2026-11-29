@@ -274,3 +274,75 @@ test("the queue names an argument request by what it does; a withdrawn or denied
   fireEvent.click(q("external-request-deny") as HTMLElement);
   await waitFor(() => expect(q("external-request-result")?.textContent).toContain("the argument graph was not changed"));
 });
+
+type LibraryCard = Extract<ExternalRequest["card"], { action: "argument_library_remove_member" }>;
+const libraryRequest = (over: Partial<LibraryCard> = {}): ExternalRequest => ({
+  id: "00000000-0000-4000-8000-0000000000f2", state: "pending", receivedAt: new Date(Date.now() - 5_000).toISOString(),
+  client: { pid: 7, commandLine: "argelanderspace argument_library remove-member --key Smith2021 --expected-fingerprint abc" },
+  card: {
+    id: "00000000-0000-4000-8000-0000000000cc", runId: "00000000-0000-4000-8000-0000000000cc", toolCallId: "external", action: "argument_library_remove_member",
+    object: { kind: "library_member", id: "Smith2021" }, label: "Smith et al. 2021", work: { id: "doi:10.1/x", title: "A paper" }, workUnknown: false, links: 2, notes: 1,
+    references: { target: { key: "Smith2021", card: null }, known: 3, unknown: 0, files: [] }, baseRev: 0, objectDigest: "f".repeat(64), ...over,
+  },
+});
+const withReferences = (known: number, unknown: number): Partial<LibraryCard> => ({ references: { target: { key: "Smith2021", card: null }, known, unknown, files: [] } });
+
+test("removing a library member: the Copilot card of that action with its summary; the count, 'at least N', only-unknown and an unknown Work are each worded", async () => {
+  await show(libraryRequest());
+  await waitFor(() => expect(q("external-request")).not.toBeNull());
+  expect(q("external-request")?.getAttribute("data-action")).toBe("argument_library_remove_member");
+  expect(q("copilot-confirmation-title")?.textContent).toBe("Remove “Smith et al. 2021” from the argument library");
+  expect(q("copilot-confirmation-work")?.textContent).toBe("Work: A paper");
+  expect(q("copilot-confirmation-count")?.textContent).toBe("3 references in proposals and Papers to its cards will stop resolving.");
+  expect(q("external-request-approve")?.textContent).toBe("Remove");
+  cleanup();
+  await show(libraryRequest(withReferences(3, 2)));
+  await waitFor(() => expect(q("copilot-confirmation-count")).not.toBeNull());
+  expect(q("copilot-confirmation-count")?.textContent).toContain("At least 3 references");
+  expect(q("copilot-confirmation-count")?.textContent).toContain("2 files could not be read");
+  cleanup();
+  await show(libraryRequest({ ...withReferences(0, 1), work: null, workUnknown: true }));
+  await waitFor(() => expect(q("copilot-confirmation-count")).not.toBeNull());
+  expect(q("copilot-confirmation-count")?.textContent).toBe("1 file among the proposals and Papers could not be read, so how many references to its cards will stop resolving is not known.");
+  expect(q("copilot-confirmation-work-unknown")?.textContent).toContain("not known");
+});
+
+test("the folded bar names the removal in the summary; the outcome is worded for the member, not for a Doc", async () => {
+  await show(libraryRequest());
+  await waitFor(() => expect(q("external-request-approve")).not.toBeNull());
+  fireEvent.click(q("external-requests-toggle") as HTMLElement);
+  expect(q("external-requests-bar")?.textContent).toContain("Remove “Smith et al. 2021” from the argument library");
+  fireEvent.click(q("external-requests-chip") as HTMLElement);
+  api.decide.mockResolvedValue({ state: "approved", result: { ok: true, status: "ok" } });
+  api.list = [];
+  fireEvent.click(q("external-request-approve") as HTMLElement);
+  await waitFor(() => expect(api.decide).toHaveBeenCalledWith(libraryRequest().id, "approve"));
+  await waitFor(() => expect(q("external-request-result")?.textContent).toContain("Member removed"));
+  expect(q("external-request-result")?.textContent).not.toContain("Deleted");
+  expect(deleted).not.toHaveBeenCalled();
+});
+
+test("a removal that did not happen says nothing was removed with the server's reason: expired, and a system error (the link list could not be read) alike", async () => {
+  for (const detail of ["the link list or the places that cite \"Smith2021\" changed after the card was shown; nothing was removed.", "links.json could not be read (EISDIR); nothing was removed"]) {
+    cleanup();
+    await show(libraryRequest());
+    await waitFor(() => expect(q("external-request-approve")).not.toBeNull());
+    api.decide.mockResolvedValue({ state: "approved", result: { ok: false, status: detail.includes("EISDIR") ? "error" : "expired", detail } });
+    api.list = [];
+    fireEvent.click(q("external-request-approve") as HTMLElement);
+    await waitFor(() => expect(q("external-request-result")?.textContent).toContain("Nothing was removed"));
+    expect(q("external-request-result")?.textContent).toContain(detail);
+  }
+});
+
+test("deny and a withdrawn request are worded for the member", async () => {
+  await show(libraryRequest());
+  await waitFor(() => expect(q("external-request-deny")).not.toBeNull());
+  api.decide.mockResolvedValue({ state: "denied" });
+  api.list = [];
+  fireEvent.click(q("external-request-deny") as HTMLElement);
+  await waitFor(() => expect(q("external-request-result")?.textContent).toContain("the member was not removed"));
+  cleanup();
+  await show({ ...libraryRequest(), state: "withdrawn" });
+  await waitFor(() => expect(q("external-request-withdrawn")?.textContent).toContain("The member was not removed."));
+});

@@ -354,6 +354,7 @@
         "id": "doi:10.1/x",
         "title": "A paper"
       },
+      "workUnknown": false,
       "links": 2,
       "notes": 1,
       "references": {
@@ -823,6 +824,7 @@
         "id": "doi:10.1/x",
         "title": "A paper"
       },
+      "workUnknown": false,
       "links": 2,
       "notes": 1,
       "references": {

@@ -3,6 +3,7 @@
  * card, in proposal round files and Paper argument files, with keys that carry `&`, `+` or non-ASCII letters, and files that
  * cannot be read counted as unknown, never as zero.
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -47,6 +48,27 @@ describe("naming a target", () => {
     expect(namesTarget("Smith2021b:n-x", { key: "Smith2021" })).toBe(false);
     expect(namesTarget("Smith:n-x", { key: "Smith2021" })).toBe(false);
     expect(namesTarget("Smith2021", { key: "Smith2021" })).toBe(false); // a bare key is no card name
+  });
+});
+
+describe("which backticked text is a card name (the shape the upstream scripts read)", () => {
+  const card = (id: string) => ({ id: "V", kind: "verification", design: `uses ${id}` });
+  const inProposal = (text: string) => countInProposal({ cards: [card(text)] }, { key: "K" });
+  const inPaper = (text: string) =>
+    countInPaperArgument({ arguments: [{ id: "n", claim: text }] }, { key: "K" });
+
+  it("no whitespace inside the backticks, and a URL after the colon is not a card name (proposal: CARD_REF, Paper: LIBRARY_REF)", () => {
+    for (const count of [inProposal, inPaper]) {
+      expect(count("`K:e-main`")).toBe(1);
+      expect(count("`K:e-main` and `K:n-law`")).toBe(2);
+      expect(count("`K: e-main`")).toBe(0);
+      expect(count("` K:e-main `")).toBe(0);
+      expect(count("`K:e main`")).toBe(0);
+      expect(count("`K://example.org/x`")).toBe(0);
+    }
+    // the Paper pattern also refuses a name that starts with a slash; the proposal one only a "//"
+    expect(inProposal("`K:/e`")).toBe(1);
+    expect(inPaper("`K:/e`")).toBe(0);
   });
 });
 
@@ -156,6 +178,42 @@ describe("the Project's files", () => {
     expect(count.known).toBe(0);
     expect(count.unknown).toBe(2);
     expect(count.files.map((f) => f.problem).sort()).toEqual(["symbolic_link", "symbolic_link"]);
+  });
+
+  it("a proposals or papers folder that is itself a link is not followed: unknown with its reason", () => {
+    const root = project();
+    put(root, "elsewhere/p/round-1.json", { version: 1, cards: [{ id: "K:e", kind: "library" }] });
+    put(root, "elsewhere2/x/argument.json", {
+      version: 1,
+      arguments: [{ id: "n", grounds: [{ text: "t", source: "K:e" }] }],
+    });
+    symlinkSync(join(root, "elsewhere"), join(root, "proposals"));
+    symlinkSync(join(root, "elsewhere2"), join(root, "papers"));
+    expect(readReferenceCount(root, { key: "K" })).toEqual({
+      target: { key: "K", card: null },
+      known: 0,
+      unknown: 2,
+      files: [
+        { kind: "proposal", path: "proposals", count: null, problem: "symbolic_link" },
+        { kind: "paper", path: "papers", count: null, problem: "symbolic_link" },
+      ],
+    });
+  });
+
+  it("a thing named like a round or argument file that is not a regular file (a folder, a FIFO) is unknown, not skipped", () => {
+    const root = project();
+    mkdirSync(join(root, "proposals", "p", "round-1.json"), { recursive: true });
+    mkdirSync(join(root, "papers", "x", "argument.json"), { recursive: true });
+    const fifo = join(root, "proposals", "p", "round-2.json");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const count = readReferenceCount(root, { key: "K" });
+    expect(count.known).toBe(0);
+    expect(count.unknown).toBe(3);
+    expect(count.files.map((f) => [f.path, f.problem])).toEqual([
+      ["proposals/p/round-1.json", "not_regular_file"],
+      ["proposals/p/round-2.json", "not_regular_file"],
+      ["papers/x/argument.json", "not_regular_file"],
+    ]);
   });
 
   it("no proposals or papers folder: nothing, known zero", () => {
