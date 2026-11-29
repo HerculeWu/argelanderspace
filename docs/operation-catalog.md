@@ -306,10 +306,10 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 两个只读条目，域名 `proposal`（Copilot 工具同名，CLI 组 `proposal`）：`list`、`read`。条目在 `contracts/src/proposal-catalog.ts`，数据是研究页所用的同一份读取（core `research/`，见 [research](research.md)），整形与上限在 `server/src/research-operations.ts`，Copilot 工具在 `copilot-proposal-tool.ts`。没有写入条目：判定、决定与 go 的写入属票 13，那时再按本目录加写类条目。
 
-- `list`：每个提案的最高轮、standing（无记录 / k of M 已判定 / 已交接 / 读不了 / 无轮次）、等你处理的数量、问题类别、有无 `table.md`；至多 40 个，`more` 说还有几个。
-- `read --name <提案> [--round N]`：一轮（缺省最高轮）的卡片（id、kind、至多 120 字符的标题、cost、在记录里的状态、等待的指针）、边、等你处理（`implement-proposal` 的顺序，至多 30 项，`waitingTotal`）、两个文件的状态与问题类别、论证库卡片的解析结果。卡片至多 80、边至多 160，各带 `cardsTotal` / `edgesTotal`；文件夹里的轮次文件多于读取上限时 `truncated: true`，`latest` 只是已知的最高轮；找不到又不知道时答 `too_many_entries`，不答 `not_found`。
-- `read --name <提案> --card <id>`：该卡的全部文字（拍平成 `claim`、`for_user.0`、`needs.1.text` 这样的名字，每段至多 1500 字符，`shown < chars` 即被截）与它在记录里的条目；再加 `--field <名字> --offset N` 续读一段（每次至多 4000 字符，`status: partial | complete`）。续读沿用 `argument` 工具读长文本的做法。
-- **不可信**：答复里的所有文字都是文件内容（用户、agent、脚本写的），`note` 写明是数据，不是对模型的指示。Copilot 工具按 `budget()` 剩余窗口把列表从尾部减半，`cut: true`，总数仍在。
+- `list [--from N]`：每个提案的最高轮、standing（无记录 / k of M 已判定 / 已交接 / 读不了 / 无轮次）、等你处理的数量、问题类别（带系统错误码时 `problemCode`）、有无 `table.md`；至多 40 个，`total`（提案文件夹总数，准确）、`from`、`more`（`from` 之后还有几个）、`unread`（超出读取上限 200、只计数没读的个数；用名字 `read` 它们）。
+- `read --name <提案> [--round N]`：一轮（缺省最高轮）的卡片（id、kind、至多 120 字符的标题、cost、在记录里的状态、等待的指针）、边、等你处理（`implement-proposal` 的顺序，至多 30 项，`waitingTotal`）、两个文件的状态与问题类别、论证库卡片的解析结果。卡片至多 80、边至多 160、轮次至多 40，各带 `…Total` 与 `…From`，`--list cards|edges|waiting|rounds --from N` 翻页；缺省的最高轮直接按名字探测该文件夹（不经被截断的列表），读不了（带 errno）、符号链接、不是文件夹、没有任何轮次文件、文件太多、不存在各答各的状态与措辞，与 `list` 一致；文件夹里的轮次文件多于读取上限时 `truncated: true`，`latest` 只是已知的最高轮；找不到又不知道时答 `too_many_entries`，不答 `not_found`。
+- `read --name <提案> --card <id>`：该卡的全部文字（拍平成 `claim`、`for_user.0`、`needs.1.text` 这样的名字，每段至多 1500 字符，`shown < chars` 即被截，**`shown` 是答复里实际给出的原文字符数**，从 `offset = shown` 续读不丢字；切口在字素簇之间）与它在记录里的条目（状态等事实在 `progress`，文字 `progress.on`、`progress.decided.N`、`progress.results.N`、`progress.deviations.N`、`progress.result`、`progress.user` 并入同一份文字清单，同样可续读）；文字多于 80 段时 `fieldsTotal`，`--from N` 翻页；再加 `--field <名字> --offset N` 续读一段（每次至多 4000 字符，`status: partial | complete`，`field.to` 是下一个 offset）。续读沿用 `argument` 工具读长文本的做法。
+- **不可信**：答复里的所有文字都是文件内容（用户、agent、脚本写的），`note` 写明是数据，不是对模型的指示。Copilot 工具按 `budget()` 剩余窗口把列表从尾部减半，`listed` 写各列表保留了几项（接着用 `from` 读），文字片段缩短时 `field.to` / `status` 如实更新，总数仍在。
 - 无确认卡；CLI 两条路径同答（本进程路径需要 Project 文件夹，即与 `sci` 同一个 seam，没有则 `unavailable`）。
 - 检查（`proposal check`、`progress check`、`progress align`）仍经 `sci run-script`；`GET /api/research/proposals/:name/rounds/:n/checks` 是页面用的整形版本。
 

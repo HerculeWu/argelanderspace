@@ -412,8 +412,16 @@ function RoundHeader({
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const strip = bar.current;
-    const on = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (strip && on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+    if (!strip) return;
+    const center = () => {
+      const on = strip.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+    };
+    center();
+    // the strip's width changes as the header fills in (the standing badge, the table button): centre again then
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(center);
+    watch?.observe(strip);
+    return () => watch?.disconnect();
   }, [selection.round, selection.name, rounds.length]);
   return (
     <header className="rs-header">
