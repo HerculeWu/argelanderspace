@@ -30,6 +30,9 @@ export const srv = {
   file: sharedFile() as SharedArgumentFile | null,
   n: 1,
   puts: [] as PutBody[],
+  /** Held impact reads (the question before a rename or delete): a save waits for them, so something can change meanwhile. */
+  holdImpact: false,
+  heldImpact: [] as (() => void)[],
   /** Held PUTs: the test releases them to decide what finishes first. */
   holdPuts: false,
   held: [] as (() => void)[],
@@ -50,6 +53,8 @@ export const srv = {
     this.puts = [];
     this.holdPuts = false;
     this.held = [];
+    this.holdImpact = false;
+    this.heldImpact = [];
   },
 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -82,7 +87,10 @@ export function installServer() {
       }
       if (url === `${base}/legacy`) return json(200, { work_id: WORK_ID, legacy: null });
       if (url === `${base}/check`) return json(200, { ...srv.check, fingerprint: srv.fingerprint() ?? "none" });
-      if (url === `${base}/impact`) return json(200, { fingerprint: srv.fingerprint(), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
+      if (url === `${base}/impact`) {
+        if (srv.holdImpact) await new Promise<void>((resolve) => srv.heldImpact.push(resolve));
+        return json(200, { fingerprint: srv.fingerprint(), gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } });
+      }
       return json(404, {});
     })
   );

@@ -4,6 +4,7 @@
  * restores the card through a fingerprint-carrying write, fails with the reason in words when the file moved on, ends with
  * the next write of the page's own, and is reachable with Ctrl/Cmd+Z only outside a text field and inside this view.
  */
+import { chooseOption } from "./select-helpers";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { byKey, installServer, mount, q, ready, srv, titleOf } from "./fixtures/argument-harness";
@@ -31,6 +32,30 @@ const deleteCard = async (c: HTMLElement, id: string) => {
   await waitFor(() => expect(hasCard(id)).toBe(false));
   return waitFor(() => must(c, "argument-notice"));
 };
+
+describe("a Save that waited for the impact question", () => {
+  it("is judged on the file it finally runs on: a card changed elsewhere meanwhile is not overwritten", async () => {
+    const { container: c } = mount();
+    await ready(c);
+    await open(c, "r-width");
+    fireEvent.click(must(c, "edit-argument"));
+    await waitFor(() => expect(q(c, '[data-ui="argument-kind"]')).not.toBeNull());
+    chooseOption(q(c, '[data-ui="argument-kind"]')!, "method");
+    srv.holdImpact = true;
+    fireEvent.click(must(c, "save-argument")); // a kind change asks the server what it leaves dangling first
+    await waitFor(() => expect(srv.heldImpact).toHaveLength(1));
+    const other = structuredClone(srv.file)!;
+    other.arguments.find((a) => a.id === "r-width")!.qualifier = "Written elsewhere";
+    srv.setFile(other);
+    await waitFor(() => expect(q(c, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    await act(async () => srv.heldImpact.forEach((release) => release()));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(srv.puts).toHaveLength(0); // the save never wrote
+    expect(srv.file!.arguments.find((a) => a.id === "r-width")!.qualifier).toBe("Written elsewhere");
+  });
+});
 
 describe("a Save queued behind another write", () => {
   it("is judged against the file it runs on: a card changed elsewhere meanwhile is not overwritten", async () => {
