@@ -59,7 +59,7 @@ Copilot may call `read-a-paper` and `find-papers` itself. Two ways to start one:
   **Send** opens a new conversation and starts it; anything you typed goes after the
   fixed start message. The skill's text (its `SKILL.md`, the vocabulary and a short
   note on how to carry it out in the workbench) is added to that one conversation
-  only; other conversations never get it, and it takes 15-25 KB of the model's window.
+  only; other conversations never get it, and it takes 13-21 KB of the model's window.
 - **A button on a page**, for example *Re-read this paper* on an old-format argument
   graph: it opens a new conversation with the same fixed message and the page's
   object (the paper) attached.
