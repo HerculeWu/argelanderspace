@@ -147,6 +147,12 @@ export const ArgumentCheckResultSchema = z.union([
       fingerprint: z.string(),
       findings: z.array(ArgumentFindingSchema),
       counts: z.object({ errors: Count, warnings: Count }).strict(),
+      /**
+       * Whether the bundled script's graph rules (cycles, Ends, paths, Audit Notes) ran: `not_run` when there is no
+       * argument file, no script runner, no readable `reading.json` (the script stops at it) or the script timed out.
+       * The findings then are not "everything is fine"; the note says why.
+       */
+      graphRules: z.enum(["ran", "not_run"]),
       note: z.string(),
     })
     .strict(),
@@ -287,7 +293,7 @@ export const ARGUMENT_READ_READING_OPERATION = defineOperation({
   domain: "argument",
   name: "read_reading",
   summary:
-    "Read a work's reading.json (Audit Notes and reference entries) with its fingerprint (null when there is none).",
+    'Read a work\'s reading.json (Audit Notes and reference entries) with its fingerprint ("none" when there is no file; a file that exists but cannot be read is an error, never none).',
   effect: "read",
   confirm: "none",
   navigates: false,
@@ -311,7 +317,7 @@ export const ARGUMENT_CHECK_OPERATION = defineOperation({
   domain: "argument",
   name: "check",
   summary:
-    "Check a work's argument folder with the bundled `library check` and the workbench's own checks (paper.id is the cite key, kinds agree with ids); returns the findings, nothing is saved.",
+    "Check a work's argument folder with the bundled `library check` and the workbench's own checks (paper.id is the cite key; a native card has no in-edge); returns the findings, nothing is saved. graphRules says whether the script's graph rules ran: they do not when the work has no readable reading.json.",
   effect: "read",
   confirm: "none",
   navigates: false,

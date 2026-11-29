@@ -55,7 +55,7 @@ protection:
 | `discovery` | `search-ads`, `explore` |
 | `reader`, `text` | `reader read`, `read-image`, `read-svg-image`, `read-page-image`; `text read-source` |
 | `annotation` | `create`, `update`, `delete` (LaTeX / text Docs); `create-pdf`, `update-pdf`, `delete-pdf` (PDF Docs) |
-| `argument` | `read`, `create`, `update`, `delete`, `undo-delete`, `add-edge`, `remove-edge`, `replace`, `clear` (and `get`, `put`, above) |
+| `argument` | `read`, `read-reading`, `write-reading`, `check`, `read-legacy`, `create`, `update`, `delete`, `undo-delete`, `add-edge`, `remove-edge`, `replace`, `clear` (`get` and `put` are retired, above) |
 | `open` | `doc`, `work`, `argument-graph` — ask the running workbench to show a place |
 
 Each prints one JSON object (the operation's result) and exits 0 on success, 1

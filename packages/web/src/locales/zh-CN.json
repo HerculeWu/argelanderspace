@@ -1716,8 +1716,8 @@
       "unreadableMail": "无法向邮件服务器核对草稿，所以没有发送。",
       "replaceArgument": "替换论证图",
       "clearArgument": "清空论证图",
-      "replaceArgumentScope": "现有的 {{currentArguments}} 个论证和 {{currentEdges}} 条边将被 {{nextArguments}} 个论证、{{nextEdges}} 条边替换。",
-      "clearArgumentScope": "将删除这篇文献的全部 {{currentArguments}} 个论证和 {{currentEdges}} 条边。此操作不能撤销。",
+      "replaceArgumentScope": "现有的 {{currentArguments}} 个论证、{{currentFigures}} 张图卡和 {{currentEdges}} 条边将被 {{nextArguments}} 个论证、{{nextFigures}} 张图卡、{{nextEdges}} 条边替换。",
+      "clearArgumentScope": "将删除这篇文献的全部 {{currentArguments}} 个论证、{{currentFigures}} 张图卡和 {{currentEdges}} 条边。此操作不能撤销。",
       "argumentCitationsMember_one": "论证库里有 {{count}} 处引用将失效。",
       "argumentCitationsMember_other": "论证库里有 {{count}} 处引用将失效。",
       "argumentCitationsUnknown": "论证库里有几处引用会因此失效，目前未知。",
@@ -3308,7 +3308,7 @@
           "title": "也可以让 agent 整理",
           "intro": "整理一整篇的论证图是 agent 的强项。把这句话发给它：",
           "prompt": "用 argelander-argument-graph 整理 Jerabkova 2021 的论证图，标出 Native 和 End",
-          "skill": "argelander-argument-graph（`argument get` / `argument put`）"
+          "skill": "argelander-argument-graph（`argument read` / `argument replace`）"
         }
       },
       "plan": {

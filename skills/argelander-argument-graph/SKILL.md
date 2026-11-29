@@ -199,7 +199,7 @@ This is the `graph` of `argument.replace`: the Copilot puts it in the call; an e
 - `edges[*]`: `from` and `to` are card `id`s, `role` is `grounds` | `warrant` | `backing` | `rebuttal`. **Direction: `from → to` means the Claim of `from` plays that role in `to`.** An End is never the `from` of an edge; a figure may be. In the example, the CP method's Claim is Grounds of the tidal-tail argument, and the tidal-tail result is in turn Grounds of the S-shape argument, which is the unused one and therefore `end`.
 - No self-loops; at most one edge per (from, to, role); `title` ≤ 80 characters and not blank. Cycles and arguments that cannot reach an End are **not** write errors, and you must not change the paper's logic to avoid them (see Audit). A file that does not fit the schema is refused and nothing is written.
 
-## Step 5: Audit (for your report)
+## Step 5: Check (for your report)
 
 `argument.check` runs the bundled `library check` on the saved folder and adds the workbench's own findings; before you write, do your own pass so you can report. Check:
 
@@ -210,7 +210,7 @@ This is the `graph` of `argument.replace`: the Copilot puts it in the call; an e
 5. **Native with an in-edge**: a Native argument that depends on another argument of the paper (the check lists it).
 6. **Incomplete arguments**: an empty Claim, Grounds item or Warrant (the schema refuses them, and says where).
 
-Fix the items that are *your* mistakes (a missing edge, a mislabeled kind, an empty field you could fill from the paper). Leave the items that are the paper's logic. After the write, `argument.check` lists what is left: it should be exactly the findings you meant to report.
+Fix the items that are *your* mistakes (a missing edge, a mislabeled kind, an empty field you could fill from the paper). Leave the items that are the paper's logic. After the write, `argument.check` lists what is left: it should be exactly the findings you meant to report. If the answer says `graphRules` is `not_run`, the script's graph rules did not run: it reads `reading.json` first, and the Work has none (or it cannot be read), so the list is not a clean result. Write a `reading.json` (`argument.write_reading`; the paper's title is enough) and check again.
 
 ## Step 6: Write
 

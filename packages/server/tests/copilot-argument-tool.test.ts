@@ -6,7 +6,7 @@
  * The read protocol (parts, cuts, rooms) is `copilot-argument-read-model.test.ts` and `copilot-argument-read-window.test.ts`.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   ARGUMENT_TOOL_ACTIONS,
@@ -16,6 +16,14 @@ import {
 } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ARGUMENT_GUIDE } from "../src/copilot-argument-guide.js";
+import {
+  ArgumentUndoRegistry,
+  createArgumentTool,
+  readFieldPayload,
+  readPayload,
+  unsupportedRead,
+} from "../src/copilot-argument-tool.js";
+import { AsyncLock } from "../src/lock.js";
 import {
   answer,
   argumentFilePath,
@@ -40,7 +48,21 @@ import {
   userPuts,
   viewing,
   WORK,
+  writeLibrary,
 } from "./argument-host-harness.js";
+
+// The write function the page's route uses, unchanged, but a test may change the library just before it takes the lock.
+const beforeWrite = vi.hoisted(() => ({ hook: null as null | (() => void) }));
+vi.mock("../src/argument-library-actions.js", async (original) => {
+  const real = await original<typeof import("../src/argument-library-actions.js")>();
+  return {
+    ...real,
+    writeArgumentForWork: (...args: Parameters<typeof real.writeArgumentForWork>) => {
+      beforeWrite.hook?.();
+      return real.writeArgumentForWork(...args);
+    },
+  };
+});
 
 beforeEach(setup);
 afterEach(teardown);
@@ -109,6 +131,137 @@ describe("read and guide", () => {
     expect(results[1].detail).toContain("unreadable");
     expect(results[2]).toMatchObject({ ok: false, status: "error" });
     expect(bytes()).toBe("{ broken");
+  });
+
+  test("ids over the cap, an empty ids, a bad field, a field without one card and a bad offset each say what is wrong, and read nothing", async () => {
+    await seeded();
+    const { results } = await run([
+      () => call("read", { ids: Array.from({ length: 51 }, (_, i) => `r-a${i}`) }),
+      () => call("read", { ids: [] }),
+      () => call("read", { ids: ["r-a"], field: "title" }),
+      () => call("read", { field: "claim" }),
+      () => call("read", { ids: ["r-a", "r-b"], field: "claim" }),
+      () => ({ text: "ok" }),
+    ]);
+    for (const r of results) expect(r).toMatchObject({ ok: false, status: "unsupported" });
+    expect(results[0].detail).toContain("at most 50");
+    expect(results[0].detail).toContain("51");
+    expect(results[1].detail).toContain("at least one card");
+    expect(results[2].detail).toContain("grounds.N");
+    expect(results[2].detail).toContain("sources.N");
+    expect(results[3].detail).toContain("ONE card");
+    expect(results[4].detail).toContain("ONE card");
+    // a negative offset never reaches the tool (its parameter schema says >= 0); the words for the rest are checked as text
+    expect(unsupportedRead({ offset: -1 }, [{ path: ["offset"], code: "" }])).toContain(
+      "offset must be a whole number of 0 or more"
+    );
+    expect(unsupportedRead({}, [{ path: ["workId"], code: "" }])).toContain("read needs workId");
+    for (const r of results.slice(0, 3)) expect(r.detail).toContain("nothing was read");
+  });
+
+  test("a field read serves a Grounds text, its source and a source; it refuses an unknown card, an absent text and an offset past the end, and an offset at the end is an empty rest", async () => {
+    const body = fileOfIds(["a", "b"]);
+    (body.arguments[0] as Loose).grounds = [
+      { text: "g".repeat(3000), source: "Section 1" },
+      { text: "second" },
+    ];
+    (body.arguments[0] as Loose).sources = ["first source", "s".repeat(50)];
+    await userPuts(body, null);
+    const { results } = await run([
+      () => call("read", { ids: ["r-a"], field: "grounds.0", offset: 2990 }),
+      () => call("read", { ids: ["r-a"], field: "grounds.0.text", offset: 2990 }),
+      () => call("read", { ids: ["r-a"], field: "grounds.0.source" }),
+      () => call("read", { ids: ["r-a"], field: "sources.1" }),
+      () => call("read", { ids: ["r-a"], field: "grounds.1.source" }),
+      () => call("read", { ids: ["r-a"], field: "sources.9" }),
+      () => call("read", { ids: ["r-a"], field: "qualifier", offset: 0 }),
+      () => call("read", { ids: ["r-ghost"], field: "claim" }),
+      () => call("read", { ids: ["r-a"], field: "claim", offset: 99_999 }),
+      () => call("read", { ids: ["r-a"], field: "grounds.0", offset: 3000 }),
+      () => ({ text: "ok" }),
+    ]);
+    expect(results[0].field).toMatchObject({
+      id: "r-a",
+      name: "grounds.0",
+      chars: 3000,
+      from: 2990,
+      to: 3000,
+      status: "complete",
+      text: "g".repeat(10),
+    });
+    expect(results[1].field.text).toBe(results[0].field.text);
+    expect(results[2].field).toMatchObject({ text: "Section 1", status: "complete" });
+    expect(results[3].field).toMatchObject({ name: "sources.1", chars: 50 });
+    // an absent source of a Grounds item, an index past the list, an empty text and an unknown card are not_found
+    expect(results[4]).toMatchObject({ ok: false, status: "not_found" });
+    expect(results[4].detail).toContain("no field");
+    expect(results[5]).toMatchObject({ ok: false, status: "not_found" });
+    expect(results[7]).toMatchObject({ ok: false, status: "not_found" });
+    expect(results[7].detail).toContain("r-ghost");
+    // beyond the end is said, not clamped
+    expect(results[8]).toMatchObject({ ok: false, status: "unsupported" });
+    expect(results[8].detail).toContain("past the end");
+    expect(results[9].field).toMatchObject({ from: 3000, to: 3000, text: "", status: "complete" });
+  });
+
+  test("readFieldPayload names why it cannot serve: out_of_range with the valid offsets, not_found for an absent card or text", () => {
+    const loaded = {
+      work: { id: WORK, title: "T", docIds: [] },
+      file: fileOfIds(["a"]),
+      fingerprint: "x",
+    } as never;
+    expect(readFieldPayload(loaded, "r-a", "claim", 5_000)).toMatchObject({
+      kind: "out_of_range",
+      detail: expect.stringContaining("Use an offset from 0 to"),
+    });
+    expect(readFieldPayload(loaded, "r-zz", "claim", 0)).toMatchObject({ kind: "not_found" });
+    expect(readFieldPayload(loaded, "r-a", "grounds.4", 0)).toMatchObject({ kind: "not_found" });
+    expect(readFieldPayload(loaded, "r-a", "claim", 0)).toMatchObject({ kind: "ok" });
+  });
+
+  test("the last part, a position past the end and a cut result never claim the whole; a room that cannot hold the smallest part is an honest gap", () => {
+    const file = fileOfIds(Array.from({ length: 30 }, (_, i) => `a${i}`));
+    for (const a of file.arguments) (a as Loose).claim = `${a.id} `.padEnd(5000, "x");
+    const loaded = {
+      work: { id: WORK, title: "T", docIds: [] },
+      file,
+      fingerprint: "x",
+      state: { reading: { state: "absent" }, readingFingerprint: null },
+    } as never;
+    const outcome = (options: Loose) => {
+      const out = readPayload(loaded, options);
+      if (out.kind !== "ok") throw new Error("a gap where a part was expected");
+      return out.payload as Loose;
+    };
+    const first = outcome({});
+    expect(first.batch.status).toBe("partial");
+    expect(first.note).not.toContain("The whole file.");
+    expect(first.note).toContain(`offset = ${first.batch.to}, edgeOffset = ${first.edgesBatch.to}`);
+    const last = outcome({ offset: 30, edgeOffset: 30 });
+    expect(last.note.startsWith("This was the last part")).toBe(true);
+    expect(last.note).not.toContain("The whole file.");
+    const past = outcome({ offset: 9999, edgeOffset: 9999 });
+    expect(past.note).toContain("offset 9999 is past the end of the cards (31)");
+    expect(past.note).toContain("edgeOffset 9999 is past the end of the edges (30)");
+    expect(past.note).not.toContain("The whole file.");
+    expect(outcome({ ids: ["r-a1"] }).note.startsWith("These cards, and every edge")).toBe(true);
+    // a cut card: never "whole", and each cut field has its own shown
+    (file.arguments[1] as Loose).claim = "c".repeat(200_000);
+    const cut = outcome({ ids: ["r-a1"] });
+    expect(cut.batch.clipped.length).toBeGreaterThan(0);
+    expect(cut.note).toContain("batch.clipped");
+    expect(cut.note).toContain("own shown");
+    expect(cut.note).not.toMatch(/The whole file\.|, whole\./);
+    // no room for the smallest part: an honest capacity gap
+    for (const room of [0, 400, 1_700]) {
+      const gap = readPayload(loaded, { room });
+      expect(gap.kind).toBe("gap");
+      if (gap.kind === "gap") {
+        expect(gap.detail).toContain("capacity");
+        expect(gap.needs).toBeGreaterThan(room);
+      }
+    }
+    expect(readPayload(loaded, { room: 30_000 }).kind).toBe("ok");
   });
 
   test("guide returns the method for the shared schema", async () => {
@@ -199,6 +352,18 @@ describe("one-by-one edits (no confirmation)", () => {
       () => ({ text: "ok" }),
     ]);
     expect(none[0]).toMatchObject({ ok: false, status: "not_found" });
+  });
+
+  test("create without an id draws a fresh one with the kind's prefix that the file does not hold", async () => {
+    const fp0 = await seeded();
+    const { results } = await run([
+      () => call("create", { expectedFingerprint: fp0, argument: newCard }),
+      () => ({ text: "ok" }),
+    ]);
+    expect(results[0]).toMatchObject({ ok: true, status: "ok" });
+    expect(results[0].id).toMatch(/^r-[0-9a-z-]+$/);
+    expect(["r-a", "r-b", "e-top"]).not.toContain(results[0].id);
+    expect(disk().arguments.map((a: Loose) => a.id)).toContain(results[0].id);
   });
 
   test("a figure card is created, updated and deleted like an argument card", async () => {
@@ -444,15 +609,186 @@ describe("every write that began is finished in the journal", () => {
     ]);
   });
 
-  test("a Work that left the library inside the lock: the write is recorded as not_found, not 'unknown write'", async () => {
-    const { id, results } = await run([
-      () =>
-        call("create", { workId: "doi:10.1000/w3", expectedFingerprint: null, argument: newCard }),
-      () => ({ text: "ok" }),
-    ]);
-    expect(results[0]).toMatchObject({ ok: false });
-    expect((await operations(id)).map((o) => o.status)).toHaveLength(1);
+  describe("the library changes between the card-free check and the lock", () => {
+    afterEach(() => {
+      beforeWrite.hook = null;
+      writeLibrary();
+    });
+    test.each([
+      ["a Work that left the library inside the lock", "not_found"],
+      ["a library that cannot be read inside the lock", "error"],
+    ])(
+      "%s: an edit and a replace both end with a recorded outcome, not 'unknown write'",
+      async (what, status) => {
+        beforeWrite.hook = () =>
+          what.startsWith("a Work")
+            ? writeFileSync(
+                H.paths.libraryJson,
+                JSON.stringify({
+                  version: 1,
+                  project: { name: "S", short: "S", field: "" },
+                  works: [],
+                })
+              )
+            : writeFileSync(H.paths.libraryJson, "{ broken");
+        // a first card that makes a valid file by itself: the main End
+        const firstEnd = {
+          ...newCard,
+          kind: "end",
+          rank: "main",
+          sentence: "The line.",
+          reader: "For a reader.",
+        };
+        const body = { arguments: [endOf("n")], edges: [] };
+        for (const op of [
+          call("create", {
+            workId: "doi:10.1000/w3",
+            expectedFingerprint: null,
+            argument: firstEnd,
+          }),
+          call("replace", { workId: "doi:10.1000/w3", expectedFingerprint: null, graph: body }),
+        ]) {
+          H.seen = [];
+          const { id, results } = await run([() => op, () => ({ text: "ok" })]);
+          expect(results[0]).toMatchObject({ ok: false, status });
+          expect((await operations(id)).map((o) => o.status)).toEqual([status]);
+          expect(await phasesOf(id)).toEqual(["journal:begin", "journal:done"]);
+          writeLibrary();
+        }
+        expect(bytes("author3")).toBe("");
+      }
+    );
   });
+});
+
+describe("check with a script runner", () => {
+  const toolWith = (runner: unknown) =>
+    createArgumentTool({
+      admitting: () => true,
+      argument: {
+        dataDir: H.dataDir,
+        lock: new AsyncLock(),
+        onChanged: () => {},
+        work: (id: string) =>
+          id === WORK ? { id, title: "Work number 1", citeKey: KEY, docIds: [] } : null,
+        undo: new ArgumentUndoRegistry(),
+        sci: runner,
+      },
+      viewAction: async () => ({ kind: "none" }),
+    } as never);
+  const runCheck = async (tool: unknown, signal?: AbortSignal) =>
+    JSON.parse(
+      ((await (tool as Loose).execute("c1", { action: "check", workId: WORK }, signal)) as Loose)
+        .content[0].text
+    );
+
+  test("the tool's Stop signal reaches the runner, and the script's error lines come back as findings with graphRules ran", async () => {
+    await seeded();
+    writeFileSync(READING(), JSON.stringify({ paper: { title: "T" } }));
+    const seen: { args: unknown; signal: unknown }[] = [];
+    const controller = new AbortController();
+    const result = await runCheck(
+      toolWith({
+        run: async (_kind: string, request: unknown, signal: unknown) => {
+          seen.push({ args: request, signal });
+          return {
+            ok: false,
+            status: "failed",
+            exitCode: 1,
+            timedOut: false,
+            stdout: "",
+            stderr: `error: ${dirname(argumentFilePath())}: argument.json: circular dependency through r-a, r-b; no Audit Note names r-a, r-b\n`,
+          };
+        },
+      }),
+      controller.signal
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.signal).toBe(controller.signal);
+    expect(seen[0]?.args).toMatchObject({
+      script: "library",
+      command: "check",
+      args: [dirname(argumentFilePath())],
+    });
+    expect(result).toMatchObject({ ok: true, graphRules: "ran", counts: { errors: 1 } });
+    expect(result.findings[0]).toMatchObject({ source: "library_check", cards: ["r-a", "r-b"] });
+    expect(result.note).toContain("Findings are computed now");
+  });
+
+  test("a runner that stops at a missing reading.json is told as the graph rules not run", async () => {
+    await seeded();
+    const result = await runCheck(
+      toolWith({
+        run: async () => ({
+          ok: false,
+          status: "failed",
+          exitCode: 1,
+          timedOut: false,
+          stdout: "",
+          stderr: `error: ${READING()}: cannot read (ENOENT)\n`,
+        }),
+      })
+    );
+    expect(result).toMatchObject({ ok: true, graphRules: "not_run" });
+    expect(result.note).toContain("graph rules did not run");
+    expect(existsSync(READING())).toBe(false);
+  });
+
+  test("a runner that is stopped answers what it says, not a finding-free success", async () => {
+    await seeded();
+    writeFileSync(READING(), JSON.stringify({ paper: { title: "T" } }));
+    const result = await runCheck(
+      toolWith({
+        run: async () => ({ ok: false, status: "interrupted", exitCode: null, timedOut: false }),
+      })
+    );
+    expect(result).toMatchObject({ ok: true, graphRules: "not_run" });
+    expect(result.note).toContain("did not run (interrupted)");
+  });
+});
+
+describe("a write whose journal begin cannot be saved", () => {
+  test.each([
+    ["write_reading", { reading: { paper: { title: "T" } } }],
+    ["create", { argument: { ...newCard, kind: "end", rank: "main", sentence: "s", reader: "r" } }],
+  ])(
+    "%s answers 'nothing was written', writes nothing and records no outcome for an operation that never began",
+    async (action, over) => {
+      const finished: string[] = [];
+      const tool = createArgumentTool({
+        admitting: () => true,
+        journal: {
+          lookup: () => null,
+          begin: () => {
+            throw new Error("disk full");
+          },
+          done: (id: string) => finished.push(id),
+        },
+        argument: {
+          dataDir: H.dataDir,
+          lock: new AsyncLock(),
+          onChanged: () => {},
+          work: (id: string) =>
+            id === WORK ? { id, title: "Work number 1", citeKey: KEY, docIds: [] } : null,
+          undo: new ArgumentUndoRegistry(),
+        },
+        viewAction: async () => ({ kind: "none" }),
+      } as never);
+      const result = (await (tool as Loose).execute("c1", {
+        action,
+        workId: WORK,
+        expectedFingerprint: null,
+        ...over,
+      })) as Loose;
+      expect(JSON.parse(result.content[0].text)).toMatchObject({
+        ok: false,
+        status: "error",
+        detail: expect.stringContaining("nothing was written"),
+      });
+      expect(finished).toEqual([]);
+      expect(existsSync(join(H.dataDir, "argument-library"))).toBe(false);
+    }
+  );
 });
 
 describe("replace and clear", () => {
@@ -522,8 +858,8 @@ describe("replace and clear", () => {
       object: { kind: "work", id: WORK, workId: WORK },
       label: "Work number 1",
       mode: "replace",
-      current: { arguments: 3, edges: 2 },
-      next: { arguments: 3, edges: 1 },
+      current: { arguments: 3, figures: 0, edges: 2 },
+      next: { arguments: 3, figures: 0, edges: 1 },
       citations: { state: "unknown" },
       baseRev: 0,
     });
@@ -560,7 +896,16 @@ describe("replace and clear", () => {
   });
 
   test("clear removes argument.json after the card, and leaves reading.json and the folder; with no file it is a noop", async () => {
-    const fp0 = await seeded();
+    // two cards and a figure card: a clear takes the figure card with them, so the card counts it
+    const fp0 = (
+      await userPuts(
+        {
+          ...fileOfIds(["a", "b"]),
+          figures: [{ id: "f-fit", kind: "figure", shows: "The fit", file: null }],
+        },
+        null
+      )
+    ).fingerprint;
     writeFileSync(READING(), `${JSON.stringify({ paper: { title: "T" } })}\n`);
     H.script = [() => call("clear", { expectedFingerprint: fp0 }), () => ({ text: "done" })];
     const view = viewing();
@@ -568,8 +913,8 @@ describe("replace and clear", () => {
     const shown = await card(id);
     expect(shown).toMatchObject({
       mode: "clear",
-      current: { arguments: 3, edges: 2 },
-      next: { arguments: 0, edges: 0 },
+      current: { arguments: 3, figures: 1, edges: 2 },
+      next: { arguments: 0, figures: 0, edges: 0 },
     });
     expect(existsSync(argumentFilePath())).toBe(true);
     await answer(shown, view, "approve");
@@ -614,6 +959,40 @@ describe("replace and clear", () => {
     expect(bytes()).toBe(mine);
     expect((await operations(id2)).map((o) => o.status)).toEqual(["expired"]);
   });
+
+  test.each([
+    [
+      "broken (not JSON) at the click",
+      (path: string) => writeFileSync(path, "{ broken"),
+      "{ broken",
+    ],
+    ["unreadable (chmod 000) at the click", (path: string) => chmodSync(path, 0o000), undefined],
+    [
+      "valid JSON that no longer fits the schema at the click",
+      (path: string) => writeFileSync(path, '{"version":1}'),
+      '{"version":1}',
+    ],
+  ])(
+    "a file %s is a system error, not a change: the click is refused, the bytes stay and the operation is recorded as error, not expired",
+    async (_what, damage, wantBytes) => {
+      const fp0 = await seeded();
+      const original = bytes();
+      H.script = [() => call("clear", { expectedFingerprint: fp0 }), () => ({ text: "ok" })];
+      const view = viewing();
+      const id = await start(view);
+      const shown = await card(id);
+      damage(argumentFilePath());
+      try {
+        const response = await answer(shown, view, "approve");
+        expect(response.status).toBeGreaterThanOrEqual(400);
+        await until(id, ["completed"]);
+      } finally {
+        chmodSync(argumentFilePath(), 0o644);
+      }
+      expect(bytes()).toBe(wantBytes ?? original);
+      expect((await operations(id)).map((o) => o.status)).toEqual(["error"]);
+    }
+  );
 
   test("a stale fingerprint is a conflict before any card", async () => {
     await seeded();

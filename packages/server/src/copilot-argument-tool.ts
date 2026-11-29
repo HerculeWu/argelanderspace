@@ -203,6 +203,7 @@ export const expectedOf = (expected: string | null): string | null =>
 
 export const sizeOf = (file: SharedArgumentFile | null): ArgumentGraphSize => ({
   arguments: file?.arguments.length ?? 0,
+  figures: file?.figures.length ?? 0,
   edges: file?.edges.length ?? 0,
 });
 
@@ -1003,7 +1004,7 @@ export function createArgumentTool(context: ArgumentToolContext) {
     description,
     executionMode: "sequential",
     parameters,
-    async execute(toolCallId, params) {
+    async execute(toolCallId, params, signal) {
       const action = typeof params.action === "string" ? params.action : "unknown";
       if (!context.admitting())
         return done(record(toolCallId, action, { status: "error" }), {
@@ -1020,7 +1021,7 @@ export function createArgumentTool(context: ArgumentToolContext) {
           });
         if (action === "read") return await read(context, toolCallId, rest);
         if (action === "read_reading" || action === "read_legacy" || action === "check")
-          return await readOther(context, toolCallId, action, rest);
+          return await readOther(context, toolCallId, action, rest, signal);
         if (action === "open" || action === "select" || action === "exit")
           return await navigate(context, toolCallId, action, rest);
         // The writes are cataloged (release-0.2 ticket 08): their parameters come from the catalog entry, the one
@@ -1258,6 +1259,18 @@ export function readingAnswer(
   const loaded = loadForTool(deps, workId);
   if (loaded.kind !== "ok") return unavailableAnswer(loaded);
   const { state } = loaded;
+  // A reading.json that exists but cannot be read is a system error: it has no fingerprint to hand back, and "none" would
+  // tell the model there is no file to write over.
+  if (state.reading.state === "unreadable")
+    return {
+      status: "error",
+      label: loaded.work.title,
+      payload: {
+        ok: false,
+        status: "error",
+        detail: `reading.json exists but could not be read (${state.reading.code}); it is not an absent file and nothing was changed. Tell the user; do not try to work around it`,
+      },
+    };
   const fingerprint = fingerprintText(state.readingFingerprint);
   return {
     status: "ok",
@@ -1337,6 +1350,9 @@ export function workbenchFindings(key: string, file: SharedArgumentFile): Argume
   return found;
 }
 
+/** The script's own line when it cannot read or parse `reading.json`: it stops before any graph rule. */
+const READING_STOP = /reading\.json: (?:cannot read|not valid JSON)/;
+
 /**
  * `argument check`: the bundled `library check` on the Work's folder (its `error:` and `warning:` lines as findings) plus
  * the workbench's own findings. Nothing is saved. Without a runner only the workbench's findings come back, and the note
@@ -1352,6 +1368,9 @@ export async function checkAnswer(
   const { file, key } = loaded;
   const findings: ArgumentFinding[] = [];
   let note: string;
+  // Whether the script's graph rules (cycles, Ends, paths, Audit Notes) ran at all: it reads `reading.json` first and
+  // stops there when it cannot, so a folder without one gets the read error and no rule.
+  let graphRules: "ran" | "not_run" = "not_run";
   if (!file) {
     findings.push({
       severity: "error",
@@ -1376,10 +1395,19 @@ export async function checkAnswer(
       const unparsed =
         ran.status === "failed" &&
         !findings.some((f) => f.source === "library_check" && f.severity === "error");
+      const readingState = loaded.state.reading.state;
+      const stoppedAtReading =
+        readingState === "absent" || readingState === "unreadable" || READING_STOP.test(ran.stderr);
+      graphRules =
+        stoppedAtReading || (ran.status === "failed" && ran.timedOut) ? "not_run" : "ran";
       note = unparsed
         ? "library check failed without an error line it could be read from; run it with the sci tool to see its output."
         : "Findings are computed now and never saved; fix the cards or write an Audit Note (write_reading) for a finding that is the paper's own logic.";
-      if (ran.status === "failed" && ran.timedOut)
+      if (stoppedAtReading)
+        note = `The graph rules did not run: library check reads reading.json first and ${
+          readingState === "absent" ? "this Work has none" : "it could not be read"
+        }, so it stopped there; only the findings listed (the read error and the workbench's own) are all there is. Write a reading.json with write_reading (the paper's title is enough), then check again. Nothing was created.`;
+      else if (ran.status === "failed" && ran.timedOut)
         note = "library check timed out; the findings are incomplete.";
     } else {
       note = `library check did not run (${ran ? ran.status : "no script runner here"}); only the workbench's own findings are listed.`;
@@ -1397,6 +1425,8 @@ export async function checkAnswer(
         errors: findings.filter((f) => f.severity === "error").length,
         warnings: findings.filter((f) => f.severity === "warning").length,
       },
+      /** `not_run`: the script's graph rules did not run (no script, no argument file, no readable reading.json, a timeout). */
+      graphRules,
       note,
     },
   };
@@ -1494,7 +1524,8 @@ async function readOther(
   context: ArgumentToolContext,
   toolCallId: string,
   action: "read_reading" | "read_legacy" | "check",
-  rest: Record<string, unknown>
+  rest: Record<string, unknown>,
+  signal?: AbortSignal | undefined
 ) {
   const cataloged = parseCatalogCall(ARGUMENT_TOOL_NAME, { ...rest, action });
   if (!cataloged.match || !cataloged.success || typeof cataloged.params.workId !== "string")
@@ -1508,7 +1539,7 @@ async function readOther(
     action === "read_reading"
       ? readingAnswer(context.argument, workId)
       : action === "check"
-        ? await checkAnswer(context.argument, workId)
+        ? await checkAnswer(context.argument, workId, signal)
         : legacyAnswer(context.argument, workId, context.budget?.());
   return done(
     record(toolCallId, action, {
@@ -1527,13 +1558,26 @@ export async function writeReadingAnswer(
   begin: () => boolean
 ): Promise<{
   payload: object;
-  status: "ok" | "noop" | "not_found" | "error" | "invalid" | "conflict" | "unknown";
+  status:
+    | "ok"
+    | "noop"
+    | "not_found"
+    | "error"
+    | "invalid"
+    | "conflict"
+    | "unknown"
+    /** `begin` could not be saved: nothing began, nothing was written, nothing may be recorded as finished. */
+    | "not_saved";
   label?: string;
 }> {
   const loaded = loadForTool(deps, request.workId);
   if (loaded.kind !== "ok") return unavailableAnswer(loaded);
   const expected = expectedOf(request.expectedFingerprint);
-  if (loaded.state.readingFingerprint !== expected && loaded.state.reading.state !== "invalid")
+  if (
+    loaded.state.readingFingerprint !== expected &&
+    loaded.state.reading.state !== "invalid" &&
+    loaded.state.reading.state !== "unreadable"
+  )
     return {
       status: "conflict",
       label: loaded.work.title,
@@ -1545,8 +1589,7 @@ export async function writeReadingAnswer(
           "reading.json changed since you read it (the user or another tool may have written it); nothing was written. Read it again with read_reading, form a new edit from it, never resend the stale one",
       },
     };
-  if (!begin())
-    return { status: "unknown", payload: { ok: false, status: "unknown", detail: "not saved" } };
+  if (!begin()) return { status: "not_saved", payload: {} };
   try {
     const outcome = await deps.lock.run(() => {
       const resolved = workKeyOf(deps, request.workId)();
@@ -1620,6 +1663,7 @@ async function editReading(
   const answered = await op.track(
     writeReadingAnswer(context.argument, request, () => op.begin({ workId: request.workId }))
   );
+  if (answered.status === "not_saved") return op.notSaved("written");
   return op.finish(
     done(
       record(toolCallId, "write_reading", {
@@ -2218,4 +2262,4 @@ async function replaceOrClear(
 
 /** Added to the base instruction when the tool exists: short, the tool description holds the actions. */
 export const ARGUMENT_PROMPT =
-  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide holds the method. page.argument is what the Library page shows (an old-format graph until the page moves): argument read gives the current argument file. Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";
+  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide holds the method. page.argument is what the Library page shows (an old-format graph until the page moves): argument read gives the current argument file, read_legacy the old-format graph. Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";

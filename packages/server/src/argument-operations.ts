@@ -214,8 +214,15 @@ function replaceAnswer(answer: ReplaceAnswer): unknown {
         status: "error",
         detail: "the argument file could not be checked; nothing was written",
       };
-    case "changed":
     case "recheck_failed":
+      // After the click the file could not be read or no longer fits the schema: a system error, never "it changed".
+      return {
+        ok: false,
+        status: "error",
+        detail:
+          "the argument file could not be read or no longer fits the argument schema when the card was approved; nothing was written. Tell the user",
+      };
+    case "changed":
       return GRAPH_CHANGED_ANSWER;
   }
 }

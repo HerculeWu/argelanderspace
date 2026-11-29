@@ -196,7 +196,9 @@ function readBytes(file: string): Buffer | null {
 export type ArgumentReading =
   | { state: "absent" }
   | { state: "ok"; reading: ReadingFile }
-  | { state: "invalid"; problems: string[] };
+  | { state: "invalid"; problems: string[] }
+  /** The file exists but the system could not read it (permission, a directory, I/O): `code` is the errno. */
+  | { state: "unreadable"; code: string };
 
 export interface ArgumentFolderState {
   key: string;
@@ -204,42 +206,49 @@ export interface ArgumentFolderState {
   /** `null` when the Work has no `argument.json` (the folder may still exist). */
   argument: { file: SharedArgumentFile; fingerprint: string } | null;
   reading: ArgumentReading;
-  /** SHA-256 of the exact bytes of `reading.json`; `null` when there is none (or it cannot be read at all). */
+  /** SHA-256 of the exact bytes of `reading.json` that `reading` was parsed from; `null` when there is none or it cannot be read (`reading.state` says which). */
   readingFingerprint: string | null;
   /** File names directly inside `figures/`, sorted. */
   figures: string[];
 }
 
-function readReading(file: string): ArgumentReading {
-  let bytes: Buffer | null;
+/** `reading.json` read once: the state and the fingerprint come from the same bytes. */
+function readReading(file: string): {
+  reading: ArgumentReading;
+  fingerprint: string | null;
+} {
+  let bytes: Buffer;
   try {
     bytes = readFileSync(file);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" };
-    return { state: "invalid", problems: ["reading.json could not be read"] };
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { reading: { state: "absent" }, fingerprint: null };
+    return {
+      reading: { state: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
+      fingerprint: null,
+    };
   }
+  const fingerprint = argumentFingerprint(bytes);
   let data: unknown;
   try {
     data = JSON.parse(bytes.toString("utf8"));
   } catch {
-    return { state: "invalid", problems: ["reading.json is not valid JSON"] };
+    return {
+      reading: { state: "invalid", problems: ["reading.json is not valid JSON"] },
+      fingerprint,
+    };
   }
   const parsed = ReadingFileSchema.safeParse(data);
-  if (parsed.success) return { state: "ok", reading: parsed.data };
+  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint };
   return {
-    state: "invalid",
-    problems: parsed.error.issues
-      .slice(0, 20)
-      .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    reading: {
+      state: "invalid",
+      problems: parsed.error.issues
+        .slice(0, 20)
+        .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    },
+    fingerprint,
   };
-}
-
-function readingFingerprintOf(file: string): string | null {
-  try {
-    return argumentFingerprint(readFileSync(file));
-  } catch {
-    return null;
-  }
 }
 
 function listFigures(dir: string): string[] {
@@ -263,17 +272,51 @@ export function readArgumentFolder(dataDir: string, key: string): ArgumentFolder
   const dir = join(argumentLibraryDir(dataDir), folder);
   const file = join(dir, ARGUMENT_FILE);
   const bytes = readBytes(file);
+  const argument =
+    bytes === null
+      ? null
+      : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) };
+  const reading = readReading(join(dir, READING_FILE));
   return {
     key,
     folder,
-    argument:
-      bytes === null
-        ? null
-        : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) },
-    reading: readReading(join(dir, READING_FILE)),
-    readingFingerprint: readingFingerprintOf(join(dir, READING_FILE)),
+    argument,
+    reading: reading.reading,
+    readingFingerprint: reading.fingerprint,
     figures: listFigures(join(dir, FIGURES_DIR)),
   };
+}
+
+/**
+ * Write `text` as `file` through a same-directory temp file renamed over the target, creating the folder. A failed
+ * write leaves no half-written temp file and no folder this very call created and that is still empty. Cleaning up is
+ * best effort: it must never replace the error that matters.
+ */
+function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
+  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
+  const created = mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* the original error is the one to report */
+    }
+    if (created !== undefined) {
+      for (const made of [dir, libraryDir]) {
+        try {
+          rmdirSync(made); // fails (and stays) unless empty
+        } catch {
+          /* not empty, or gone already */
+        }
+        if (made === created) break;
+      }
+    }
+    throw err;
+  }
 }
 
 export type WriteArgumentOutcome =
@@ -323,32 +366,7 @@ export function writeArgumentFile(
     return { unchanged: { fingerprint: currentFingerprint as string } };
   }
   const text = serializeArgumentFile(value);
-  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
-  const created = mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp`;
-  try {
-    writeFileSync(tmp, text, "utf8");
-    renameSync(tmp, file);
-  } catch (err) {
-    // A failed write leaves no half-written temp file and no folder this very call created and that is still empty.
-    // Cleaning up is best effort: it must never replace the error that matters.
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* the original error is the one to report */
-    }
-    if (created !== undefined) {
-      for (const made of [dir, libraryDir]) {
-        try {
-          rmdirSync(made); // fails (and stays) unless empty
-        } catch {
-          /* not empty, or gone already */
-        }
-        if (made === created) break;
-      }
-    }
-    throw err;
-  }
+  writeAtomically(libraryDir, dir, file, text);
   return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 
@@ -470,29 +488,7 @@ export function writeReadingFile(
   if (current !== null && isDeepStrictEqual(held, value))
     return { unchanged: { fingerprint: currentFingerprint as string } };
   const text = serializeArgumentFile(value);
-  const created = mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp`;
-  try {
-    writeFileSync(tmp, text, "utf8");
-    renameSync(tmp, file);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* the original error is the one to report */
-    }
-    if (created !== undefined) {
-      for (const made of [dir, libraryDir]) {
-        try {
-          rmdirSync(made);
-        } catch {
-          /* not empty, or gone already */
-        }
-        if (made === created) break;
-      }
-    }
-    throw err;
-  }
+  writeAtomically(libraryDir, dir, file, text);
   return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 

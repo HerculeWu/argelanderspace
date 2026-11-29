@@ -157,10 +157,12 @@
       "mode": "replace",
       "current": {
         "arguments": 4,
+        "figures": 2,
         "edges": 3
       },
       "next": {
         "arguments": 6,
+        "figures": 1,
         "edges": 7
       },
       "citations": {
@@ -550,10 +552,12 @@
       "mode": "replace",
       "current": {
         "arguments": 4,
+        "figures": 2,
         "edges": 3
       },
       "next": {
         "arguments": 6,
+        "figures": 1,
         "edges": 7
       },
       "citations": {

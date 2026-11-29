@@ -507,7 +507,7 @@ export function buildProgram(): Command {
   // Stage 2 / MS1: agent-facing subcommands (search/read/show/ref/note/label/list)
   registerAgentCommands(program);
 
-  // Argument-graph ticket 07: `argument get|put` + `pdf-path` (agent-facing, frozen on release)
+  // The argument commands (the catalog's `argument` group, the retired `get` / `put` and `pdf-path`, frozen on release)
   registerArgumentCommands(program);
   // The operation catalog's subcommands (ADR 0015); the older commands above are not in it and stay as they are.
   registerOperationCommands(program);

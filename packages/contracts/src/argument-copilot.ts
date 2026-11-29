@@ -242,9 +242,10 @@ export const ArgumentViewActionSchema = z.discriminatedUnion("action", [
 ]);
 export type ArgumentViewAction = z.infer<typeof ArgumentViewActionSchema>;
 
-/** The counts a replacement card shows. */
+/** The counts a replacement card shows: argument cards, figure cards (figures and tables) and edges, all of which a clear removes. */
 export const ArgumentGraphSizeSchema = z.strictObject({
   arguments: z.number().int().nonnegative(),
+  figures: z.number().int().nonnegative(),
   edges: z.number().int().nonnegative(),
 });
 export type ArgumentGraphSize = z.infer<typeof ArgumentGraphSizeSchema>;

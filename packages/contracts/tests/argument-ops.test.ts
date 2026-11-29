@@ -656,3 +656,14 @@ describe("the notes of every form leave a clear margin under the note limit", ()
     expect(stale.note?.length).toBeLessThanOrEqual(ARGUMENT_NOTE_MAX - MARGIN);
   });
 });
+
+describe("the partial page points to the tool that reads the graph the page shows", () => {
+  it("every partial note names read_legacy (the old-format graph the page shows), never argument read, which reads the shared-schema file", () => {
+    for (const level of [1, 2, 3, 4] as const)
+      for (const held of [null, 2]) {
+        const note = argumentPartialNote(level, held, false);
+        expect(note).toContain("read_legacy");
+        expect(note).not.toMatch(/argument read \{|read \{workId, ids\}/);
+      }
+  });
+});

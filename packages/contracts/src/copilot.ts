@@ -483,7 +483,7 @@ export const CopilotMailMoveConfirmationSchema = z
  * graph ticket 09; moved to the shared schema by sci-skills alignment ticket 05): the page's "Clear" dialog, widened to
  * the whole-graph write. Bound to a digest of the stored file's content fingerprint (`baseRev` is always 0: the file has
  * no rev), so a change to it expires the card. The proposed graph is not bound: it is the model's own request, checked
- * before the card is shown and written as given. The counts are what the card shows (`arguments` counts cards),
+ * before the card is shown and written as given. The counts are what the card shows (`arguments` counts argument cards, `figures` figure cards; a clear removes both and every edge),
  * `citations` how many references of an argument library would stop resolving.
  */
 export const CopilotArgumentReplaceConfirmationSchema = z

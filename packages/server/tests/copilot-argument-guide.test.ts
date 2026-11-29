@@ -31,7 +31,7 @@ test("the guide carries the Toulmin definitions and the six steps in order", () 
     "Climb the intermediate chain",
     "Add Qualifiers and Rebuttals",
     "Advance to the End arguments",
-    "Audit (for your report)",
+    "Check (for your report)",
     "Write (below)",
   ].map((step) => ARGUMENT_GUIDE.indexOf(step));
   expect(order.every((at) => at >= 0)).toBe(true);

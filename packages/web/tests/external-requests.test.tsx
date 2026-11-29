@@ -222,7 +222,7 @@ const argumentRequest = (mode: "replace" | "clear", over: Partial<ExternalReques
   card: {
     id: "00000000-0000-4000-8000-0000000000a1", runId: "00000000-0000-4000-8000-0000000000a1", toolCallId: "external", action: "replace_argument_graph",
     object: { kind: "work", id: "doi:10.1000/w1", workId: "doi:10.1000/w1" }, label: "Work number 1", mode,
-    current: { arguments: 12, edges: 9 }, next: mode === "clear" ? { arguments: 0, edges: 0 } : { arguments: 3, edges: 2 },
+    current: { arguments: 12, figures: 3, edges: 9 }, next: mode === "clear" ? { arguments: 0, figures: 0, edges: 0 } : { arguments: 3, figures: 1, edges: 2 },
     citations: { state: "not_member" }, baseRev: 4, objectDigest: "d".repeat(64),
   },
   ...over,
@@ -235,7 +235,7 @@ test("a replace of an argument graph shows Copilot's own card: the work, what is
   expect(q("external-request-command")?.textContent).toBe("argelanderspace argument replace --json plan.json");
   expect(q("copilot-confirmation-title")?.textContent).toBe("Replace the argument graph");
   expect(q("copilot-confirmation-work")?.textContent).toBe("Work number 1");
-  expect(q("copilot-confirmation-scope")?.textContent).toBe("The existing 12 arguments and 9 edges will be replaced by 3 arguments and 2 edges.");
+  expect(q("copilot-confirmation-scope")?.textContent).toBe("The existing 12 arguments, 3 figure cards and 9 edges will be replaced by 3 arguments, 1 figure cards and 2 edges.");
   expect(q("external-request-deny")?.textContent).toBe("Deny");
   expect(q("external-request-approve")?.textContent).toBe("Replace");
   // not a Doc card: no open-Doc warning
@@ -245,7 +245,7 @@ test("a replace of an argument graph shows Copilot's own card: the work, what is
 test("a clear says it cannot be undone; approving reports the argument graph, not a Doc, and moves nothing in the Shell", async () => {
   await show(argumentRequest("clear"));
   await waitFor(() => expect(q("external-request-approve")).not.toBeNull());
-  expect(q("copilot-confirmation-scope")?.textContent).toContain("All 12 arguments and 9 edges of this work will be deleted. This cannot be undone.");
+  expect(q("copilot-confirmation-scope")?.textContent).toContain("All 12 arguments, 3 figure cards and 9 edges of this work will be deleted. This cannot be undone.");
   api.decide.mockResolvedValue({ state: "approved", result: { ok: true, status: "ok", rev: 5, counts: { arguments: 0, edges: 0 } } });
   api.list = [];
   fireEvent.click(q("external-request-approve") as HTMLElement);

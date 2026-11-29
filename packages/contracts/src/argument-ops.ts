@@ -280,8 +280,8 @@ export const ARGUMENT_ACTIONS_NOTE =
 export const ARGUMENT_STALE_NOTE = "The last refresh failed: this may be out of date.";
 const WHICH = "this is the Library tab showing one Work's argument graph";
 const LATER =
-  "Fetch missing text with the argument tool, read {workId, ids} (its note says how to continue); never guess it.";
-const HELD_LATER = "Fetch the text you need with argument read {workId, ids}.";
+  "Fetch missing text with the argument tool, read_legacy {workId} (read gives a different, new-format file); never guess it.";
+const HELD_LATER = "Fetch the text you need with argument read_legacy {workId}.";
 
 /** What a whole page says of itself. */
 export const ARGUMENT_WHOLE_NOTE = `${WHICH}: page.graph is the whole graph and selectedId the argument the user has open. ${ARGUMENT_ACTIONS_NOTE}.`;

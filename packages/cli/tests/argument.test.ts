@@ -442,6 +442,30 @@ describe("usage errors (not frozen: exit 1, stderr is commander's help/usage tex
     expect(r.stdout).toBe("");
     expect(r.stderr.length).toBeGreaterThan(0);
   });
+
+  // The two exceptions to "the retired commands answer one fixed line whatever the arguments": program-level options are
+  // commander's, parsed wherever they stand. Recorded as the current behavior; not changed by the retirement.
+  test("--version / -V next to a retired command still prints the version and exits 0", () => {
+    const f = makeDataDir();
+    for (const args of [
+      ["argument", "get", "--version"],
+      ["-V", "argument", "put"],
+    ]) {
+      const r = runCli([...args, "--data-dir", f.dataDir], f.env);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/^\d+\.\d+\.\d+/);
+      expect(r.stderr).toBe("");
+    }
+  });
+
+  test("a global option without its value is commander's usage error, not the retirement line", () => {
+    const f = makeDataDir();
+    const r = runCli(["argument", "get", "--data-dir"], f.env);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("option '--data-dir <dir>' argument missing");
+    expect(r.stderr).not.toContain("is retired");
+  });
 });
 
 describe("pdf-path: messages that must stay one safe line", () => {

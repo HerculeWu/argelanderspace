@@ -84,25 +84,6 @@ export interface CardPatch {
   shows?: string;
 }
 
-/** The fields of an argument card an update may set. */
-export const CARD_PATCH_ARGUMENT_FIELDS = [
-  "kind",
-  "title",
-  "claim",
-  "grounds",
-  "warrant",
-  "warrant_implicit",
-  "backing",
-  "qualifier",
-  "rebuttal",
-  "sources",
-  "cites",
-  "rank",
-  "sentence",
-  "reader",
-] as const;
-/** The fields of a figure card an update may set. */
-export const CARD_PATCH_FIGURE_FIELDS = ["kind", "file", "shows"] as const;
 const NULLABLE_REMOVES = new Set(["rank", "sentence", "reader"]);
 
 export type CardEditRejection =

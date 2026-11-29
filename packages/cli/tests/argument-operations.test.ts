@@ -471,8 +471,8 @@ test("replace of a Work that has a graph: the card, then approved writes (0) or 
   expect(firstCard.card).toMatchObject({
     action: "replace_argument_graph",
     mode: "replace",
-    current: { arguments: 3, edges: 2 },
-    next: { arguments: 2, edges: 1 },
+    current: { arguments: 3, figures: 0, edges: 2 },
+    next: { arguments: 2, figures: 0, edges: 1 },
     citations: { state: "unknown" },
   });
   await wb.decide(firstCard.id, "deny");
@@ -490,7 +490,10 @@ test("replace of a Work that has a graph: the card, then approved writes (0) or 
     fp,
   ]);
   const second = await wb.waitForCard();
-  expect(second.card).toMatchObject({ mode: "clear", next: { arguments: 0, edges: 0 } });
+  expect(second.card).toMatchObject({
+    mode: "clear",
+    next: { arguments: 0, figures: 0, edges: 0 },
+  });
   await wb.decide(second.id, "approve");
   const done = await approved;
   expect(done.status).toBe(0);

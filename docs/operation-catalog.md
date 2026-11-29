@@ -215,7 +215,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 工作台一侧，卡片内容用 Copilot 的 `replace_argument_graph` 卡，`ExternalRequests.tsx` 的 `summaryOf`（队列与折叠栏的一行）与结果文案（`externalRequests.*Argument`）按 action 补，卡体（`copilot/confirmations/replace-argument-graph.tsx`）新增 `citations` 一行；批准成功后不做 Shell 的 Doc 三态更新。
 
-**新增操作的要点。** `read_reading` 返回 `reading.json` 的内容、状态（`absent`/`ok`/`invalid`）与指纹；`write_reading` 比对 `reading.json` 自己的指纹（与 `argument.json` 的指纹互相独立），形状按 `ReadingFileSchema`，已存在而不可用的文件永不覆盖；`check` 经运行器调随包的 `library check <论证库里该 Work 的文件夹>`，把 `error:`/`warning:` 行解析成 `{severity, source, message, cards}` 的发现并并入工作台自己的发现（`paper.id` 与引用键不一致、`native` 卡有入边）；无运行器时只给工作台的发现并在 `note` 里说明；`read_legacy` 给旧格式图（只读，不转换；Copilot 里按窗口余量截文字）。
+**新增操作的要点。** `read_reading` 返回 `reading.json` 的内容、状态（`absent`/`ok`/`invalid`）与指纹（存在但读不了的文件答 `error`，不给指纹，不答 `none`）；`write_reading` 比对 `reading.json` 自己的指纹（与 `argument.json` 的指纹互相独立），形状按 `ReadingFileSchema`，已存在而不可用的文件永不覆盖；`check` 经运行器调随包的 `library check <论证库里该 Work 的文件夹>`，把 `error:`/`warning:` 行解析成 `{severity, source, message, cards}` 的发现并并入工作台自己的发现（`paper.id` 与引用键不一致、`native` 卡有入边）；无运行器时只给工作台的发现并在 `note` 里说明；结果带 `graphRules`（`ran` / `not_run`）：上游脚本先读 `reading.json`，读不到就在那里停下、图规则没有跑，此时 `graphRules` 为 `not_run`，`note` 明说，那条读不到的发现保留（工作台不替用户创建 `reading.json`）；`read_legacy` 给旧格式图（只读，不转换；Copilot 里按窗口余量截文字）。
 
 ## 阅读与标注（票 07）
 
@@ -301,7 +301,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## CLI 命令一览与 Copilot 对照（票 15）
 
-目录现有 41 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`argument get`、`argument put`、`pdf-path`（共 16 个，行为与冻结面不变），以及不属于目录的 `agent-plugin`（票 14）。
+目录现有 41 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
 
 | 操作 | CLI 命令 | Copilot（工具 · 动作） | effect | 确认 |
 |---|---|---|---|---|
@@ -355,5 +355,5 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 - **目录命令**（41 个，全部目录条目）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear` 都走卡。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
 - **既有 16 个命令**各跑一次（`ingest` 需要 TeX Live，缺则明说跳过），加 `agent-plugin`；`ingest --figure-dpi 300` 被接收。
-- **操作说明里的每条命令**：用 `extractSkillCommands`（票 12 的模块）从安装包里的 `dist/skills`（README 与七份 SKILL.md）取出，把 `<占位符>` 按选项与位置填成固定夹具的值（有状态的值，如标注的 `--rev`、论证图的 `--expected-rev`，在每条命令前现读），在另一份数据拷贝、无工作台下真实执行。通过条件：到了处理器——无 commander 用法错误、无堆栈、退出码为 0 或 1（`--help` 要有 Usage；只写了命令名而无选项的提及，答退出 2 的参数清单即可）；`not_found`、`conflict`、`workbench_required` 这类操作自己的答案算答案，逐条列在 `cli-e2e-commands.txt`。填不出占位符是失败（说明引入了新的占位符，要补夹具）。
+- **操作说明里的每条命令**：用 `extractSkillCommands`（票 12 的模块）从安装包里的 `dist/skills`（README 与七份 SKILL.md）取出，把 `<占位符>` 按选项与位置填成固定夹具的值（有状态的值，如标注的 `--rev`、论证图的 `--expected-fingerprint`，在每条命令前现读），在另一份数据拷贝、无工作台下真实执行。通过条件：到了处理器——无 commander 用法错误、无堆栈、退出码为 0 或 1（`--help` 要有 Usage；只写了命令名而无选项的提及，答退出 2 的参数清单即可）；`not_found`、`conflict`、`workbench_required` 这类操作自己的答案算答案，逐条列在 `cli-e2e-commands.txt`。填不出占位符是失败（说明引入了新的占位符，要补夹具）。
 - 输出：每条检查一行 PASS/FAIL，每条命令的退出码与 status 写进证据目录的 `cli-e2e-commands.txt`，末尾报告被拦截的网络请求数与主机。
