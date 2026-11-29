@@ -37,7 +37,7 @@
  *   their targets, DELETE busy-checks (409, never waits).
  */
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
 import type {
@@ -92,6 +92,7 @@ import {
   readManuscriptAsset,
   readPdfMetadataIfPresent,
   readPdfReadingPosition,
+  readRegularFile,
   type WriterExportBundle,
   WriterExportError,
   workToRef,
@@ -2047,27 +2048,50 @@ export function createApp(deps: AppDeps): Hono {
     ".webp": "image/webp",
     ".svg": "image/svg+xml",
   };
+  const FIGURE_MAX_BYTES = 25 * 1024 * 1024;
   app.get("/api/works/:workId/argument/figure", async (c) => {
     const notFound = () => c.json(detail("figure not found", 404).body, 404);
     const resolved = workCiteKey(c.req.param("workId"));
+    // a library that cannot be read is a failure of the server's, never "no such figure" (as in the check route)
+    if ("libraryUnreadable" in resolved) {
+      const e = detail("library could not be read", 500);
+      return c.json(e.body, e.status);
+    }
     if (!("key" in resolved)) return notFound();
     const m = /^figures\/([^/\\\0]+)$/.exec(c.req.query("file") ?? "");
     const name = m?.[1];
     const type = name ? FIGURE_TYPES[extname(name).toLowerCase()] : undefined;
     if (!name || !type || name === "." || name === "..") return notFound();
     try {
-      const path = join(argumentFolderPath(paths.dataDir, resolved.key), "figures", name);
-      const info = await lstat(path);
-      if (!info.isFile() || info.size > 25 * 1024 * 1024) return notFound();
-      return c.body(new Uint8Array(await readFile(path)), 200, {
+      const folder = argumentFolderPath(paths.dataDir, resolved.key);
+      const figures = join(folder, "figures");
+      const path = join(figures, name);
+      // No link is followed anywhere on the way (the paper's folder, `figures/`, the file): a link could lead out of the
+      // folder. A missing piece is just "not found".
+      for (const part of [folder, figures, path]) {
+        if (lstatSync(part).isSymbolicLink()) return notFound();
+      }
+      // a regular file only, within the limit (a pipe would block the read, a huge file would fill the memory)
+      const bytes = readRegularFile(path, FIGURE_MAX_BYTES);
+      if (bytes === null) return notFound();
+      return c.body(new Uint8Array(bytes), 200, {
         "Content-Type": type,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         // an SVG opened on its own cannot run anything
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       });
-    } catch {
-      return notFound();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // not there, not a file, or too large: the figure is not served; anything else (permissions, I/O) is a failure
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR" || code === "ENOTREGULAR")
+        return notFound();
+      if (code === "ETOOBIG") {
+        const e = detail("figure too large", 413);
+        return c.json(e.body, 413);
+      }
+      const e = detail("figure could not be read", 500);
+      return c.json(e.body, e.status);
     }
   });
 
