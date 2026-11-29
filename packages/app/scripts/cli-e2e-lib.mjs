@@ -214,7 +214,10 @@ export async function runCliE2E(o) {
       cpSync(o.tutorialDir, dir, { recursive: true });
       // The tutorial sample carries a shared-schema graph of its Work (chapter 5 edits it); these checks start from a Work
       // that has none, as the sample did before, so that folder is taken out of the copies.
-      rmSync(join(dir, "literatures", "argument-library", "2021A&A...647A.137J"), { recursive: true, force: true });
+      rmSync(join(dir, "literatures", "argument-library", "2021A&A...647A.137J"), {
+        recursive: true,
+        force: true,
+      });
       return join(dir, "literatures");
     };
     const dataStopped = makeData("data-stopped");

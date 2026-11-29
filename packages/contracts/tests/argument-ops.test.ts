@@ -39,7 +39,14 @@ const card = (i: number, over: Partial<SharedArgument> = {}): SharedArgument => 
   ...over,
 });
 const end = (over: Partial<SharedArgument> = {}): SharedArgument => ({
-  ...card(0, { id: "e-main", kind: "end", title: "The end", rank: "main", sentence: "S.", reader: "R" }),
+  ...card(0, {
+    id: "e-main",
+    kind: "end",
+    title: "The end",
+    rank: "main",
+    sentence: "S.",
+    reader: "R",
+  }),
   ...over,
 });
 /** `count` result cards and one main End; a chain of grounds edges ending at the End. */
@@ -152,9 +159,9 @@ describe("ArgumentPageSchema", () => {
     const page = build(fileOf(2));
     expect(ArgumentPageSchema.safeParse({ ...page, extra: 1 }).success).toBe(false);
     expect(ArgumentPageSchema.safeParse({ ...page, fingerprint: null }).success).toBe(false);
-    expect(ArgumentPageSchema.safeParse({ ...page, counts: { ...page.counts, edges: 9 } }).success).toBe(
-      false
-    );
+    expect(
+      ArgumentPageSchema.safeParse({ ...page, counts: { ...page.counts, edges: 9 } }).success
+    ).toBe(false);
     expect(ArgumentPageSchema.safeParse({ ...page, selectedId: "x-1" }).success).toBe(false);
     expect(
       ArgumentPageSchema.safeParse({ ...build(null, null, "empty"), fingerprint: FP }).success
@@ -189,13 +196,15 @@ describe("PageContext", () => {
   });
   it("is complete exactly when the file really loaded (or is known to be absent)", () => {
     expect(PageContextSchema.safeParse(context(build(fileOf(2)), "complete")).success).toBe(true);
-    expect(PageContextSchema.safeParse(context(build(null, null, "empty"), "complete")).success).toBe(
-      true
-    );
+    expect(
+      PageContextSchema.safeParse(context(build(null, null, "empty"), "complete")).success
+    ).toBe(true);
     expect(
       PageContextSchema.safeParse(context(build(null, null, "legacy"), "complete")).success
     ).toBe(true);
-    expect(PageContextSchema.safeParse(context(build(fileOf(2)), "unavailable")).success).toBe(false);
+    expect(PageContextSchema.safeParse(context(build(fileOf(2)), "unavailable")).success).toBe(
+      false
+    );
     expect(
       PageContextSchema.safeParse(context(build(null, null, "loading"), "complete")).success
     ).toBe(false);
@@ -227,10 +236,17 @@ describe("PageContext", () => {
     expect(ArgumentPageSchema.safeParse(old).success).toBe(false);
     const parsed = ArgumentPageRecordSchema.safeParse(old);
     expect(parsed.success).toBe(true);
-    expect(summarizeArgumentPage(old as never)).toMatchObject({ state: "ready", rev: 3, arguments: 2 });
+    expect(summarizeArgumentPage(old as never)).toMatchObject({
+      state: "ready",
+      rev: 3,
+      arguments: 2,
+    });
     expect(
-      CopilotObservationSchema.safeParse({ version: 1, taskContextId: "7d2f6d2e-5b3b-4f6a-9d7e-0a1b2c3d4e5f", page: context(old as never, "complete") })
-        .success
+      CopilotObservationSchema.safeParse({
+        version: 1,
+        taskContextId: "7d2f6d2e-5b3b-4f6a-9d7e-0a1b2c3d4e5f",
+        page: context(old as never, "complete"),
+      }).success
     ).toBe(true);
   });
 });
@@ -268,8 +284,10 @@ describe("summary and observation", () => {
     // not held, another version, an empty page: unchanged
     expect(observationArgumentPage({ argument: whole }).argument).toBe(whole);
     expect(
-      observationArgumentPage({ argument: whole }, new Set([argumentKey("doi:10.1/x", "0".repeat(64))]))
-        .argument
+      observationArgumentPage(
+        { argument: whole },
+        new Set([argumentKey("doi:10.1/x", "0".repeat(64))])
+      ).argument
     ).toBe(whole);
     const empty = build(null, null, "empty");
     expect(observationArgumentPage({ argument: empty }, held).argument).toBe(empty);

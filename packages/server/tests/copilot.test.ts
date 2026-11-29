@@ -779,7 +779,12 @@ test("a page the history would refuse, seen during a run, is logged as a bare fa
   host.publish({
     ...a,
     revision: 2,
-    argument: { ...good, phase: "empty", partial: true, counts: { arguments: 0, figures: 0, edges: 0 } },
+    argument: {
+      ...good,
+      phase: "empty",
+      partial: true,
+      counts: { arguments: 0, figures: 0, edges: 0 },
+    },
   } as PageContext);
   await settled(snapshot.conversation.id);
   expect(attempts).toBe(2);

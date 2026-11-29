@@ -77,7 +77,9 @@ const CardSchema = z
     kind: KindSchema,
     title: Text,
     claim: Text,
-    grounds: z.array(z.object({ text: Text, source: Text.optional() }).strict()).max(PAGE_LIMITS.listed),
+    grounds: z
+      .array(z.object({ text: Text, source: Text.optional() }).strict())
+      .max(PAGE_LIMITS.listed),
     warrant: Text,
     warrant_implicit: z.boolean(),
     backing: Text,
@@ -156,7 +158,10 @@ export const ArgumentPageSchema = z
     /** True: the page does not carry the field text of every card (see the file comment). */
     partial: z.boolean(),
     graph: z
-      .custom<SharedArgumentFile>((v) => isSharedArgumentFile(v), "not a shared-schema argument file")
+      .custom<SharedArgumentFile>(
+        (v) => isSharedArgumentFile(v),
+        "not a shared-schema argument file"
+      )
       .nullable(),
     outline: z.array(ArgumentOutlineEntrySchema).max(PAGE_LIMITS.arguments).nullable(),
     edges: z.array(EdgeSchema).max(PAGE_LIMITS.edges).nullable(),
@@ -173,7 +178,12 @@ export const ArgumentPageSchema = z
     if (page.partial) {
       const reduction = page.reduction;
       if (page.phase !== "ready") bad("a partial page is a ready page");
-      if (page.graph !== null || page.outline === null || page.edges === null || page.figures === null)
+      if (
+        page.graph !== null ||
+        page.outline === null ||
+        page.edges === null ||
+        page.figures === null
+      )
         bad("a partial page lists, it carries no graph");
       if (!reduction) bad("a partial page says what it left out");
       if (
@@ -199,7 +209,8 @@ export const ArgumentPageSchema = z
       }
       if (page.figures && page.figures.length > page.counts.figures)
         bad("figures do not match counts");
-      if ((page.selected?.id ?? null) !== page.selectedId) bad("selected does not match selectedId");
+      if ((page.selected?.id ?? null) !== page.selectedId)
+        bad("selected does not match selectedId");
       if (page.selectedId !== null && !page.outline?.some((entry) => entry.id === page.selectedId))
         bad("selectedId is not in the outline");
       if (reduction) {
@@ -217,7 +228,9 @@ export const ArgumentPageSchema = z
           bad("textLimit is set exactly from level 2");
         if (
           reduction.level === 1 &&
-          (reduction.truncated.length > 0 || reduction.outlineOmitted > 0 || reduction.sourcesOmitted > 0)
+          (reduction.truncated.length > 0 ||
+            reduction.outlineOmitted > 0 ||
+            reduction.sourcesOmitted > 0)
         )
           bad("level 1 omits nothing more than the field text");
         if (reduction.level < 4 && (reduction.outlineOmitted > 0 || reduction.sourcesOmitted > 0))
@@ -227,7 +240,9 @@ export const ArgumentPageSchema = z
           const card = page.selected;
           if (
             SELECTED_TEXTS.some((f) => (card[f]?.length ?? 0) > limit.field) ||
-            card.grounds.some((g) => g.text.length > limit.field || (g.source?.length ?? 0) > limit.source) ||
+            card.grounds.some(
+              (g) => g.text.length > limit.field || (g.source?.length ?? 0) > limit.source
+            ) ||
             card.sources.some((s) => s.length > limit.source)
           )
             bad("selected is longer than the text limit");
@@ -320,7 +335,10 @@ const HELD_LATER = "Fetch the text you need with argument read {workId}.";
 /** What a whole page says of itself. */
 export const ARGUMENT_WHOLE_NOTE = `${WHICH}: page.graph is the whole file and selectedId the card the user has open. ${ARGUMENT_ACTIONS_NOTE}.`;
 
-const PHASE_NOTES: Record<"loading" | "empty" | "legacy" | "not-found" | "corrupt" | "error", string> = {
+const PHASE_NOTES: Record<
+  "loading" | "empty" | "legacy" | "not-found" | "corrupt" | "error",
+  string
+> = {
   loading: "the argument graph of this Work is still loading; this page carries no graph yet",
   empty:
     "this Work has no argument file yet (an empty page, not an error); write one with argument replace or create",
@@ -463,7 +481,11 @@ function partialAt(
             .filter((e) => e.from === picked.id || e.to === picked.id)
             .slice(0, shape.edges)
         : [];
-  const note = argumentPartialNote(level, heldFingerprint, !!page.note?.includes(ARGUMENT_STALE_NOTE));
+  const note = argumentPartialNote(
+    level,
+    heldFingerprint,
+    !!page.note?.includes(ARGUMENT_STALE_NOTE)
+  );
   const make = (outline: ArgumentOutlineEntry[], omittedSources: number): ArgumentPage => ({
     ...page,
     partial: true,
@@ -473,7 +495,10 @@ function partialAt(
     figures: figureList(graph),
     selected:
       selected && omittedSources
-        ? { ...selected, sources: selected.sources.slice(0, selected.sources.length - omittedSources) }
+        ? {
+            ...selected,
+            sources: selected.sources.slice(0, selected.sources.length - omittedSources),
+          }
         : selected,
     reduction: {
       level,

@@ -80,7 +80,12 @@ describe("recordableObservation", () => {
       selectedId: null,
     });
     // the very shape that made a conversation unreadable: a partial empty page
-    const broken = { ...good, phase: "empty", partial: true, counts: { arguments: 0, figures: 0, edges: 0 } };
+    const broken = {
+      ...good,
+      phase: "empty",
+      partial: true,
+      counts: { arguments: 0, figures: 0, edges: 0 },
+    };
     expect(
       CopilotObservationSchema.safeParse({
         version: 1,

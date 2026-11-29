@@ -144,11 +144,7 @@ import {
 } from "./argument-library-operations.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
-import {
-  type ArgumentOpDeps,
-  ArgumentUndoRegistry,
-  checkAnswer,
-} from "./copilot-argument-tool.js";
+import { type ArgumentOpDeps, ArgumentUndoRegistry, checkAnswer } from "./copilot-argument-tool.js";
 import { mountCopilotRoutes } from "./copilot-routes.js";
 import { mountDiagnosticsRoutes } from "./diagnostics.js";
 import { badDiscoveryBibcode } from "./discovery-actions.js";
