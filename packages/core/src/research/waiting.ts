@@ -52,7 +52,9 @@ function dependsOnOtherVerification(
   own: string,
   kindOf: ReadonlyMap<string, string>
 ): boolean {
-  return (text.match(/\bV\d+\b/g) ?? []).some((id) => id !== own && kindOf.get(id) === "verification");
+  return (text.match(/\bV\d+\b/g) ?? []).some(
+    (id) => id !== own && kindOf.get(id) === "verification"
+  );
 }
 
 /** Whether some **Decided** line (the go excluded) already speaks of this item of the card. */

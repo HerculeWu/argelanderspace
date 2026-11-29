@@ -234,9 +234,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!fresh.ok) throw new Error("bad");
-    expect(
-      waitingItems(round([costly, V("V2"), C("C1")]) as never, fresh.record)
-    ).toEqual([
+    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, fresh.record)).toEqual([
       { type: "decision", group: 1, verification: "V1", text: "k = 10 seeds", source: "for_user" },
       {
         type: "decision",
@@ -269,9 +267,7 @@ describe("what waits on the user", () => {
       ].join("\n")
     );
     if (!some.ok) throw new Error("bad");
-    expect(
-      waitingItems(round([costly, V("V2"), C("C1")]) as never, some.record)
-    ).toEqual([
+    expect(waitingItems(round([costly, V("V2"), C("C1")]) as never, some.record)).toEqual([
       {
         type: "decision",
         group: 1,

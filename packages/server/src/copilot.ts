@@ -175,6 +175,7 @@ import { accountsOf, type MailOpDeps } from "./mail-copilot.js";
 import type { PlanOpDeps } from "./plans-actions.js";
 import { TaskUndoRegistry, type UndoResult } from "./plans-undo.js";
 import { ProviderSettings, ProviderSettingsError } from "./providers.js";
+import type { ResearchOpDeps } from "./research-operations.js";
 import type { SciScriptRunner } from "./sci-scripts.js";
 import type { TextDocService } from "./text-docs.js";
 import type { WriterOpDeps } from "./writer-actions.js";
@@ -539,6 +540,8 @@ export interface Workbench {
   argument?: ArgumentOpDeps;
   /** The Argument Library of the Project (sci-skills-alignment ticket 08): link list, rebuild, lookups; absent in headless hosts. */
   argumentLibrary?: ArgumentLibraryDeps;
+  /** The Project folder's `proposals/` for the `proposal` tool (sci-skills-alignment ticket 12); absent in headless hosts. */
+  research?: ResearchOpDeps;
   /**
    * The Shelf (文献仓, shelf ticket 07): the app's own writer, take and list; absent in headless hosts.
    */
@@ -1452,6 +1455,7 @@ export class CopilotHost {
         ...(context.textSource ? { text: summarizeTextPage(context.textSource) } : {}),
         ...(context.writer ? { writer: summarizeWriterPage(context.writer) } : {}),
         ...(context.mail ? { mail: summarizeMailPage(context.mail) } : {}),
+        ...(context.research ? { research: context.research } : {}),
         ...(coverage ? { coverage } : {}),
         objects: this.contextObjects(context),
       },

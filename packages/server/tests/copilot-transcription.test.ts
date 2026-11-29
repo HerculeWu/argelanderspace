@@ -429,7 +429,8 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Sci-skills-alignment ticket 05 moved the argument tool to the shared schema (fingerprint parameter, card fields, the read_reading / write_reading / check / read_legacy actions, the reworded page.argument sentence, and the CLI-commands sentence without the retired argument get / put): +574 B. Measured 83996.
   // Its fix round (the argument prompt sentence names read_legacy): +34 B. Measured 84030.
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  expect(footprint).toBeLessThan(87_581 + 300);
+  // Sci-skills-alignment ticket 12 added the proposal tool (description, parameter schema) and `research` to the switch_view enum: +1740 B. Measured 89321 (baseline 87581; ticket 06 adds its own delta in parallel).
+  expect(footprint).toBeLessThan(89_321 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 
@@ -915,6 +916,7 @@ test("instructions inside a PDF are content: they give no tool call authority, c
     "argument_library",
     "library",
     "plan",
+    "proposal",
     "reader",
     "shelf",
     "subsession",

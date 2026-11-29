@@ -51,6 +51,12 @@ import {
   runTextReadSource,
   type TextSourceReader,
 } from "./reader-operations.js";
+import {
+  NO_RESEARCH,
+  proposalList,
+  proposalRead,
+  type ResearchOpDeps,
+} from "./research-operations.js";
 import { runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
 import type { NavigationPort } from "./workbench-windows.js";
 
@@ -92,6 +98,8 @@ export interface OperationRuntime {
   sci?: SciScriptRunner;
   /** The Project's argument library (sci-skills-alignment ticket 08): link list, rebuild, lookups. Absent: those operations answer `unavailable`. */
   argumentLibrary?: ArgumentLibraryDeps;
+  /** The Project folder's `proposals/` for the `proposal` operations (sci-skills-alignment ticket 12). Absent: they answer `unavailable`. */
+  research?: ResearchOpDeps;
   /** Cancels a read that is waiting on ADS (the Copilot's Stop); a CLI request's abort comes as `OperationCall.signal`. */
   signal?: AbortSignal | undefined;
   /**
@@ -185,6 +193,10 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     return runTextReadSource(runtime.text, params);
   },
   ...ARGUMENT_LIBRARY_HANDLERS,
+  "proposal.list": async (runtime) =>
+    runtime.research ? proposalList(runtime.research) : NO_RESEARCH,
+  "proposal.read": async (runtime, params) =>
+    runtime.research ? proposalRead(runtime.research, params) : NO_RESEARCH,
   "sci.run_script": (runtime, params, call) =>
     runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),
   "sci.run_script_write": (runtime, params, call) =>

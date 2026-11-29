@@ -935,6 +935,11 @@ export function createApp(deps: AppDeps): Hono {
     : undefined;
   // The Project's argument library (sci-skills-alignment ticket 08): link list, rebuild, lookups. The Copilot tool, the CLI
   // route and the HTTP reads below share it, and so does the lock `library merge` runs in.
+  const researchOps = {
+    projectRoot,
+    dataDir: paths.dataDir,
+    researchSkillsDir: deps.researchSkillsDir,
+  };
   const argumentLibraryOps: ArgumentLibraryDeps = {
     paths,
     projectRoot,
@@ -958,6 +963,7 @@ export function createApp(deps: AppDeps): Hono {
         confirm: externalRequests,
         ...(sciRunner ? { sci: sciRunner } : {}),
         argumentLibrary: argumentLibraryOps,
+        research: researchOps,
         // A CLI request outlives Node's default HTTP header timeout (five minutes) if it waits longer than this for a
         // job; past it the command gets `pending` and the job goes on in this workbench.
         jobWaitMs: deps.operations.jobWaitMs ?? CLI_JOB_WAIT_MS,
@@ -1003,6 +1009,8 @@ export function createApp(deps: AppDeps): Hono {
     // The sci tool (sci-skills-alignment ticket 03): the bundled research skills' scripts, as the CLI route runs them.
     ...(sciRunner ? { sci: sciRunner } : {}),
     argumentLibrary: argumentLibraryOps,
+    // The proposal tool (ticket 12): the Research page's own reads.
+    research: researchOps,
     // The Shelf tool (shelf ticket 07): the routes' own writer, take and list.
     shelf: {
       writer: shelfWriter,

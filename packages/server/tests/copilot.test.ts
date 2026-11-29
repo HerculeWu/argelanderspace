@@ -233,6 +233,7 @@ test("actual Pi HTTP loop supplies the final offscreen task, only the plan tool,
     "text",
     "argument",
     "argument_library",
+    "proposal",
     "shelf",
     "subsession",
   ]);
@@ -435,8 +436,9 @@ test("request output reservation permits a model whose maximum output equals its
   // + 139 for its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B); + 175 for its second repair round (the tool description tells the new read fields: footprint +306 B, final footprint 86973 B)
   // + 328 for sci-skills-alignment ticket 05 (the argument tool in the shared schema: footprint +574 B x 4/7; final footprint 83996 B): 49111 -> 49439; + 19 for its fix round (footprint +34 B, final 84030 B): 49439 -> 49458
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  model.contextWindow = 51_487;
-  model.maxTokens = 51_487;
+  // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 51487 -> 52481
+  model.contextWindow = 52_481;
+  model.maxTokens = 52_481;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();

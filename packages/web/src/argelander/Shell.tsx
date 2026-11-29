@@ -98,7 +98,7 @@ export function Shell() {
   const [store] = useState(() =>
     createWorkspaceState({
       initial: { panes: [{ id: INITIAL_PANE_ID, view: "plan", size: 1 }], activeId: INITIAL_PANE_ID },
-      pages: (docHost) => [createPlanPane(noChange).adapter, createLibraryPane(noChange).adapter, createDocPane(noChange, docHost).adapter, createResearchPane().adapter, createWriterPane(noChange).adapter, createMailPane(noChange).adapter, createSettingsPane().adapter],
+      pages: (docHost) => [createPlanPane(noChange).adapter, createLibraryPane(noChange).adapter, createDocPane(noChange, docHost).adapter, createResearchPane(noChange).adapter, createWriterPane(noChange).adapter, createMailPane(noChange).adapter, createSettingsPane().adapter],
       browser: windowBrowser(),
       timers: windowTimers(),
       leave: workspaceLeave,
@@ -260,7 +260,7 @@ export function Shell() {
       otherPanes: panes.filter((pane) => pane.id !== activePane.id).map((pane) => ({ paneId: pane.id, view: pane.view })),
       // Example data (or a Library still loading / replaced by Discovery) is never reported as complete.
       status: page?.status() ?? "unavailable",
-      // plan, library, discovery, argument, reader, pdf, textSource, writer, mail (panes/adapter.ts)
+      // plan, library, discovery, argument, reader, pdf, textSource, writer, mail, research (panes/adapter.ts)
       ...pageFields(fields),
       workspace: {
         maxPanes: MAX_PANES, activePaneId: activePane.id,
@@ -363,7 +363,7 @@ export function Shell() {
               const className = "nav-icon-action" + (activePane.view === n.k ? " on" : "");
               // Mail (ticket 05) keeps the approved prototype's lucide icon: a Dazzle icons.json entry for it awaits the user's icon choice.
               if (n.k === "mail") return <MailNavItem key={n.k} label={label} className={className} active={activePane.view === n.k} onClick={() => setActiveView(n.k)} />;
-              return <ActionButton key={n.k} unstyled iconSize={n.k === "plan" ? undefined : "navigation"} mode="icon" iconName={n.k === "plan" ? "telescope" : n.k === "library" ? "library" : n.k === "doc" ? "file-text" : n.k === "research" ? "research" : "pen-line"} label={label} tooltip={label} data-ui="navigate-view" data-ui-key={n.k} className={className} aria-current={activePane.view === n.k ? "page" : undefined} onClick={() => setActiveView(n.k)} />;
+              return <ActionButton key={n.k} unstyled iconSize={n.k === "plan" ? undefined : "navigation"} mode="icon" iconName={n.k === "plan" ? "telescope" : n.k === "library" ? "library" : n.k === "doc" ? "file-text" : n.k === "research" ? "flask-conical" : "pen-line"} label={label} tooltip={label} data-ui="navigate-view" data-ui-key={n.k} className={className} aria-current={activePane.view === n.k ? "page" : undefined} onClick={() => setActiveView(n.k)} />;
             })}
           </div>
 
@@ -426,8 +426,10 @@ function mountPage(view: string, changed: () => void, docHost: DocPaneHost): Mou
       const { adapter, props } = createMailPane(changed);
       return { adapter, render: (paneId) => <MailView paneId={paneId} {...props} /> };
     }
-    case "research":
-      return { adapter: createResearchPane().adapter, render: (paneId) => <ResearchView paneId={paneId} /> };
+    case "research": {
+      const { adapter, props } = createResearchPane(changed);
+      return { adapter, render: (paneId) => <ResearchView paneId={paneId} {...props} /> };
+    }
     case "write": {
       const { adapter, props } = createWriterPane(changed);
       return { adapter, render: (paneId) => <WriterView paneId={paneId} {...props} /> };

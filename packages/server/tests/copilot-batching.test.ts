@@ -296,7 +296,8 @@ async function send(id: string, context: PageContext, text: string) {
 // sci-skills-alignment ticket 05 (the argument tool moved to the shared schema: the fingerprint parameter, the card fields, the new actions, the reworded page.argument sentence and the CLI-commands sentence without the retired argument get / put): footprint 83422 -> 83996 bytes (+574 B): +574 * 4/7 = +328 tokens, 68851 -> 69179.
 // sci-skills-alignment ticket 05 fix round (the argument prompt sentence names read_legacy; the tool descriptions are unchanged): footprint 83996 -> 84030 bytes (+34 B): +34 * 4/7 = +19 tokens, 69179 -> 69198.
 // Tickets 08 and 05 merged: 68851 + 2029 + 347 = 71227 (footprint 83422 + 3551 + 608 = 87581 bytes).
-const WINDOW_BIG_DOC = 71_227;
+// sci-skills-alignment ticket 12 (the `proposal` tool: description and parameter schema; `research` in the switch_view enum): measured footprint 87581 -> 89321 bytes (+1740 B; baseline 87581 = tickets 08 and 05 merged; ticket 06 runs in parallel and moves these constants too: ADD the two deltas when merging): +1740 * 4/7 = +994 tokens, 71227 -> 72221 (footprint 89321 bytes).
+const WINDOW_BIG_DOC = 72_221;
 
 // ---- Reader: a document many windows long -------------------------------------------------------------- //
 test("a Reader document several windows long is delivered in parts with its range; reading on reaches the last unique marker, earlier parts leave the conversation and the record stays", async () => {
@@ -617,7 +618,8 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
   // ticket 33: lane 1 removed attachment tool text, lane 3 added download_original, lane 4 undo_delete_task; merged: 49700 -> 50_300.
   // Review rounds A and B: bound to the fixed footprint like the others, +1440 tokens (see WINDOW_BIG_DOC for the derivation).
   // + 328 + 19 for sci-skills-alignment ticket 05 and its fix round (footprint +608 B), merged with ticket 08 (+2029): 58151 -> 60527.
-  await withWindow(60_527, async () => {
+  // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint +1740 B x 4/7; see WINDOW_BIG_DOC; ticket 06 adds its own delta in parallel): 60527 -> 61521.
+  await withWindow(61_521, async () => {
     // 51_740 + 800 (copilot ticket 58, see WINDOW_BIG_DOC) + 1_710 (shelf ticket 07, see WINDOW_BIG_DOC) + 556 (project intake ticket 01) + 839 (project intake ticket 02) + 236 (ticket 02 repair round) + 63 (ticket 02 second repair round) + 375 (project intake ticket 03) + 317 (ticket 03 fix round); - 3 (ticket 03 closing touch-up); + 44 (ticket 04 repair round); + 120 (ticket 04 repair round 2); + 512 (release-0.2 ticket 09) + 777 (sci-skills-alignment ticket 10) + 65 (its repair round) + 1_715 (sci-skills-alignment ticket 08) + 139 (its repair round) + 175 (its second repair round) + 328 (sci-skills-alignment ticket 05) + 19 (its fix round)
     const reader: ScriptStep = (c) => {
       const state = progress(c);

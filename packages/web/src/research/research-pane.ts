@@ -1,18 +1,20 @@
 /**
- * The Research view as a pane adapter (sci-skills-alignment ticket 12). The page reports nothing to the Copilot yet and takes
- * no view action: its pane is published with the view name only, as `unavailable`, like the settings page (what the Copilot
- * reads of proposals today goes through the research skills and the files; a page context for it is a later ticket's).
+ * The Research view as a pane adapter (sci-skills-alignment ticket 12): its page only, no view actions. The page context is
+ * small and carries no file text (the open proposal and round, the selected card's id and kind, how many things wait, the
+ * categories of the round's two files); the Copilot reads the texts with the `proposal` tool. It is complete once the list
+ * of proposals has loaded.
  */
-import { type PaneAdapter, unavailable } from "../argelander/panes";
+import type { ResearchPage } from "@argelanderspace/contracts";
+import { type PaneAdapter, reported } from "../argelander/panes";
 
-export function createResearchPane() {
+export function createResearchPane(notify: () => void) {
+  const page = reported<ResearchPage>(notify);
   const adapter: PaneAdapter = {
     page: "research",
-    status: () => "unavailable",
-    context: () => ({}),
+    status: () => (page.get()?.phase === "ready" ? "complete" : "unavailable"),
+    context: () => ({ research: page.get() }),
     handles: () => false,
-    needsPane: () => "existing-only",
-    apply: async () => unavailable(),
+    needsPane: () => "any",
   };
-  return { adapter };
+  return { adapter, props: { onContext: page.set } };
 }

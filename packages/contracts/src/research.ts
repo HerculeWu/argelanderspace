@@ -433,6 +433,42 @@ export const ResearchFileResultSchema = z.union([
 ]);
 export type ResearchFileResult = z.infer<typeof ResearchFileResultSchema>;
 
+// ---- The Copilot's page context ------------------------------------------------------------------------------------ //
+
+/**
+ * What the Research page tells the Copilot (small and bounded, no text of a file): which proposal and round are open, how
+ * many things wait on the user there, which card is selected (its id and kind), and whether the round's two files could be
+ * taken (`ok`, `absent` or a problem category). The texts are for the `proposal` tool to read on demand. `phase` is
+ * `ready` once the list has loaded.
+ */
+export const ResearchPageSchema = z
+  .object({
+    phase: z.enum(["loading", "ready"]),
+    /** Proposal folders in the list. */
+    proposals: z.number().int().nonnegative(),
+    open: z
+      .object({
+        name: z.string().max(200),
+        round: z.number().int().nonnegative(),
+        latest: z.number().int().nonnegative().nullable(),
+        proposalFile: z.string().max(40),
+        recordFile: z.string().max(40),
+        waiting: z.number().int().nonnegative(),
+        judged: z
+          .object({ judged: z.number().int().nonnegative(), total: z.number().int().nonnegative() })
+          .strict()
+          .nullable(),
+      })
+      .strict()
+      .nullable(),
+    selected: z
+      .object({ id: z.string().max(600), kind: z.string().max(40) })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type ResearchPage = z.infer<typeof ResearchPageSchema>;
+
 // ---- WebSocket ------------------------------------------------------------------------------------------------------ //
 
 /**

@@ -18,9 +18,10 @@ export type PaneStatus = PageContext["status"];
  * exploration (Discovery) and its argument graph view (each replaces `library` while open); the Reader and the PDF
  * Reader of the ACTIVE pane (the page the user is working in, and the one navigation acts on) and a text Doc's source;
  * the Writer of the ACTIVE pane (the list or the open manuscript: saved content, and the draft apart from it); the Mail
- * page of the ACTIVE pane (untrusted external data: the open message and the list headers).
+ * page of the ACTIVE pane (untrusted external data: the open message and the list headers); the Research page (the open
+ * proposal and round, the selected card, what waits: no file text).
  */
-export const PAGE_FIELD_KEYS = ["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail"] as const satisfies readonly (keyof PageContext)[];
+export const PAGE_FIELD_KEYS = ["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"] as const satisfies readonly (keyof PageContext)[];
 type PageFieldKey = (typeof PAGE_FIELD_KEYS)[number];
 /** The page fields of a PageContext; an adapter fills only its own. */
 export type PageFields = Partial<Pick<PageContext, PageFieldKey>>;

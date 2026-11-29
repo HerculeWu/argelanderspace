@@ -51,6 +51,7 @@ export * from "./pdf-ops.js";
 export * from "./pdf-text-target.js";
 export * from "./plan-ops.js";
 export * from "./plans.js";
+export * from "./proposal-catalog.js";
 export * from "./providers.js";
 export * from "./reader-catalog.js";
 export * from "./reader-coherence.js";

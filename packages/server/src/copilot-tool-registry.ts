@@ -28,6 +28,7 @@ import { createFileTools, type FileToolsContext } from "./copilot-file-tools.js"
 import { createLibraryTool, LIBRARY_TOOL_NAME } from "./copilot-library-tool.js";
 import { createMailTool, MAIL_TOOL_NAME } from "./copilot-mail-tool.js";
 import { createPlanTool, PLAN_TOOL_NAME, type PlanToolContext } from "./copilot-plan-tool.js";
+import { createProposalTool, PROPOSAL_TOOL_NAME } from "./copilot-proposal-tool.js";
 import { createReaderTool, READER_TOOL_NAME } from "./copilot-reader-tool.js";
 import type { ApplicationResourceLoader } from "./copilot-resources.js";
 import { createSciTool, SCI_TOOL_NAME } from "./copilot-sci-tool.js";
@@ -295,6 +296,20 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     }),
     create: (context) => one(ARGUMENT_LIBRARY_TOOL_NAME, createArgumentLibraryTool(context)),
   } satisfies ToolEntry<Parameters<typeof createArgumentLibraryTool>[0]>,
+  {
+    id: PROPOSAL_TOOL_NAME,
+    names: [PROPOSAL_TOOL_NAME],
+    // The Project's proposals (sci-skills-alignment ticket 12): read only, wherever the workbench gives the Project folder.
+    gate: (g) => !!g.workbench?.research,
+    requires: [PLAN_TOOL_NAME],
+    host: "full",
+    context: (host, deps, { workbench }) => ({
+      ...host,
+      research: workbench.research as NonNullable<Workbench["research"]>,
+      budget: deps.budget,
+    }),
+    create: (context) => one(PROPOSAL_TOOL_NAME, createProposalTool(context)),
+  } satisfies ToolEntry<Parameters<typeof createProposalTool>[0]>,
   {
     id: SHELF_TOOL_NAME,
     names: [SHELF_TOOL_NAME],

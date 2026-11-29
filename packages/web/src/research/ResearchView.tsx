@@ -2,6 +2,7 @@ import type {
   ProposalEntry,
   ProposalListResult,
   ResearchFileResult,
+  ResearchPage,
   ResearchFailure,
   RoundChecksResult,
   RoundResult,
@@ -26,7 +27,7 @@ type Selection = { name: string; round: number } | null;
  * files under `proposals/` are the authority; this page holds the last answer of each read and asks again when the server
  * says a file changed (an external agent wrote it) or the connection came back. Nothing here writes anything.
  */
-export function ResearchView({ paneId }: { paneId: number }) {
+export function ResearchView({ paneId, onContext }: { paneId: number; onContext?: (paneId: number, page: ResearchPage | null) => void }) {
   const { t } = useTranslation();
   const [list, setList] = useState<ResearchRead<ProposalListResult> | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
@@ -137,6 +138,36 @@ export function ResearchView({ paneId }: { paneId: number }) {
     setCardId(id);
     setTab("card");
   };
+
+  // what the Copilot is told of this page: the open round and the selected card, no file text (the `proposal` tool reads that)
+  const published = useMemo<ResearchPage>(() => {
+    if (!list || !list.ok) return { phase: list ? "ready" : "loading", proposals: 0, open: null, selected: null };
+    const fileState = (outcome: { state: string; problem?: { kind: string } } | undefined) => (outcome ? (outcome.state === "problem" ? (outcome.problem?.kind ?? "problem") : outcome.state) : "absent");
+    const counts = body && body.record.state === "ok" ? judgedCounts(body.record.value) : null;
+    const card = proposal && cardId ? proposal.cards.find((c) => c.id === cardId) : undefined;
+    return {
+      phase: "ready",
+      proposals: list.data.proposals.length,
+      open: selection && body ? { name: selection.name, round: selection.round, latest: body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length, judged: counts } : null,
+      selected: card ? { id: card.id, kind: card.kind } : null,
+    };
+  }, [list, selection, body, proposal, cardId]);
+  const publishedText = JSON.stringify(published);
+  const lastPublished = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onContext) return;
+    if (lastPublished.current !== publishedText) {
+      lastPublished.current = publishedText;
+      onContext(paneId, published);
+    }
+  }, [onContext, paneId, published, publishedText]);
+  useEffect(
+    () => () => {
+      lastPublished.current = null;
+      onContext?.(paneId, null);
+    },
+    [onContext, paneId]
+  );
 
   return (
     <div className="rs-view" data-ui="research-view" data-pane={paneId}>
