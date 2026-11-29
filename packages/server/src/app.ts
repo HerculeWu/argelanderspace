@@ -520,6 +520,8 @@ export function createApp(deps: AppDeps): Hono {
     broadcast({ type: "library.changed", cause, at: new Date().toISOString() });
     // A pending Doc-replacement confirmation may no longer match what it showed (click time stays the authority).
     void copilot.revalidate("doc").catch(() => {});
+    // A pending argument replace/clear card is about a Work's file; the Work may have left the library (a merge).
+    void copilot.revalidate("argument").catch(() => {});
   };
   const planChanged = (cause: "put" | "external"): void => {
     broadcast({ type: "plan.changed", cause, at: new Date().toISOString() });
@@ -542,6 +544,9 @@ export function createApp(deps: AppDeps): Hono {
       key,
       at: new Date().toISOString(),
     });
+    // A pending Copilot replace/clear card may no longer match the file it showed: a write by the page, an operation or
+    // an outside tool all end it (click time stays the authority).
+    void copilot.revalidate("argument").catch(() => {});
   };
   /** Stage 10: `id` names the manuscript; template-dir changes omit it. */
   const writerChanged = (cause: "put" | "create" | "delete" | "numbering", id: string): void => {
@@ -876,21 +881,31 @@ export function createApp(deps: AppDeps): Hono {
   };
   // The argument graph store that the Copilot tool, the page's PUT and the catalog operations (release-0.2 ticket 08)
   // share: one lock, one Work lookup, one change notice and one undo memory.
+  // Ticket 05 moved it to the shared-schema store: the same lock, Work lookup and broadcast as `PUT /api/works/:id/argument`.
+  // `citations` (how many references of an argument library a replace would break) is the library data layer's, ticket 08.
   const argumentOps: ArgumentOpDeps = {
     dataDir: paths.dataDir,
-    lock: argumentGraphLock,
-    onChanged: argumentGraphChanged,
+    lock: argumentLibraryLock,
+    onChanged: (workId, key) => argumentChanged(workId, key, "put"),
     work: (workId) => {
       try {
         const found = LibraryStore.load(paths).get(workId);
         return found
-          ? { id: found.id, title: found.title, docIds: [...(found.doc_ids ?? [])] }
+          ? {
+              id: found.id,
+              title: found.title,
+              citeKey: found.cite_key ? found.cite_key : null,
+              docIds: [...(found.doc_ids ?? [])],
+            }
           : null;
       } catch {
         return "error";
       }
     },
     undo: new ArgumentUndoRegistry(),
+    get sci() {
+      return sciRunner;
+    },
   };
   // Confirmation cards raised through the CLI (release-0.2 ticket 04): one queue, outside any Copilot conversation.
   const externalRequests = new ExternalRequestQueue({
@@ -1860,6 +1875,16 @@ export function createApp(deps: AppDeps): Hono {
             detail: "request body is not a valid argument file",
             problems: shown,
             more: outcome.invalid.length - shown.length,
+          },
+          400
+        );
+      }
+      if ("paperIdMismatch" in outcome) {
+        // The file names another paper than the Work's cite key: refused like a schema problem, nothing written.
+        return c.json(
+          {
+            detail: `paper.id must be the Work's cite key ${pyRepr(outcome.paperIdMismatch.expected)}, not ${pyRepr(outcome.paperIdMismatch.got)}`,
+            expected: outcome.paperIdMismatch.expected,
           },
           400
         );

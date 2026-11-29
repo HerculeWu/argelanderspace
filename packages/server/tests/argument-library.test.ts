@@ -268,6 +268,22 @@ describe("PUT", () => {
     expect(changedEvents()[0]).toMatchObject({ cause: "put", work_id: KNOWN_WORK_ID, key: KEY });
   });
 
+  test("paper.id must be the Work's cite key: another paper is a 400 with nothing written, whatever the fingerprint says", async () => {
+    const wrong = { ...graph(), paper: { id: "someone-else", title: "A paper" } };
+    const res = await putGraph(wrong, null);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { detail: string; expected: string };
+    expect(body.expected).toBe(KEY);
+    expect(body.detail).toContain("cite key");
+    expect(existsSync(file())).toBe(false);
+    expect(changedEvents()).toHaveLength(0);
+    // on top of a file that exists, too: the stored bytes stay as they were
+    const first = (await (await putGraph(graph(), null)).json()) as { fingerprint: string };
+    const before = readFileSync(file(), "utf8");
+    expect((await putGraph(wrong, first.fingerprint)).status).toBe(400);
+    expect(readFileSync(file(), "utf8")).toBe(before);
+  });
+
   test("the file holds only the schema's fields: no rev, no fingerprint, no jump targets", async () => {
     await putGraph(graph(), null);
     const onDisk = JSON.parse(readFileSync(file(), "utf8")) as Record<string, unknown>;

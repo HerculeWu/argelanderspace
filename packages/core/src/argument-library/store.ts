@@ -29,6 +29,7 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -203,6 +204,8 @@ export interface ArgumentFolderState {
   /** `null` when the Work has no `argument.json` (the folder may still exist). */
   argument: { file: SharedArgumentFile; fingerprint: string } | null;
   reading: ArgumentReading;
+  /** SHA-256 of the exact bytes of `reading.json`; `null` when there is none (or it cannot be read at all). */
+  readingFingerprint: string | null;
   /** File names directly inside `figures/`, sorted. */
   figures: string[];
 }
@@ -229,6 +232,14 @@ function readReading(file: string): ArgumentReading {
       .slice(0, 20)
       .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
   };
+}
+
+function readingFingerprintOf(file: string): string | null {
+  try {
+    return argumentFingerprint(readFileSync(file));
+  } catch {
+    return null;
+  }
 }
 
 function listFigures(dir: string): string[] {
@@ -260,6 +271,7 @@ export function readArgumentFolder(dataDir: string, key: string): ArgumentFolder
         ? null
         : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) },
     reading: readReading(join(dir, READING_FILE)),
+    readingFingerprint: readingFingerprintOf(join(dir, READING_FILE)),
     figures: listFigures(join(dir, FIGURES_DIR)),
   };
 }
@@ -366,6 +378,122 @@ export function listArgumentKeys(dataDir: string): string[] {
     if (isPaperFolder) keys.add(key);
   }
   return [...keys].sort();
+}
+
+export type RemoveArgumentOutcome =
+  | { removed: { fingerprint: string } }
+  /** There was no file and the writer knew it (`expectedFingerprint` null): nothing to do. */
+  | { absent: true }
+  | { conflict: { fingerprint: string | null } };
+
+/**
+ * Remove a Work's `argument.json` on the condition that it is still what the writer read (the same comparison as
+ * {@link writeArgumentFile}; `null` = the writer saw no file). An empty graph is not a valid argument file (the schema
+ * wants exactly one main End), so "clear" is the file's removal: the Work then has no graph. `reading.json`, `figures/`
+ * and the folder stay. An existing file this build cannot use is never removed (it throws, as a write does).
+ */
+export function removeArgumentFile(
+  dataDir: string,
+  key: string,
+  expectedFingerprint: string | null
+): RemoveArgumentOutcome {
+  const folder = argumentFolderName(key);
+  assertNoLookalike(dataDir, folder);
+  const file = join(argumentLibraryDir(dataDir), folder, ARGUMENT_FILE);
+  const current = readBytes(file);
+  if (current !== null) parseArgumentBytes(current, file);
+  const currentFingerprint = current === null ? null : argumentFingerprint(current);
+  if (currentFingerprint !== expectedFingerprint)
+    return { conflict: { fingerprint: currentFingerprint } };
+  if (current === null) return { absent: true };
+  unlinkSync(file);
+  return { removed: { fingerprint: currentFingerprint as string } };
+}
+
+export type WriteReadingOutcome =
+  | { saved: { fingerprint: string } }
+  | { unchanged: { fingerprint: string } }
+  /** The value is not a `reading.json` the workbench accepts: nothing was written. */
+  | { invalid: string[] }
+  | { conflict: { fingerprint: string | null } };
+
+/**
+ * Replace a Work's `reading.json` on the condition that it is still what the writer read (the content fingerprint of its
+ * exact bytes; `null` = none). Same order and same guarantees as {@link writeArgumentFile}: the shape is checked before
+ * the disk is touched, an existing file that cannot be used (unreadable, not JSON, off the shape) throws
+ * {@link ArgumentLibraryFileError} and is never overwritten, a different current content is a conflict, an equal value is
+ * not written, and the write is a same-directory temp file renamed over the target. Whether the Audit Notes and reference
+ * entries name cards that exist is `library check`'s to say (it needs `argument.json`), not a reason to refuse here.
+ */
+export function writeReadingFile(
+  dataDir: string,
+  key: string,
+  value: unknown,
+  expectedFingerprint: string | null
+): WriteReadingOutcome {
+  const folder = argumentFolderName(key);
+  const parsed = ReadingFileSchema.safeParse(value);
+  if (!parsed.success)
+    return {
+      invalid: parsed.error.issues
+        .slice(0, 20)
+        .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
+    };
+  assertNoLookalike(dataDir, folder);
+  const libraryDir = argumentLibraryDir(dataDir);
+  const dir = join(libraryDir, folder);
+  const file = join(dir, READING_FILE);
+  const current = readBytes(file);
+  let held: unknown;
+  if (current !== null) {
+    try {
+      held = JSON.parse(current.toString("utf8"));
+    } catch {
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} is not valid JSON`,
+        { reason: "not_json" },
+        file
+      );
+    }
+    if (!ReadingFileSchema.safeParse(held).success)
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} does not fit the reading.json shape`,
+        { reason: "schema", problems: [], more: 0 },
+        file
+      );
+  }
+  const currentFingerprint = current === null ? null : argumentFingerprint(current);
+  if (currentFingerprint !== expectedFingerprint)
+    return { conflict: { fingerprint: currentFingerprint } };
+  if (current !== null && isDeepStrictEqual(held, value))
+    return { unchanged: { fingerprint: currentFingerprint as string } };
+  const text = serializeArgumentFile(value);
+  const created = mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* the original error is the one to report */
+    }
+    if (created !== undefined) {
+      for (const made of [dir, libraryDir]) {
+        try {
+          rmdirSync(made);
+        } catch {
+          /* not empty, or gone already */
+        }
+        if (made === created) break;
+      }
+    }
+    throw err;
+  }
+  return { saved: { fingerprint: argumentFingerprint(text) } };
 }
 
 // ---- The old format, read only -------------------------------------------------------------------- //

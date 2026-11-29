@@ -44,7 +44,7 @@ const open = async () => { const view = render(<Copilot open context={context} o
 
 const ui = (name: string) => document.querySelector(`[data-ui="${name}"]`) as HTMLElement | null;
 const WORK = "doi:10.1000/tails";
-const argCard = (over: Partial<Extract<CopilotConfirmation, { action: "replace_argument_graph" }>> = {}): CopilotConfirmation => ({ id: CARD, runId: RUN, toolCallId: "call_1", action: "replace_argument_graph", object: { kind: "work", id: WORK, workId: WORK }, label: "Tidal tails of <b>open</b> clusters", mode: "replace", current: { arguments: 11, edges: 13 }, next: { arguments: 9, edges: 11 }, baseRev: 7, objectDigest: "d".repeat(64), ...over });
+const argCard = (over: Partial<Extract<CopilotConfirmation, { action: "replace_argument_graph" }>> = {}): CopilotConfirmation => ({ id: CARD, runId: RUN, toolCallId: "call_1", action: "replace_argument_graph", object: { kind: "work", id: WORK, workId: WORK }, label: "Tidal tails of <b>open</b> clusters", mode: "replace", current: { arguments: 11, edges: 13 }, next: { arguments: 9, edges: 11 }, citations: { state: "not_member" }, baseRev: 7, objectDigest: "d".repeat(64), ...over });
 
 test("a waiting replacement shows the work, what the graph holds now and what it will hold; confirm is the danger action", async () => {
   await open();
@@ -60,6 +60,23 @@ test("a waiting replacement shows the work, what the graph holds now and what it
   expect(ui("copilot-confirmation-confirm")?.className).toContain("danger");
   expect(ui("copilot-confirmation-cancel")).not.toBeNull();
   expect(ui("copilot-running")).toBeNull(); // waiting for the user, not "Replying…"
+});
+
+test("the card says how many references of the argument library would stop resolving, or that this is not known; a Work outside the library says nothing", async () => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 3 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("3 references from other papers of the argument library will stop resolving.");
+  cleanup();
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "unknown" } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("How many references in the argument library would stop resolving is not known.");
+  cleanup();
+  current = snap("waiting-for-user", { confirmations: [argCard()] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")).toBeNull();
 });
 
 test("a clear says what is deleted and that it cannot be undone, and confirms with the page's own Clear label", async () => {

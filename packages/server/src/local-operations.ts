@@ -169,6 +169,13 @@ export function createLocalOperationRuntime(
   };
   // Argument graphs (ticket 08): their own lock and no notice, like the library above. The undo memory lasts as long
   // as this one command, so `undo_delete` has nothing to undo here (it answers so).
+  const sci = seams.sciScripts
+    ? createSciScriptRunner({
+        researchSkillsDir: seams.sciScripts.researchSkillsDir,
+        projectRoot: seams.sciScripts.projectRoot,
+        dataDir: paths.dataDir,
+      })
+    : undefined;
   const argument: ArgumentOpDeps = {
     dataDir: paths.dataDir,
     lock: new AsyncLock(),
@@ -177,26 +184,24 @@ export function createLocalOperationRuntime(
       try {
         const found = LibraryStore.load(paths).get(workId);
         return found
-          ? { id: found.id, title: found.title, docIds: [...(found.doc_ids ?? [])] }
+          ? {
+              id: found.id,
+              title: found.title,
+              citeKey: found.cite_key ? found.cite_key : null,
+              docIds: [...(found.doc_ids ?? [])],
+            }
           : null;
       } catch {
         return "error";
       }
     },
     undo: new ArgumentUndoRegistry(),
+    sci,
   };
   return {
     library,
     argument,
-    ...(seams.sciScripts
-      ? {
-          sci: createSciScriptRunner({
-            researchSkillsDir: seams.sciScripts.researchSkillsDir,
-            projectRoot: seams.sciScripts.projectRoot,
-            dataDir: paths.dataDir,
-          }),
-        }
-      : {}),
+    ...(sci ? { sci } : {}),
     reader: createReaderOps({ paths, annotationAccess, pdfAccess, docMutations }),
     text: new TextDocService({
       paths,

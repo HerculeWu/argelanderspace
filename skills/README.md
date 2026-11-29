@@ -19,7 +19,7 @@ Both reach the same code, so an operation has the same effect and the same prote
 | `argelander-paper-ingest/` | Brings one paper in: the Work (`library.import_works`) and its body (arXiv LaTeX `library.attach_arxiv`, a PDF `library.attach_local_pdf`, or a local LaTeX source with `ingest`), then a user-confirmed note. | "add/ingest this paper", "下载 arxiv ... 加入文献库" |
 | `argelander-read-paper/` | Deep-reads one ingested paper (`reader.read`, or the CLI's markdown `read`): resolves cross-references and citations, separates the paper's claims from cited work, cites evidence with deep links; also reads and writes the user's annotations. | a specifically named paper; the hand-off target of query |
 | `argelander-query-paper-library/` | Answers an open question across the library: ranks works by note first, shows a shortlist, hands each pick to read-paper, synthesizes. | "用我文献库回答 ...", "which of my papers cover X" |
-| `argelander-argument-graph/` | Reads one paper and writes its argument graph (论证图): Toulmin arguments, Native and End arguments, edges, sources; ends with `argument.replace`. | "整理这篇的论证结构", "map the argument of this paper" |
+| `argelander-argument-graph/` | Reads one paper and writes its argument graph (论证图): Toulmin arguments in the shared sci-skills schema (kinds, ranked End arguments), edges, sources; ends with `argument.replace`. | "整理这篇的论证结构", "map the argument of this paper" |
 | `argelander-run-research-scripts/` | Runs the checkers of the bundled research skills (`library`, `proposal`, `progress`, `paper-argument`, `paper`) through the `sci` operations (`sci.run_script`, `sci.run_script_write`) instead of `node <skill-dir>/scripts/…`: which scripts and commands, where they run, what comes back. Not `ads` (use `discovery.search_ads`). | a research skill's "run `scripts/…mjs`" step |
 | `argelander-project-intake/` | Moves a half-finished project in by interview: ADS libraries, Zotero/.bib, loose PDFs, servers, Overleaf or local manuscripts and a TODO file become Works, PDFs, and (Copilot) Plans and Tasks; progress lives in `argelanderspace-intake.md`. | "迁入已有项目", "continue the intake" |
 
@@ -73,12 +73,16 @@ The list of operations is the catalog (`docs/operation-catalog.md` in the reposi
 | `argument.read` | `argelanderspace argument read --work-id <workId>` |
 | `argument.create` | `argelanderspace argument create --json <file\|->` |
 | `argument.update` | `argelanderspace argument update --json <file\|->` |
-| `argument.delete` | `argelanderspace argument delete --work-id <workId> --expected-rev <rev> --id <id>` |
-| `argument.undo_delete` | `argelanderspace argument undo-delete --work-id <workId> --expected-rev <rev> --id <id>` |
-| `argument.add_edge` | `argelanderspace argument add-edge --work-id <workId> --expected-rev <rev> --from <id> --to <id> --role grounds` |
-| `argument.remove_edge` | `argelanderspace argument remove-edge --work-id <workId> --expected-rev <rev> --from <id> --to <id> --role grounds` |
+| `argument.delete` | `argelanderspace argument delete --work-id <workId> --expected-fingerprint <fingerprint> --id <id>` |
+| `argument.undo_delete` | `argelanderspace argument undo-delete --work-id <workId> --expected-fingerprint <fingerprint> --id <id>` |
+| `argument.add_edge` | `argelanderspace argument add-edge --work-id <workId> --expected-fingerprint <fingerprint> --from <id> --to <id> --role grounds` |
+| `argument.remove_edge` | `argelanderspace argument remove-edge --work-id <workId> --expected-fingerprint <fingerprint> --from <id> --to <id> --role grounds` |
 | `argument.replace` | `argelanderspace argument replace --json <file\|->` |
-| `argument.clear` | `argelanderspace argument clear --work-id <workId> --expected-rev <rev>` |
+| `argument.clear` | `argelanderspace argument clear --work-id <workId> --expected-fingerprint <fingerprint>` |
+| `argument.read_reading` | `argelanderspace argument read-reading --work-id <workId>` |
+| `argument.write_reading` | `argelanderspace argument write-reading --json <file\|->` |
+| `argument.check` | `argelanderspace argument check --work-id <workId>` |
+| `argument.read_legacy` | `argelanderspace argument read-legacy --work-id <workId>` |
 | `workspace.open_doc` | `argelanderspace open doc --doc-id <docId> --anchor <anchor>` |
 | `library.open_work` | `argelanderspace open work --ref-id <workId>` |
 | `argument.open` | `argelanderspace open argument-graph --work-id <workId>` |
@@ -109,8 +113,8 @@ These existed before the catalog and keep their behaviour; the guides use them w
 | `argelanderspace show <docId> <floatId>` | one float (figure/table/equation/code/algorithm) as JSON: full latex/caption/body/image + `link` | JSON |
 | `argelanderspace ref <docId> <refIdOrKey>` | one bibliography entry as JSON: metadata + `cited_in` + `link` | JSON |
 | `argelanderspace annot <docId>` | a doc's current annotations as JSONL rows `{id, doc_id, target, context, body, created_at, updated_at, link}` in reading order — read-only; annotations bound to a since-replaced document are hidden (a fixed `note:` on stderr, exit 0), archived ones are never exposed | JSONL |
-| `argelanderspace argument get <workId>` | the Work's whole argument graph as JSON with `rev` | JSON |
-| `argelanderspace argument put <workId> <file\|-> --rev <n> [--replace]` | validate and write the whole graph; `--replace` for a non-empty one (no confirmation card: prefer `argument replace`) | one JSON line |
+| `argelanderspace argument get` | retired: reads no graph; one error line on stderr pointing at `argument read`, exit 1 | stderr only |
+| `argelanderspace argument put` | retired: writes no graph; one error line on stderr pointing at `argument replace`, exit 1 | stderr only |
 | `argelanderspace pdf-path <docId>` | absolute path of a PDF Doc's original file, for agents that read the PDF themselves | one line |
 | `argelanderspace note <workId> [text...]` | set (or print) a work's note | JSON |
 | `argelanderspace label <workId> [--label <color>] [--read <bool>] [--star <bool>] [--tags <list>]` | patch user state, print the result | JSON |

@@ -163,6 +163,9 @@
         "arguments": 6,
         "edges": 7
       },
+      "citations": {
+        "state": "unknown"
+      },
       "baseRev": 5,
       "objectDigest": "graph-digest"
     },
@@ -552,6 +555,9 @@
       "next": {
         "arguments": 6,
         "edges": 7
+      },
+      "citations": {
+        "state": "unknown"
       },
       "objectDigest": "graph-digest"
     },

@@ -2,12 +2,37 @@
 
 状态：已实施并经工程核查（2026-10-12）：数据层与 HTTP 接口、画布、只读视图、手动编辑、Work 合并跟随、CLI（`argument get` / `argument put` / `pdf-path`）、Copilot 工具与整图替换确认卡，以及 `skills/argelander-argument-graph`。用户终验于 2026-10-13 通过，CLI 新命令的冻结面自该日生效。归属取舍见 [ADR 0009](adr/0009-argument-graph-work-owned.md)，数据保护与冻结边界以 [contracts](contracts.md)「论证图」一节为准，本文只写技术机制。
 
-## 共享 schema 的新机制（与旧机制并存，切换见票 05/06）
+## 操作与 CLI 已切换到共享 schema（票 05，2026-11-29）
 
-2026-11-28，sci-skills 对齐票 04 落地：论证图的新存储、读写接口与监视**与下文旧机制并排新增**。**旧机制仍是现行行为**：页面、Copilot 工具、操作目录 `argument` 领域与 CLI `argument get/put` 仍读写下文的 `argument-graphs/`，它们的切换是票 05（操作与 CLI）和票 06（页面），旧接口随 06 删除；在 05 落地之前两套存储**不得同时写同一个 Work**。取舍见 [ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护条文见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三款（落地之日起生效）。
+操作目录的 `argument` 领域（`read`、`create`、`update`、`delete`、`undo_delete`、`add_edge`、`remove_edge`、`replace`、`clear`，及新增的 `read_reading`、`write_reading`、`check`、`read_legacy`；`open` 是导航）、Copilot 的 `argument` 工具和 CLI 的 `argument …` 命令**读写共享 schema 的新存储**（`<dataDir>/argument-library/<引用键文件夹>/`），不再碰旧存储。下文「共享 schema 的新机制」一节描述存储层，再下面的旧机制各节（HTTP、旧 CLI、画布、视图、编辑、Copilot）描述的是**切换前**的行为，其中页面部分仍然现行，其余以本节与 [operation-catalog](operation-catalog.md)「论证图领域」为准。
+
+**中间状态（票 05 落地后、票 06 落地前）。** 页面（论证图视图与手动编辑）仍调用旧 HTTP 接口 `/api/works/:workId/argument-graph` 与旧存储 `argument-graphs/`，所以 **Copilot/CLI 写新存储、页面读旧存储**，两处暂时不一致：页面上看不到 agent 写的图，agent 也读不到页面里手改的旧图（用 `argument read_legacy` 只读查看旧图，不转换）。这是已知的中间状态，不为此改页面（票 06 切换页面并删除旧接口）；两套存储在票 06 前**不要同时写同一个 Work**。页面发布给 Copilot 的上下文（`page.argument`）仍是页面里的旧图，工具说明与提示词说明它是「页面此刻显示的」，读取类动作（`read` 等）一律以新存储为准；页面相关的只读提示（`page.argument` 的大纲、选中的论证）保持不变，所以 `select {id}` 的 id 是页面旧图里的论证 id，由视图自己核对，工具不再拿它去新存储里查。
+
+**参数。** 写操作的参数 `expectedRev` 换成 `expectedFingerprint`：读到的 `argument.json` 的内容指纹（字节的 SHA-256；该 Work 没有文件则读到 `none`，写入时传 `null` 或 `"none"` 等价）。与当前内容不同即 `conflict`（带 `currentFingerprint` 与 `latest` 一页最新内容），零写入。`undo_delete` 的 `expectedFingerprint` 必须是 `delete` 返回的指纹。逐卡操作按共享 schema 的卡片形状：`kind` 六种（`native`/`intro`/`method`/`result`/`discussion`/`end`），id 前缀与 kind 对应（`n-` `i-` `m-` `r-` `d-` `e-`），`grounds` 是 `{text, source?}` 数组，`sources` 与 `cites` 是字符串数组，End 另有 `rank`/`sentence`/`reader`；`create` 也可建图卡（`figure`，id `f-`/`t-`），`update`/`delete`/`add_edge` 对图卡同样适用；`patch` 里把 `rank`/`sentence`/`reader` 设为 `null` 即删去。
+
+**每一次写入都过共享 schema，否则拒绝、零写入。** 纯编辑在 `contracts/src/argument-library-edit.ts`：结果整份文件用上游的校验器（`library check` 同一个）检查，不合则 `invalid`，带 schema 自己的问题清单（路径与句子，最多 50 条，其余计数）。因此缺 Claim 等「未写完的草稿」不能保存（规格 Q22；未写完的留在页面草稿里，是票 06 的事）；新建第一张卡必须同时让文件合 schema（恰有一个 `rank: main` 的 End），单独一张 `result` 卡建不出文件；改「哪个 End 是 main」（先降一个会没有 main，先升一个会有两个）只能用 `replace`，这是逐卡编辑的已知限制。图规则问题（环、无人使用却不是 End、边指向不存在的卡的 `replace`）不拒绝，由 `argument check` 现算。逐卡编辑本身仍拒绝明显无意义的边：不存在的卡（`not_found`）、自环、重复边（`rejected`）。
+
+**`paper.id` 必须是该 Work 的引用键。** 经工作台写入（页面 PUT `/api/works/:workId/argument` 与所有操作）时，`argument.json` 的 `paper.id` 不等于该 Work 的引用键即拒绝、零写入：PUT 答 400 `{detail, expected}`（检查在引用键能否作文件夹名之后、`writeArgumentFile` 之前，`unsafe_key` 仍是 409）；操作答 `rejected`（`replace` 里不写 `paper.id` 由工作台填入引用键与 Work 的标题；写了不一致的才拒绝）。已存在的文件若 `paper.id` 不一致（外部直接写入），逐卡编辑一律拒绝并说明用 `replace` 修（它会填入引用键），`argument check` 把它作为工作台自己的发现显示；读取不拒绝。
+
+**`replace` 与 `clear`。** 该 Work 没有 `argument.json` 时 `replace` 直接写（`clear` 答 `noop`）；有文件时先出 `replace_argument_graph` 确认卡（Copilot 与 CLI 两条路径，卡上写明将被替换的卡片数与边数、新图的数目），批准后核对文件内容指纹仍是卡片所示（卡绑定的是指纹的摘要，`baseRev` 恒为 0），否则 `expired`。**空图不是合法的论证文件**（schema 要求恰有一个 main End），所以 **`clear` 是删除 `argument.json`**：Work 回到「没有图」，`reading.json`、`figures/` 与文件夹保留。卡上还有 `citations`：若该 Work 是论证库成员，写明有几处引用会失效（规格 Q32：动作前告知，不自动修）；成员与引用计数的来源是票 08 的论证库数据层，本票只留接口（`ArgumentOpDeps.citations`），取不到时卡上如实写「未知」。
+
+**新增的操作。** `read_reading` / `write_reading`：读写 Work 的 `reading.json`（Audit Note、参考条目）。写入用与 `argument.json` 同样的并发检查——`reading.json` 字节的内容指纹，与当前不同即 `conflict`；形状按 `ReadingFileSchema`（同 `library check` 的 `checkPaper`），不合即 `invalid`；已存在而读不出或不合形状的 `reading.json` 永不覆盖（`error`）；与现有内容相同的写入不落盘；同一把论证库锁、临时文件加改名（core `writeReadingFile`）。`check`：经票 03 的运行器调随包的 `library check <文件夹>`，把 stderr 的 `error:` 行与 stdout 的 `warning:` 行解析成结构化发现 `{severity, source: "library_check", message, cards}`（`message` 去掉文件夹路径前缀，`cards` 是消息里点名且确实存在的卡片 id），再并入工作台自己的发现（`source: "workbench"`：`paper.id` 与引用键不一致、`native` 卡有入边）；没有 `argument.json` 只有一条工作台发现；没有运行器（宿主没有随包副本）时只返回工作台自己的发现并在 `note` 里说脚本没有运行。注意上游 `library check` 要求同一文件夹里有 `reading.json`，工作台单写 `argument.json` 的 Work 会得到一条 `reading.json: cannot read` 的错误发现，写一份 `reading.json`（至少 `{"paper":{"title":…}}`）即可。检查结果永不落盘。`read_legacy`：旧存储的只读读取（`readLegacyArgumentGraph`），不转换、不改旧文件；Copilot 里按窗口余量把各文字截到放得下，CLI 无窗口，整份给出。
+
+**`argument get` / `argument put` 退役。** 两个命令不再读写任何图：不论给什么参数（含 `--help`），stdout 空、stderr 一行固定文案、exit 1，`pdf-path` 与其他冻结命令不受影响（契约「与 sci-skills 对齐」第二款）。文案（2026-11-29 起冻结，golden 在 `packages/cli/tests/argument.test.ts`）：
+
+```
+error: "argument get" is retired and no longer reads any graph; use "argelanderspace argument read" instead
+error: "argument put" is retired and no longer writes any graph; use "argelanderspace argument replace" instead
+```
+
+**Copilot 工具。** `read` 的头部是 `fingerprint`、`work`、`paper`、`counts{arguments,figures,edges}`、`figures`（至多 100 个，`shows` 截到 300 字符）、`reading` 摘要，其后分批的是卡片与边，续读协议、有界性与截断规则不变（卡片的长文字字段是 `claim`/`warrant`/`backing`/`qualifier`/`rebuttal`/`sentence`/`reader`，`grounds[i].text`/`.source`、`sources[i]` 同样按字符数截，`field` 可取 `grounds.N`、`grounds.N.source`、`sources.N`）；不再有 `audit` 字段（用 `check`）。`guide` 文本按新格式改写（词表、六步法不变，字段、种类、End 的 rank/sentence/reader、指纹、`replace`/`clear` 的语义随之改）。`wrote` 回调（让页面观察在自己写之后降为大纲）去掉：页面显示的是旧图，工具写的是新存储，两者互不影响。视图动作（`open`、`select`、`exit`）不变。
+
+## 共享 schema 的新机制（存储层；操作的切换见上节，页面的切换见票 06）
+
+2026-11-28，sci-skills 对齐票 04 落地：论证图的新存储、读写接口与监视**与下文旧机制并排新增**。**操作与 CLI 已在票 05 切到这里（见上节）；页面仍是旧机制**：页面仍读写下文的 `argument-graphs/`，它的切换是票 06，旧接口随 06 删除；在 06 落地之前两套存储**不得同时写同一个 Work**。取舍见 [ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护条文见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三款（落地之日起生效）。
 
 - **位置**：`<dataDir>/argument-library/<文件夹名>/`，每个 Work 一个文件夹，放 `argument.json`、`reading.json`、`figures/`；库级的 `library.json`、链接清单、`shorts/`、`writing/` 放在同一目录下（票 08 起）。文件夹名由 Work 的**引用键**得出，见下。
-- **`argument.json`**：只有共享 schema 的字段（`version`、`paper`、`arguments`、`figures`、`edges`），**没有 `rev`、没有跳转目标**；`paper.id` 约定为引用键（票 07 取入文献仓时按目标项目重新分配），存取不强制。`reading.json` 是 `read-a-paper` 写的身份、参考文献条目与 Audit Note，工作台本票只读它：`ReadingFileSchema` 对上游没有 JSON Schema 的这份文件按 `library.mjs check`（`checkPaper`）的检查建模，不比它更严（只查 `paper.title`、`paper.year` 为整数、`references[].card|entry|uncited`、`audit[].cards|note`），未知键与 `authors` 等其余字段放过，`check` 通过的文件不会被显示为 invalid；不可用时读接口报 `reading: {state: "invalid"}`，不影响读 `argument.json`。`figures/` 只列出直接位于其中的文件名。
+- **`argument.json`**：只有共享 schema 的字段（`version`、`paper`、`arguments`、`figures`、`edges`），**没有 `rev`、没有跳转目标**；`paper.id` 约定为引用键（票 07 取入文献仓时按目标项目重新分配）：存储层读写不强制，**经工作台写入时必须等于该 Work 的引用键**（票 05，见上节）。`reading.json` 是 `read-a-paper` 写的身份、参考文献条目与 Audit Note，工作台本票只读它：`ReadingFileSchema` 对上游没有 JSON Schema 的这份文件按 `library.mjs check`（`checkPaper`）的检查建模，不比它更严（只查 `paper.title`、`paper.year` 为整数、`references[].card|entry|uncited`、`audit[].cards|note`），未知键与 `authors` 等其余字段放过，`check` 通过的文件不会被显示为 invalid；不可用时读接口报 `reading: {state: "invalid"}`，不影响读 `argument.json`。`figures/` 只列出直接位于其中的文件名。
 - **校验以上游 schema 为唯一来源**：`packages/contracts/src/sci-skills/argument.schema.json` 是 sci-skills 提交 `46f4b76` 的 `skills/build-paper-argument/schema/argument.schema.json` 逐字副本，校验用的是上游自己的 `json-schema.mjs`（同样逐字副本，`library.mjs check` 用的也是它），所以工作台接受的文件在 schema 一步上与 `check` 一致。没有第二份手抄的 zod；`SharedArgumentFile` 等 TypeScript 类型只描述形状。两份副本的 SHA-256 与来源、取新版的做法记在 `sci-skills/UPSTREAM.md`，`contracts/tests/sci-skills-assets.test.ts` 钉住哈希（票 02 落地后再加「与随包副本一致」的测试）。schema 表达不了的图规则（id 唯一、边指向存在的卡片、无环、每张卡通向某个 End、边不重复）**写入时不检查**：环、无人使用却不是 End 的卡片、悬空边都能保存，由论证检查现算（票 05/06），检查结果永不落盘。
 - **写入**（core `argument-library/store.ts`）：先按 schema 校验，不合格 → `invalid`，**零写入**（连文件夹都不建）；再读现有的 `argument.json`：**现有文件读不出、不是 JSON、`version` 大于 1 或不合 schema，写入作为系统错误抛出（500），零写入，不进入指纹比对，也不向写入方交出它的指纹**（写入方不可能读到过这份内容，无论它带 `null` 还是该文件的真实指纹，都不会覆盖它）；文件可用时才比对内容指纹：写入方带上它读到的文件的 SHA-256（字节原样；没有文件则为 `null`），与当前不同 → `conflict`（给出当前指纹，`null` 表示文件已不在），零写入；然后同目录临时文件加改名。写出的文本是 `JSON.stringify(值, null, 2)` 加换行（sci-skills 写出的格式），所以按此格式写出的文件读出再写回逐字节不变；**内容与现有文件完全相同的写入不落盘**（返回 `unchanged`，不触碰字节与修改时间，也不广播），手工排版的文件因此不会被一次「没有改动的保存」重排。同一进程内写入由 server 的论证库锁串行化（解析 Work 的引用键与保存在同一临界区，Work 被合并走则零写入）；跨进程同时写同一张图不支持，不加文件锁（I013 的边界）。
 - **读取与系统错误**：没有 `argument.json`（含没有文件夹或论证库目录）读作「还没有图」，什么都不创建；其余读不出的情况——是目录、无权限、不是 JSON、`version` 大于 1（`future_version`）、不合 schema（`corrupt`，附最多 50 条问题与剩余条数）——都是系统错误，不当作「没有图」，不重置，也不会被后续写入覆盖（写入路径在比对指纹之前先读现有文件，读不出或不可用就以同样的系统错误拒绝，不是靠指纹不符挡住的）。
@@ -18,7 +43,7 @@
 - **磁盘监视**（`watch.ts`）：新增一个子指纹，按引用键给出每个论文文件夹的 `argument.json`、`reading.json` 的 `mtimeNs:size` 与 `figures/` 里各文件的名字加戳；回调带解码后的引用键（排序）。库自己的条目（`library.json`、`shorts/`、`writing/`）、临时文件与写法不规范的文件夹名不触发；旧的 `argument-graphs/` 子指纹照旧。`proposals/`、`papers/` 的监视是后续票。
 - **出处解析**（contracts `argument-source.ts`，纯函数）：`resolveArgumentSource(text, ir)` 把 `Sect. 3.2`、`Section 3`、`§3.2`、`Appendix A`、`Fig. 4`、`Figs. 4 and 5`、`Fig. 4a`、`Table 2`、`Table II`、`Eq. (7)`、`Eq. (A3)` 一类字符串对着主 Doc 的 IR 解析成 `{kind, anchor, number}`（`anchor` 是 IR 的节/块 id，即 `Workspace.openDoc(docId, anchor)` 要的）；字符串里有多处只解析第一处；面板字母（`4a`、`4(b)`）在 Doc 没有按该字母编号时忽略；解析不出（不是位置、Doc 没有这个编号、没有编号的 PDF Doc）返回 `null`，页面只显示文字、不报错。按阅读顺序第一个同种同号的位置生效。卡片 id、判定、文件路径一类的出处不是文献里的位置，同样返回 `null`，由调用方另行处理。结果不保存。
 - **代码**：contracts `argument-library.ts`、`argument-source.ts`、`sci-skills/`；core `argument-library/{folder-name,store}.ts`；server `argument-library-actions.ts`、`app.ts` 的 `/argument` 路由、`watch.ts`、`server.ts` 的外部写入广播。
-- **本票不做**：操作、Copilot 工具与 CLI（票 05）；页面与手动编辑、论证检查、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07）；论证库成员与 `library.json`（票 08）。
+- **本票（04）不做**：操作、Copilot 工具与 CLI（票 05，已落地，见上节）；页面与手动编辑、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07）；论证库成员与 `library.json`（票 08）。
 
 ## 存储
 
@@ -68,6 +93,8 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 - 「覆盖非空图须带替换标志」等确认流程属于 CLI/Copilot/页面各自的实现，这两个接口只做整图替换。
 
 ## CLI（`packages/cli/src/argument.ts`）
+
+> **2026-11-29（票 05）**：`argument get` / `argument put` 已退役（见上文「操作与 CLI 已切换」），下面对它们的描述是切换前的行为，留作历史；`pdf-path` 与「消息措辞」一节关于单行报错的约定仍然现行。
 
 外部 agent（Claude Code）读写论证图与取得 PDF 原件路径。CLI 直读直写磁盘，不依赖 server；与页面、HTTP 共用 `ArgumentGraphSchema`（含结构规则）与 core `loadArgumentGraph` / `replaceArgumentGraph`（rev 乐观检查、同目录 tmp＋rename 原子写）。读命令真只读：不建目录、不写文件。目标 Work 不在库中（含被合并掉的 Work，其遗留图文件不展示）一律按未知 Work 报错并给候选，沿用 `note` 的形态。
 

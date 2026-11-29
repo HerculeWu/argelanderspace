@@ -347,6 +347,9 @@ describe("operation catalog (ADR 0015)", () => {
     expect(entries.map((op) => op.name)).toEqual([
       "open",
       "read",
+      "read_reading",
+      "read_legacy",
+      "check",
       "create",
       "update",
       "delete",
@@ -355,6 +358,7 @@ describe("operation catalog (ADR 0015)", () => {
       "remove_edge",
       "replace",
       "clear",
+      "write_reading",
     ]);
     // the Copilot actions that are not business operations stay out
     for (const out of ["select", "exit", "guide"])
@@ -385,7 +389,7 @@ describe("operation catalog (ADR 0015)", () => {
       parseCatalogCall("argument", {
         action: "add_edge",
         workId: "w",
-        expectedRev: 3,
+        expectedFingerprint: "abc",
         from: "a",
         to: "b",
         role: "grounds",
@@ -393,7 +397,7 @@ describe("operation catalog (ADR 0015)", () => {
     ).toMatchObject({
       match: true,
       success: true,
-      params: { workId: "w", expectedRev: 3, role: "grounds" },
+      params: { workId: "w", expectedFingerprint: "abc", role: "grounds" },
     });
     expect(parseCatalogCall("argument", { action: "read", workId: "w", extra: 1 })).toMatchObject({
       match: true,
@@ -408,7 +412,7 @@ describe("operation catalog (ADR 0015)", () => {
     const by = (name: string) => entry(`argument.${name}`);
     expect(operationOptions(by("add_edge")).map((o) => [o.flag, o.kind])).toEqual([
       ["--work-id", "string"],
-      ["--expected-rev", "integer"],
+      ["--expected-fingerprint", "string"],
       ["--from", "string"],
       ["--to", "string"],
       ["--role", "enum"],

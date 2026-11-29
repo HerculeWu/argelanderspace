@@ -458,6 +458,9 @@ export function createServer(opts: ServerOptions): RunningServer {
           });
         }
       }
+      // A pending Copilot replace/clear card may no longer match the file it showed (an outside tool or a hand edit
+      // wrote it; click time stays the authority).
+      if (keys.length > 0) void copilot.revalidate("argument").catch(() => {});
     },
     // Stage 10: writer manuscripts/templates re-broadcast as writer.changed;
     // a templates-dir change carries cause:"template" without an id. The

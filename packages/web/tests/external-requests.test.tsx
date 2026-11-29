@@ -223,7 +223,7 @@ const argumentRequest = (mode: "replace" | "clear", over: Partial<ExternalReques
     id: "00000000-0000-4000-8000-0000000000a1", runId: "00000000-0000-4000-8000-0000000000a1", toolCallId: "external", action: "replace_argument_graph",
     object: { kind: "work", id: "doi:10.1000/w1", workId: "doi:10.1000/w1" }, label: "Work number 1", mode,
     current: { arguments: 12, edges: 9 }, next: mode === "clear" ? { arguments: 0, edges: 0 } : { arguments: 3, edges: 2 },
-    baseRev: 4, objectDigest: "d".repeat(64),
+    citations: { state: "not_member" }, baseRev: 4, objectDigest: "d".repeat(64),
   },
   ...over,
 });

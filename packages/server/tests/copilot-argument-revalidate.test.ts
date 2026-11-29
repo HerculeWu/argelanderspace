@@ -1,7 +1,7 @@
 /**
  * A pending replace/clear card ends by itself when the argument graph it showed is changed from outside the Copilot
- * (argument graph ticket 09, review round A): the file watcher (the CLI's `argument put`, a hand edit) and a Work merge
- * announce `argument-graph.changed`, and each also rechecks the pending cards, as plans and the Writer do. The click
+ * (argument graph ticket 09, review round A; the shared schema, sci-skills alignment ticket 05): the file watcher (a hand edit,
+ * an outside tool) and a Work leaving the library announce the change, and each also rechecks the pending cards, as plans and the Writer do. The click
  * still decides (that is tested with the card); these tests are about the card going stale without anyone clicking.
  * Real server (watcher, routes, Copilot host), scripted provider, temporary data directory.
  */
@@ -14,11 +14,11 @@ import {
   type PageContext,
 } from "@argelanderspace/contracts";
 import {
-  argumentGraphPath,
+  argumentFolderPath,
   emptyWork,
   LibraryStore,
   libraryPaths,
-  replaceArgumentGraph,
+  writeArgumentFile,
 } from "@argelanderspace/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ProviderSettings } from "../src/providers.js";
@@ -37,30 +37,44 @@ let base: string;
 let originalEnv: NodeJS.ProcessEnv;
 let model: ScriptedModel;
 
-const argument = (id: string) => ({
+const argument = (id: string, kind: string, extra: object = {}) => ({
   id,
+  kind,
   title: `Title ${id}`,
   claim: `Claim ${id}`,
-  grounds: `Grounds ${id}`,
+  grounds: [{ text: `Grounds ${id}`, source: "Section 1" }],
   warrant: `Warrant ${id}`,
   backing: "",
   qualifier: "",
   rebuttal: "",
   warrant_implicit: false,
-  kind: "normal" as const,
   sources: [],
+  cites: [],
+  ...extra,
 });
+const KEYS: Record<string, string> = { [A]: "a2001", [C]: "c2001" };
+/** The Work's argument file in the shared schema; the fingerprint a writer would present back. */
 function putGraph(workId: string) {
-  const out = replaceArgumentGraph(dataDir, {
-    version: 1,
-    rev: 0,
-    work_id: workId,
-    arguments: [argument("a1"), argument("a2")],
-    edges: [],
-  });
+  const out = writeArgumentFile(
+    dataDir,
+    KEYS[workId] as string,
+    {
+      version: 1,
+      paper: { id: KEYS[workId], title: "A paper" },
+      arguments: [
+        argument("r-a1", "result"),
+        argument("e-a2", "end", { rank: "main", sentence: "S.", reader: "R." }),
+      ],
+      figures: [],
+      edges: [{ from: "r-a1", to: "e-a2", role: "grounds" }],
+    },
+    null
+  );
   if (!("saved" in out)) throw new Error("fixture");
   return out.saved;
 }
+const fileOf = (workId: string) =>
+  join(argumentFolderPath(dataDir, KEYS[workId] as string), "argument.json");
 
 beforeEach(async () => {
   originalEnv = process.env;
@@ -106,8 +120,10 @@ const copilot = (path: string, method = "GET", body?: unknown) =>
   });
 
 /** A conversation whose model asks to clear the Work's graph; resolves when the card is shown. */
-async function cardOn(workId: string, rev: number) {
-  model.script.push(() => ({ call: { action: "clear", workId, expectedRev: rev } }));
+async function cardOn(workId: string, fingerprint: string) {
+  model.script.push(() => ({
+    call: { action: "clear", workId, expectedFingerprint: fingerprint },
+  }));
   const view: PageContext = {
     version: 1,
     viewId: randomUUID(),
@@ -148,11 +164,11 @@ async function cardOn(workId: string, rev: number) {
 
 test("a hand edit or CLI write that the watcher notices ends the pending card without a click", async () => {
   const stored = putGraph(A);
-  const { snapshot } = await cardOn(A, stored.rev);
-  // the same rev, other content: only the content digest can tell
-  const edited = JSON.parse(readFileSync(argumentGraphPath(dataDir, A), "utf8"));
+  const { snapshot } = await cardOn(A, stored.fingerprint);
+  // the content changed under the same fingerprint the card showed: only the file's own content can tell
+  const edited = JSON.parse(readFileSync(fileOf(A), "utf8"));
   edited.arguments[0].claim = "edited from outside";
-  writeFileSync(argumentGraphPath(dataDir, A), JSON.stringify(edited, null, 2));
+  writeFileSync(fileOf(A), JSON.stringify(edited, null, 2));
   await vi.waitFor(async () => expect((await snapshot()).confirmations).toEqual([]), {
     timeout: 4000,
   });
@@ -161,12 +177,12 @@ test("a hand edit or CLI write that the watcher notices ends the pending card wi
     "expired",
   ]);
   // nothing was cleared
-  expect(JSON.parse(readFileSync(argumentGraphPath(dataDir, A), "utf8")).arguments).toHaveLength(2);
+  expect(JSON.parse(readFileSync(fileOf(A), "utf8")).arguments).toHaveLength(2);
 });
 
 test("a Work merge that takes the Work away announces the graph and ends its pending card", async () => {
   const stored = putGraph(C);
-  const { snapshot } = await cardOn(C, stored.rev);
+  const { snapshot } = await cardOn(C, stored.fingerprint);
   const merged = await fetch(`${base}/api/library/works`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

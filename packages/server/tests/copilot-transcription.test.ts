@@ -424,7 +424,8 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Release-0.2 ticket 09 added search_ads (the action, the `fields` parameter, the description paragraph, one prompt sentence): measured 81053 at HEAD -> 81949 (+896 B).
   // Sci-skills-alignment ticket 10 added the subsession tool (description, parameter schema) and one prompt paragraph: measured 81949 -> 83308 (+1359 B).
   // Its repair round: the description says an unfinished sub-session's result lists the writes it made: +114 B. Measured 83422.
-  expect(footprint).toBeLessThan(83_422 + 300);
+  // Sci-skills-alignment ticket 05 moved the argument tool to the shared schema (fingerprint parameter, card fields, the read_reading / write_reading / check / read_legacy actions, the reworded page.argument sentence, and the CLI-commands sentence without the retired argument get / put): +574 B. Measured 83996.
+  expect(footprint).toBeLessThan(83_996 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 

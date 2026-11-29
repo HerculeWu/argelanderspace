@@ -28,7 +28,7 @@ export interface ModelReport {
 }
 
 const TOP =
-  /^Part of the graph is NOT read yet: call read again with (.+?)(?: \((?:the edges|the arguments) are complete: [^)]*\))?, until batch and edgesBatch both say complete before you rely on the whole\./;
+  /^Part of the file is NOT read yet: call read again with (.+?)(?: \((?:the edges|the cards) are complete: [^)]*\))?, until batch and edgesBatch both say complete before you rely on the whole\./;
 const FIELD_MORE =
   /^Part of this text is NOT read yet: call read again with the same ids, the same field and offset = (\d+)\. /;
 
@@ -168,34 +168,53 @@ export async function walk(
       const target = (result.arguments as Loose[]).find((a) => a.id === first.id) as Loose;
       if (!target || result.arguments.length !== 1) bad("the cut argument is not alone");
       if (!/batch\.clipped/.test(note)) bad("clipped without a note that points at batch.clipped");
-      if (/The whole graph\.|, whole\./.test(note)) bad("a cut result claims to be whole");
+      if (/The whole file\.|, whole\./.test(note)) bad("a cut result claims to be whole");
       if (target && !cutDone.has(first.id)) {
         cutDone.add(first.id);
-        for (const clip of clipped.filter((c) => c.field !== "sources")) {
+        const isList = (c: Loose) => c.field === "sources" || c.field === "grounds";
+        for (const clip of clipped.filter((c) => !isList(c))) {
           const src = /^sources\.(\d+)$/.exec(clip.field);
-          const index = src ? Number(src[1]) : -1;
-          const shownText = (src ? target.sources[index].text : target[clip.field]) as string;
+          const gr = /^grounds\.(\d+)(\.source)?$/.exec(clip.field);
+          const shownText = (
+            src
+              ? target.sources[Number(src[1])]
+              : gr
+                ? target.grounds[Number(gr[1])][gr[2] ? "source" : "text"]
+                : target[clip.field]
+          ) as string;
           if (shownText.length !== clip.shown)
             bad(`clip shown ${clip.shown} but ${shownText.length} delivered`);
-          // the page spells a source text `sources.N.text`: the tool takes it as well; the model uses it for odd N
-          const name = src && index % 2 === 1 ? `sources.${index}.text` : clip.field;
+          // the text of a Grounds item is `grounds.N` or `grounds.N.text`: the tool takes both; the model uses the long one for odd N
+          const name =
+            gr && !gr[2] && Number(gr[1]) % 2 === 1 ? `grounds.${gr[1]}.text` : clip.field;
           const rest = await readField(clip.id, name, clip.shown);
           if (!rest) return finish(rep, argsAt, edgesAt);
           fresh += rest.text.length;
           const full = shownText + rest.text;
           if (full.length !== clip.chars)
             bad(`${clip.field} reread to ${full.length}, clip says ${clip.chars}`);
-          if (src) target.sources[index] = { ...target.sources[index], text: full };
+          if (src) target.sources[Number(src[1])] = full;
+          else if (gr) target.grounds[Number(gr[1])][gr[2] ? "source" : "text"] = full;
           else target[clip.field] = full;
         }
-        const left = clipped.find((c) => c.field === "sources");
-        if (left) {
-          if (target.sources.length !== left.shown) bad("sources delivered differ from clip.shown");
+        for (const left of clipped.filter(isList)) {
+          const list = target[left.field] as Loose[];
+          if (list.length !== left.shown) bad(`${left.field} delivered differ from clip.shown`);
           for (let n = left.shown; n < left.chars; n++) {
-            const got = await readField(left.id, `sources.${n}`, 0);
-            if (!got) return finish(rep, argsAt, edgesAt);
-            fresh += got.text.length + 1;
-            target.sources.push({ text: got.text, ...(got.target ? { target: got.target } : {}) });
+            if (left.field === "sources") {
+              const got = await readField(left.id, `sources.${n}`, 0);
+              if (!got) return finish(rep, argsAt, edgesAt);
+              fresh += got.text.length + 1;
+              list.push(got.text as never);
+            } else {
+              // every Grounds item of these graphs names a source
+              const text = await readField(left.id, `grounds.${n}`, 0);
+              if (!text) return finish(rep, argsAt, edgesAt);
+              const source = await readField(left.id, `grounds.${n}.source`, 0);
+              if (!source) return finish(rep, argsAt, edgesAt);
+              fresh += text.text.length + source.text.length + 1;
+              list.push({ text: text.text, source: source.text });
+            }
           }
         }
       }
@@ -213,14 +232,14 @@ export async function walk(
       if (
         !hasCut &&
         first &&
-        !/^(The whole graph\.|These arguments, and every edge that touches them, whole\.)/.test(
+        !/^(The whole file\.|These cards, and every edge that touches them, whole\.|This Work has no argument file\.)/.test(
           note
         )
       )
         bad(`first complete note: ${note.slice(0, 120)}`);
       if (!hasCut && !first && !note.startsWith("This was the last part: nothing remains unread."))
         bad(`last-part note: ${note.slice(0, 120)}`);
-      if (!first && /The whole graph\./.test(note)) bad("a later part claims the whole graph");
+      if (!first && /The whole file\./.test(note)) bad("a later part claims the whole graph");
       break;
     }
     if (!m) {

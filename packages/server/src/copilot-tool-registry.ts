@@ -87,8 +87,6 @@ export interface RunToolDeps {
   taskUndo: TaskUndoRegistry;
   taskDeleted: NonNullable<PlanToolContext["taskDeleted"]>;
   sourceCoverage: NonNullable<TextToolContext["sourceCoverage"]>;
-  /** The model wrote this revision of an argument graph (it learns it from the tool result). */
-  wrote(workId: string, rev: number): void;
   /** The conversation's standing "allow for this session", read-only: only a real click sets it (`decide`). */
   fileAllow(kind: FileToolAllowClass): boolean;
   fileLifecycle: NonNullable<FileToolsContext["lifecycle"]>;
@@ -276,8 +274,6 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
       argument: workbench.argument as NonNullable<Workbench["argument"]>,
       viewAction: (action) => deps.viewAction(action),
       budget: deps.budget,
-      // The model learns what it wrote from the tool result: the page showing that revision is an outline.
-      wrote: deps.wrote,
     }),
     create: (context) => one(ARGUMENT_TOOL_NAME, createArgumentTool(context)),
   } satisfies ToolEntry<Parameters<typeof createArgumentTool>[0]>,

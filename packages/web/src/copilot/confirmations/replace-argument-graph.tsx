@@ -15,6 +15,8 @@ function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirma
     <h3 data-ui="copilot-confirmation-title">{t(clearing ? "copilot.confirmation.clearArgument" : "copilot.confirmation.replaceArgument")}</h3>
     <p data-ui="copilot-confirmation-work">{card.label}</p>
     <p data-ui="copilot-confirmation-scope">{t(clearing ? "copilot.confirmation.clearArgumentScope" : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextEdges: card.next.edges })}</p>
+    {card.citations.state === "member" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsMember", { count: card.citations.broken })}</p>}
+    {card.citations.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
   </>;
 }
 

@@ -111,6 +111,7 @@ describe("reading", () => {
       folder: KEY,
       argument: null,
       reading: { state: "absent" },
+      readingFingerprint: null,
       figures: [],
     });
     expect(existsSync(argumentLibraryDir(dataDir))).toBe(false);

@@ -41,7 +41,7 @@ argelanderspace agent-plugin        print the Claude Code Agent plugin's path an
 ```
 
 plus the reading commands (`search`, `list`, `read`, `show`, `ref`, `annot`,
-`pdf-path`), `note`, `label` and `argument get|put` described under **Agent
+`pdf-path`), `note`, `label` and `argument get|put` (retired, one fixed error line) described under **Agent
 integration**.
 
 Since 0.2 every operation the Copilot has for the Library, reading, annotation,

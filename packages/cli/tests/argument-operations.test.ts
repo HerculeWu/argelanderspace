@@ -1,16 +1,17 @@
 /**
- * `argelanderspace argument read|create|update|delete|undo-delete|add-edge|remove-edge|replace|clear` (release-0.2
- * ticket 08): the real `bin.js` as a child process. The catalog commands share the `argument` group with the frozen
- * `argument get` / `argument put`, whose help is pinned here byte for byte (their behaviour is `argument.test.ts`'s
- * golden). Covers the two paths (no workbench: in this process; a running workbench: its route) and the user's card on a
- * replace or clear of a graph that has arguments - approved (0), denied (3), no workbench (1, nothing written).
+ * `argelanderspace argument read|create|update|delete|undo-delete|add-edge|remove-edge|replace|clear|read-reading|
+ * write-reading|check|read-legacy` (release-0.2 ticket 08; the shared schema, sci-skills alignment ticket 05): the real
+ * `bin.js` as a child process. The catalog commands share the `argument` group with the retired `argument get` /
+ * `argument put` (their one-line answer is `argument.test.ts`'s golden). Covers the two paths (no workbench: in this
+ * process; a running workbench: its route) and the user's card on a replace or clear of a Work that has a graph -
+ * approved (0), denied (3), no workbench (1, nothing written).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { argumentGraphPath } from "@argelanderspace/core";
+import { argumentFolderPath } from "@argelanderspace/core";
 import { resolveGlobalDirsLeniently } from "@argelanderspace/infra";
 import {
   createServer,
@@ -66,7 +67,10 @@ function setup() {
     });
   const file = () => {
     try {
-      return readFileSync(argumentGraphPath(dataDir, WORK), "utf8");
+      return readFileSync(
+        join(argumentFolderPath(dataDir, "huisjes2025"), "argument.json"),
+        "utf8"
+      );
     } catch {
       return "";
     }
@@ -108,60 +112,52 @@ async function startWorkbench(dataDir: string) {
   return { waitForCard, decide, close: () => srv.close() };
 }
 
-const draft = (title: string) => ({
-  title,
-  claim: `claim of ${title}`,
-  grounds: "g",
-  warrant: "w",
+const card = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  kind: id.startsWith("e-") ? "end" : "result",
+  title: `title of ${id}`,
+  claim: `claim of ${id}`,
+  grounds: [{ text: `grounds of ${id}`, source: "Section 1" }],
+  warrant: `warrant of ${id}`,
+  warrant_implicit: false,
+  backing: "",
+  qualifier: "",
+  rebuttal: "",
+  sources: [],
+  cites: [],
+  ...(id.startsWith("e-")
+    ? { rank: "main", sentence: `line of ${id}`, reader: `reader of ${id}` }
+    : {}),
+  ...extra,
 });
+const draft = (id: string) => {
+  const { id: _id, ...rest } = card(id);
+  return rest;
+};
+/** Result cards `r-<ids>` each feeding the next, and the main End `e-top`. */
 const body = (...ids: string[]) => ({
-  arguments: ids.map((id) => ({ id, ...draft(id) })),
-  edges: ids.slice(1).map((id, i) => ({ from: id, to: ids[i], role: "grounds" })),
+  arguments: [...ids.map((id) => card(`r-${id}`)), card("e-top")],
+  edges: [...ids.map((id) => `r-${id}`), "e-top"]
+    .slice(1)
+    .map((to, i) => ({ from: `r-${ids[i]}`, to, role: "grounds" })),
 });
+const fingerprintOf = (stdout: string) => JSON.parse(stdout).fingerprint as string;
 
-const FROZEN_GET_HELP = `Usage: argelanderspace argument get [options] <workId>
-
-Print the work's whole argument graph as JSON (version 1, with rev); a work
-without a graph prints the empty graph at rev 0.
-
-Arguments:
-  workId            library work id (see \`search\`)
-
-Options:
-  --data-dir <dir>  data directory (default ./literatures, or data_dir in
-                    config.toml)
-  -h, --help        display help for command
-`;
-const FROZEN_PUT_HELP = `Usage: argelanderspace argument put [options] <workId> <file>
-
-Replace the work's whole argument graph from a JSON file ("-" reads stdin).
---rev must be the rev \`argument get\` printed; a work that already has arguments
-also needs --replace. The file's own rev is ignored; its work_id may be left out
-but must match if present. On success prints {work_id, rev, link}.
-
-Arguments:
-  workId            library work id (see \`search\`)
-  file              JSON file with the whole graph, or "-" for stdin
-
-Options:
-  --data-dir <dir>  data directory (default ./literatures, or data_dir in
-                    config.toml)
-  --rev <n>         the rev of the graph you read (0 when the work has none);
-                    required
-  --replace         allow replacing a graph that already has arguments
-  -h, --help        display help for command
-`;
-
-test("the group gains the catalog commands next to get and put, whose help is byte for byte as before", () => {
+test("the group lists the catalog commands next to the retired get and put", () => {
   const { cli } = setup();
   const group = cli(["argument", "--help"]);
   expect(group.status).toBe(0);
   const commands = group.stdout.slice(group.stdout.indexOf("Commands:"));
-  const listed = [...commands.matchAll(/^ {2}([a-z-]+)(?: \[options\])?/gm)].map((m) => m[1]);
+  const listed = [...commands.matchAll(/^ {2}([a-z-]+)(?: \[options\]| \[args\.\.\.\])?/gm)].map(
+    (m) => m[1]
+  );
   expect(listed).toEqual([
     "get",
     "put",
     "read",
+    "read-reading",
+    "read-legacy",
+    "check",
     "create",
     "update",
     "delete",
@@ -170,146 +166,166 @@ test("the group gains the catalog commands next to get and put, whose help is by
     "remove-edge",
     "replace",
     "clear",
+    "write-reading",
     "help",
   ]);
-  expect(cli(["argument", "get", "--help"]).stdout).toBe(FROZEN_GET_HELP);
-  expect(cli(["argument", "put", "--help"]).stdout).toBe(FROZEN_PUT_HELP);
   // object parameters are options that take JSON text (ticket 07), and --json still takes the whole object
   const create = cli(["argument", "create", "--help"]).stdout;
   expect(create).toContain("--work-id <string>");
-  expect(create).toContain("--expected-rev <integer>");
+  expect(create).toContain("--expected-fingerprint <string>");
   expect(create).toContain("--argument <json>");
+  expect(create).toContain("--figure <json>");
   expect(create).toContain("--json <file|->");
+  // the retired commands answer one line whatever they are asked, `--help` included
+  expect(cli(["argument", "get", "--help"]).stderr).toMatch(/^error: "argument get" is retired/);
 });
 
-test("without a workbench: create, read, update, edges and delete run in this process and agree with the frozen `argument get`", () => {
+test("without a workbench: replace, create, read, update, edges and delete run in this process; the fingerprint chains", () => {
   const { cli, json, file } = setup();
+  const first = cli([
+    "argument",
+    "replace",
+    "--json",
+    json({ workId: WORK, expectedFingerprint: null, graph: body("a", "b") }),
+  ]);
+  expect(first.status).toBe(0);
+  const fp1 = fingerprintOf(first.stdout);
+  expect(JSON.parse(first.stdout)).toEqual({
+    ok: true,
+    status: "ok",
+    fingerprint: fp1,
+    counts: { arguments: 3, figures: 0, edges: 2 },
+  });
   const created = cli([
     "argument",
     "create",
     "--json",
-    json({ workId: WORK, expectedRev: 0, id: "a", argument: draft("A") }),
+    json({ workId: WORK, expectedFingerprint: fp1, id: "r-c", argument: draft("r-c") }),
   ]);
   expect(created.status).toBe(0);
-  expect(JSON.parse(created.stdout)).toEqual({
+  expect(JSON.parse(created.stdout)).toMatchObject({
     ok: true,
-    status: "ok",
-    rev: 1,
-    counts: { arguments: 1, edges: 0 },
-    id: "a",
+    id: "r-c",
+    counts: { arguments: 4 },
   });
-  expect(
-    JSON.parse(
-      cli([
-        "argument",
-        "create",
-        "--json",
-        json({ workId: WORK, expectedRev: 1, id: "b", argument: draft("B") }),
-      ]).stdout
-    ).rev
-  ).toBe(2);
+  const fp2 = fingerprintOf(created.stdout);
   const edge = cli([
     "argument",
     "add-edge",
     "--work-id",
     WORK,
-    "--expected-rev",
-    "2",
+    "--expected-fingerprint",
+    fp2,
     "--from",
-    "a",
+    "r-c",
     "--to",
-    "b",
+    "r-a",
     "--role",
-    "grounds",
+    "warrant",
   ]);
-  expect(JSON.parse(edge.stdout)).toMatchObject({
-    ok: true,
-    rev: 3,
-    counts: { arguments: 2, edges: 1 },
-  });
-  expect(
-    JSON.parse(
-      cli([
-        "argument",
-        "update",
-        "--json",
-        json({ workId: WORK, expectedRev: 3, id: "a", patch: { claim: "new" } }),
-      ]).stdout
-    )
-  ).toMatchObject({ ok: true, rev: 4 });
+  expect(JSON.parse(edge.stdout)).toMatchObject({ ok: true, counts: { arguments: 4, edges: 3 } });
+  const fp3 = fingerprintOf(edge.stdout);
+  const updated = cli([
+    "argument",
+    "update",
+    "--json",
+    json({ workId: WORK, expectedFingerprint: fp3, id: "r-a", patch: { claim: "new" } }),
+  ]);
+  expect(JSON.parse(updated.stdout)).toMatchObject({ ok: true });
+  const fp4 = fingerprintOf(updated.stdout);
   const read = cli(["argument", "read", "--work-id", WORK]);
   expect(read.status).toBe(0);
   const answer = JSON.parse(read.stdout);
-  expect(answer).toMatchObject({ ok: true, rev: 4, counts: { arguments: 2, edges: 1 } });
-  // the frozen command reads what the catalog wrote
-  const got = cli(["argument", "get", WORK]);
-  expect(got.status).toBe(0);
-  const stored = JSON.parse(got.stdout);
-  expect(stored.rev).toBe(4);
-  expect(stored.arguments.map((a: { id: string; claim: string }) => [a.id, a.claim])).toEqual([
-    ["a", "new"],
-    ["b", "claim of B"],
-  ]);
-  expect(Object.keys(stored)).toEqual(["version", "rev", "work_id", "arguments", "edges"]);
+  expect(answer).toMatchObject({
+    ok: true,
+    fingerprint: fp4,
+    counts: { arguments: 4, figures: 0, edges: 3 },
+  });
+  expect(answer.arguments.find((a: { id: string }) => a.id === "r-a").claim).toBe("new");
   const removed = cli([
     "argument",
     "remove-edge",
     "--work-id",
     WORK,
-    "--expected-rev",
-    "4",
+    "--expected-fingerprint",
+    fp4,
     "--from",
-    "a",
+    "r-c",
     "--to",
-    "b",
+    "r-a",
     "--role",
-    "grounds",
+    "warrant",
   ]);
-  expect(JSON.parse(removed.stdout)).toMatchObject({
-    ok: true,
-    rev: 5,
-    counts: { arguments: 2, edges: 0 },
-  });
+  expect(JSON.parse(removed.stdout)).toMatchObject({ ok: true, counts: { edges: 2 } });
   const deleted = cli([
     "argument",
     "delete",
     "--work-id",
     WORK,
-    "--expected-rev",
-    "5",
+    "--expected-fingerprint",
+    fingerprintOf(removed.stdout),
     "--id",
-    "b",
+    "r-c",
   ]);
-  expect(JSON.parse(deleted.stdout)).toMatchObject({ ok: true, rev: 6, removed: { id: "b" } });
-  // and the frozen put still replaces a graph the catalog wrote
-  const file2 = json(body("p"));
-  const put = cli(["argument", "put", WORK, file2, "--rev", "6", "--replace"]);
-  expect(put.status).toBe(0);
-  expect(JSON.parse(put.stdout)).toMatchObject({ work_id: WORK, rev: 7 });
-  expect(JSON.parse(file()).arguments.map((a: { id: string }) => a.id)).toEqual(["p"]);
+  expect(JSON.parse(deleted.stdout)).toMatchObject({ ok: true, removed: { id: "r-c" } });
+  expect(JSON.parse(file()).arguments.map((a: { id: string }) => a.id)).toEqual([
+    "r-a",
+    "r-b",
+    "e-top",
+  ]);
+  // the file is the schema's, with the Work's cite key as paper.id
+  expect(JSON.parse(file())).toMatchObject({ version: 1, paper: { id: "huisjes2025" } });
 });
 
-test("a stale rev is exit 1 with the latest graph, a bad parameter is exit 2, and neither writes", () => {
+test("a stale fingerprint is exit 1 with the latest file, a file that does not fit the schema is exit 1 with the problems, a bad parameter is exit 2, and none writes", () => {
   const { cli, json, file } = setup();
-  cli([
+  const first = cli([
     "argument",
-    "create",
+    "replace",
     "--json",
-    json({ workId: WORK, expectedRev: 0, id: "a", argument: draft("A") }),
+    json({ workId: WORK, expectedFingerprint: null, graph: body("a") }),
   ]);
   const before = file();
   const stale = cli([
     "argument",
     "update",
     "--json",
-    json({ workId: WORK, expectedRev: 0, id: "a", patch: { claim: "x" } }),
+    json({ workId: WORK, expectedFingerprint: null, id: "r-a", patch: { claim: "x" } }),
   ]);
   expect(stale.status).toBe(1);
   const conflict = JSON.parse(stale.stdout);
-  expect(conflict).toMatchObject({ ok: false, status: "conflict", currentRev: 1 });
-  expect(conflict.latest.arguments[0].id).toBe("a");
+  expect(conflict).toMatchObject({
+    ok: false,
+    status: "conflict",
+    currentFingerprint: fingerprintOf(first.stdout),
+  });
+  expect(conflict.latest.arguments[0].id).toBe("r-a");
   expect(file()).toBe(before);
-  const bad = cli(["argument", "delete", "--work-id", WORK, "--expected-rev", "x", "--id", "a"]);
+  const invalid = cli([
+    "argument",
+    "update",
+    "--json",
+    json({
+      workId: WORK,
+      expectedFingerprint: fingerprintOf(first.stdout),
+      id: "r-a",
+      patch: { claim: "" },
+    }),
+  ]);
+  expect(invalid.status).toBe(1);
+  expect(JSON.parse(invalid.stdout)).toMatchObject({ ok: false, status: "invalid" });
+  const wrongPaper = cli([
+    "argument",
+    "replace",
+    "--json",
+    json({
+      workId: WORK,
+      expectedFingerprint: fingerprintOf(first.stdout),
+      graph: { ...body("z"), paper: { id: "not-the-key", title: "T" } },
+    }),
+  ]);
+  expect(JSON.parse(wrongPaper.stdout)).toMatchObject({ ok: false });
+  const bad = cli(["argument", "delete", "--work-id", WORK, "--expected-fingerprint", "x"]); // no --id
   expect(bad.status).toBe(2);
   expect(JSON.parse(bad.stdout)).toMatchObject({ ok: false, status: "unsupported" });
   const mixed = cli(["argument", "delete", "--work-id", WORK, "--json", json({})]);
@@ -320,24 +336,25 @@ test("a stale rev is exit 1 with the latest graph, a bad parameter is exit 2, an
   expect(file()).toBe(before);
 });
 
-test("replace into a graph without arguments needs no card; with arguments and no workbench it is refused and nothing is written", () => {
+test("replace into a Work without a graph needs no card; with a graph and no workbench it is refused and nothing is written", () => {
   const { cli, json, file } = setup();
   const first = cli([
     "argument",
     "replace",
     "--json",
-    json({ workId: WORK, expectedRev: 0, graph: body("a", "b") }),
+    json({ workId: WORK, expectedFingerprint: null, graph: body("a", "b") }),
   ]);
   expect(first.status).toBe(0);
-  expect(JSON.parse(first.stdout)).toMatchObject({
-    ok: true,
-    rev: 1,
-    counts: { arguments: 2, edges: 1 },
-  });
+  const fp = fingerprintOf(first.stdout);
   const before = file();
   for (const args of [
-    ["argument", "replace", "--json", json({ workId: WORK, expectedRev: 1, graph: body("z") })],
-    ["argument", "clear", "--work-id", WORK, "--expected-rev", "1"],
+    [
+      "argument",
+      "replace",
+      "--json",
+      json({ workId: WORK, expectedFingerprint: fp, graph: body("z") }),
+    ],
+    ["argument", "clear", "--work-id", WORK, "--expected-fingerprint", fp],
   ]) {
     const refused = cli(args);
     expect(refused.status).toBe(1);
@@ -346,24 +363,77 @@ test("replace into a graph without arguments needs no card; with arguments and n
   }
 });
 
+test("reading.json, the check and the old-format graph: read-reading, write-reading, check, read-legacy", () => {
+  const { cli, json, dataDir } = setup();
+  const absent = JSON.parse(cli(["argument", "read-reading", "--work-id", WORK]).stdout);
+  expect(absent).toMatchObject({ ok: true, fingerprint: "none", state: "absent" });
+  const reading = { paper: { title: "A paper" } };
+  const written = cli([
+    "argument",
+    "write-reading",
+    "--json",
+    json({ workId: WORK, expectedFingerprint: null, reading }),
+  ]);
+  expect(written.status).toBe(0);
+  const stale = cli([
+    "argument",
+    "write-reading",
+    "--json",
+    json({ workId: WORK, expectedFingerprint: null, reading }),
+  ]);
+  expect(stale.status).toBe(1);
+  expect(JSON.parse(stale.stdout)).toMatchObject({ ok: false, status: "conflict" });
+  const replaced = cli([
+    "argument",
+    "replace",
+    "--json",
+    json({ workId: WORK, expectedFingerprint: null, graph: body("a") }),
+  ]);
+  expect(replaced.status).toBe(0);
+  const check = cli(["argument", "check", "--work-id", WORK]);
+  expect(check.status).toBe(0);
+  const checked = JSON.parse(check.stdout);
+  expect(checked).toMatchObject({ ok: true, fingerprint: fingerprintOf(replaced.stdout) });
+  expect(checked.counts.errors, JSON.stringify(checked.findings)).toBe(0);
+  // no old-format graph: null, and nothing is made
+  const legacy = JSON.parse(cli(["argument", "read-legacy", "--work-id", WORK]).stdout);
+  expect(legacy).toMatchObject({ ok: true, legacy: null });
+  expect(readFileSync(join(dataDir, "library", "library.json"), "utf8").length).toBeGreaterThan(0);
+});
+
 test("with a workbench: reads and writes go through it and answer as the process alone does", async () => {
   const alone = setup();
   const via = setup();
   const wb = await startWorkbench(via.dataDir);
   void wb;
+  const first = alone.cli([
+    "argument",
+    "replace",
+    "--json",
+    alone.json({ workId: WORK, expectedFingerprint: null, graph: body("a") }),
+  ]);
+  const second = await via.cliAsync([
+    "argument",
+    "replace",
+    "--json",
+    via.json({ workId: WORK, expectedFingerprint: null, graph: body("a") }),
+  ]);
+  expect(second.status).toBe(first.status);
+  expect(JSON.parse(second.stdout)).toEqual(JSON.parse(first.stdout));
+  const fp = fingerprintOf(first.stdout);
   const steps = (s: ReturnType<typeof setup>) => [
     ["argument", "read", "--work-id", WORK],
     [
       "argument",
       "create",
       "--json",
-      s.json({ workId: WORK, expectedRev: 0, id: "a", argument: draft("A") }),
+      s.json({ workId: WORK, expectedFingerprint: fp, id: "r-c", argument: draft("r-c") }),
     ],
     [
       "argument",
       "update",
       "--json",
-      s.json({ workId: WORK, expectedRev: 0, id: "a", patch: { claim: "x" } }),
+      s.json({ workId: WORK, expectedFingerprint: fp, id: "r-a", patch: { claim: "x" } }),
     ],
     ["argument", "read", "--work-id", WORK],
   ];
@@ -377,16 +447,17 @@ test("with a workbench: reads and writes go through it and answer as the process
   }
 });
 
-test("replace of a graph that has arguments: the card, then approved writes (0) or denied leaves it (3)", {
+test("replace of a Work that has a graph: the card, then approved writes (0) or denied leaves it (3)", {
   timeout: 90_000,
 }, async () => {
   const s = setup();
-  s.cli([
+  const first = s.cli([
     "argument",
     "replace",
     "--json",
-    s.json({ workId: WORK, expectedRev: 0, graph: body("a", "b") }),
+    s.json({ workId: WORK, expectedFingerprint: null, graph: body("a", "b") }),
   ]);
+  const fp = fingerprintOf(first.stdout);
   const before = s.file();
   const wb = await startWorkbench(s.dataDir);
 
@@ -394,22 +465,30 @@ test("replace of a graph that has arguments: the card, then approved writes (0) 
     "argument",
     "replace",
     "--json",
-    s.json({ workId: WORK, expectedRev: 1, graph: body("x") }),
+    s.json({ workId: WORK, expectedFingerprint: fp, graph: body("x") }),
   ]);
-  const first = await wb.waitForCard();
-  expect(first.card).toMatchObject({
+  const firstCard = await wb.waitForCard();
+  expect(firstCard.card).toMatchObject({
     action: "replace_argument_graph",
     mode: "replace",
-    current: { arguments: 2, edges: 1 },
-    next: { arguments: 1, edges: 0 },
+    current: { arguments: 3, edges: 2 },
+    next: { arguments: 2, edges: 1 },
+    citations: { state: "unknown" },
   });
-  await wb.decide(first.id, "deny");
+  await wb.decide(firstCard.id, "deny");
   const refused = await denied;
   expect(refused.status).toBe(3);
   expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, status: "denied" });
   expect(s.file()).toBe(before);
 
-  const approved = s.cliAsync(["argument", "clear", "--work-id", WORK, "--expected-rev", "1"]);
+  const approved = s.cliAsync([
+    "argument",
+    "clear",
+    "--work-id",
+    WORK,
+    "--expected-fingerprint",
+    fp,
+  ]);
   const second = await wb.waitForCard();
   expect(second.card).toMatchObject({ mode: "clear", next: { arguments: 0, edges: 0 } });
   await wb.decide(second.id, "approve");
@@ -417,24 +496,31 @@ test("replace of a graph that has arguments: the card, then approved writes (0) 
   expect(done.status).toBe(0);
   expect(JSON.parse(done.stdout)).toMatchObject({
     ok: true,
-    rev: 2,
+    fingerprint: "none",
     counts: { arguments: 0, edges: 0 },
   });
-  expect(JSON.parse(s.file()).arguments).toEqual([]);
+  expect(s.file()).toBe("");
 });
 
 test("a conditional operation losing the workbench: exit 1 saying it may have run (not the card-pending exit 4)", {
   timeout: 90_000,
 }, async () => {
   const s = setup();
-  s.cli([
+  const first = s.cli([
     "argument",
     "replace",
     "--json",
-    s.json({ workId: WORK, expectedRev: 0, graph: body("a", "b") }),
+    s.json({ workId: WORK, expectedFingerprint: null, graph: body("a", "b") }),
   ]);
   const wb = await startWorkbench(s.dataDir);
-  const waiting = s.cliAsync(["argument", "clear", "--work-id", WORK, "--expected-rev", "1"]);
+  const waiting = s.cliAsync([
+    "argument",
+    "clear",
+    "--work-id",
+    WORK,
+    "--expected-fingerprint",
+    fingerprintOf(first.stdout),
+  ]);
   await wb.waitForCard();
   await wb.close();
   const result = await waiting;
