@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
   context: null as null | PageContext,
   seen: [] as PageContext[],
 }));
-vi.mock("../src/api/ws", async () => (await import("./shell-stubs")).quietWs({ onArgumentGraphChanged: () => () => {}, onArgumentChanged: () => () => {} }));
+vi.mock("../src/api/ws", async () => (await import("./shell-stubs")).quietWs({ onArgumentChanged: () => () => {} }));
 vi.mock("../src/copilot/Copilot", async () => (await import("./shell-stubs")).copilotProbe(h));
 const g = vi.hoisted(() => ({ calls: [] as string[], labelsOn: [] as boolean[] }));
 vi.mock("../src/graph/GraphCanvas", async () => {

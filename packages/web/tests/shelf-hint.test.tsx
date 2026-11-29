@@ -18,7 +18,7 @@ import { ENTRY_A, ENTRY_B, json, must, OK_ROW, OTHER_ROW, type Route, stubFetch 
 
 const h = vi.hoisted(() => ({ createWorks: vi.fn<(req: unknown) => Promise<ManualWorkResponse | null>>() }));
 vi.mock("../src/api/library", async (orig) => ({ ...(await orig<typeof import("../src/api/library")>()), createWorks: h.createWorks }));
-vi.mock("../src/api/ws", () => ({ onArgumentGraphChanged: () => () => {}, onArgumentChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
+vi.mock("../src/api/ws", () => ({ onArgumentChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
 vi.mock("../src/api/ws-instance", async () => {
   const { createFakeBus } = await import("../src/api/ws-bus");
   return { bus: createFakeBus() };

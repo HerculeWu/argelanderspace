@@ -109,7 +109,7 @@ function createRouter(send: (frame: object) => void) {
     "plan.changed": emit,
     "annotation.changed": emit,
     "argument-graph.changed": emit,
-    // A paper folder of the shared-schema argument library changed (ADR 0017; the pages switch over in ticket 06).
+    // A paper folder of the shared-schema argument library changed (ADR 0017; the argument view follows it).
     "argument.changed": emit,
     // A file of the argument library beside the paper folders changed: library.json, links.json, shorts/, writing/ (ticket 08).
     "argument-library.changed": emit,

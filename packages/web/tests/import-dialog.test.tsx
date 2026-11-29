@@ -24,7 +24,7 @@ vi.mock("../src/api/library", async (orig) => ({
 }));
 
 vi.mock("../src/api/ws", () => ({
-  onArgumentGraphChanged: () => () => {}, onArgumentChanged: () => () => {},
+  onArgumentChanged: () => () => {},
   onLibraryChanged: (cb: () => void) => {
     h.libChanged = cb;
     return () => {};

@@ -50,7 +50,6 @@ import {
   ARGUMENT_FOLDER_UNREADABLE_PREFIX,
   ARGUMENT_GRAPH_UNREADABLE_PREFIX,
   ArgumentFolderPutRequestSchema,
-  ArgumentGraphSchema,
   DEFAULT_COPILOT_FILE_TOOLS,
   DOCUMENT_BUSY,
   DocDescriptionSchema,
@@ -129,7 +128,7 @@ import {
   type AnnotationsRead,
   createAnnotationAccess,
 } from "./annotations-access.js";
-import { readArgumentGraph, writeArgumentGraph } from "./argument-graph-actions.js";
+import { readArgumentGraph } from "./argument-graph-actions.js";
 import {
   readArgumentFor,
   readLegacyArgumentGraph,
@@ -1700,11 +1699,8 @@ export function createApp(deps: AppDeps): Hono {
 
   // The Work's argument graph (ADR 0009). `:workId` is the URL-encoded Work id
   // (it holds `:` and `/`). GET: unknown Work 404; a Work without a graph reads
-  // as the empty graph at rev 0 (not 404). PUT: whole-graph replace with the
-  // persisted rev lock (mismatch → 409 with the current rev, nothing written);
-  // schema/structure failures 400 with the issue list. An unreadable graph file
-  // (corrupt JSON, schema-invalid, future version) is a 500 and is never
-  // overwritten. Writes serialize on argumentGraphLock.
+  // as the empty graph at rev 0 (not 404). An unreadable graph file (corrupt
+  // JSON, schema-invalid, future version) is a 500. PUT: refused (410), see below.
   const knownWork = (workId: string): boolean | "error" => {
     try {
       return LibraryStore.load(paths).get(workId) !== undefined;
@@ -1743,55 +1739,15 @@ export function createApp(deps: AppDeps): Hono {
     }
   });
 
-  app.put("/api/works/:workId/argument-graph", async (c) => {
-    const workId = c.req.param("workId");
-    const known = knownWork(workId);
-    if (known === "error") {
-      const e = detail("library could not be read", 500);
-      return c.json(e.body, e.status);
-    }
-    if (!known) {
-      const e = detail(`work ${pyRepr(workId)} not found`, 404);
-      return c.json(e.body, e.status);
-    }
-    const body: unknown = await c.req.json().catch(() => null);
-    const parsed = ArgumentGraphSchema.safeParse(body);
-    if (!parsed.success) {
-      const issues = parsed.error.issues
-        .slice(0, 20)
-        .map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-        .join("; ");
-      const e = detail(`request body is not a valid argument graph: ${issues}`, 400);
-      return c.json(e.body, e.status);
-    }
-    if (parsed.data.work_id !== workId) {
-      const e = detail("body work_id does not match the URL", 400);
-      return c.json(e.body, e.status);
-    }
-    try {
-      const outcome = await writeArgumentGraph(
-        paths.dataDir,
-        argumentGraphLock,
-        parsed.data,
-        () => argumentGraphChanged(workId),
-        () => knownWork(workId) // again, inside the lock: a Work merge may have removed it while the body was read
-      );
-      if ("gone" in outcome) {
-        const e = detail(`work ${pyRepr(workId)} not found`, 404);
-        return c.json(e.body, e.status);
-      }
-      if ("libraryUnreadable" in outcome) {
-        const e = detail("library could not be read", 500);
-        return c.json(e.body, e.status);
-      }
-      if ("conflictRev" in outcome) {
-        return c.json({ detail: "rev mismatch", rev: outcome.conflictRev }, 409);
-      }
-      return c.json(outcome.saved);
-    } catch (err) {
-      const e = argumentGraphFailure(err);
-      return c.json(e.body, e.status);
-    }
+  // The old graph format is read only (contract: the workbench neither rewrites nor deletes an old-format graph file).
+  // The page moved to the shared-schema `/argument` routes; a tab that was not refreshed may still call this write. It
+  // is refused, with nothing written and no directory made.
+  app.put("/api/works/:workId/argument-graph", (c) => {
+    const e = detail(
+      "the old-format argument graph is no longer writable; refresh the page (the graph is now edited in the shared format)",
+      410
+    );
+    return c.json(e.body, e.status);
   });
 
   // ---- GET/PUT /api/works/:workId/argument (shared schema, ADR 0017) ------------------ //
