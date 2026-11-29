@@ -1,21 +1,22 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import {
-  type Argument,
-  type ArgumentEdge,
-  type ArgumentGraph,
   type PageContext,
   type Plan,
   type PlanPage,
+  type SharedArgument,
+  type SharedArgumentFile,
+  type SharedEdge,
+  sharedArgumentProblems,
   type Task,
-  BLANK_ARGUMENT,
-  auditArgumentGraph,
+  buildArgumentPage,
 } from "@argelanderspace/contracts";
 import { describe, expect, it } from "vitest";
+import { kindMismatches } from "../src/argument/model";
 import { activeRungs } from "../src/tutorial/anchors";
 import { CHAPTERS } from "../src/tutorial/chapters";
-import { SAMPLE_ARGUMENT_IDS, SAMPLE_DOC_ID, SAMPLE_PLAN_ID, SAMPLE_TASK_IDS, SAMPLE_WORK_IDS } from "../src/tutorial/sample-ids";
+import { SAMPLE_ARGUMENT_IDS, SAMPLE_CITE_KEYS, SAMPLE_DOC_ID, SAMPLE_PLAN_ID, SAMPLE_TASK_IDS, SAMPLE_WORK_IDS } from "../src/tutorial/sample-ids";
 import type { GateRun, StepDefinition, TutorialAnchor, WorkbenchSnapshot } from "../src/tutorial/types";
 import { fakeDom, fakePage } from "./tutorial-fixtures";
 
@@ -40,41 +41,32 @@ function snap(view: string, extra: Partial<PageContext> = {}): WorkbenchSnapshot
 
 // ---- The argument graph page as the Shell publishes it (only what the tutorial reads is meaningful) ---------------- //
 
-function sampleGraph(): ArgumentGraph {
-  const dir = join(SAMPLE, "argument-graphs");
-  const file = readdirSync(dir).find((f) => f.endsWith(".json"))!;
-  return JSON.parse(readFileSync(join(dir, file), "utf8")) as ArgumentGraph;
+function sampleGraph(): SharedArgumentFile {
+  return JSON.parse(readFileSync(join(SAMPLE, "argument-library", SAMPLE_CITE_KEYS.jerabkova2021, "argument.json"), "utf8")) as SharedArgumentFile;
 }
 
-function argumentPage(graph: ArgumentGraph, over: { selectedId?: string | null; workId?: string; withEdges?: boolean } = {}) {
-  const audit = auditArgumentGraph(graph);
-  const cycles = audit.cycles.map((c) => c.arguments);
-  const total = cycles.length + (audit.noEnd ? 1 : 0) + audit.noPathToEnd.length + audit.endWithOutEdge.length + audit.nativeWithInEdge.length + audit.incomplete.length;
-  return {
-    work: { id: over.workId ?? J, title: "Jerabkova 2021" },
-    phase: "ready",
-    rev: graph.rev,
-    counts: { arguments: graph.arguments.length, edges: graph.edges.length },
-    audit: { total, cycles, noPathToEnd: audit.noPathToEnd, noEnd: audit.noEnd, endWithOutEdge: audit.endWithOutEdge, nativeWithInEdge: audit.nativeWithInEdge, incomplete: audit.incomplete },
-    selectedId: over.selectedId ?? null,
-    partial: false,
-    graph,
-    outline: null,
-    edges: over.withEdges === false ? null : graph.edges,
-    selected: null,
-    reduction: null,
-  };
+/** The file has no revision: the tests give each version of it its own fingerprint, as the server's answer to a write does. */
+let versions = 0;
+const fingerprints = new WeakMap<SharedArgumentFile, string>();
+const fingerprintOf = (g: SharedArgumentFile) => {
+  if (!fingerprints.has(g)) fingerprints.set(g, String(++versions).padStart(64, "0"));
+  return fingerprints.get(g)!;
+};
+
+function argumentPage(graph: SharedArgumentFile, over: { selectedId?: string | null; workId?: string; withEdges?: boolean } = {}) {
+  const page = buildArgumentPage({ workId: over.workId ?? J, title: "Jerabkova 2021", phase: "ready", graph, fingerprint: fingerprintOf(graph), selectedId: over.selectedId ?? null });
+  return over.withEdges === false ? { ...page, edges: null, graph: null } : page;
 }
-const onGraph = (graph: ArgumentGraph, over: Parameters<typeof argumentPage>[1] = {}) =>
+const onGraph = (graph: SharedArgumentFile, over: Parameters<typeof argumentPage>[1] = {}) =>
   snap("library", { library: null, argument: argumentPage(graph, over) } as unknown as Partial<PageContext>);
 
-/** What the user does in 5.5–5.7, as the page writes it: a new argument, then two edges, each a new rev. */
-const NEW_ID = "anew01";
-function withNewArgument(g: ArgumentGraph): ArgumentGraph {
-  const created: Argument = { ...BLANK_ARGUMENT, id: NEW_ID, kind: "normal", title: "tails reach far", claim: "c", grounds: "g", warrant: "w" } as Argument;
-  return { ...g, rev: g.rev + 1, arguments: [...g.arguments, created] };
+/** What the user does in 5.5–5.7, as the page writes it: a new card, then two edges, each a new version of the file. */
+const NEW_ID = "r-anew01";
+function withNewArgument(g: SharedArgumentFile): SharedArgumentFile {
+  const created: SharedArgument = { id: NEW_ID, kind: "result", title: "tails reach far", claim: "c", grounds: [{ text: "g" }], warrant: "w", warrant_implicit: false, backing: "", qualifier: "", rebuttal: "", sources: [], cites: [] };
+  return { ...g, arguments: [...g.arguments, created] };
 }
-const withEdge = (g: ArgumentGraph, edge: ArgumentEdge): ArgumentGraph => ({ ...g, rev: g.rev + 1, edges: [...g.edges, edge] });
+const withEdge = (g: SharedArgumentFile, edge: SharedEdge): SharedArgumentFile => ({ ...g, edges: [...g.edges, edge] });
 
 // ---- The plan page --------------------------------------------------------------------------------------------- //
 
@@ -124,10 +116,11 @@ describe("chapters 5 and 6 are registered in order", () => {
 
 describe("chapter 5 gates against fake snapshots (L1: the argument page)", () => {
   const g = sampleGraph();
-  it("the sample's graph has exactly one finding: the orphan Native has no path to the End", () => {
-    const page = argumentPage(g);
-    expect(page.audit.total).toBe(1);
-    expect(page.audit.noPathToEnd).toEqual([ORPHAN]);
+  it("the sample's file fits the shared schema, and exactly one card is used by nothing without being an End: the orphan Native", () => {
+    expect(sharedArgumentProblems(g)).toEqual([]);
+    const used = new Set(g.edges.map((e) => e.from));
+    expect(g.arguments.filter((a) => a.kind !== "end" && !used.has(a.id)).map((a) => a.id)).toEqual([ORPHAN]);
+    expect(kindMismatches(g)).toEqual([{ id: ORPHAN, code: "unused_not_end" }]);
   });
   it("5.1 passes once Jerabkova's argument graph is open", () => {
     const gate = step("argument.open").gate!;
@@ -165,11 +158,12 @@ describe("chapter 5 gates against fake snapshots (L1: the argument page)", () =>
     const sel = onGraph(g, { selectedId: END });
     expect(gate(sel, runOf(none))).toBe(true);
   });
-  it("5.5 passes when the graph's rev is above the baseline taken at the step's start", () => {
+  it("5.5 passes when the file's fingerprint differs from the baseline taken at the step's start (any write to it)", () => {
     const gate = step("argument.create").gate!;
     const start = onGraph(g);
     const run = runOf(start);
     expect(gate(start, run)).toBe(false);
+    expect(gate(start, run)).toBe(false); // the same version again is no write
     expect(gate(onGraph(withNewArgument(g)), run)).toBe(true);
   });
   it("5.5 entered away from the graph takes its baseline when the graph is first seen", () => {
@@ -193,7 +187,7 @@ describe("chapter 5 gates against fake snapshots (L1: the argument page)", () =>
     const g1 = withNewArgument(g);
     const start = onGraph(g1);
     expect(gate(onGraph(withEdge(g1, { from: NEW_ID, to: END, role: "backing" })), runOf(start))).toBe(false);
-    expect(gate(onGraph(withEdge(g1, { from: NEW_ID, to: "ap8q2z", role: "grounds" })), runOf(start))).toBe(false);
+    expect(gate(onGraph(withEdge(g1, { from: NEW_ID, to: "r-ap8q2z", role: "grounds" })), runOf(start))).toBe(false);
   });
   it("5.6 falls back to the edge count when the page carries no edge list", () => {
     const gate = step("argument.link-end").gate!;
@@ -203,23 +197,23 @@ describe("chapter 5 gates against fake snapshots (L1: the argument page)", () =>
     expect(gate(start, run)).toBe(false);
     expect(gate(onGraph(withEdge(g1, { from: NEW_ID, to: END, role: "grounds" }), { withEdges: false }), run)).toBe(true);
   });
-  it("5.7 passes when the audit is empty, not before, and not without a graph", () => {
+  it("5.7 passes once the Native is used by some card, not before, and not without a graph", () => {
     const gate = step("argument.link-native").gate!;
     const g2 = withEdge(withNewArgument(g), { from: NEW_ID, to: END, role: "grounds" });
     const s1 = onGraph(g2);
     expect(gate(s1, runOf(s1))).toBe(false);
     const g3 = withEdge(g2, { from: ORPHAN, to: NEW_ID, role: "grounds" });
     expect(gate(onGraph(g3), runOf(s1))).toBe(true);
-    const loading = snap("library", { argument: { ...argumentPage(g3), phase: "loading", audit: null, rev: null } } as unknown as Partial<PageContext>);
+    const loading = snap("library", { argument: buildArgumentPage({ workId: J, title: "Jerabkova 2021", phase: "loading", graph: null, selectedId: null }) } as unknown as Partial<PageContext>);
     expect(gate(loading, runOf(loading))).toBe(false);
   });
-  it("the audit walks 1 -> 2 -> 1 -> 0 through 5.5-5.7 on the sample's graph, and each gate passes on its own step", () => {
+  it("the kind-against-graph hints walk 1 -> 2 -> 1 -> 0 through 5.5-5.7 on the sample's file, and each gate passes on its own step", () => {
     const g0 = g;
     const g1 = withNewArgument(g0);
     const g2 = withEdge(g1, { from: NEW_ID, to: END, role: "grounds" });
     const g3 = withEdge(g2, { from: ORPHAN, to: NEW_ID, role: "grounds" });
-    expect([g0, g1, g2, g3].map((x) => argumentPage(x).audit.total)).toEqual([1, 2, 1, 0]);
-    expect(argumentPage(g1).audit.noPathToEnd.sort()).toEqual([NEW_ID, ORPHAN].sort());
+    expect([g0, g1, g2, g3].map((x) => kindMismatches(x).length)).toEqual([1, 2, 1, 0]);
+    expect(kindMismatches(g1).map((m) => m.id).sort()).toEqual([NEW_ID, ORPHAN].sort());
     const create = step("argument.create").gate!;
     const linkEnd = step("argument.link-end").gate!;
     const linkNative = step("argument.link-native").gate!;
@@ -247,10 +241,10 @@ describe("chapter 5 ladders", () => {
   });
   it("5.6 offers the 'let another argument use it' control only while the new, unlinked argument is selected", () => {
     const s = step("argument.link-end");
-    expect(rungNames(s, onGraph(g1, { selectedId: NEW_ID }))).toEqual(["argument-outline-orphans", "add-argument-use", "argument-picker[use]", "argument-role-chooser"]);
-    expect(rungNames(s, onGraph(g1, { selectedId: END }))).toEqual(["argument-outline-orphans", "argument-role-chooser"]);
-    expect(rungNames(s, onGraph(g1, { selectedId: ORPHAN }))).toEqual(["argument-outline-orphans", "argument-role-chooser"]);
-    expect(rungNames(s, onGraph(g1))).toEqual(["argument-outline-orphans", "argument-role-chooser"]);
+    expect(rungNames(s, onGraph(g1, { selectedId: NEW_ID }))).toEqual(["argument-detail", "add-argument-use", "argument-picker[use]", "argument-role-chooser"]);
+    expect(rungNames(s, onGraph(g1, { selectedId: END }))).toEqual(["argument-detail", "argument-role-chooser"]);
+    expect(rungNames(s, onGraph(g1, { selectedId: ORPHAN }))).toEqual(["argument-detail", "argument-role-chooser"]);
+    expect(rungNames(s, onGraph(g1))).toEqual(["argument-detail", "argument-role-chooser"]);
   });
   it("5.7 offers the same control only while the orphan Native is selected", () => {
     const s = step("argument.link-native");

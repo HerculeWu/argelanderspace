@@ -7,7 +7,7 @@ description: Turn one paper in the ArgelanderSpace library into an argument grap
 
 Read one paper and write its **argument graph** into ArgelanderSpace. The graph is stored in the shared sci-skills schema (argument.json, one folder per Work in the argument library); the bundled sci-skills `read-a-paper` skill reads and writes the same files, and where it is installed its card rules (kinds, End rank, Sentence, reader) are the authority. The process is a six-step Toulmin analysis; the last step writes the graph with `argument.replace`.
 
-The Library page of the workbench still shows the old-format graph until its own update; what these operations read and write is the shared-schema file. `argument.read_legacy` shows an old-format graph (read only, never converted); to bring one into the new format, read the paper again and write the new file.
+The Library page of the workbench shows and edits the same shared-schema file these operations read and write (a graph an agent writes appears there when the file changes). `argument.read_legacy` shows an old-format graph (read only, never converted); to bring one into the new format, read the paper again and write the new file.
 
 ## Two entries
 

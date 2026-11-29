@@ -1,41 +1,43 @@
 /**
- * The argument graph view (tickets 04 and 05): a temporary mode of the Library page, the sibling of the explore mode.
- * Header (back, breadcrumb, the work, counts, audit badge, New argument, Clear), the outline on the left, the layered
- * canvas, and the panel on the right. The graph is read from the server and read again whenever the server says it
- * changed; the selection survives that as long as the argument still exists.
+ * The argument graph view (tickets 04, 05 and, for the shared schema, 06): a temporary mode of the Library page, the sibling
+ * of the explore mode. Header (back, breadcrumb, the work, counts, the drafts, the check, New card), the layered canvas and
+ * the card panel. There is no card list on the left (prototype decision 10): the canvas takes the width, the check is a
+ * popover. The file is read from the server and read again whenever the server says the Work's folder changed, whoever wrote it
+ * (the page, a research skill, a hand edit); the selection survives that as long as the card still exists.
  *
- * Editing: every write is a pure edit operation (contracts `argument-edit.ts`) applied by the one commit path
- * (`useArgumentWrites` over `commit.ts`). The only unsaved state is the panel's draft (a new argument, or a form edit);
- * it is guarded here against every way of leaving it: another argument, closing the panel, the back button, a pane
- * switch or close and a browser Back/Forward or another Work's graph (the workspace leave guard, which answers later),
- * and closing the page (the browser's own prompt). Every in-app question is the app's Dialog, not `window.confirm`: the
- * navigation waits for the answer and happens only on "discard". Deleting an argument is not confirmed and is undoable
- * for a few seconds; clearing the graph is confirmed.
+ * Editing: every write is a pure edit (contracts `argument-library-edit.ts`, the functions the `argument` operations use, or a
+ * whole-file draft from `model.ts`) applied by the one commit path (`useArgumentWrites` over `commit.ts`). The only unsaved
+ * state is the drafts, one per card (and one for a new card). Prototype decision 11: a draft survives closing the panel and
+ * selecting another card, and is dropped only by its own "discard"; leaving the page asks once (the workspace leave guard
+ * answers later: a pane switch or close, the browser's Back/Forward, another Work's graph; closing the tab gets the browser's
+ * own prompt). Every in-app question is the app's Dialog. Deleting a card is not confirmed and is undoable for a few seconds.
+ * A Work with only an old-format graph is shown read only, marked as such (spec Q9).
  */
-import { type Argument, type ArgumentDraft, type ArgumentEdge, type ArgumentEdgeRole, type ArgumentGraph, type ArgumentSource, BLANK_ARGUMENT, addEdge, auditArgumentGraph, clearArgumentGraph, createArgument, deleteArgument, removeEdge, restoreArgument, sameArgument, updateArgument } from "@argelanderspace/contracts";
+import { type CardEditResult, type SharedArgument, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
+import { type LegacyGraphLoad, fetchLegacyGraph } from "../api/argument";
 import type { ViewActionOutcome } from "../argelander/panes";
-import { Icon } from "../lib/icons";
-import { useResetOnChange } from "../lib/use-reset-on-change";
+import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
 import { useElementWidth } from "../doc/auto-fold";
-import { ActionButton, Dialog, InlineMessage } from "../ui";
+import { Icon } from "../lib/icons";
 import type { LibraryRef } from "../library/types";
-import { ArgumentAudit } from "./ArgumentAudit";
-import { ArgumentGraphCanvas, type ArgumentCanvasStash } from "./ArgumentGraphCanvas";
-import { ArgumentOutline, type OutlineOpenState } from "./ArgumentOutline";
-import { ArgumentPanel, type PanelSaveOutcome, ROLE_NAME, sourceAnchor } from "./ArgumentPanel";
-import { rejectionMessages, serverInvalidText } from "./editText";
-import { STALE } from "./commit";
+import { ActionButton, Dialog, InlineMessage } from "../ui";
+import { type ArgumentCanvasStash, ArgumentGraphCanvas } from "./ArgumentGraphCanvas";
+import { type DraftEntry, ArgumentPanel, type PanelSaveOutcome } from "./ArgumentPanel";
+import { CheckPopover } from "./CheckPopover";
+import { LegacyGraphView } from "./LegacyGraphView";
 import { RoleChooser } from "./RoleChooser";
 import { decideArgumentSelect } from "./argument-view-actions";
-import { useArgumentWrites } from "./useArgumentWrites";
-import { findingsOf, listFindings } from "./findings";
-import { OUTLINE_RAIL, OUTLINE_WIDTH, PANEL_WIDTH, argumentLayout, outlineAutoFold } from "./layout";
+import { STALE, type StaleEdit } from "./commit";
+import { rejectionMessages, serverInvalidText } from "./editText";
+import { PANEL_WIDTH, panelPlacement } from "./layout";
+import { type CardForm, ROLE_NAME, blankForm, draftFile, fileProblems, formOf, kindMismatches, rebaseForm, sameForm } from "./model";
 import { type ArgumentPage, captureArgumentPage } from "./page";
-import { useArgumentGraph } from "./useArgumentGraph";
-import { useFindingText } from "./useFindingText";
+import { useArgumentCheck } from "./useArgumentCheck";
+import { useArgumentFile } from "./useArgumentFile";
+import { useArgumentWrites } from "./useArgumentWrites";
+import { useSourceResolver } from "./useSourceResolver";
 
 /** "Author · year — title" as the explore header writes it; the bare id when the library does not list the work. */
 function workHeading(workId: string, work: LibraryRef | null): string {
@@ -46,9 +48,12 @@ function workHeading(workId: string, work: LibraryRef | null): string {
 
 /** What the Copilot's view actions can do inside the open view (its selection; the Library page does the rest). */
 export interface ArgumentModeControl {
-  /** Select an argument (the panel opens on it) or none (the panel closes); refused while a draft would be lost. */
+  /** Select a card (the panel opens on it) or none (the panel closes). */
   select: (id: string | null) => ViewActionOutcome;
 }
+
+const NEW = "__new";
+const sameCard = (a: SharedArgument, b: SharedArgument) => JSON.stringify(a) === JSON.stringify(b);
 
 export function ArgumentGraphMode({
   workId,
@@ -73,51 +78,105 @@ export function ArgumentGraphMode({
   onControl?: (control: ArgumentModeControl | null) => void;
 }) {
   const { t } = useTranslation();
-  const { state, reload, refresh, refreshFailed, refreshing, adopt } = useArgumentGraph(workId);
+  const { state, reload, refresh, refreshFailed, refreshing, adopt } = useArgumentFile(workId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
   const stash = useRef<ArgumentCanvasStash>({}).current;
-  const graph = state.phase === "ready" ? state.graph : null;
-  // The last graph that was read: while a draft is open it keeps the panel up when a refresh finds the file unreadable
-  // (or the Work gone), so the draft is not unmounted with it. The page behind is the error state meanwhile.
-  const lastGraph = useRef<ArgumentGraph | null>(null);
-  if (graph) lastGraph.current = graph;
-  const audit = useMemo(() => (graph ? auditArgumentGraph(graph) : null), [graph]);
-  const findings = useMemo(() => (audit ? listFindings(audit) : []), [audit]);
-  const describe = useFindingText(graph);
-  const workDocIds = useMemo(() => work?.doc_ids ?? (work?.doc_id ? [work.doc_id] : []), [work]);
-  const selected = graph?.arguments.find((a) => a.id === selectedId) ?? null;
+  const read = state.phase === "ready" ? state.read : null;
+  // The last read: while a draft is open it keeps the panel up when a refresh finds the file unreadable (or the Work gone),
+  // so the draft is not unmounted with it. The page behind is the error state meanwhile.
+  const lastRead = useRef(read);
+  if (read) lastRead.current = read;
+  const file: SharedArgumentFile | null = read?.argument ?? null;
   const heading = workHeading(workId, work);
-  const writes = useArgumentWrites({ workId, graph, adopt, refresh });
+  const writes = useArgumentWrites({ workId, read, adopt, refresh });
+  const workDocIds = useMemo(() => work?.doc_ids ?? (work?.doc_id ? [work.doc_id] : []), [work]);
+  const resolveSource = useSourceResolver(workDocIds[0] ?? null);
+  const cite = read?.key ?? lastRead.current?.key ?? "";
+  const workTitle = work?.title ?? workId;
 
-  // ---- the draft and its protection ------------------------------------------------------------------------ //
-  /** A new argument is being written (not in the graph until it is saved). */
+  // the old-format graph, only when the Work has no file (read only)
+  const [legacy, setLegacy] = useState<LegacyGraphLoad | null>(null);
+  const noFile = read !== null && read.argument === null;
+  useEffect(() => {
+    if (!noFile) {
+      setLegacy(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchLegacyGraph(workId, controller.signal).then(
+      (loaded) => !controller.signal.aborted && setLegacy(loaded),
+      () => undefined
+    );
+    return () => controller.abort();
+  }, [noFile, workId]);
+  const legacyGraph = legacy?.kind === "ok" ? legacy.graph : null;
+
+  // ---- the check, kind against graph, Audit Notes -------------------------------------------------------------------- //
+  const reading = read?.reading;
+  const checkKey = read && file ? `${read.fingerprint}|${JSON.stringify(read.reading)}` : null;
+  const { state: checkState, rerun } = useArgumentCheck(workId, checkKey);
+  const check = checkState.phase === "done" ? checkState.check : checkState.phase === "running" || checkState.phase === "failed" ? checkState.previous : null;
+  const mismatches = useMemo(() => (file ? kindMismatches(file) : []), [file]);
+  const auditNotes = useMemo(() => (reading?.state === "ok" ? (reading.reading.audit ?? []).map((a) => ({ cards: a.cards, note: a.note })) : []), [reading]);
+  const byId = useMemo(() => new Map((file?.arguments ?? []).map((a) => [a.id, a])), [file]);
+  const titleOf = useCallback((id: string) => byId.get(id)?.title ?? id, [byId]);
+
+  // ---- the drafts and their protection ------------------------------------------------------------------------------- //
+  const [drafts, setDrafts] = useState<Record<string, DraftEntry>>({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const [creating, setCreating] = useState(false);
-  const [newSeq, setNewSeq] = useState(0);
   const creatingRef = useRef(false);
   creatingRef.current = creating;
-  const [dirty, setDirty] = useState(false);
-  const dirtyRef = useRef(false);
-  dirtyRef.current = dirty;
-  const lastSelected = useRef<Argument | null>(null);
-  if (selected) lastSelected.current = selected;
-  // an argument deleted elsewhere while its form is dirty stays on screen with the draft (the panel says so)
-  const panelGraph = graph ?? (dirty ? lastGraph.current : null);
-  const unavailable = graph === null && panelGraph !== null ? t(state.phase === "corrupt" ? "argument.edit.unavailableCorrupt" : state.phase === "not-found" ? "argument.edit.unavailableNotFound" : "argument.edit.unavailableOther") : null;
-  const panelArgument: Argument | null = creating ? { ...BLANK_ARGUMENT, id: "" } : (selected ?? (selectedId !== null && dirty ? lastSelected.current : null));
-  /** The question "discard this unsaved draft?" being asked; `resolve` is what the waiting navigation is told. */
-  const [leaveAsk, setLeaveAsk] = useState<{ subject: string | null; resolve: (discard: boolean) => void } | null>(null);
+  const isDirty = (entry: DraftEntry) => !sameForm(entry.form, entry.base ? formOf(entry.base) : blankForm(entry.form.kind));
+  const dirtyKeys = Object.entries(drafts).filter(([, entry]) => isDirty(entry)).map(([key]) => key);
+  const dirtyCount = dirtyKeys.length;
+  const dirtyCountRef = useRef(0);
+  dirtyCountRef.current = dirtyCount;
+  const setEntry = useCallback((key: string, patch: Partial<DraftEntry> | ((e: DraftEntry) => DraftEntry)) => {
+    setDrafts((all) => {
+      const current = all[key];
+      if (!current) return all;
+      return { ...all, [key]: typeof patch === "function" ? patch(current) : { ...current, ...patch } };
+    });
+  }, []);
+  const dropDraft = useCallback((key: string) => {
+    setDrafts((all) => {
+      if (!(key in all)) return all;
+      const { [key]: _gone, ...rest } = all;
+      return rest;
+    });
+  }, []);
+  /** A draft that was only opened (nothing typed) leaves with the selection; one with text stays. */
+  const dropIfClean = useCallback((key: string | null) => {
+    if (key === null) return;
+    const entry = draftsRef.current[key];
+    if (entry && !isDirty(entry)) dropDraft(key);
+  }, [dropDraft]);
+
+  const selected = selectedId !== null ? (byId.get(selectedId) ?? null) : null;
+  const panelKey = creating ? NEW : selectedId;
+  const panelEntry = panelKey !== null ? (drafts[panelKey] ?? null) : null;
+  // a card deleted elsewhere while its draft stays is still shown (the panel says so)
+  const showPanel = creating ? panelEntry !== null : selectedId !== null && (selected !== null || panelEntry !== null);
+  const unavailable =
+    read === null && lastRead.current !== null && state.phase !== "loading"
+      ? t(state.phase === "corrupt" ? "argument.edit.unavailableCorrupt" : state.phase === "not-found" ? "argument.edit.unavailableNotFound" : state.phase === "unusable" ? "argument.edit.unavailableUnusable" : "argument.edit.unavailableOther")
+      : null;
+  const panelFile = file ?? (panelEntry ? (lastRead.current?.argument ?? null) : null);
+  const stale: "changed" | "gone" | null = !panelEntry || !panelEntry.base || creating ? null : !selected ? "gone" : sameCard(selected, panelEntry.base) ? null : "changed";
+
+  /** The question "discard the unsaved drafts?" being asked; `resolve` is what the waiting navigation is told. */
+  const [leaveAsk, setLeaveAsk] = useState<{ count: number; resolve: (discard: boolean) => void } | null>(null);
   const leaveAskRef = useRef(leaveAsk);
   leaveAskRef.current = leaveAsk;
   const stayRef = useRef<HTMLButtonElement>(null);
-  const panelTitleRef = useRef<string | null>(null);
-  panelTitleRef.current = creating ? null : (panelArgument?.title || t("argument.view.panel.untitled"));
-  /** Asks (with the dialog) whether the unsaved draft may go; resolves true at once when there is none. One question at a time. */
   const askDiscard = useCallback((): Promise<boolean> => {
-    if (!dirtyRef.current) return Promise.resolve(true);
+    if (dirtyCountRef.current === 0) return Promise.resolve(true);
     if (leaveAskRef.current) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => setLeaveAsk({ subject: panelTitleRef.current, resolve }));
+    return new Promise<boolean>((resolve) => setLeaveAsk({ count: dirtyCountRef.current, resolve }));
   }, []);
   const answerLeave = (discard: boolean) => {
     leaveAskRef.current?.resolve(discard);
@@ -126,45 +185,47 @@ export function ArgumentGraphMode({
   };
   // a question still open when the page goes away (the pane was closed some other way) is a no
   useEffect(() => () => leaveAskRef.current?.resolve(false), []);
-  /** Runs `proceed` now, or after the dialog's "discard" when a draft would be lost; "keep editing" leaves everything as it was. */
-  const afterDiscard = useCallback(
-    (proceed: () => void) => {
-      if (!dirtyRef.current) {
-        proceed();
-        return;
-      }
-      void askDiscard().then((discard) => discard && proceed());
-    },
-    [askDiscard]
-  );
-  /** Select an argument (or none); a dirty draft is asked about first. */
+  const exit = () => {
+    void askDiscard().then((discard) => discard && onExit());
+  };
+  // leaving the page (a pane switch or close, the browser's Back, another Work's graph: the workspace guard, which answers
+  // with the dialog, and refuses without one when the Copilot asked; closing the tab: the browser's own prompt)
+  useEffect(() => {
+    if (dirtyCount === 0) return;
+    const off = registerWorkspaceLeaveGuard((origin) => (origin === "agent" ? dirtyCountRef.current === 0 : askDiscard()), { view: "library", ...(paneId === undefined ? {} : { paneId }) });
+    const beforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      off();
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [dirtyCount > 0, paneId, askDiscard]);
+
+  // ---- selection ------------------------------------------------------------------------------------------------------ //
+  /** Select a card (or none). Drafts stay (decision 11); one that was only opened, never typed in, goes. */
   const choose = useCallback(
     (id: string | null) => {
       if (id === selectedIdRef.current && !creatingRef.current) return;
-      afterDiscard(() => {
-        setCreating(false);
-        setSelectedId(id);
-      });
+      dropIfClean(creatingRef.current ? NEW : selectedIdRef.current);
+      setCreating(false);
+      setSelectedId(id);
     },
-    [afterDiscard]
+    [dropIfClean]
   );
-  // The Copilot's selection (a view action): the same state change `choose` makes, but a draft is never asked about (the
-  // model is waiting for an answer and the user has not chosen to leave it): it is refused as `leave_blocked`.
-  const graphRef = useRef<ArgumentGraph | null>(null);
-  graphRef.current = graph;
+  const graphIds = useRef<string[] | null>(null);
+  graphIds.current = file ? file.arguments.map((a) => a.id) : null;
   useEffect(() => {
     if (!onControl) return;
     onControl({
       select: (id) => {
-        const decision = decideArgumentSelect(id, { argumentIds: graphRef.current?.arguments.map((a) => a.id) ?? null, selectedId: selectedIdRef.current, creating: creatingRef.current, dirty: dirtyRef.current });
+        const decision = decideArgumentSelect(id, { argumentIds: graphIds.current, selectedId: selectedIdRef.current, creating: creatingRef.current, dirty: false });
         switch (decision.kind) {
           case "reject":
             return decision.outcome;
           case "noop":
             return { ok: true };
           case "select":
-            setCreating(false);
-            setSelectedId(decision.id);
+            choose(decision.id);
             return { ok: true };
           default: {
             const never: never = decision;
@@ -174,55 +235,27 @@ export function ArgumentGraphMode({
       },
     });
     return () => onControl(null);
-  }, [onControl]);
-  // leaving the page (a pane switch or close, the browser's Back, another Work's graph: the workspace guard, which
-  // answers with the dialog, and refuses without one when the Copilot asked; closing the tab: the browser's own prompt)
-  useEffect(() => {
-    if (!dirty) return;
-    const off = registerWorkspaceLeaveGuard((origin) => (origin === "agent" ? !dirtyRef.current : askDiscard()), { view: "library", ...(paneId === undefined ? {} : { paneId }) });
-    const beforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => {
-      off();
-      window.removeEventListener("beforeunload", beforeUnload);
-    };
-  }, [dirty, paneId, askDiscard]);
-  const exit = () => afterDiscard(onExit);
+  }, [onControl, choose]);
 
-  // Narrow pane (user decision 2026-10-12, see layout.ts): an open panel folds the outline, then floats over the canvas.
+  // the selection follows the card, not the read: it is dropped only when a file that was read no longer has it (a draft keeps its panel)
+  useEffect(() => {
+    if (file && selectedId !== null && !file.arguments.some((a) => a.id === selectedId) && !drafts[selectedId]) setSelectedId(null);
+  }, [file, selectedId, drafts]);
+
+  // Narrow pane (user decision 2026-10-12, see layout.ts): a panel too wide to sit beside the canvas floats over it.
   const rootRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
-  const [outlineOpen, setOutlineOpen] = useState<OutlineOpenState>(new Map());
-  const [userFolded, setUserFolded] = useState(false);
-  const graphHasArguments = !!graph && graph.arguments.length > 0;
-  const panelOpen = panelArgument !== null;
-  const autoFold = outlineAutoFold(width, panelOpen);
-  // a manual unfold wins while the panel stays open at this width class; closing the panel gives the fold back (reset
-  // during render when the automatic choice changes, not in an effect)
-  const [userUnfolded, setUserUnfolded] = useResetOnChange(autoFold, false);
-  const layout = argumentLayout({ width, panelOpen, userFolded, userUnfolded });
-  const setOutlineFolded = useCallback((folded: boolean) => {
-    setUserFolded(folded);
-    setUserUnfolded((_, auto) => !folded && auto);
-  }, [setUserUnfolded]);
-  const overlay = layout.panel === "overlay";
-  // what the floating panel covers of the canvas: its width, kept 60 px short of the canvas so the zoom stack stays on it
-  const canvasWidth = width === null ? null : width - (graphHasArguments ? (layout.outlineFolded ? OUTLINE_RAIL : OUTLINE_WIDTH) : 0);
-  const coverRight = overlay ? Math.max(0, Math.min(PANEL_WIDTH, (canvasWidth ?? PANEL_WIDTH + 60) - 60)) : 0;
-  // Closing the panel drops the selection; the keyboard goes back to the node of the argument that was open (never to
-  // the page behind), unless the focus was somewhere else on purpose.
+  const placement = panelPlacement(width, showPanel);
+  const overlay = placement === "overlay";
+  const coverRight = overlay ? Math.max(0, Math.min(PANEL_WIDTH, (width ?? PANEL_WIDTH + 60) - 60)) : 0;
+  // Closing the panel drops the selection; the keyboard goes back to the node of the card that was open (never to the page behind)
   const refocus = useRef<string | null>(null);
   const closePanel = useCallback(() => {
     const active = document.activeElement;
     const inPanel = !!rootRef.current?.querySelector('[data-ui="argument-detail"]')?.contains(active);
-    const refocusNode = selectedIdRef.current !== null && (inPanel || !active || active === document.body) ? selectedIdRef.current : null;
-    afterDiscard(() => {
-      if (refocusNode !== null) refocus.current = refocusNode;
-      setCreating(false);
-      setSelectedId(null);
-    });
-  }, [afterDiscard]);
-  /** The canvas node of an argument gets the keyboard focus (after the chooser or the panel that came from it closes). */
+    if (selectedIdRef.current !== null && (inPanel || !active || active === document.body)) refocus.current = selectedIdRef.current;
+    choose(null);
+  }, [choose]);
   const focusNode = useCallback((id: string) => {
     requestAnimationFrame(() => [...(rootRef.current?.querySelectorAll<HTMLElement>('[data-ui="argument-node"]') ?? [])].find((node) => node.getAttribute("data-ui-key") === id)?.focus());
   }, []);
@@ -232,94 +265,110 @@ export function ArgumentGraphMode({
     refocus.current = null;
     [...(rootRef.current?.querySelectorAll<HTMLElement>('[data-ui="argument-node"]') ?? [])].find((node) => node.getAttribute("data-ui-key") === id)?.focus();
   }, [selectedId]);
-  // Esc closes a floating panel. An open audit list takes the first Esc, and so does any layer above the panel: a modal
-  // Dialog (it prevents the default in the capture phase) or the command palette (closed by the Shell's own listener).
+  // Esc closes a floating panel. An open check popover takes the first Esc, and so does any layer above the panel.
   useEffect(() => {
     if (!overlay) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[data-ui="argument-audit-popover"], [data-ui="argument-role-chooser"], [data-ui="command-palette"], [role="dialog"][aria-modal="true"]')) return;
+      if (document.querySelector('[data-ui="argument-check-popover"], [data-ui="argument-role-chooser"], [data-ui="command-palette"], [role="dialog"][aria-modal="true"]')) return;
       closePanel();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [overlay, closePanel]);
 
-  // the selection follows the argument, not the read: it is dropped only when a graph that was read no longer has it
-  useEffect(() => {
-    if (graph && selectedId !== null && !dirtyRef.current && !graph.arguments.some((a) => a.id === selectedId)) setSelectedId(null);
-  }, [graph, selectedId, dirty]);
-
-  const page = useMemo(() => captureArgumentPage({ workId, title: work?.title ?? workId, graph, phase: state.phase, selectedId, stale: refreshFailed }), [workId, work?.title, graph, state.phase, selectedId, refreshFailed]);
+  // ---- what the Copilot sees --------------------------------------------------------------------------------------------- //
+  const pagePhase = state.phase === "ready" ? (file ? "ready" : legacy === null ? "loading" : legacyGraph ? "legacy" : "empty") : state.phase === "unusable" ? "error" : state.phase;
+  const page = useMemo(
+    () => captureArgumentPage({ workId, title: work?.title ?? workId, phase: pagePhase, graph: file, fingerprint: read?.fingerprint ?? null, selectedId, stale: refreshFailed }),
+    [workId, work?.title, pagePhase, file, read?.fingerprint, selectedId, refreshFailed]
+  );
   useEffect(() => {
     onPage?.(page);
   }, [page, onPage]);
   useEffect(() => () => onPage?.(null), [onPage]);
 
-  const openSource = (target: NonNullable<ArgumentSource["target"]>) => onOpenDoc(target.doc_id, sourceAnchor(target));
-  const hasArguments = !!graph && graph.arguments.length > 0;
-
-  // ---- writes ------------------------------------------------------------------------------------------------- //
+  // ---- writes ------------------------------------------------------------------------------------------------------------- //
   const undoNotice = useRef<number | null>(null);
-  /** A later successful write ends the chance to undo the delete before it (the undo would only find a changed graph). */
+  /** A later successful write ends the chance to undo the delete before it (the undo would only find a changed file). */
   const settleUndo = () => {
     if (undoNotice.current !== null) writes.dismiss(undoNotice.current);
     undoNotice.current = null;
   };
-  const saveArgument = async (draft: ArgumentDraft, base: Argument | null, id: string | null): Promise<PanelSaveOutcome> => {
-    // The argument changing (or going) under the form is judged on the graph the write runs on, not the one at click time:
-    // a Save queued behind another write must not put the draft's old fields over what was written elsewhere meanwhile.
-    const outcome = await writes.commit((g) => {
-      if (!base) return createArgument(g, draft, id ?? undefined);
-      const stored = g.arguments.find((a) => a.id === base.id);
-      if (!stored || !sameArgument(stored, base)) return STALE;
-      return updateArgument(g, base.id, draft);
+  const startEdit = (card: SharedArgument) => setDrafts((all) => (all[card.id] ? all : { ...all, [card.id]: { form: formOf(card), base: card, conflict: false, messages: [] } }));
+  const startCreate = () => {
+    dropIfClean(creatingRef.current ? NEW : selectedIdRef.current);
+    setSelectedId(null);
+    setCreating(true);
+    // a Work without a file starts with its main End (the schema wants exactly one, so nothing else can be the first card)
+    setDrafts((all) => (all[NEW] ? all : { ...all, [NEW]: { form: file ? blankForm("result") : { ...blankForm("end"), rank: "main" }, base: null, conflict: false, messages: [] } }));
+  };
+  const discardDraft = (key: string) => {
+    dropDraft(key);
+    if (key === NEW) setCreating(false);
+  };
+
+  const saveDraft = async (key: string): Promise<PanelSaveOutcome> => {
+    const entry = draftsRef.current[key];
+    if (!entry) return { kind: "refused", messages: [] };
+    // The card changing (or going) under the form is judged on the file the write runs on, not the one at click time: a Save
+    // queued behind another write must not put the draft's old fields over what was written elsewhere meanwhile.
+    const outcome = await writes.commit((f): CardEditResult<{ id: string }> | StaleEdit => {
+      if (entry.base) {
+        const stored = f?.arguments.find((a) => a.id === entry.base!.id);
+        if (!stored || !sameCard(stored, entry.base)) return STALE;
+      }
+      const made = draftFile(f, cite, workTitle, entry.form, entry.base?.id ?? null);
+      const problems = fileProblems(made.file);
+      if (problems.length > 0) return { ok: false, rejection: invalidRejection(problems) };
+      return { ok: true, file: made.file, id: made.id };
     });
     if (outcome.kind === "ok") {
       settleUndo();
-      if (!base) {
-        const created = "id" in outcome ? (outcome as { id: string }).id : null;
-        setCreating(false);
-        if (created) setSelectedId(created);
-      }
+      dropDraft(key);
+      setCreating(false);
+      setSelectedId(outcome.id);
       return { kind: "ok" };
     }
-    if (outcome.kind === "conflict") return { kind: "conflict", rev: outcome.rev };
-    if (outcome.kind === "rejected") return { kind: "refused", messages: rejectionMessages(t, outcome.rejection) };
-    if (outcome.kind === "invalid") return { kind: "refused", messages: serverInvalidText(t, outcome.detail) };
-    return { kind: "refused", messages: [writes.failureText(outcome) ?? ""] };
+    if (outcome.kind === "conflict") {
+      setEntry(key, { conflict: true, messages: [] });
+      return { kind: "conflict" };
+    }
+    const messages = outcome.kind === "rejected" ? rejectionMessages(t, outcome.rejection) : outcome.kind === "invalid" ? serverInvalidText(t, outcome.problems, outcome.more, outcome.detail) : [writes.failureText(outcome) ?? ""];
+    setEntry(key, { messages });
+    return { kind: "refused", messages };
   };
-  const startCreate = () => {
-    if (creatingRef.current && !dirtyRef.current) return;
-    afterDiscard(() => {
-      setSelectedId(null);
-      setCreating(true);
-      setNewSeq((n) => n + 1); // a new form every time: "discard" on a dirty new draft starts a blank one
-    });
+  /** After a conflict or a card changed elsewhere: read the file again and base the draft on the card as it is now; the text stays. */
+  const reapply = async (key: string) => {
+    const fresh = await writes.reload();
+    if (!fresh) return;
+    const id = draftsRef.current[key]?.base?.id;
+    const now = id ? (fresh.argument?.arguments.find((a) => a.id === id) ?? null) : null;
+    // what the person changed stays; what they did not touch takes the card's new value (never an old copy over a newer one)
+    setEntry(key, (e) => ({ ...e, form: rebaseForm(e.form, e.base, now), base: now, conflict: false, messages: [] }));
   };
-  const linkEdge = async (edge: ArgumentEdge) => {
-    const outcome = await writes.perform((g) => addEdge(g, edge));
+  const linkEdge = async (edge: SharedEdge) => {
+    const outcome = await writes.perform((f) => (f ? addCardEdge(f, edge) : STALE));
     if (outcome.kind === "ok") settleUndo();
   };
-  const unlinkEdge = async (edge: ArgumentEdge) => {
-    const outcome = await writes.perform((g) => removeEdge(g, edge));
+  const unlinkEdge = async (edge: SharedEdge) => {
+    const outcome = await writes.perform((f) => (f ? removeCardEdge(f, edge) : STALE));
     if (outcome.kind === "ok") settleUndo();
   };
-  const undoDelete = async (removed: Parameters<typeof restoreArgument>[1], after: ArgumentGraph) => {
-    // applied to the graph the delete produced, at its rev: a graph changed since then is a conflict, never overwritten
-    const outcome = await writes.commit((g) => restoreArgument(g, removed), after);
+  const undoDelete = async (removed: Parameters<typeof restoreCard>[1], after: NonNullable<typeof lastRead.current>) => {
+    // applied to the file the delete produced, naming its fingerprint: a file changed since then is a conflict, never overwritten
+    const outcome = await writes.commit((f) => (f ? restoreCard(f, removed) : STALE), after);
     if (outcome.kind === "ok") {
-      writes.notify("info", t("argument.edit.undone", { title: removed.argument.title }));
-      // the restored argument is shown only when no other form is open: a draft under way is never switched away from
-      if (!dirtyRef.current) setSelectedId(removed.argument.id);
+      writes.notify("info", t("argument.edit.undone", { title: removed.card && "title" in removed.card ? removed.card.title : removed.card.id }));
+      if (removed.list === "argument") choose(removed.card.id);
     } else if (outcome.kind === "conflict") writes.notify("danger", t("argument.edit.undoFailedChanged"), { ttl: 15000 });
     else writes.notify("danger", writes.failureText(outcome) ?? "");
   };
-  const removeArgument = async (id: string) => {
-    if (!(await askDiscard())) return;
-    const outcome = await writes.perform((g) => deleteArgument(g, id));
+  const removeCard = async (id: string) => {
+    const outcome = await writes.perform((f) => (f ? deleteCard(f, id) : STALE));
     if (outcome.kind !== "ok") return;
     settleUndo();
+    dropDraft(id);
     setCreating(false);
     setSelectedId(null);
     // the button that was clicked is gone: the keyboard stays in this view (Ctrl/Cmd+Z undoes only from inside it)
@@ -328,14 +377,15 @@ export function ArgumentGraphMode({
       if (!active || active === document.body) rootRef.current?.focus({ preventScroll: true });
     });
     const { removed } = outcome;
-    undoNotice.current = writes.notify("info", t("argument.edit.deleted", { title: removed.argument.title, e: removed.edges.length }), {
+    const title = "title" in removed.card ? removed.card.title : removed.card.id;
+    const after = { ...(writes.latest.current ?? read!), argument: outcome.file, fingerprint: outcome.fingerprint };
+    undoNotice.current = writes.notify("info", t("argument.edit.deleted", { title, e: removed.edges.length }), {
       ttl: 8000,
-      action: { label: t("argument.edit.undo"), run: () => void undoDelete(removed, outcome.graph) },
+      action: { label: t("argument.edit.undo"), run: () => void undoDelete(removed, after) },
     });
   };
 
-  // The notices float at the bottom centre of the canvas column (the toast convention of .plan-undo / .ann-toast), raised
-  // over the canvas legend when that is in the way: --ag-toast-bottom is the legend's height plus a gap.
+  // The notices float at the bottom centre of the canvas column, raised over the canvas legend when that is in the way
   const noticesRef = useRef<HTMLDivElement>(null);
   const noticeCount = writes.notices.length;
   useLayoutEffect(() => {
@@ -345,9 +395,9 @@ export function ArgumentGraphMode({
     const main = box.parentElement?.getBoundingClientRect();
     const lift = legend && main ? Math.max(0, main.bottom - legend.getBoundingClientRect().top) + 8 : 22;
     box.style.setProperty("--ag-toast-bottom", `${Math.max(22, Math.round(lift))}px`);
-  }, [noticeCount, width, panelOpen, layout.outlineFolded]);
-  // Undo is reachable from the keyboard: Tab reaches the notice (it is the last thing in the canvas column), and so does
-  // Ctrl/Cmd+Z while a delete can still be undone, the focus is inside this view and not in a text field.
+  }, [noticeCount, width, showPanel]);
+  // Undo is reachable from the keyboard: Tab reaches the notice, and so does Ctrl/Cmd+Z while a delete can still be undone,
+  // the focus is inside this view and not in a text field.
   const undoRef = useRef<(() => void) | null>(null);
   undoRef.current = (() => {
     const live = writes.notices.find((n) => n.id === undoNotice.current && n.action);
@@ -357,7 +407,6 @@ export function ArgumentGraphMode({
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || e.defaultPrevented || !undoRef.current) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
-      // only while the keyboard is in this view (another pane, or the page behind, has its own Ctrl+Z)
       if (!target || !rootRef.current?.contains(target)) return;
       if (target.closest("input, textarea, select, [contenteditable]") || target.closest('[role="dialog"]')) return;
       e.preventDefault();
@@ -379,30 +428,27 @@ export function ArgumentGraphMode({
     },
     [writes.notify, t]
   );
-  const roleName = (r: ArgumentEdgeRole) => ROLE_NAME[r];
+  const roleName = (r: SharedEdgeRole) => ROLE_NAME[r];
 
-  // clearing the whole graph is confirmed
-  const [clearOpen, setClearOpen] = useState(false);
-  const [clearing, setClearing] = useState(false);
-  const [clearError, setClearError] = useState<string | null>(null);
-  const cancelClearRef = useRef<HTMLButtonElement>(null);
-  const clearGraph = async () => {
-    setClearing(true);
-    setClearError(null);
-    const shown = graph ? { a: graph.arguments.length, e: graph.edges.length } : null;
-    // the dialog named these counts: a graph that has grown or shrunk since is not cleared on that confirmation
-    const outcome = await writes.commit((g) => (shown && (g.arguments.length !== shown.a || g.edges.length !== shown.e) ? STALE : clearArgumentGraph(g)));
-    setClearing(false);
-    if (outcome.kind === "ok") {
-      settleUndo();
-      setClearOpen(false);
-      setCreating(false);
-      setSelectedId(null);
-    } else setClearError(writes.failureText(outcome) ?? "");
-  };
+  // ---- what the panel and the canvas are told ------------------------------------------------------------------------------ //
+  const hintsOf = (id: string) => [
+    ...(check?.findings.filter((f) => f.cards.includes(id)).map((f) => ({ severity: f.severity, text: f.message })) ?? []),
+    ...mismatches.filter((m) => m.id === id).map((m) => ({ severity: "warning" as const, text: t(`argument.check.mismatch.${m.code}`, { title: titleOf(id) }) })),
+  ];
+  const marks = useMemo(() => {
+    const findings = new Map<string, number>();
+    for (const f of check?.findings ?? []) for (const id of f.cards) findings.set(id, (findings.get(id) ?? 0) + 1);
+    for (const m of mismatches) findings.set(m.id, (findings.get(m.id) ?? 0) + 1);
+    return { findings, drafts: new Set(dirtyKeys.filter((k) => k !== NEW)) };
+  }, [check, mismatches, dirtyKeys.join("\n")]);
+  const panelCardId = selected?.id ?? panelEntry?.base?.id ?? null;
+  const readNotes = reading?.state === "ok" ? reading.reading : null;
+  const hasCards = !!file && file.arguments.length > 0;
+  const showLegacy = noFile && legacyGraph !== null;
+  const canCreate = file !== null || (noFile && legacy !== null && legacyGraph === null);
 
   return (
-    <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-graph-view" data-ui-key={workId} data-phase={state.phase}>
+    <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-graph-view" data-ui-key={workId} data-phase={state.phase} data-format={showLegacy ? "legacy" : "shared"}>
       <div className="explore-header" data-ui="argument-graph-header">
         <ActionButton unstyled mode="icon" iconSize="small" iconName="arrow-left" className="btn icon ghost" data-ui="argument-return-to-library" label={t("argument.view.back")} tooltip={t("argument.view.backTooltip")} onClick={exit} />
         <div className="explore-context">
@@ -416,35 +462,29 @@ export function ArgumentGraphMode({
           </div>
         </div>
         <div className="history-buttons ag-header-actions">
-          {graph && (
+          {file && (
             <span className="history-count mono" data-ui="argument-graph-counts">
-              {t("argument.view.argCount", { n: graph.arguments.length })} · {t("argument.view.edgeCount", { n: graph.edges.length })}
+              {t("argument.view.argCount", { n: file.arguments.length })} · {t("argument.view.edgeCount", { n: file.edges.length })}
             </span>
           )}
-          {hasArguments && <ArgumentAudit findings={findings} describe={describe} onSelect={choose} />}
-          {graph && (
+          {showLegacy && (
+            <span className="ag-audit-chip warn" data-ui="argument-legacy-chip">
+              <Icon name="lock" cls="ico-sm" />
+              {t("argument.legacy.chip")}
+            </span>
+          )}
+          {dirtyCount > 0 && (
+            <span className="ag-audit-chip warn" data-ui="argument-draft-count" data-count={dirtyCount}>
+              <Icon name="pencil-line" cls="ico-sm" />
+              {t("argument.edit.draftCount", { count: dirtyCount })}
+            </span>
+          )}
+          {hasCards && <CheckPopover state={checkState} mismatches={mismatches.map((m) => ({ ...m, title: titleOf(m.id) }))} auditNotes={auditNotes} readingAbsent={reading?.state === "absent"} titleOf={titleOf} onSelect={choose} onRerun={rerun} />}
+          {canCreate && (
             <ActionButton mode="text" label={t("argument.view.newArg")} tooltip={t("argument.edit.newArgTooltip")} data-ui="create-argument" onClick={startCreate}>
               <Icon name="plus" cls="ico-sm" />
               {t("argument.view.newArg")}
             </ActionButton>
-          )}
-          {hasArguments && (
-            <ActionButton
-              unstyled
-              mode="icon"
-              iconSize="small"
-              iconName="trash-2"
-              className="btn icon ghost"
-              data-ui="clear-argument-graph"
-              label={t("argument.view.clear")}
-              tooltip={t("argument.edit.clearTooltip")}
-              onClick={() =>
-                afterDiscard(() => {
-                  setClearError(null);
-                  setClearOpen(true);
-                })
-              }
-            />
           )}
         </div>
       </div>
@@ -460,129 +500,133 @@ export function ArgumentGraphMode({
         </div>
       )}
 
-      <div className="view-row ag-view-row" data-layout={layout.panel} data-outline={layout.outlineFolded ? "folded" : "open"}>
-        {hasArguments && graph && audit && (layout.outlineFolded ? (
-          <ActionButton unstyled mode="icon" iconSize="small" iconName="panel-left-open" label={t("argument.view.outline.unfoldSide")} tooltip={t("argument.view.outline.unfoldSide")} data-ui="expand-argument-outline" className="lib-rail" onClick={() => setOutlineFolded(false)} />
-        ) : (
-          <div className="lib-side wide" data-ui="argument-side">
-            <div className="lib-side-head">
-              <span className="lib-side-title ag-side-title">{t("argument.view.outline.title")}</span>
-              <ActionButton unstyled mode="icon" iconSize="small" iconName="panel-left-close" label={t("argument.view.outline.foldSide")} tooltip={t("argument.view.outline.foldSide")} data-ui="collapse-argument-outline" className="lib-side-collapse" onClick={() => setOutlineFolded(true)} />
-            </div>
-            <ArgumentOutline graph={graph} audit={audit} selectedId={selectedId} onSelect={choose} openState={outlineOpen} setOpenState={setOutlineOpen} />
-          </div>
-        ))}
-
-        <div className="lib-main" data-ui="argument-main">
-          {state.phase === "loading" && (
-            <div className="cg-loading" role="status" aria-live="polite" data-ui="argument-graph-loading">
-              <div className="cg-spinner" />
-              <div className="cg-loading-t">{t("argument.view.state.loading")}</div>
-            </div>
-          )}
-          {state.phase === "not-found" && (
-            <div className="empty-state" role="alert" data-ui="argument-graph-not-found">
-              <Icon name="info" cls="ico-lg" />
-              <h3>{t("argument.view.state.notFound")}</h3>
-              <p>{t("argument.view.state.notFoundHint")}</p>
-              <ActionButton mode="text" label={t("argument.view.back")} tooltip={t("argument.view.back")} data-ui="argument-not-found-return" onClick={onExit}>
-                {t("argument.view.back")}
-              </ActionButton>
-            </div>
-          )}
-          {state.phase === "corrupt" && (
-            <div className="empty-state" role="alert" data-ui="argument-graph-corrupt">
-              <Icon name="info" cls="ico-lg" />
-              <h3>{t("argument.view.state.corrupt")}</h3>
-              <p>{t("argument.view.state.corruptHint")}</p>
-              <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-graph" onClick={reload}>
-                {t("argument.view.state.retry")}
-              </ActionButton>
-            </div>
-          )}
-          {state.phase === "error" && (
-            <div className="empty-state" role="alert" data-ui="argument-graph-error">
-              <Icon name="info" cls="ico-lg" />
-              <h3>{t("argument.view.state.error")}</h3>
-              <p>{t(state.unreachable ? "argument.view.state.errorUnreachable" : "argument.view.state.errorOther")}</p>
-              <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-graph" onClick={reload}>
-                {t("argument.view.state.retry")}
-              </ActionButton>
-            </div>
-          )}
-          {graph && !hasArguments && (
-            <div className="empty-state" data-ui="argument-graph-empty">
-              <Icon name="workflow" cls="ico-lg" />
-              <h3>{t("argument.view.state.emptyTitle")}</h3>
-              <p>{t("argument.view.state.emptyHint")}</p>
-              <ActionButton mode="text" appearance="primary" label={t("argument.view.newArg")} tooltip={t("argument.edit.newArgTooltip")} data-ui="create-first-argument" onClick={startCreate}>
-                {t("argument.view.newArg")}
-              </ActionButton>
-            </div>
-          )}
-          {graph && hasArguments && <ArgumentGraphCanvas graph={graph} selectedId={selectedId} onSelect={choose} stash={stash} sceneKey={workId} coverRight={coverRight} onConnect={connect} />}
-          <div className="ag-notices" ref={noticesRef} role="region" aria-label={t("argument.edit.notices")} aria-live="polite" data-ui="argument-notices">
-            {writes.notices.map((n) => (
-              <div key={n.id} className={`ag-toast view-in ${n.tone}`} data-ui="argument-notice" data-ui-key={n.id} role={n.tone === "danger" ? "alert" : "status"}>
-                <Icon name={n.tone === "info" ? "info" : "triangle-alert"} cls="ico-sm" />
-                <span className="ag-toast-text">{n.text}</span>
-                {n.action && (
-                  <ActionButton
-                    unstyled
-                    mode="text"
-                    className="plan-undo-btn"
-                    label={n.action.label}
-                    tooltip={n.action.label}
-                    data-ui="argument-notice-action"
-                    data-ui-key={n.id}
-                    onClick={() => {
-                      writes.dismiss(n.id);
-                      n.action?.run();
-                    }}
-                  >
-                    {n.action.label}
-                  </ActionButton>
-                )}
-                <ActionButton unstyled mode="icon" iconName="x" className="plan-undo-x" data-ui="dismiss-argument-notice" data-ui-key={n.id} label={t("argument.edit.dismiss")} tooltip={t("argument.edit.dismiss")} onClick={() => writes.dismiss(n.id)} />
+      {showLegacy && legacyGraph ? (
+        <LegacyGraphView graph={legacyGraph} workId={workId} onOpenSource={onOpenDoc} />
+      ) : (
+        <div className="view-row ag-view-row" data-layout={placement}>
+          <div className="lib-main" data-ui="argument-main">
+            {(state.phase === "loading" || (noFile && legacy === null)) && (
+              <div className="cg-loading" role="status" aria-live="polite" data-ui="argument-graph-loading">
+                <div className="cg-spinner" />
+                <div className="cg-loading-t">{t("argument.view.state.loading")}</div>
               </div>
-            ))}
+            )}
+            {state.phase === "not-found" && (
+              <div className="empty-state" role="alert" data-ui="argument-graph-not-found">
+                <Icon name="info" cls="ico-lg" />
+                <h3>{t("argument.view.state.notFound")}</h3>
+                <p>{t("argument.view.state.notFoundHint")}</p>
+                <ActionButton mode="text" label={t("argument.view.back")} tooltip={t("argument.view.back")} data-ui="argument-not-found-return" onClick={onExit}>
+                  {t("argument.view.back")}
+                </ActionButton>
+              </div>
+            )}
+            {state.phase === "unusable" && (
+              <div className="empty-state" role="alert" data-ui="argument-graph-unusable">
+                <Icon name="info" cls="ico-lg" />
+                <h3>{t("argument.view.state.unusable")}</h3>
+                <p>{t("argument.view.state.unusableHint")}</p>
+              </div>
+            )}
+            {state.phase === "corrupt" && (
+              <div className="empty-state" role="alert" data-ui="argument-graph-corrupt">
+                <Icon name="info" cls="ico-lg" />
+                <h3>{t("argument.view.state.corrupt")}</h3>
+                <p>{t("argument.view.state.corruptHint")}</p>
+                <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-graph" onClick={reload}>
+                  {t("argument.view.state.retry")}
+                </ActionButton>
+              </div>
+            )}
+            {state.phase === "error" && (
+              <div className="empty-state" role="alert" data-ui="argument-graph-error">
+                <Icon name="info" cls="ico-lg" />
+                <h3>{t("argument.view.state.error")}</h3>
+                <p>{t(state.unreachable ? "argument.view.state.errorUnreachable" : "argument.view.state.errorOther")}</p>
+                <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-graph" onClick={reload}>
+                  {t("argument.view.state.retry")}
+                </ActionButton>
+              </div>
+            )}
+            {noFile && legacy !== null && !legacyGraph && (
+              <div className="empty-state" data-ui="argument-graph-empty">
+                <Icon name="workflow" cls="ico-lg" />
+                <h3>{t("argument.view.state.emptyTitle")}</h3>
+                <p>{t("argument.view.state.emptyHint")}</p>
+                <ActionButton mode="text" appearance="primary" label={t("argument.view.newEnd")} tooltip={t("argument.edit.newArgTooltip")} data-ui="create-first-argument" onClick={startCreate}>
+                  {t("argument.view.newEnd")}
+                </ActionButton>
+              </div>
+            )}
+            {file && hasCards && <ArgumentGraphCanvas file={file} marks={marks} selectedId={selectedId} onSelect={choose} stash={stash} sceneKey={workId} coverRight={coverRight} onConnect={connect} />}
+            <div className="ag-notices" ref={noticesRef} role="region" aria-label={t("argument.edit.notices")} aria-live="polite" data-ui="argument-notices">
+              {writes.notices.map((n) => (
+                <div key={n.id} className={`ag-toast view-in ${n.tone}`} data-ui="argument-notice" data-ui-key={n.id} role={n.tone === "danger" ? "alert" : "status"}>
+                  <Icon name={n.tone === "info" ? "info" : "triangle-alert"} cls="ico-sm" />
+                  <span className="ag-toast-text">{n.text}</span>
+                  {n.action && (
+                    <ActionButton
+                      unstyled
+                      mode="text"
+                      className="plan-undo-btn"
+                      label={n.action.label}
+                      tooltip={n.action.label}
+                      data-ui="argument-notice-action"
+                      data-ui-key={n.id}
+                      onClick={() => {
+                        writes.dismiss(n.id);
+                        n.action?.run();
+                      }}
+                    >
+                      {n.action.label}
+                    </ActionButton>
+                  )}
+                  <ActionButton unstyled mode="icon" iconName="x" className="plan-undo-x" data-ui="dismiss-argument-notice" data-ui-key={n.id} label={t("argument.edit.dismiss")} tooltip={t("argument.edit.dismiss")} onClick={() => writes.dismiss(n.id)} />
+                </div>
+              ))}
+            </div>
           </div>
+
+          {showPanel && panelKey !== null && (
+            <ArgumentPanel
+              key={creating ? NEW : (selectedId ?? "none")}
+              workId={workId}
+              file={panelFile}
+              cite={cite}
+              workTitle={workTitle}
+              card={creating ? null : selected}
+              entry={panelEntry}
+              isNew={creating}
+              hints={creating || !panelCardId ? [] : hintsOf(panelCardId)}
+              auditNotes={panelCardId ? (readNotes?.audit ?? []).filter((a) => a.cards.includes(panelCardId)).map((a) => a.note) : []}
+              references={panelCardId ? (readNotes?.references ?? []).filter((r) => r.card === panelCardId).map((r) => r.entry) : []}
+              resolveSource={resolveSource}
+              stale={stale}
+              onOpenSource={onOpenDoc}
+              onSelect={choose}
+              onClose={closePanel}
+              overlay={overlay}
+              busy={writes.writing || unavailable !== null}
+              unavailable={unavailable}
+              onStartEdit={() => selected && startEdit(selected)}
+              onChange={(form: CardForm) => setEntry(panelKey, { form, messages: [] })}
+              onSave={() => saveDraft(panelKey)}
+              onDiscard={() => discardDraft(panelKey)}
+              onDelete={() => selected && void removeCard(selected.id)}
+              onAddEdge={(e) => void linkEdge(e)}
+              onRemoveEdge={(e) => void unlinkEdge(e)}
+              onReapply={() => reapply(panelKey)}
+            />
+          )}
         </div>
+      )}
 
-        {panelGraph && panelArgument && (
-          <ArgumentPanel
-            key={creating ? `new-${newSeq}` : panelArgument.id}
-            graph={panelGraph}
-            argument={panelArgument}
-            isNew={creating}
-            findings={creating ? [] : findingsOf(findings, panelArgument.id)}
-            describe={describe}
-            workDocIds={workDocIds}
-            onSelect={choose}
-            onClose={closePanel}
-            onOpenSource={openSource}
-            overlay={overlay}
-            busy={writes.writing || unavailable !== null}
-            unavailable={unavailable}
-            onSave={saveArgument}
-            onDiscardNew={() => {
-              setCreating(false);
-            }}
-            onDelete={() => void removeArgument(panelArgument.id)}
-            onAddEdge={(e) => void linkEdge(e)}
-            onRemoveEdge={(e) => void unlinkEdge(e)}
-            onReload={writes.reload}
-            onDirtyChange={setDirty}
-          />
-        )}
-      </div>
-
-      {chooser && graph && (
+      {chooser && file && (
         <RoleChooser
-          from={graph.arguments.find((a) => a.id === chooser.from)?.title ?? chooser.from}
-          to={graph.arguments.find((a) => a.id === chooser.to)?.title ?? chooser.to}
+          from={titleOf(chooser.from)}
+          to={titleOf(chooser.to)}
           at={chooser.at}
-          taken={new Set(graph.edges.filter((e) => e.from === chooser.from && e.to === chooser.to).map((e) => e.role))}
+          taken={new Set(file.edges.filter((e) => e.from === chooser.from && e.to === chooser.to).map((e) => e.role))}
           roleName={roleName}
           onCancel={({ restoreFocus }) => {
             const source = chooser.from;
@@ -598,31 +642,6 @@ export function ArgumentGraphMode({
         />
       )}
 
-      {clearOpen && graph && (
-        <Dialog
-          title={t("argument.edit.clearTitle")}
-          uiId="clear-argument-graph-dialog"
-          closeLabel={t("argument.view.panel.close")}
-          onClose={() => setClearOpen(false)}
-          width={420}
-          busy={clearing}
-          initialFocusRef={cancelClearRef}
-          footer={
-            <>
-              <ActionButton ref={cancelClearRef} mode="text" label={t("argument.edit.cancel")} data-ui="cancel-clear-argument-graph" disabled={clearing} onClick={() => setClearOpen(false)}>
-                {t("argument.edit.cancel")}
-              </ActionButton>
-              <ActionButton mode="text" appearance="primary" tone="danger" label={t("argument.edit.clearConfirm")} data-ui="confirm-clear-argument-graph" busy={clearing} busyLabel={t("argument.edit.clearing")} onClick={() => void clearGraph()}>
-                {t("argument.edit.clearConfirm")}
-              </ActionButton>
-            </>
-          }
-        >
-          <p>{t("argument.edit.clearBody", { n: graph.arguments.length, e: graph.edges.length })}</p>
-          {clearError && <InlineMessage tone="danger" uiId="clear-argument-graph-error">{clearError}</InlineMessage>}
-        </Dialog>
-      )}
-
       {leaveAsk && (
         <Dialog
           title={t("argument.edit.leave.title")}
@@ -636,13 +655,13 @@ export function ArgumentGraphMode({
               <ActionButton ref={stayRef} mode="text" label={t("argument.edit.leave.stay")} data-ui="keep-editing-argument" onClick={() => answerLeave(false)}>
                 {t("argument.edit.leave.stay")}
               </ActionButton>
-              <ActionButton mode="text" appearance="primary" tone="danger" label={t("argument.edit.leave.discard")} data-ui="discard-argument-draft" onClick={() => answerLeave(true)}>
+              <ActionButton mode="text" appearance="primary" tone="danger" label={t("argument.edit.leave.discard")} data-ui="discard-argument-drafts" onClick={() => { setDrafts({}); setCreating(false); answerLeave(true); }}>
                 {t("argument.edit.leave.discard")}
               </ActionButton>
             </>
           }
         >
-          <p data-ui="argument-leave-body">{leaveAsk.subject === null ? t("argument.edit.leave.bodyNew") : t("argument.edit.leave.body", { title: leaveAsk.subject })}</p>
+          <p data-ui="argument-leave-body">{t("argument.edit.leave.body", { count: leaveAsk.count })}</p>
         </Dialog>
       )}
     </div>

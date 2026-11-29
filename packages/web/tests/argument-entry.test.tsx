@@ -14,7 +14,7 @@ import { ReaderArgumentEntry } from "../src/argument/ArgumentEntry";
 import { LibraryView } from "../src/library/LibraryView";
 import { createLibraryPane } from "../src/library/library-pane";
 import type { LibraryData, LibraryRef } from "../src/library/types";
-import { ARGUMENT_FIXTURES } from "./fixtures/argument-graphs";
+import { FP, readOf, sharedFile } from "./fixtures/argument-files";
 
 vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());
 class RO {
@@ -37,10 +37,12 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/library") return new Response(JSON.stringify(PAYLOAD), { status: 200 });
-      if (url === `/api/works/${encodeURIComponent("arxiv:0000.00001")}/argument-graph`) return new Response(JSON.stringify(ARGUMENT_FIXTURES.clean()), { status: 200 });
+      if (url === `/api/works/${encodeURIComponent("arxiv:0000.00001")}/argument`) return new Response(JSON.stringify(readOf(sharedFile())), { status: 200 });
+      if (url.endsWith("/argument/legacy") || url.endsWith("/argument/check")) return new Response(JSON.stringify(url.endsWith("/legacy") ? { work_id: "x", legacy: null } : { findings: [], graphRules: "ran", fingerprint: "none" }), { status: 200 });
       if (url.startsWith("/api/library/discovery?bibcode="))
         return new Response(JSON.stringify({ version: 1, provider: "ads", seed: "2020ApJ...1A", nodes: [{ bibcode: "2020ApJ...1A", title: "Seed", authors: ["Able"], year: 2020, venue: "ApJ", abstract: "", citationCount: 1, doi: null, arxivId: null, roles: ["seed"], libraryId: null }], edges: [], warnings: [] }), { status: 200 });
-      if (url.startsWith("/api/works/")) return new Response(JSON.stringify({ ...ARGUMENT_FIXTURES.empty(), work_id: "w-bare" }), { status: 200 });
+      if (url.startsWith("/api/works/") && url.endsWith("/argument")) return new Response(JSON.stringify(readOf(null, { work_id: "w-bare" })), { status: 200 });
+      if (url.startsWith("/api/works/") && url.endsWith("/argument/legacy")) return new Response(JSON.stringify({ work_id: "w-bare", legacy: null }), { status: 200 });
       return new Response("{}", { status: 404 });
     })
   );
@@ -62,7 +64,7 @@ describe("work detail entry", () => {
   it("sits beside the explore entry and says how many arguments the work has", async () => {
     const { container } = mount();
     await waitFor(() => expect(entry(container)).not.toBeNull());
-    await waitFor(() => expect(entry(container)!.textContent).toBe("论证图 · 11 个论证"));
+    await waitFor(() => expect(entry(container)!.textContent).toBe("论证图 · 6 个论证"));
     expect(container.querySelector('[data-ui="explore-from-work"]')).not.toBeNull();
     expect(entry(container)!.disabled).toBe(false);
   });
@@ -158,8 +160,8 @@ describe("entering and leaving", () => {
 });
 
 describe("pane adapter", () => {
-  const page = (phase: Parameters<typeof buildArgumentPage>[0]["phase"], graph = ARGUMENT_FIXTURES.clean(), selectedId: string | null = "m1") =>
-    buildArgumentPage({ workId: "arxiv:0000.00001", title: "T", phase, graph: phase === "ready" ? graph : null, selectedId });
+  const page = (phase: Parameters<typeof buildArgumentPage>[0]["phase"], withFile = true, selectedId: string | null = "r-width") =>
+    buildArgumentPage({ workId: "arxiv:0000.00001", title: "T", phase, graph: phase === "ready" && withFile ? sharedFile() : null, fingerprint: phase === "ready" && withFile ? FP : null, selectedId });
 
   it("publishes the argument graph page as the pane's page, replacing the Library page; complete only once the graph loaded", () => {
     const { adapter, argument, props } = createLibraryPane(() => {});
@@ -168,14 +170,16 @@ describe("pane adapter", () => {
     expect(adapter.status()).toBe("complete");
     const fields = adapter.context();
     expect(fields).toMatchObject({ library: null, discovery: null });
-    expect(fields.argument).toMatchObject({ phase: "ready", selectedId: "m1", partial: false });
+    expect(fields.argument).toMatchObject({ phase: "ready", selectedId: "r-width", partial: false });
     props.onArgument(1, page("loading"));
     expect(adapter.status()).toBe("unavailable");
     for (const phase of ["not-found", "corrupt", "error"] as const) {
       props.onArgument(1, page(phase));
       expect(adapter.status()).toBe("error");
     }
-    props.onArgument(1, page("ready", ARGUMENT_FIXTURES.empty(), null));
+    props.onArgument(1, page("empty", false, null));
+    expect(adapter.status()).toBe("complete");
+    props.onArgument(1, page("legacy", false, null));
     expect(adapter.status()).toBe("complete");
     props.onArgument(1, null);
     expect(argument.get()).toBeNull();

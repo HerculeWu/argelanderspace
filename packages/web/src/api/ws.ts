@@ -1,4 +1,4 @@
-import type { WsHostSwitchConfirmation, WsHostTutorialResult, WsArgumentGraphChanged, WsWriterChanged, WsTextSourceChanged, WsTextDocPublished, WsMailChanged } from "@argelanderspace/contracts";
+import type { WsHostSwitchConfirmation, WsHostTutorialResult, WsArgumentGraphChanged, WsArgumentChanged, WsWriterChanged, WsTextSourceChanged, WsTextDocPublished, WsMailChanged } from "@argelanderspace/contracts";
 import type { CopilotSubscription, JobListener } from "./ws-bus";
 import { bus } from "./ws-instance";
 
@@ -67,6 +67,18 @@ export const onAnnotationChanged = (cb: AnnotationListener): (() => void) => bus
  */
 export function onArgumentGraphChanged(cb: (msg: WsArgumentGraphChanged) => void, onResync?: () => void): () => void {
   const offs = [bus.on("argument-graph.changed", cb), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
+ * A Work's argument folder changed (the page's own `PUT`, or `argument.json`, `reading.json` or `figures/` changed on disk:
+ * a research skill writing the folder is the same as a hand edit). `work_id` is null when no Work carries the folder's key;
+ * the view then reads once more to be safe. `onResync` fires on every (re)connect.
+ */
+export function onArgumentChanged(cb: (msg: WsArgumentChanged) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("argument.changed", cb), ...(onResync ? [bus.onResync(onResync)] : [])];
   return () => {
     for (const off of offs) off();
   };

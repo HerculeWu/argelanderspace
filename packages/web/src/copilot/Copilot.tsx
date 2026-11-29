@@ -114,10 +114,11 @@ function DiscoverySummary({ summary }: { summary: { state: "ready" | "loading" |
 /** What the argument graph view carried (argument graph ticket 04): its state, size and revision, the audit count, the open argument, and whether the field text was sent in part. */
 function ArgumentSummary({ summary }: { summary: ArgumentContextSummary }) {
   const { t } = useTranslation();
-  const loaded = summary.rev !== null;
+  // a conversation saved before the page moved to the shared schema still names `rev` and an audit count; a current one a fingerprint
+  const loaded = summary.state === "ready";
   return <div className="copilot-library-summary" data-ui="copilot-argument-summary">
     <p>{t(`copilot.argument.${summary.state}`)}</p>
-    {loaded && <p>{t("copilot.argument.counts", { arguments: summary.arguments, edges: summary.edges, rev: summary.rev })}{summary.findings > 0 && ` · ${t("copilot.argument.findings", { count: summary.findings })}`}</p>}
+    {loaded && <p>{t("copilot.argument.counts", { arguments: summary.arguments, edges: summary.edges })}{(summary.findings ?? 0) > 0 && ` · ${t("copilot.argument.findings", { count: summary.findings })}`}</p>}
     {summary.selectedId && <p>{t("copilot.argument.open", { title: summary.selectedTitle ?? summary.selectedId })}</p>}
     {summary.partial && <p data-ui="copilot-argument-partial">{t("copilot.argument.partial")}</p>}
   </div>;

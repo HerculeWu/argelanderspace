@@ -1442,15 +1442,16 @@
     },
     "argument": {
       "ready": "Argument graph",
-      "empty": "Argument graph (no arguments yet)",
+      "empty": "Argument graph (no argument file yet)",
       "loading": "Argument graph (loading)",
       "not-found": "Argument graph (work not found)",
       "corrupt": "Argument graph (file unreadable)",
       "error": "Argument graph (could not be read)",
-      "counts": "{{arguments}} arguments · {{edges}} edges · revision {{rev}}",
+      "counts": "{{arguments}} cards · {{edges}} edges",
       "findings": "{{count}} audit findings",
-      "open": "Open argument: {{title}}",
-      "partial": "Partial: not every argument's field text was sent"
+      "open": "Open card: {{title}}",
+      "partial": "Partial: not every card's field text was sent",
+      "legacy": "Argument graph (old format, read only)"
     },
     "operations": {
       "count": "{{count}} Plan actions",
@@ -2411,18 +2412,16 @@
   "argument": {
     "canvas": {
       "heading": "Argument graph",
-      "note": "Bottom-up: Native arguments at the bottom, End arguments at the top. A → B means B uses A’s Claim.",
-      "kindNative": "Native",
-      "kindEnd": "End",
-      "kindNormal": "Regular",
+      "connectHint": "Drag from here to another argument to let it use this Claim",
+      "legendCycle": "Edge on a cycle",
+      "notFilled": "Not filled in",
       "roleGrounds": "Grounds",
       "roleWarrant": "Warrant",
       "roleBacking": "Backing",
       "roleRebuttal": "Rebuttal",
-      "legendCycle": "Edge on a cycle",
-      "legendAudit": "Has audit findings",
-      "connectHint": "Drag from here to another argument to let it use this Claim",
-      "notFilled": "Not filled in"
+      "note": "Bottom-up: Native cards at the bottom, each End where its own chain closes. A → B means B uses A’s Claim.",
+      "legendFinding": "Has check findings",
+      "legendDraft": "Unsaved draft"
     },
     "view": {
       "entry": "Argument graph",
@@ -2436,32 +2435,6 @@
       "argCount": "{{n}} arguments",
       "edgeCount": "{{n}} edges",
       "newArg": "New argument",
-      "clear": "Clear argument graph",
-      "audit": {
-        "none": "Audit passed",
-        "count": "{{n}} audit findings",
-        "listLabel": "Audit list",
-        "cycle": "Cycle: {{list}}",
-        "noEnd": "The graph has no End argument",
-        "noPathToEnd": "“{{a}}” has no path to any End argument",
-        "endWithOutEdge": "End argument “{{a}}” is used by another argument",
-        "nativeWithInEdge": "Native argument “{{a}}” depends on another argument of this paper",
-        "incomplete": "“{{a}}” is incomplete: missing {{m}}",
-        "joiner": ", ",
-        "cycleArrow": " → "
-      },
-      "outline": {
-        "title": "By conclusion",
-        "orphans": "Arguments with no path to an End",
-        "noEnd": "No End argument, so there is nothing to expand from. All arguments are listed below.",
-        "cycle": "cycle",
-        "expand": "Expand {{title}}",
-        "collapse": "Collapse {{title}}",
-        "flagged": "Has audit findings",
-        "label": "Argument outline",
-        "foldSide": "Collapse outline",
-        "unfoldSide": "Expand outline"
-      },
       "panel": {
         "label": "Argument detail",
         "close": "Close",
@@ -2475,14 +2448,21 @@
         "sources": "Sources",
         "sourcesNone": "No sources.",
         "openSource": "Open in the reading pane",
-        "untitled": "—"
+        "untitled": "—",
+        "reader": "Reader",
+        "sentenceNote": "Sentence: written word for word into the abstract and the conclusions",
+        "noSource": "no source",
+        "figureMissing": "The image file is not in this Work’s figures folder.",
+        "figureNoImage": "No image file for this one (only a label).",
+        "figuresIn": "{{n}} figure(s) shown inside this card",
+        "citesNone": "No cites.",
+        "references": "Reference entries (reading.json)"
       },
       "state": {
         "loading": "Reading the argument graph…",
         "notFound": "This work was not found",
         "notFoundHint": "It may have been deleted or merged, or the link is wrong.",
         "corrupt": "The argument graph file cannot be read",
-        "corruptHint": "The file is damaged and the workbench will not change it. Repair or move the file, then try again.",
         "error": "Could not read the argument graph",
         "errorUnreachable": "The workbench service cannot be reached.",
         "refreshFailed": "The latest change to this graph could not be read. The graph shown may be out of date.",
@@ -2490,15 +2470,22 @@
         "retry": "Retry",
         "retrying": "Retrying…",
         "emptyTitle": "This work has no argument graph yet",
-        "emptyHint": "Add the first argument by hand, or ask Copilot to “build the argument graph for this paper”."
-      },
-      "kind": {
-        "native": "Native",
-        "end": "End",
-        "normal": "Regular"
+        "emptyHint": "Add the main End by hand, or ask Copilot to read the paper and write its argument graph (the sci-skills read-a-paper skill).",
+        "corruptHint": "The file is damaged, or written by a newer version; the workbench will not change it. Repair or move the file, then try again.",
+        "unusable": "This work cannot have an argument file yet",
+        "unusableHint": "The argument file is named after the work’s cite key. The work has none yet, or its key cannot name a folder, or another folder would be taken for it."
       },
       "readerLibraryUnreadable": "The library could not be read, so the work of this document is unknown. Try again.",
-      "readerNoWork": "No work in the library owns this document"
+      "readerNoWork": "No work in the library owns this document",
+      "newEnd": "Add the main End",
+      "kind": {
+        "native": "Native",
+        "intro": "Intro",
+        "method": "Method",
+        "result": "Result",
+        "discussion": "Discussion",
+        "end": "End"
+      }
     },
     "edit": {
       "edit": "Edit",
@@ -2506,17 +2493,10 @@
       "save": "Save",
       "saving": "Saving…",
       "cancel": "Cancel",
-      "revert": "Revert",
-      "newArg": "New argument",
       "newArgTooltip": "New argument",
-      "clearTooltip": "Clear argument graph",
       "title": "Short title",
       "titleHint": "A few words, shown on the canvas; required.",
-      "titleMissing": "Enter a short title first.",
       "kind": "Kind",
-      "kindNativeHint": "Its support comes entirely from outside this paper",
-      "kindEndHint": "A final contribution or conclusion of this paper",
-      "unsavedNew": "This new argument is not saved yet",
       "linkNeedsSave": "Save this argument before linking it",
       "implicitCheck": "(implicit)",
       "addFrom": "Add {{role}} from another argument",
@@ -2527,49 +2507,19 @@
       "pickAll": "Show all arguments",
       "pickOther": "Other arguments",
       "pickRole": "As",
-      "pickNone": "No argument to choose",
+      "pickCountBelow": "{{n}} one layer below",
+      "pickCountAbove": "{{n}} one layer above",
       "add": "Add",
       "removeLink": "Remove this relation: {{title}}",
-      "sourceText": "Display text, e.g. Section 3.2",
-      "sourceDoc": "Jump target",
-      "sourceNone": "No jump",
-      "sourceMain": "main",
-      "sourceAnchor": "Location",
-      "sourceAnchorPick": "Choose a location…",
-      "sourcePage": "Page",
-      "sourcePageOf": "Page (of {{n}})",
-      "sourceAdd": "Add source",
-      "sourceRemove": "Remove this source",
-      "sourceLoading": "Reading this Doc's structure…",
-      "sourceStructureFailed": "Could not read this Doc's structure; you can still write display text only.",
-      "sourceNoStructure": "This Doc has no locations to choose from.",
-      "sourceGroupSection": "Sections",
-      "sourceGroupFigure": "Figures",
-      "sourceGroupTable": "Tables",
-      "sourceGroupEquation": "Equations",
-      "sourceOutsideWork": "(not in this work)",
       "roleChooser": "“{{a}}”'s Claim plays this role in “{{b}}”",
       "roleExists": "These two arguments already have an edge of this role",
       "selfLoop": "An argument cannot rest on itself.",
       "duplicateEdge": "These two arguments already have a {{role}} edge.",
-      "clearTitle": "Clear the argument graph?",
-      "clearBody": "All {{n}} arguments and {{e}} edges of this work will be deleted. This cannot be undone.",
-      "clearConfirm": "Clear",
-      "clearing": "Clearing…",
       "deleted": "Deleted “{{title}}” and its {{e}} edges.",
       "undo": "Undo",
-      "undoing": "Undoing…",
       "undone": "Restored “{{title}}”.",
       "undoFailedChanged": "The graph was changed in the meantime, so this cannot be undone; the latest version has been loaded.",
       "conflictTitle": "The argument graph changed elsewhere",
-      "conflictBody": "The version moved from {{a}} to {{b}} while you were editing (an external agent may have written it). Your text is kept below; reload, then save again.",
-      "conflictBodyUnknown": "The argument graph was updated elsewhere while you were editing (an external agent may have written it). Your text is kept below; reload, then save again.",
-      "conflictStale": "This argument was changed elsewhere. Your text is kept below; reload, then save again.",
-      "conflictGone": "This argument was deleted elsewhere. Your text is kept below; after reloading, saving creates it again. The edges it had will not come back.",
-      "unavailableCorrupt": "The argument graph file is unreadable right now, so nothing can be saved. Your draft is kept; once the file is readable you can save it.",
-      "unavailableNotFound": "This work no longer exists, so nothing can be saved. Your draft is kept below.",
-      "unavailableOther": "The argument graph cannot be read right now, so nothing can be saved. Your draft is kept; once it can be read you can save it.",
-      "reload": "Reload",
       "reloading": "Reloading…",
       "writeConflict": "The argument graph was updated elsewhere, so this change was not written; the latest version has been loaded. Please try again.",
       "writeNotFound": "This work cannot be found; the change was not written.",
@@ -2577,35 +2527,106 @@
       "writeUnreachable": "Cannot reach the workbench service; the change was not written.",
       "writeError": "The service answered unexpectedly; the change was not written.",
       "invalidIntro": "The graph is not valid and was not saved: ",
-      "issue": {
-        "title_blank": "The short title cannot be empty.",
-        "title_too_long": "The short title can be at most {{limit}} characters.",
-        "field_too_long": "{{field}} can be at most {{limit}} characters.",
-        "source_text_blank": "Source {{n}} needs display text.",
-        "too_many_sources": "At most {{limit}} sources.",
-        "too_many_arguments": "At most {{limit}} arguments.",
-        "too_many_edges": "At most {{limit}} edges.",
-        "duplicate_id": "Duplicate argument id: {{id}}.",
-        "other": "{{message}}",
-        "serverDetail": "Server: {{detail}}"
-      },
       "notFoundArg": "This argument cannot be found; it may have just been deleted.",
       "edgeGone": "That edge no longer exists.",
       "dismiss": "Dismiss",
       "notices": "Notices",
       "leave": {
         "title": "Discard unsaved changes?",
-        "body": "“{{title}}” has unsaved changes. Leaving now discards them.",
-        "bodyNew": "The new argument has not been saved. Leaving now discards it.",
         "stay": "Keep editing",
-        "discard": "Discard changes"
+        "discard": "Discard changes",
+        "body": "{{count}} card(s) have unsaved drafts. Leaving now discards them."
       },
-      "pickCountBelow": "{{n}} one layer below",
-      "pickCountAbove": "{{n}} one layer above",
-      "sourceDocFormat": {
-        "pdf": "PDF",
-        "latex": "LaTeX",
-        "text": "Text"
+      "closeKeepDraft": "Close (the draft stays)",
+      "draftBanner": "Draft, not saved. It stays here when you close the panel or select another card.",
+      "draftCount": "{{count}} unsaved draft(s)",
+      "discardDraft": "Discard draft",
+      "kindRename": "Changing the kind gives this card a new id ({{from}} → {{to}}); its edges follow.",
+      "demoteNote": "Saving makes “{{title}}” secondary: exactly one End is main.",
+      "reader": "reader",
+      "groundText": "Grounds item {{n}}: text",
+      "groundSource": "Grounds item {{n}}: source",
+      "groundSourceHint": "source: Sect. 3.2, or a figure id such as f-width",
+      "groundRemove": "Remove Grounds item {{n}}",
+      "groundAdd": "Add Grounds",
+      "sourcesHint": "One place of the paper per line, e.g. Sect. 3.2",
+      "citesHint": "ADS bibcodes, 19 characters, separated by spaces",
+      "rule": "Content that does not fit the schema cannot be saved; what is unfinished stays here as a draft. Graph-rule problems (a cycle, a card with no path to an End) can be saved and show as check findings.",
+      "fitsSchema": "Fits the schema, can be saved.",
+      "problemsCount": "{{count}} thing(s) do not fit the schema, so Save is off:",
+      "reapply": "Reload and keep my text",
+      "reapplyTooltip": "Read the file again and put your text on the card as it is now",
+      "conflictBody": "The file changed elsewhere while you were editing (an agent or a hand edit). Your text is kept below; reload, then save again.",
+      "conflictStale": "This card was changed elsewhere. Your text is kept below; reload, then save again.",
+      "conflictGone": "This card was deleted elsewhere. Your text is kept below; after reloading, saving adds it again.",
+      "duplicateId": "The id {{id}} is already used.",
+      "unavailableCorrupt": "The argument file is unreadable right now, so nothing can be saved. Your draft is kept.",
+      "unavailableNotFound": "This work no longer exists, so nothing can be saved. Your draft is kept.",
+      "unavailableUnusable": "This work cannot have an argument file right now, so nothing can be saved. Your draft is kept.",
+      "unavailableOther": "The argument file cannot be read right now, so nothing can be saved. Your draft is kept; retry from the page behind.",
+      "writeUnusable": "This work cannot have an argument file right now; the change was not written.",
+      "clearConfirm": "Clear"
+    },
+    "check": {
+      "title": "Check",
+      "running": "Checking…",
+      "failed": "Check failed",
+      "failedBody": "The check could not be run. Try again; nothing was changed.",
+      "passed": "Check passed",
+      "incompleteChip": "Check: graph rules not run",
+      "summary": "Check: {{errors}} problems, {{notices}} notes",
+      "none": "No findings",
+      "rerun": "Run the check again",
+      "rerunTooltip": "Run the check again (the bundled script)",
+      "rulesRan": "The graph rules (cycles, Ends, paths) ran.",
+      "rulesPartial": "The graph rules did not run: the check stopped at an earlier finding below. This list is not a clean result.",
+      "rulesPartialNoReading": "The graph rules did not run: this work has no reading.json, so the check stops before them. Ask Copilot to write one (the paper’s title is enough). This list is not a clean result.",
+      "rulesNotRun": "The graph rules did not run (the script did not run, or failed). This list is not a result.",
+      "kindGroup": "Kind against graph",
+      "mismatch": {
+        "unused_not_end": "“{{title}}”: nothing uses it, so by the graph it is an End, but its kind is not End.",
+        "native_fed": "“{{title}}” is Native, but other cards of this paper feed it."
+      },
+      "notesGroup": "Audit Notes (saved by the author, not the check’s)",
+      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json."
+    },
+    "problem": {
+      "file": "The file",
+      "other": "The file",
+      "text": "text",
+      "source": "source",
+      "groundItem": "Grounds item {{n}}",
+      "groundPart": "Grounds item {{n}}, {{part}}",
+      "citeItem": "cites item {{n}}",
+      "fields": {
+        "title": "Title",
+        "kind": "Kind",
+        "id": "id",
+        "rank": "rank",
+        "reader": "reader"
+      },
+      "empty": "{{field}}: cannot be empty.",
+      "needsSource": "{{field}}: states a number, so it needs a source.",
+      "titleLong": "{{field}}: too long ({{detail}}).",
+      "badBibcode": "{{field}}: not a 19-character ADS bibcode.",
+      "needsEndField": "{{field}}: an End needs it ({{detail}}).",
+      "mainCount": "Exactly one End must have rank main.",
+      "idPrefix": "The id does not match the kind.",
+      "edgeEnd": "An edge cannot start at an End: an End is where a chain closes.",
+      "raw": "{{field}}: {{message}}",
+      "more": "…and {{n}} more."
+    },
+    "legacy": {
+      "title": "Old format, read only",
+      "body": "This graph is in the old format (rev {{rev}}). The workbench does not convert, rewrite or delete it; it stays on disk and is shown here read only. To bring this work into the argument library, read the paper again (the sci-skills read-a-paper skill): the new graph is written beside it.",
+      "chip": "Old format · read only",
+      "heading": "Argument graph (old format)",
+      "note": "Three old kinds: native, end, regular.",
+      "groundsNote": "In the old format Grounds is one paragraph, without per-item sources.",
+      "kind": {
+        "native": "Native",
+        "end": "End",
+        "normal": "Regular"
       }
     }
   },
@@ -3049,8 +3070,7 @@
     "doneTitleRefresh": "Replacement started",
     "doneBodyRefresh": "The arXiv source is being fetched; the command line waits for the result.",
     "deniedBodyRefresh": "The command received error code denied; nothing was replaced.",
-    "notDoneTitleRefresh": "Nothing was replaced"
-,
+    "notDoneTitleRefresh": "Nothing was replaced",
     "summaryReplaceArgument": "Replace the argument graph of “{{title}}”",
     "summaryClearArgument": "Clear the argument graph of “{{title}}”",
     "doneTitleReplaceArgument": "Argument graph replaced",
@@ -3321,21 +3341,21 @@
           "waiting": "Moves on once the argument graph is open"
         },
         "read": {
-          "title": "Arguments, edges and marks",
-          "body": "Each node is an argument; A→B means that B uses A's Claim. The Native arguments at the bottom rest on sources outside this paper; the End argument at the top is its conclusion."
+          "title": "Cards, edges and marks",
+          "body": "Each node is a card (an argument); A→B means that B uses A's Claim. The Native cards at the bottom rest on sources outside this paper; each End card sits where its own chain closes and is a conclusion of this paper."
         },
         "detail": {
-          "title": "The six fields of an argument",
-          "body": "Click the End argument at the top. The panel on the right lists Claim, Grounds, Warrant and the optional Backing, Qualifier and Rebuttal. Clicking one of its “Sources” takes you back to the text.",
-          "waiting": "Moves on once an argument's details open"
+          "title": "The elements of a card",
+          "body": "Click the End card. The panel on the right lists Claim, Grounds item by item with their sources, Warrant and the optional Backing, Qualifier and Rebuttal. Clicking a source that names a place takes you back to the text.",
+          "waiting": "Moves on once a card's details open"
         },
         "audit": {
-          "title": "Audit findings",
-          "body": "The audit at the top shows 1 finding: one Native argument has no path to the End. It was left on purpose; you fix it next."
+          "title": "The check",
+          "body": "Click “Check” at the top. It lists 1 note: one Native card is used by no other card, so its kind and the graph disagree. It was left on purpose; you fix it next."
         },
         "create": {
-          "title": "Create an argument",
-          "body": "Click “New argument”, paste the short title and the three fields below, and save. The audit becomes 2 findings: the new argument is not linked to the End yet either.",
+          "title": "Create a card",
+          "body": "Click “New argument”, paste the short title and the fields below, and save. The check becomes 2 notes: the new card is used by no other card either.",
           "waiting": "Moves on once the new argument is saved",
           "prepared": {
             "label": "Short title and three fields",
@@ -3344,13 +3364,13 @@
         },
         "link-end": {
           "title": "Link it to the End argument",
-          "body": "In the new argument's details, click “Let another argument use it…”, tick “Show all arguments” to find the End argument, choose it, and set “As” to Grounds. The audit goes back to 1 finding.",
+          "body": "In the new card's details, click “Let another argument use it…”, tick “Show all arguments” to find the End card, choose it, and set “As” to Grounds. The check goes back to 1 note.",
           "waiting": "Moves on once a new edge is added"
         },
         "link-native": {
           "title": "Link the orphan Native",
-          "body": "Click the orphan Native argument and, the same way, let the new argument use it, as Grounds. The audit says “Audit passed”.",
-          "waiting": "Moves on once the audit passes"
+          "body": "Click the orphan Native card and, the same way, let the new card use it, as Grounds. The check says “Check passed”.",
+          "waiting": "Moves on once the Native is used"
         },
         "agent": {
           "title": "An agent can curate it too",

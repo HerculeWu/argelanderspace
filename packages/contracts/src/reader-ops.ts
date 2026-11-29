@@ -864,8 +864,8 @@ export const READER_OPERATION_ACTIONS = [
 export function copilotContextObjects(context: {
   plan?: { rev: number; plans: { id: string }[]; detail: { planId: string } | null } | null;
   library?: { selectedRefId: string | null } | null;
-  /** The argument graph view: the Work, at the graph's revision (like a manuscript at its rev). */
-  argument?: { work: { id: string }; rev: number | null } | null;
+  /** The argument graph view: the Work (its file has a content fingerprint, not a revision: every write names that itself). */
+  argument?: { work: { id: string } } | null;
   reader?: { docId: string } | null;
   pdf?: { docId: string } | null;
   textSource?: { docId: string } | null;
@@ -886,7 +886,7 @@ export function copilotContextObjects(context: {
         rev: 0,
       },
     ];
-  if (context.argument) return [{ id: context.argument.work.id, rev: context.argument.rev ?? 0 }];
+  if (context.argument) return [{ id: context.argument.work.id, rev: 0 }];
   if (context.library?.selectedRefId) return [{ id: context.library.selectedRefId, rev: 0 }];
   if (context.reader) return [{ id: context.reader.docId, rev: 0 }];
   if (context.pdf) return [{ id: context.pdf.docId, rev: 0 }];

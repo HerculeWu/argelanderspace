@@ -1,13 +1,13 @@
 /**
- * Every write the argument graph page makes goes through here (ticket 05): one serial queue over the commit path
- * (`commit.ts`). Each queued write applies its pure operation to the newest graph the page holds (the server's answer to
- * the write before it is adopted at once), so two quick edits never race on a stale `rev`, and a 409 is reported, never
- * overwritten: the page reloads the latest graph and tells the person the change was not written.
+ * Every write the argument page makes goes through here (ticket 06): one serial queue over the commit path (`commit.ts`).
+ * Each queued write applies its pure edit to the newest file the page holds (the server's answer to the write before it is
+ * adopted at once), so two quick edits never race on a stale fingerprint, and a 409 is reported, never overwritten: the
+ * page reads the latest file again and tells the person the change was not written.
  */
-import type { ArgumentEditResult, ArgumentGraph } from "@argelanderspace/contracts";
+import type { ArgumentFolderRead, CardEditResult } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchArgumentGraph } from "../api/argument-graph";
+import { fetchArgumentFile } from "../api/argument";
 import { type CommitOutcome, type StaleEdit, commitArgumentEdit } from "./commit";
 import { rejectionMessages, serverInvalidText } from "./editText";
 
@@ -21,15 +21,14 @@ export interface ArgumentNotice {
   ttl: number;
 }
 
-export function useArgumentWrites({ workId, graph, adopt, refresh }: { workId: string; graph: ArgumentGraph | null; adopt: (graph: ArgumentGraph) => void; refresh: () => void }) {
+export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: string; read: ArgumentFolderRead | null; adopt: (read: ArgumentFolderRead) => void; refresh: () => void }) {
   const { t } = useTranslation();
-  // The newest graph the page holds. It follows the `graph` prop only when the prop changes (a layout effect, not the render
-  // body): a render that still carries the previous graph (another state change, a replayed render) must not write it back
-  // over the answer to a write that has already been taken (`commit` sets it before the page adopts it).
-  const latest = useRef<ArgumentGraph | null>(graph);
+  // The newest read the page holds. It follows the `read` prop only when the prop changes (a layout effect, not the render
+  // body): a render that still carries the previous read must not write it back over the answer to a write already taken.
+  const latest = useRef<ArgumentFolderRead | null>(read);
   useLayoutEffect(() => {
-    latest.current = graph;
-  }, [graph]);
+    latest.current = read;
+  }, [read]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [pending, setPending] = useState(0);
   const [notices, setNotices] = useState<ArgumentNotice[]>([]);
@@ -60,19 +59,20 @@ export function useArgumentWrites({ workId, graph, adopt, refresh }: { workId: s
   );
 
   /**
-   * Applies `edit` to the newest graph and writes it. `base` overrides the graph it is applied to (undo applies to the graph
-   * its delete produced, so a graph that moved on in between is a conflict, not a silent overwrite).
+   * Applies `edit` to the newest file and writes it. `base` overrides the file it is applied to (undo applies to the file its
+   * delete produced, so a file that moved on in between is a conflict, not a silent overwrite).
    */
   const commit = useCallback(
-    <T extends object>(edit: (graph: ArgumentGraph) => ArgumentEditResult<T> | StaleEdit, base?: ArgumentGraph): Promise<CommitOutcome<T>> => {
+    <T extends object>(edit: (file: ArgumentFolderRead["argument"]) => CardEditResult<T> | StaleEdit, base?: ArgumentFolderRead): Promise<CommitOutcome<T>> => {
       setPending((n) => n + 1);
       const run = queue.current.then(async (): Promise<CommitOutcome<T>> => {
         const from = base ?? latest.current;
         if (!from) return { kind: "error", unreachable: false };
-        const outcome = await commitArgumentEdit(workId, from, edit);
+        const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint }, edit);
         if (outcome.kind === "ok") {
-          if (!latest.current || outcome.graph.rev >= latest.current.rev) latest.current = outcome.graph;
-          adopt(outcome.graph);
+          const next: ArgumentFolderRead = { ...from, argument: outcome.file, fingerprint: outcome.fingerprint };
+          latest.current = next;
+          adopt(next);
         } else if (outcome.kind === "conflict") refresh();
         return outcome;
       });
@@ -96,9 +96,11 @@ export function useArgumentWrites({ workId, graph, adopt, refresh }: { workId: s
         case "conflict":
           return t("argument.edit.writeConflict");
         case "invalid":
-          return serverInvalidText(t, outcome.detail).join(" ");
+          return serverInvalidText(t, outcome.problems, outcome.more, outcome.detail).join(" ");
         case "not-found":
           return t("argument.edit.writeNotFound");
+        case "unusable":
+          return t("argument.edit.writeUnusable");
         case "corrupt":
           return t("argument.edit.writeCorrupt");
         case "error":
@@ -110,7 +112,7 @@ export function useArgumentWrites({ workId, graph, adopt, refresh }: { workId: s
 
   /** Writes and, if it did not go through, tells the person why. */
   const perform = useCallback(
-    async <T extends object>(edit: (graph: ArgumentGraph) => ArgumentEditResult<T> | StaleEdit, base?: ArgumentGraph): Promise<CommitOutcome<T>> => {
+    async <T extends object>(edit: (file: ArgumentFolderRead["argument"]) => CardEditResult<T> | StaleEdit, base?: ArgumentFolderRead): Promise<CommitOutcome<T>> => {
       const outcome = await commit(edit, base);
       const failure = failureText(outcome);
       if (failure) notify(outcome.kind === "rejected" ? "warning" : "danger", failure);
@@ -120,20 +122,20 @@ export function useArgumentWrites({ workId, graph, adopt, refresh }: { workId: s
   );
 
   /**
-   * Reads the graph again for a person who asked for it (the conflict box's Reload); the answer becomes the current graph.
-   * It waits its turn in the write queue, so it never overtakes a write in flight (the answer to that write would then land
-   * after it and put an older graph back).
+   * Reads the file again for a person who asked for it (the conflict box's Reload); the answer becomes the current one. It
+   * waits its turn in the write queue, so it never overtakes a write in flight (the answer to that write would then land
+   * after it and put an older file back).
    */
-  const reload = useCallback((): Promise<ArgumentGraph | null> => {
-    const run = queue.current.then(async (): Promise<ArgumentGraph | null> => {
-      const load = await fetchArgumentGraph(workId);
+  const reload = useCallback((): Promise<ArgumentFolderRead | null> => {
+    const run = queue.current.then(async (): Promise<ArgumentFolderRead | null> => {
+      const load = await fetchArgumentFile(workId);
       if (load.kind !== "ok") {
         notify("danger", load.kind === "error" && load.unreachable ? t("argument.edit.writeUnreachable") : t("argument.edit.writeError"));
         return null;
       }
-      if (!latest.current || load.graph.rev >= latest.current.rev) latest.current = load.graph;
-      adopt(load.graph);
-      return load.graph;
+      latest.current = load.read;
+      adopt(load.read);
+      return load.read;
     });
     queue.current = run.then(
       () => undefined,

@@ -11,25 +11,30 @@ import { describe, expect, test, vi } from "vitest";
 import { recordableObservation } from "../src/copilot-observation.js";
 
 const TASK = "7d2f6d2e-5b3b-4f6a-9d7e-0a1b2c3d4e5f";
+const FP = "a".repeat(64);
 const graph = {
   version: 1 as const,
-  rev: 2,
-  work_id: "doi:10.1/x",
+  paper: { id: "2024Test.....1X", title: "W" },
   arguments: [
     {
-      id: "a0",
+      id: "e-0",
+      kind: "end" as const,
       title: "T",
       claim: "c",
-      grounds: "",
-      warrant: "",
+      grounds: [{ text: "g" }],
+      warrant: "w",
+      warrant_implicit: false,
       backing: "",
       qualifier: "",
       rebuttal: "",
-      warrant_implicit: false,
-      kind: "end" as const,
       sources: [],
+      cites: [],
+      rank: "main" as const,
+      sentence: "s",
+      reader: "r",
     },
   ],
+  figures: [],
   edges: [],
 };
 const pageWith = (argument: unknown): PageContext =>
@@ -54,6 +59,7 @@ describe("recordableObservation", () => {
         title: "W",
         phase: "ready",
         graph,
+        fingerprint: FP,
         selectedId: null,
       })
     );
@@ -70,10 +76,11 @@ describe("recordableObservation", () => {
       title: "W",
       phase: "ready",
       graph,
+      fingerprint: FP,
       selectedId: null,
     });
     // the very shape that made a conversation unreadable: a partial empty page
-    const broken = { ...good, phase: "empty", partial: true, counts: { arguments: 0, edges: 0 } };
+    const broken = { ...good, phase: "empty", partial: true, counts: { arguments: 0, figures: 0, edges: 0 } };
     expect(
       CopilotObservationSchema.safeParse({
         version: 1,

@@ -8,12 +8,12 @@ import { useTranslation } from "react-i18next";
 import { fetchLibrary } from "../api/library";
 import { Icon } from "../lib/icons";
 import { ActionButton } from "../ui";
-import { useArgumentGraph } from "./useArgumentGraph";
+import { useArgumentFile } from "./useArgumentFile";
 
 export function WorkArgumentEntry({ workId, live, onOpen }: { workId: string; live: boolean; onOpen: (workId: string) => void }) {
   const { t } = useTranslation();
-  const { state } = useArgumentGraph(workId, live);
-  const count = state.phase === "ready" ? state.graph.arguments.length : null;
+  const { state } = useArgumentFile(workId, live);
+  const count = state.phase === "ready" ? (state.read.argument?.arguments.length ?? 0) : null;
   const label = !live ? t("argument.view.entry") : count === null ? t("argument.view.entry") : count > 0 ? t("argument.view.entryCount", { count }) : t("argument.view.entryNone");
   return (
     <>

@@ -435,8 +435,8 @@ test("request output reservation permits a model whose maximum output equals its
   // + 139 for its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B); + 175 for its second repair round (the tool description tells the new read fields: footprint +306 B, final footprint 86973 B)
   // + 328 for sci-skills-alignment ticket 05 (the argument tool in the shared schema: footprint +574 B x 4/7; final footprint 83996 B): 49111 -> 49439; + 19 for its fix round (footprint +34 B, final 84030 B): 49439 -> 49458
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  model.contextWindow = 51_487;
-  model.maxTokens = 51_487;
+  model.contextWindow = 51_506;
+  model.maxTokens = 51_506;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();
@@ -750,17 +750,36 @@ test("a page the history would refuse, seen during a run, is logged as a bare fa
     phase: "ready",
     graph: {
       version: 1,
-      rev: 2,
-      work_id: "work:observed-private-title-2024",
-      arguments: [],
+      paper: { id: "2024Test.....1X", title: "T" },
+      arguments: [
+        {
+          id: "e-0",
+          kind: "end",
+          title: "T",
+          claim: "c",
+          grounds: [{ text: "g" }],
+          warrant: "w",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+          rank: "main",
+          sentence: "s",
+          reader: "r",
+        },
+      ],
+      figures: [],
       edges: [],
     },
+    fingerprint: "a".repeat(64),
     selectedId: null,
   });
   host.publish({
     ...a,
     revision: 2,
-    argument: { ...good, phase: "empty", partial: true, counts: { arguments: 0, edges: 0 } },
+    argument: { ...good, phase: "empty", partial: true, counts: { arguments: 0, figures: 0, edges: 0 } },
   } as PageContext);
   await settled(snapshot.conversation.id);
   expect(attempts).toBe(2);

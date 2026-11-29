@@ -81,13 +81,15 @@ export const SAMPLE_INTAKE_CONVERSATION: SampleIntakeConversation | null = {
 
 /** Jerabkova 2021's argument graph: its End argument and the Native argument deliberately left unlinked. */
 export const SAMPLE_ARGUMENT_IDS = {
-  end: "ak4e7r",
-  orphanNative: "an2r5m",
+  end: "e-ak4e7r",
+  orphanNative: "n-an2r5m",
 } as const;
 
 /** Cite keys of the sample library (library.json `cite_key`, the bibcode): the one chapter 7 inserts into the manuscript. */
 export const SAMPLE_CITE_KEYS = {
   kroupa2022: "2022MNRAS.517.3613K",
+  /** Jerabkova 2021: the folder of its argument file in the argument library (the key is the folder name). */
+  jerabkova2021: "2021A&A...647A.137J",
 } as const;
 
 /** The bibcode of Röser 2019 (library.json), the seed of chapter 4's exploration. */

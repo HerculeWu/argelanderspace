@@ -11,7 +11,7 @@ import { WorkspaceProvider, type Workspace } from "../src/argelander/workspace";
 import { LibraryView } from "../src/library/LibraryView";
 import type { LibraryData, LibraryRef } from "../src/library/types";
 
-vi.mock("../src/api/ws", () => ({ onArgumentGraphChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
+vi.mock("../src/api/ws", () => ({ onArgumentGraphChanged: () => () => {}, onArgumentChanged: () => () => {}, onLibraryChanged: () => () => {}, onJobEvent: () => () => {} }));
 
 const hook = vi.hoisted(() => ({ armed: false }));
 // the rail's expand button unfolds the list in its own layout phase: the commit that first shows the rail

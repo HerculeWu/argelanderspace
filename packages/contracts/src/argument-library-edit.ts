@@ -10,8 +10,8 @@
  * the schema cannot state (cycles, a card nothing uses that is not an End, dangling edges in a replaced file) are not
  * checked here; `argument check` reports them.
  *
- * The old edits (`argument-edit.ts`, the draft-friendly ones the page still uses until ticket 06) are a different set and
- * are untouched.
+ * The page's edits are these same functions (ticket 06): the page and the operations write one set of edits. The old
+ * edits (`argument-edit.ts`, for the old graph format) are a different set and are no longer used by the page.
  */
 
 import {

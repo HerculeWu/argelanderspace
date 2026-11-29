@@ -1,44 +1,50 @@
 /**
- * The one commit path of the argument graph page (ticket 05; the Copilot's argument-graph tools, ticket 09, share it):
- * take the graph the caller last read, apply one pure edit operation (contracts `argument-edit.ts`), and write the result
- * with the `rev` that graph carries. Nothing else writes. A refused operation sends nothing; a 409 overwrites nothing and
- * the caller keeps what the person typed; a 400 carries the server's reason.
+ * The one commit path of the argument page (ticket 06): take the file the caller last read, apply one pure edit (contracts
+ * `argument-library-edit.ts`, the very functions the `argument` operations use, or a whole-file draft from `model.ts`), and
+ * write the result naming the fingerprint of the file that was read. Nothing else writes. A refused edit sends nothing; a 409
+ * overwrites nothing and the caller keeps what the person typed; a 400 carries the validator's own problem list.
  */
-import type { ArgumentEditResult, ArgumentEditRejection, ArgumentGraph } from "@argelanderspace/contracts";
-import { putArgumentGraph } from "../api/argument-graph";
+import type { CardEditRejection, CardEditResult, SharedArgumentFile, SharedArgumentProblem } from "@argelanderspace/contracts";
+import { putArgumentFile } from "../api/argument";
 
 export type CommitOutcome<T extends object = Record<never, never>> =
-  | ({ kind: "ok"; graph: ArgumentGraph } & T)
-  /** The operation itself refused (nothing was sent). */
-  | { kind: "rejected"; rejection: ArgumentEditRejection }
-  /** The graph moved on since `base` was read; nothing was written. */
-  | { kind: "conflict"; rev: number | null }
-  /** The server's structure check refused what the operation produced. */
-  | { kind: "invalid"; detail: string }
+  | ({ kind: "ok"; file: SharedArgumentFile; fingerprint: string } & T)
+  /** The edit itself refused (nothing was sent). */
+  | { kind: "rejected"; rejection: CardEditRejection }
+  /** The file moved on since `base` was read; nothing was written. */
+  | { kind: "conflict"; fingerprint: string | null }
+  /** The server's schema check refused what the edit produced. */
+  | { kind: "invalid"; problems: SharedArgumentProblem[]; more: number; detail: string }
   | { kind: "not-found" }
+  | { kind: "unusable" }
   | { kind: "corrupt" }
   | { kind: "error"; unreachable: boolean };
 
 /**
- * What an edit returns when the graph it finally runs on no longer is the one the person's request was made against (the
- * argument under a form changed elsewhere, the counts a confirmation showed moved on): nothing is written, the outcome is a
- * `conflict`. The check belongs inside the edit because a queued write runs on the graph of the moment it runs, not of the
- * moment it was asked for.
+ * What an edit returns when the file it finally runs on no longer is the one the person's request was made against (the card
+ * under a form changed elsewhere, a delete of a card that is gone): nothing is written, the outcome is a `conflict`. The check
+ * belongs inside the edit because a queued write runs on the file of the moment it runs, not of the moment it was asked for.
  */
 export const STALE = { ok: false, stale: true } as const;
 export type StaleEdit = typeof STALE;
 
-/** Applies `edit` to `base` and writes the result at `base.rev`. */
+/** What a write starts from: the file as read and its fingerprint (`null`, `null`: the Work has no file). */
+export interface CommitBase {
+  file: SharedArgumentFile | null;
+  fingerprint: string | null;
+}
+
+/** Applies `edit` to `base` and writes the result naming `base.fingerprint`. */
 export async function commitArgumentEdit<T extends object = Record<never, never>>(
   workId: string,
-  base: ArgumentGraph,
-  edit: (graph: ArgumentGraph) => ArgumentEditResult<T> | StaleEdit
+  base: CommitBase,
+  edit: (file: SharedArgumentFile | null) => CardEditResult<T> | StaleEdit
 ): Promise<CommitOutcome<T>> {
-  const result = edit(base);
-  if ("stale" in result) return { kind: "conflict", rev: base.rev };
+  const result = edit(base.file);
+  if ("stale" in result) return { kind: "conflict", fingerprint: base.fingerprint };
   if (!result.ok) return { kind: "rejected", rejection: result.rejection };
-  const { ok: _ok, graph: next, ...extra } = result;
-  const written = await putArgumentGraph(workId, { ...next, rev: base.rev, work_id: base.work_id });
-  if (written.kind === "ok") return { kind: "ok", graph: written.graph, ...(extra as unknown as T) };
+  const { ok: _ok, file: next, ...extra } = result;
+  const written = await putArgumentFile(workId, next, base.fingerprint);
+  if (written.kind === "ok") return { kind: "ok", file: next, fingerprint: written.fingerprint, ...(extra as unknown as T) };
   return written;
 }

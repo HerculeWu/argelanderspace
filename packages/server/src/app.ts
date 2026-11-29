@@ -72,6 +72,7 @@ import {
   AnnotationsError,
   ArgumentGraphFileError,
   ArgumentLibraryFileError,
+  argumentFolderPath,
   buildWriterExport,
   DocumentAssetError,
   discoverLiterature,
@@ -143,7 +144,11 @@ import {
 } from "./argument-library-operations.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
-import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
+import {
+  type ArgumentOpDeps,
+  ArgumentUndoRegistry,
+  checkAnswer,
+} from "./copilot-argument-tool.js";
 import { mountCopilotRoutes } from "./copilot-routes.js";
 import { mountDiagnosticsRoutes } from "./diagnostics.js";
 import { badDiscoveryBibcode } from "./discovery-actions.js";
@@ -1966,6 +1971,63 @@ export function createApp(deps: AppDeps): Hono {
     } catch (err) {
       const e = argumentGraphFailure(err);
       return c.json(e.body, e.status);
+    }
+  });
+
+  // The page's "Check" (ticket 06): the same answer as the `argument check` operation (the bundled `library check` on the
+  // Work's folder plus the workbench's own findings), computed now and never stored. Read only; the script runs in the
+  // Project folder through the shared runner, and a request that goes away stops it.
+  app.get("/api/works/:workId/argument/check", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const workId = c.req.param("workId");
+    const known = knownWork(workId);
+    if (known === "error") {
+      const e = detail("library could not be read", 500);
+      return c.json(e.body, e.status);
+    }
+    if (!known) {
+      const e = detail(`work ${pyRepr(workId)} not found`, 404);
+      return c.json(e.body, e.status);
+    }
+    const answered = await checkAnswer(argumentOps, workId, c.req.raw.signal);
+    return c.json(
+      answered.payload,
+      answered.status === "ok" ? 200 : answered.status === "not_found" ? 404 : 500
+    );
+  });
+
+  // A figure image of the Work's argument folder, shown inside the card that cites it (ticket 06). `file` is a figure's
+  // own `file` field (`figures/<name>`): one level below the folder, an image extension, a regular file that is not a
+  // symbolic link. Anything else is a 404, whatever the reason (no path of the data directory is ever told).
+  const FIGURE_TYPES: Record<string, string> = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+  };
+  app.get("/api/works/:workId/argument/figure", async (c) => {
+    const notFound = () => c.json(detail("figure not found", 404).body, 404);
+    const resolved = workCiteKey(c.req.param("workId"));
+    if (!("key" in resolved)) return notFound();
+    const m = /^figures\/([^/\\\0]+)$/.exec(c.req.query("file") ?? "");
+    const name = m?.[1];
+    const type = name ? FIGURE_TYPES[extname(name).toLowerCase()] : undefined;
+    if (!name || !type || name === "." || name === "..") return notFound();
+    try {
+      const path = join(argumentFolderPath(paths.dataDir, resolved.key), "figures", name);
+      const info = await lstat(path);
+      if (!info.isFile() || info.size > 25 * 1024 * 1024) return notFound();
+      return c.body(new Uint8Array(await readFile(path)), 200, {
+        "Content-Type": type,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        // an SVG opened on its own cannot run anything
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      });
+    } catch {
+      return notFound();
     }
   });
 

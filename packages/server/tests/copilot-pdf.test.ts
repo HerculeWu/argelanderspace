@@ -548,7 +548,7 @@ test("a PDF image larger than the room left in the window is refused whole with 
   // + 139 for its repair round (the tool's parameter schema got the catalog's bounds: footprint +243 B, final footprint 86667 B); + 175 for its second repair round (the tool description tells the new read fields: footprint +306 B, final footprint 86973 B)
   // + 328 for sci-skills-alignment ticket 05 (the argument tool in the shared schema: footprint +574 B x 4/7; final footprint 83996 B): 47051 -> 47379; + 19 for its fix round (footprint +34 B, final 84030 B): 47379 -> 47398
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
-  model.contextWindow = 49_427;
+  model.contextWindow = 49_446;
   model.maxTokens = 1024;
   try {
     fx.script = [

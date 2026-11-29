@@ -22,7 +22,7 @@ export function createLibraryPane(notify: () => void) {
     page: "library",
     status: () => {
       const graphView = argument.get();
-      if (graphView) return graphView.phase === "ready" || graphView.phase === "empty" ? "complete" : graphView.phase === "loading" ? "unavailable" : "error";
+      if (graphView) return graphView.phase === "ready" || graphView.phase === "empty" || graphView.phase === "legacy" ? "complete" : graphView.phase === "loading" ? "unavailable" : "error";
       const exploring = discovery.get();
       if (exploring) return exploring.graph ? "complete" : exploring.error ? "error" : "unavailable";
       const source = library.get()?.source;

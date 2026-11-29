@@ -1442,15 +1442,16 @@
     },
     "argument": {
       "ready": "论证图",
-      "empty": "论证图（还没有论证）",
+      "empty": "论证图（还没有论证文件）",
       "loading": "论证图（加载中）",
       "not-found": "论证图（找不到该文献）",
       "corrupt": "论证图（文件无法读取）",
       "error": "论证图（读取失败）",
-      "counts": "{{arguments}} 个论证 · {{edges}} 条边 · 版本 {{rev}}",
+      "counts": "{{arguments}} 张卡片 · {{edges}} 条边",
       "findings": "{{count}} 项审计发现",
-      "open": "已打开论证：{{title}}",
-      "partial": "部分发送：并非每个论证的字段内容都已发送"
+      "open": "已打开卡片：{{title}}",
+      "partial": "部分发送：并非每张卡片的字段内容都已发送",
+      "legacy": "论证图（旧格式，只读）"
     },
     "operations": {
       "count": "{{count}} 项计划操作",
@@ -2411,18 +2412,16 @@
   "argument": {
     "canvas": {
       "heading": "论证图",
-      "note": "自下而上：Native 论证在底，End 论证在顶。A → B 表示 A 的 Claim 被 B 使用。",
-      "kindNative": "Native",
-      "kindEnd": "End",
-      "kindNormal": "普通",
+      "connectHint": "从这里拖到另一个论证：把本论证的 Claim 交给它使用",
+      "legendCycle": "环上的边",
+      "notFilled": "未填写",
       "roleGrounds": "Grounds",
       "roleWarrant": "Warrant",
       "roleBacking": "Backing",
       "roleRebuttal": "Rebuttal",
-      "legendCycle": "环上的边",
-      "legendAudit": "有审计发现",
-      "connectHint": "从这里拖到另一个论证：把本论证的 Claim 交给它使用",
-      "notFilled": "未填写"
+      "note": "自下而上：Native 卡片在底，每个 End 在它自己的推理链闭合处。A → B 表示 B 用到 A 的 Claim。",
+      "legendFinding": "有检查发现",
+      "legendDraft": "未保存的草稿"
     },
     "view": {
       "entry": "论证图",
@@ -2436,32 +2435,6 @@
       "argCount": "{{n}} 个论证",
       "edgeCount": "{{n}} 条边",
       "newArg": "新建论证",
-      "clear": "清空论证图",
-      "audit": {
-        "none": "审计通过",
-        "count": "{{n}} 项审计发现",
-        "listLabel": "审计清单",
-        "cycle": "环：{{list}}",
-        "noEnd": "图中没有 End 论证",
-        "noPathToEnd": "「{{a}}」没有通往任何 End 论证的路径",
-        "endWithOutEdge": "End 论证「{{a}}」又被其他论证使用",
-        "nativeWithInEdge": "Native 论证「{{a}}」依赖本文的其他论证",
-        "incomplete": "「{{a}}」不完整：缺 {{m}}",
-        "joiner": "、",
-        "cycleArrow": " → "
-      },
-      "outline": {
-        "title": "按结论展开",
-        "orphans": "未通往 End 的论证",
-        "noEnd": "没有 End 论证，无法按结论展开。以下列出全部论证。",
-        "cycle": "环",
-        "expand": "展开 {{title}}",
-        "collapse": "收起 {{title}}",
-        "flagged": "有审计发现",
-        "label": "论证大纲",
-        "foldSide": "收起大纲",
-        "unfoldSide": "展开大纲"
-      },
       "panel": {
         "label": "论证详情",
         "close": "关闭",
@@ -2475,14 +2448,21 @@
         "sources": "出处",
         "sourcesNone": "没有出处。",
         "openSource": "在阅读窗格打开",
-        "untitled": "—"
+        "untitled": "—",
+        "reader": "读者",
+        "sentenceNote": "Sentence：逐字写进摘要与结论",
+        "noSource": "没有出处",
+        "figureMissing": "这个 Work 的 figures 文件夹里没有这张图的文件。",
+        "figureNoImage": "这一项没有图片文件（只有标注）。",
+        "figuresIn": "本卡内显示 {{n}} 张图表",
+        "citesNone": "没有 cites。",
+        "references": "参考文献条目（reading.json）"
       },
       "state": {
         "loading": "正在读取论证图…",
         "notFound": "找不到这篇文献",
         "notFoundHint": "它可能已被删除或合并，或链接有误。",
         "corrupt": "论证图文件无法读取",
-        "corruptHint": "文件已损坏，工作台不会修改它。请修复或移走该文件后重试。",
         "error": "读取论证图失败",
         "errorUnreachable": "无法连接到工作台服务。",
         "refreshFailed": "没能读到这张图的最新改动，下面显示的可能不是最新内容。",
@@ -2490,15 +2470,22 @@
         "retry": "重试",
         "retrying": "重试中…",
         "emptyTitle": "这篇文献还没有论证图",
-        "emptyHint": "可以手动添加第一个论证；也可以在 Copilot 里说「整理这篇的论证图」。"
-      },
-      "kind": {
-        "native": "Native",
-        "end": "End",
-        "normal": "普通"
+        "emptyHint": "可以手动添加主 End，或让 Copilot 读这篇论文并写出论证图（sci-skills 的 read-a-paper 研究技能）。",
+        "corruptHint": "文件已损坏，或是更新版本写的；工作台不会改动它。修复或移走该文件后再试。",
+        "unusable": "这篇文献暂时不能有论证文件",
+        "unusableHint": "论证文件以文献的引用键命名。这篇文献还没有引用键，或它的键不能作文件夹名，或另一个文件夹会被当成它。"
       },
       "readerLibraryUnreadable": "没能读取文献库，不知道这篇文档属于哪篇文献，请稍后再试。",
-      "readerNoWork": "找不到这个文档所属的文献"
+      "readerNoWork": "找不到这个文档所属的文献",
+      "newEnd": "添加主 End",
+      "kind": {
+        "native": "Native",
+        "intro": "引言",
+        "method": "方法",
+        "result": "结果",
+        "discussion": "讨论",
+        "end": "End"
+      }
     },
     "edit": {
       "edit": "编辑",
@@ -2506,17 +2493,10 @@
       "save": "保存",
       "saving": "保存中…",
       "cancel": "取消",
-      "revert": "还原",
-      "newArg": "新建论证",
       "newArgTooltip": "新建论证",
-      "clearTooltip": "清空论证图",
       "title": "短标题",
       "titleHint": "几个词，显示在画布上；必填。",
-      "titleMissing": "请先填写短标题。",
       "kind": "种类",
-      "kindNativeHint": "依据完全来自本文之外",
-      "kindEndHint": "本文的最终贡献或结论",
-      "unsavedNew": "新论证尚未保存",
       "linkNeedsSave": "保存这个论证后才能连边",
       "implicitCheck": "（隐含）",
       "addFrom": "添加来自其他论证的 {{role}}",
@@ -2527,49 +2507,19 @@
       "pickAll": "显示全部论证",
       "pickOther": "其他论证",
       "pickRole": "作为",
-      "pickNone": "没有可选的论证",
+      "pickCountBelow": "低一层 {{n}} 个",
+      "pickCountAbove": "高一层 {{n}} 个",
       "add": "添加",
       "removeLink": "移除这条关系：{{title}}",
-      "sourceText": "显示文字，例如 Section 3.2",
-      "sourceDoc": "跳转目标",
-      "sourceNone": "不跳转",
-      "sourceMain": "主",
-      "sourceAnchor": "位置",
-      "sourceAnchorPick": "选择位置…",
-      "sourcePage": "页码",
-      "sourcePageOf": "页码（共 {{n}} 页）",
-      "sourceAdd": "添加出处",
-      "sourceRemove": "移除这条出处",
-      "sourceLoading": "正在读取该 Doc 的结构…",
-      "sourceStructureFailed": "没能读取该 Doc 的结构，仍可只写显示文字。",
-      "sourceNoStructure": "该 Doc 没有可选的位置。",
-      "sourceGroupSection": "章节",
-      "sourceGroupFigure": "图",
-      "sourceGroupTable": "表",
-      "sourceGroupEquation": "公式",
-      "sourceOutsideWork": "（不在本文献中）",
       "roleChooser": "「{{a}}」的 Claim 在「{{b}}」中充当",
       "roleExists": "这两个论证之间已有这个角色的边",
       "selfLoop": "论证不能以自己为依据。",
       "duplicateEdge": "这两个论证之间已经有一条 {{role}} 边。",
-      "clearTitle": "清空论证图？",
-      "clearBody": "将删除这篇文献的全部 {{n}} 个论证和 {{e}} 条边。此操作不能撤销。",
-      "clearConfirm": "清空",
-      "clearing": "清空中…",
       "deleted": "已删除「{{title}}」及其 {{e}} 条边。",
       "undo": "撤销",
-      "undoing": "撤销中…",
       "undone": "已恢复「{{title}}」。",
       "undoFailedChanged": "图在此期间被改动过，无法撤销；已为你重新载入最新内容。",
       "conflictTitle": "论证图已在别处更新",
-      "conflictBody": "保存时发现版本已从 {{a}} 变为 {{b}}（例如外部 agent 刚写入）。你的文字仍在下面，重新载入后再保存。",
-      "conflictBodyUnknown": "保存时发现论证图已在别处更新（例如外部 agent 刚写入）。你的文字仍在下面，重新载入后再保存。",
-      "conflictStale": "这个论证已在别处被改动。你的文字仍在下面，重新载入后再保存。",
-      "conflictGone": "这个论证已在别处被删除。你的文字仍在下面，重新载入后保存会把它重新建出来。原来的边不会回来。",
-      "unavailableCorrupt": "论证图文件当前不可读，无法保存。你的草稿仍在，文件恢复可读后可以继续保存。",
-      "unavailableNotFound": "这个文献已不存在，无法保存。你的草稿仍在下面。",
-      "unavailableOther": "暂时读不到论证图，无法保存。你的草稿仍在，读到后可以继续保存。",
-      "reload": "重新载入",
       "reloading": "重新载入中…",
       "writeConflict": "论证图已在别处更新，这次改动没有写入；已为你重新载入最新内容，请再试一次。",
       "writeNotFound": "找不到这篇文献，改动没有写入。",
@@ -2577,35 +2527,106 @@
       "writeUnreachable": "无法连接到工作台服务，改动没有写入。",
       "writeError": "服务返回了意外的结果，改动没有写入。",
       "invalidIntro": "这张图不符合要求，没有保存：",
-      "issue": {
-        "title_blank": "短标题不能为空。",
-        "title_too_long": "短标题最多 {{limit}} 个字符。",
-        "field_too_long": "{{field}} 最多 {{limit}} 个字符。",
-        "source_text_blank": "第 {{n}} 条出处需要显示文字。",
-        "too_many_sources": "出处最多 {{limit}} 条。",
-        "too_many_arguments": "论证最多 {{limit}} 个。",
-        "too_many_edges": "边最多 {{limit}} 条。",
-        "duplicate_id": "论证 id 重复：{{id}}。",
-        "other": "{{message}}",
-        "serverDetail": "服务端：{{detail}}"
-      },
       "notFoundArg": "找不到这个论证，它可能刚被删除。",
       "edgeGone": "这条边已经不存在。",
       "dismiss": "关闭提示",
       "notices": "提示",
       "leave": {
         "title": "放弃未保存的修改？",
-        "body": "「{{title}}」有尚未保存的修改，离开会丢弃这些修改。",
-        "bodyNew": "新建的论证尚未保存，离开会丢弃它。",
         "stay": "继续编辑",
-        "discard": "放弃修改"
+        "discard": "放弃修改",
+        "body": "有 {{count}} 张卡片带未保存的草稿，现在离开会丢掉它们。"
       },
-      "pickCountBelow": "低一层 {{n}} 个",
-      "pickCountAbove": "高一层 {{n}} 个",
-      "sourceDocFormat": {
-        "pdf": "PDF",
-        "latex": "LaTeX",
-        "text": "文本"
+      "closeKeepDraft": "关闭（草稿保留）",
+      "draftBanner": "草稿，尚未保存。关闭面板或选别的卡片，草稿仍留在这里。",
+      "draftCount": "{{count}} 个未保存草稿",
+      "discardDraft": "放弃草稿",
+      "kindRename": "改种类会让这张卡换一个新 id（{{from}} → {{to}}），它的边随之改指。",
+      "demoteNote": "保存时会把「{{title}}」降为 secondary：一张图里只能有一个 End 是 main。",
+      "reader": "读者 reader",
+      "groundText": "第 {{n}} 条 Grounds：文字",
+      "groundSource": "第 {{n}} 条 Grounds：出处",
+      "groundSourceHint": "出处 source：Sect. 3.2，或图表 id 如 f-width",
+      "groundRemove": "删除第 {{n}} 条 Grounds",
+      "groundAdd": "添加 Grounds",
+      "sourcesHint": "每行写论文里的一个位置，如 Sect. 3.2",
+      "citesHint": "ADS bibcode，19 位，用空格分隔",
+      "rule": "不合 schema 的内容不能保存，未写完的留在这里作草稿。图规则问题（环、没有通向 End 的卡）可以保存，由论证检查显示。",
+      "fitsSchema": "合 schema，可以保存。",
+      "problemsCount": "{{count}} 处不合 schema，不能保存：",
+      "reapply": "重新读取并保留我的文字",
+      "reapplyTooltip": "重读文件，把你的文字放到这张卡现在的样子上",
+      "conflictBody": "你编辑期间文件在别处被改过（agent 或手改）。你的文字保留在下面；重新读取后再保存。",
+      "conflictStale": "这张卡在别处被改过。你的文字保留在下面；重新读取后再保存。",
+      "conflictGone": "这张卡在别处被删除了。你的文字保留在下面；重新读取后保存会把它再加回来。",
+      "duplicateId": "id {{id}} 已被使用。",
+      "unavailableCorrupt": "论证文件此刻读不了，所以什么都保存不了。你的草稿保留着。",
+      "unavailableNotFound": "这篇文献已不存在，所以什么都保存不了。你的草稿保留着。",
+      "unavailableUnusable": "这篇文献此刻不能有论证文件，所以什么都保存不了。你的草稿保留着。",
+      "unavailableOther": "论证文件此刻读不了，所以什么都保存不了。你的草稿保留着；请从后面的页面重试。",
+      "writeUnusable": "这篇文献此刻不能有论证文件，改动没有写入。",
+      "clearConfirm": "清空"
+    },
+    "check": {
+      "title": "论证检查",
+      "running": "检查中…",
+      "failed": "检查没跑成",
+      "failedBody": "检查没能运行。请再试一次；没有改动任何东西。",
+      "passed": "检查通过",
+      "incompleteChip": "检查：图规则没有跑到",
+      "summary": "检查：{{errors}} 个问题，{{notices}} 个提示",
+      "none": "没有发现",
+      "rerun": "重新检查",
+      "rerunTooltip": "重新检查（运行随包脚本）",
+      "rulesRan": "图规则（环、End、路径）已经跑过。",
+      "rulesPartial": "图规则没有跑到：检查在下面更早的一条发现处停下了。这份列表不是干净的结果。",
+      "rulesPartialNoReading": "图规则没有跑到：这篇文献没有 reading.json，检查在它之前就停了。可以让 Copilot 写一份（有论文标题就够）。这份列表不是干净的结果。",
+      "rulesNotRun": "图规则没有运行（脚本没有运行，或运行失败）。这份列表不算结果。",
+      "kindGroup": "种类与图不一致",
+      "mismatch": {
+        "unused_not_end": "「{{title}}」：没有别的卡用到它，按图它是 End，但它的种类不是 End。",
+        "native_fed": "「{{title}}」的种类是 Native，但本文的其他卡片在为它提供依据。"
+      },
+      "notesGroup": "Audit Note（作者保存的发现，不是检查的结果）",
+      "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。"
+    },
+    "problem": {
+      "file": "整个文件",
+      "other": "整个文件",
+      "text": "文字",
+      "source": "出处",
+      "groundItem": "第 {{n}} 条 Grounds",
+      "groundPart": "第 {{n}} 条 Grounds 的{{part}}",
+      "citeItem": "第 {{n}} 个 cites",
+      "fields": {
+        "title": "标题",
+        "kind": "种类",
+        "id": "id",
+        "rank": "rank",
+        "reader": "读者"
+      },
+      "empty": "{{field}}：不能为空。",
+      "needsSource": "{{field}}：含数字，必须有出处。",
+      "titleLong": "{{field}}：太长（{{detail}}）。",
+      "badBibcode": "{{field}}：不是 19 位的 ADS bibcode。",
+      "needsEndField": "{{field}}：End 必须有（{{detail}}）。",
+      "mainCount": "必须恰有一个 End 的 rank 是 main。",
+      "idPrefix": "id 的前缀与种类不一致。",
+      "edgeEnd": "边不能从 End 出发：End 是推理链闭合的地方。",
+      "raw": "{{field}}：{{message}}",
+      "more": "…还有 {{n}} 条。"
+    },
+    "legacy": {
+      "title": "旧格式，只读",
+      "body": "这张图是旧格式（rev {{rev}}）。工作台不转换、不改写、不删除它，它留在磁盘上，这里只读显示。要让这篇文献进入论证库，请重新读一遍（sci-skills 的 read-a-paper 研究技能）：新图会写在它旁边。",
+      "chip": "旧格式 · 只读",
+      "heading": "论证图（旧格式）",
+      "note": "三种旧种类：native、end、普通。",
+      "groundsNote": "旧格式的依据是一段文字，没有逐条出处。",
+      "kind": {
+        "native": "Native",
+        "end": "End",
+        "normal": "普通"
       }
     }
   },
@@ -3049,8 +3070,7 @@
     "doneTitleRefresh": "已开始替换",
     "doneBodyRefresh": "正在获取 arXiv 源码；命令行会等待最终结果。",
     "deniedBodyRefresh": "命令行收到错误码 denied；没有替换任何内容。",
-    "notDoneTitleRefresh": "没有替换"
-,
+    "notDoneTitleRefresh": "没有替换",
     "summaryReplaceArgument": "替换「{{title}}」的论证图",
     "summaryClearArgument": "清空「{{title}}」的论证图",
     "doneTitleReplaceArgument": "论证图已替换",
@@ -3321,21 +3341,21 @@
           "waiting": "论证图打开后自动前进"
         },
         "read": {
-          "title": "论证、边与标记",
-          "body": "每个节点是一个论证（Argument），A→B 表示 A 的 Claim 被 B 使用。底部的 Native 论证依据来自本文之外，顶部的 End 论证是本文结论。"
+          "title": "卡片、边与标记",
+          "body": "每个节点是一张卡片（一个论证），A→B 表示 A 的 Claim 被 B 使用。底部的 Native 卡片依据来自本文之外；每个 End 卡片在它自己的推理链闭合处，是本文的结论。"
         },
         "detail": {
-          "title": "看一个论证的六个字段",
-          "body": "点顶部的 End 论证。右侧列出 Claim、Grounds、Warrant 和可选的 Backing、Qualifier、Rebuttal。点一条「出处」会跳回正文。",
-          "waiting": "论证详情打开后自动前进"
+          "title": "看一张卡片的各个要素",
+          "body": "点 End 卡片。右侧列出 Claim、逐条的 Grounds 与出处、Warrant，以及可选的 Backing、Qualifier、Rebuttal。点一条写着文中位置的出处会跳回正文。",
+          "waiting": "卡片详情打开后自动前进"
         },
         "audit": {
-          "title": "审计发现",
-          "body": "顶部的审计显示 1 项发现：有一个 Native 论证没有通往 End 的路径。它是故意留下的，接下来由你补上。"
+          "title": "论证检查",
+          "body": "点顶部的「检查」。它列出 1 项提示：有一张 Native 卡片没有被任何卡片用到，它的种类与图不一致。这是故意留下的，接下来由你补上。"
         },
         "create": {
-          "title": "新建一个论证",
-          "body": "点「新建论证」，把下面的短标题和三个字段粘进去，保存。审计会变成 2 项：新论证也还没连到 End。",
+          "title": "新建一张卡片",
+          "body": "点「新建论证」，把下面的短标题和各字段粘进去，保存。检查会变成 2 项提示：新卡片也没有被任何卡片用到。",
           "waiting": "新论证保存后自动前进",
           "prepared": {
             "label": "短标题与三个字段",
@@ -3344,13 +3364,13 @@
         },
         "link-end": {
           "title": "把它接到 End 论证",
-          "body": "在新论证的详情里点「让另一个论证使用它…」，勾选「显示全部论证」才能找到 End 论证，选它，「作为」选 Grounds。审计回到 1 项。",
+          "body": "在新卡片的详情里点「让另一个论证使用它…」，勾选「显示全部论证」才能找到 End 卡片，选它，「作为」选 Grounds。检查回到 1 项提示。",
           "waiting": "新增一条边后自动前进"
         },
         "link-native": {
           "title": "补上孤立的 Native",
-          "body": "点那个孤立的 Native 论证，同样让新论证使用它，角色 Grounds。审计显示「审计通过」。",
-          "waiting": "审计通过后自动前进"
+          "body": "点那张孤立的 Native 卡片，同样让新卡片使用它，角色 Grounds。检查显示「检查通过」。",
+          "waiting": "Native 被使用后自动前进"
         },
         "agent": {
           "title": "也可以让 agent 整理",

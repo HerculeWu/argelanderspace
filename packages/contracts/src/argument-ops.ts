@@ -1,44 +1,49 @@
 /**
- * The argument graph view's page for the Copilot (argument graph ticket 04, ADR 0005): the Work, the graph as the view
- * read it, the audit and the selected argument. Like Discovery, the view publishes what it shows; the service keeps no
- * session of it. The Copilot's argument tools (ticket 09) read and edit through the page's own paths; this file is only
- * the page and its summary.
+ * The argument graph view's page for the Copilot (argument graph ticket 04, ADR 0005; moved to the shared schema by
+ * sci-skills-alignment ticket 06): the Work, the argument file as the view read it and the selected card. Like Discovery,
+ * the view publishes what it shows; the service keeps no session of it. The Copilot's argument tools read and edit
+ * through the same store the page writes to; this file is only the page and its summary.
  *
- * Capacity. An argument graph can hold 500 arguments with six fields of 20 000 characters each and 5000 edges, far more
- * than a page context should carry on every message. So the page has two forms, told apart by `partial`:
- *  - `partial: false`: the whole graph (`graph`), when its JSON is at most {@link ARGUMENT_PAGE_FULL_MAX} characters and
+ * What the page shows is the Work's `argument.json` (a card list in the shared schema, `argument-library.ts`), identified
+ * by its content fingerprint (there is no `rev`). A Work with no file is an `empty` page; one that has only an old-format
+ * graph is a `legacy` page (the view shows it read only; `argument read_legacy` gives it). The checks (`argument check`)
+ * are the tool's, not part of the page: the page carries no findings.
+ *
+ * Capacity. An argument file can hold hundreds of cards with long texts, far more than a page context should carry on every
+ * message. So the page has two forms, told apart by `partial`:
+ *  - `partial: false`: the whole file (`graph`), when its JSON is at most {@link ARGUMENT_PAGE_FULL_MAX} characters and
  *    the whole page at most {@link ARGUMENT_PAGE_MAX};
- *  - `partial: true`: a reduced page that lists instead of carrying (`outline`, `edges`, `selected`) and says what it
- *    left out in `reduction`. Four levels, each smaller than the one before, and the smallest that fits is used:
- *      1. every argument's id, short title, kind and which fields have text, every edge, the selected argument in full;
- *      2. the selected argument's fields and source texts cut to a given length (`reduction.truncated` names what);
- *      3. only the edges that touch the selected argument (`counts.edges` stays the total);
- *      4. the outline keeps only id, short title and kind (as many as fit), the audit's lists are capped.
- *    No page, whatever the graph and the selection, is longer than {@link ARGUMENT_PAGE_MAX} JSON characters, and a
- *    reduced page is never longer than the whole page it replaces.
- * The audit is carried in every form (it is derived from the graph, so a reduced page could not recompute it).
+ *  - `partial: true`: a reduced page that lists instead of carrying (`outline`, `edges`, `figures`, `selected`) and says what
+ *    it left out in `reduction`. Four levels, each smaller than the one before, and the smallest that fits is used:
+ *      1. every card's id, short title, kind and which fields have text, every edge, the selected card in full;
+ *      2. the selected card's fields cut to a given length (`reduction.truncated` names what);
+ *      3. only the edges that touch the selected card (`counts.edges` stays the total);
+ *      4. the outline keeps only id, short title, kind and rank (as many as fit).
+ *    No page, whatever the file and the selection, is longer than {@link ARGUMENT_PAGE_MAX} JSON characters, and a reduced
+ *    page is never longer than the whole page it replaces.
+ *
+ * Pages of the old graph format (written before ticket 06, still in saved conversations) are read back loosely
+ * ({@link LegacyArgumentPageSchema}); nothing builds one any more.
  */
 import { z } from "zod";
 import {
-  ARGUMENT_GRAPH_LIMITS,
-  type Argument,
-  ArgumentEdgeSchema,
-  type ArgumentGraph,
-  ArgumentGraphSchema,
-  ArgumentKindSchema,
-  ArgumentSchema,
-  auditArgumentGraph,
-} from "./argument-graph.js";
+  isSharedArgumentFile,
+  type SharedArgument,
+  type SharedArgumentFile,
+  type SharedEdge,
+  type SharedFigure,
+} from "./argument-library.js";
 
-/** The most JSON characters (UTF-16 code units) of `graph` a page carries whole; a bigger graph is published reduced. */
+/** The most JSON characters (UTF-16 code units) of `graph` a page carries whole; a bigger file is published reduced. */
 export const ARGUMENT_PAGE_FULL_MAX = 100_000;
-/** The hard ceiling for a whole page's JSON, in any form: audit, outline, edges and the selected argument included. */
+/** The hard ceiling for a whole page's JSON, in any form: outline, edges and the selected card included. */
 export const ARGUMENT_PAGE_MAX = 150_000;
 
 export const ARGUMENT_PAGE_PHASES = [
   "loading",
   "ready",
   "empty",
+  "legacy",
   "not-found",
   "corrupt",
   "error",
@@ -50,33 +55,52 @@ export type ArgumentPagePhase = z.infer<typeof ArgumentPagePhaseSchema>;
 export const ARGUMENT_NOTE_MAX = 900;
 const NOTE_MAX = ARGUMENT_NOTE_MAX;
 const Count = z.number().int().nonnegative();
-const Id = z.string().min(1).max(ARGUMENT_GRAPH_LIMITS.idChars);
+const Id = z.string().min(1).max(200);
+/** The schema has no length limits; a page keeps every text within this many characters. */
+const TEXT_MAX = 200_000;
+const Text = z.string().max(TEXT_MAX);
+/** Most cards, edges and figures a page can list (the file itself has no limit; a file past these cannot be a page). */
+const PAGE_LIMITS = { arguments: 5000, edges: 20_000, figures: 2000, listed: 500 } as const;
 
-/** What the audit found, by argument id (the cycles' edges are in the graph/edges). */
-export const ArgumentAuditPageSchema = z
+const KindSchema = z.enum(["native", "intro", "method", "result", "discussion", "end"]);
+const RankSchema = z.enum(["main", "secondary", "side"]);
+const EdgeSchema = z
+  .object({ from: Id, to: Id, role: z.enum(["grounds", "warrant", "backing", "rebuttal"]) })
+  .strict();
+const FigureSchema = z
+  .object({ id: Id, kind: z.enum(["figure", "table"]), file: Text.nullable(), shows: Text })
+  .strict();
+/** One card as the page carries it: the schema's shape, no more (the texts may be cut in a reduced page). */
+const CardSchema = z
   .object({
-    total: Count,
-    cycles: z.array(z.array(Id)),
-    noPathToEnd: z.array(Id),
-    noEnd: z.boolean(),
-    endWithOutEdge: z.array(Id),
-    nativeWithInEdge: z.array(Id),
-    incomplete: z.array(
-      z.object({ id: Id, missing: z.array(z.enum(["claim", "grounds", "warrant"])) }).strict()
-    ),
+    id: Id,
+    kind: KindSchema,
+    title: Text,
+    claim: Text,
+    grounds: z.array(z.object({ text: Text, source: Text.optional() }).strict()).max(PAGE_LIMITS.listed),
+    warrant: Text,
+    warrant_implicit: z.boolean(),
+    backing: Text,
+    qualifier: Text,
+    rebuttal: Text,
+    sources: z.array(Text).max(PAGE_LIMITS.listed),
+    cites: z.array(Text).max(PAGE_LIMITS.listed),
+    rank: RankSchema.optional(),
+    sentence: Text.optional(),
+    reader: Text.optional(),
   })
   .strict();
-export type ArgumentAuditPage = z.infer<typeof ArgumentAuditPageSchema>;
 
 /**
- * One argument as a reduced page lists it: no field text, only whether each field has any. At reduction level 4 only
- * `id`, `title` and `kind` remain.
+ * One card as a reduced page lists it: no field text, only whether each field has any. At reduction level 4 only `id`,
+ * `title`, `kind` and `rank` remain.
  */
 export const ArgumentOutlineEntrySchema = z
   .object({
     id: Id,
-    title: z.string().max(ARGUMENT_GRAPH_LIMITS.titleChars),
-    kind: ArgumentKindSchema,
+    title: Text,
+    kind: KindSchema,
+    rank: RankSchema.optional(),
     filled: z
       .object({
         claim: z.boolean(),
@@ -98,39 +122,46 @@ export type ArgumentOutlineEntry = z.infer<typeof ArgumentOutlineEntrySchema>;
 export const ArgumentReductionSchema = z
   .object({
     level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
-    /** Levels 2 and up: the most characters of a field / of a source text of `selected`; longer ones are cut. */
+    /** Levels 2 and up: the most characters of a field of `selected`; longer ones are cut. */
     textLimit: z.object({ field: Count, source: Count }).strict().nullable(),
-    /** What of `selected` was cut: `claim`, `grounds`, ... and `sources.<index>.text`. */
-    truncated: z.array(z.string().max(40)).max(60),
-    /** Level 4: arguments the outline does not list (the selected one is always listed). */
+    /** What of `selected` was cut: `claim`, `grounds.<i>.text`, `sources.<i>`, ... */
+    truncated: z.array(z.string().max(40)).max(80),
+    /** Level 4: cards the outline does not list (the selected one is always listed). */
     outlineOmitted: Count,
     /** Level 4: trailing sources of `selected` not listed. */
     sourcesOmitted: Count,
-    /** Level 4: the audit's lists are capped (`audit.total` is still the real number of findings). */
-    auditTruncated: z.boolean(),
   })
   .strict();
 export type ArgumentReduction = z.infer<typeof ArgumentReductionSchema>;
 
-const SELECTED_TEXTS = ["claim", "grounds", "warrant", "backing", "qualifier", "rebuttal"] as const;
+const SELECTED_TEXTS = [
+  "claim",
+  "warrant",
+  "backing",
+  "qualifier",
+  "rebuttal",
+  "sentence",
+  "reader",
+] as const;
 
 export const ArgumentPageSchema = z
   .object({
     work: z.object({ id: z.string().min(1).max(500), title: z.string().max(2000) }).strict(),
     phase: ArgumentPagePhaseSchema,
-    /** The graph file's revision as read; null while there is no graph (loading and the failures). */
-    rev: Count.nullable(),
-    counts: z.object({ arguments: Count, edges: Count }).strict(),
-    /** Null while there is no graph. */
-    audit: ArgumentAuditPageSchema.nullable(),
-    /** The argument the panel shows (it exists in the graph). */
+    /** The SHA-256 (hex) of `argument.json` as read: what a write must name. Null while there is no file. */
+    fingerprint: z.string().min(1).max(128).nullable(),
+    counts: z.object({ arguments: Count, figures: Count, edges: Count }).strict(),
+    /** The card the panel shows (it exists in the file). */
     selectedId: Id.nullable(),
-    /** True: the page does not carry the field text of every argument (see the file comment). */
+    /** True: the page does not carry the field text of every card (see the file comment). */
     partial: z.boolean(),
-    graph: ArgumentGraphSchema.nullable(),
-    outline: z.array(ArgumentOutlineEntrySchema).max(ARGUMENT_GRAPH_LIMITS.arguments).nullable(),
-    edges: z.array(ArgumentEdgeSchema).max(ARGUMENT_GRAPH_LIMITS.edges).nullable(),
-    selected: ArgumentSchema.nullable(),
+    graph: z
+      .custom<SharedArgumentFile>((v) => isSharedArgumentFile(v), "not a shared-schema argument file")
+      .nullable(),
+    outline: z.array(ArgumentOutlineEntrySchema).max(PAGE_LIMITS.arguments).nullable(),
+    edges: z.array(EdgeSchema).max(PAGE_LIMITS.edges).nullable(),
+    figures: z.array(FigureSchema).max(PAGE_LIMITS.figures).nullable(),
+    selected: CardSchema.nullable(),
     /** Exactly the partial pages say what they left out. */
     reduction: ArgumentReductionSchema.nullable(),
     note: z.string().max(NOTE_MAX).optional(),
@@ -138,11 +169,11 @@ export const ArgumentPageSchema = z
   .strict()
   .superRefine((page, ctx) => {
     const bad = (message: string) => ctx.addIssue({ code: "custom", message });
-    const hasGraph = page.phase === "ready" || page.phase === "empty";
+    const hasGraph = page.phase === "ready";
     if (page.partial) {
       const reduction = page.reduction;
       if (page.phase !== "ready") bad("a partial page is a ready page");
-      if (page.graph !== null || page.outline === null || page.edges === null)
+      if (page.graph !== null || page.outline === null || page.edges === null || page.figures === null)
         bad("a partial page lists, it carries no graph");
       if (!reduction) bad("a partial page says what it left out");
       if (
@@ -164,10 +195,11 @@ export const ArgumentPageSchema = z
               page.selectedId === null || (e.from !== page.selectedId && e.to !== page.selectedId)
           )
         )
-          bad("a reduced edge list holds only the selected argument's edges");
+          bad("a reduced edge list holds only the selected card's edges");
       }
-      if ((page.selected?.id ?? null) !== page.selectedId)
-        bad("selected does not match selectedId");
+      if (page.figures && page.figures.length > page.counts.figures)
+        bad("figures do not match counts");
+      if ((page.selected?.id ?? null) !== page.selectedId) bad("selected does not match selectedId");
       if (page.selectedId !== null && !page.outline?.some((entry) => entry.id === page.selectedId))
         bad("selectedId is not in the outline");
       if (reduction) {
@@ -185,78 +217,80 @@ export const ArgumentPageSchema = z
           bad("textLimit is set exactly from level 2");
         if (
           reduction.level === 1 &&
-          (reduction.truncated.length > 0 ||
-            reduction.outlineOmitted > 0 ||
-            reduction.sourcesOmitted > 0 ||
-            reduction.auditTruncated)
+          (reduction.truncated.length > 0 || reduction.outlineOmitted > 0 || reduction.sourcesOmitted > 0)
         )
           bad("level 1 omits nothing more than the field text");
-        if (
-          reduction.level < 4 &&
-          (reduction.outlineOmitted > 0 || reduction.sourcesOmitted > 0 || reduction.auditTruncated)
-        )
-          bad("only level 4 omits arguments, sources or audit entries");
+        if (reduction.level < 4 && (reduction.outlineOmitted > 0 || reduction.sourcesOmitted > 0))
+          bad("only level 4 omits cards or sources");
         const limit = reduction.textLimit;
         if (limit && page.selected) {
+          const card = page.selected;
           if (
-            SELECTED_TEXTS.some((f) => (page.selected as Argument)[f].length > limit.field) ||
-            page.selected.sources.some((s) => s.text.length > limit.source)
+            SELECTED_TEXTS.some((f) => (card[f]?.length ?? 0) > limit.field) ||
+            card.grounds.some((g) => g.text.length > limit.field || (g.source?.length ?? 0) > limit.source) ||
+            card.sources.some((s) => s.length > limit.source)
           )
             bad("selected is longer than the text limit");
         }
       }
     } else {
-      if (page.outline !== null || page.edges !== null || page.selected !== null)
+      if (
+        page.outline !== null ||
+        page.edges !== null ||
+        page.figures !== null ||
+        page.selected !== null
+      )
         bad("a whole page carries the graph only");
       if (page.reduction !== null) bad("a whole page left nothing out");
-      if ((page.graph !== null) !== hasGraph)
-        bad("graph is present exactly for ready and empty pages");
+      if ((page.graph !== null) !== hasGraph) bad("graph is present exactly for ready pages");
       if (
         page.graph &&
         (page.graph.arguments.length !== page.counts.arguments ||
-          page.graph.edges.length !== page.counts.edges ||
-          page.graph.rev !== page.rev)
+          page.graph.figures.length !== page.counts.figures ||
+          page.graph.edges.length !== page.counts.edges)
       )
         bad("graph does not match counts");
-      if (page.graph && page.graph.work_id !== page.work.id) bad("graph belongs to another Work");
       if (page.selectedId !== null && !page.graph?.arguments.some((a) => a.id === page.selectedId))
         bad("selectedId is not in the graph");
     }
-    if (hasGraph !== (page.rev !== null) || hasGraph !== (page.audit !== null))
-      bad("rev and audit are present exactly for ready and empty pages");
-    if (page.phase === "empty" && page.counts.arguments !== 0)
-      bad("an empty page has no arguments");
-    if (page.phase === "ready" && page.counts.arguments === 0) bad("a ready page has arguments");
+    if (hasGraph !== (page.fingerprint !== null))
+      bad("fingerprint is present exactly for ready pages");
+    if (!hasGraph && (page.counts.arguments !== 0 || page.selectedId !== null))
+      bad("a page without a file has no cards");
   });
 export type ArgumentPage = z.infer<typeof ArgumentPageSchema>;
 
-const auditPage = (graph: ArgumentGraph): ArgumentAuditPage => {
-  const audit = auditArgumentGraph(graph);
-  const cycles = audit.cycles.map((cycle) => cycle.arguments);
-  return {
-    total:
-      cycles.length +
-      (audit.noEnd ? 1 : 0) +
-      audit.noPathToEnd.length +
-      audit.endWithOutEdge.length +
-      audit.nativeWithInEdge.length +
-      audit.incomplete.length,
-    cycles,
-    noPathToEnd: audit.noPathToEnd,
-    noEnd: audit.noEnd,
-    endWithOutEdge: audit.endWithOutEdge,
-    nativeWithInEdge: audit.nativeWithInEdge,
-    incomplete: audit.incomplete,
-  };
-};
+/**
+ * A page of the old graph format, as saved conversations hold them (an observation is read back strictly, record by
+ * record, so a conversation that carried one must still load). Loose on purpose: nothing reads its content; the model is
+ * only shown what was recorded. Told from a current page by its `rev` (a current page has `fingerprint` instead).
+ */
+export const LegacyArgumentPageSchema = z.looseObject({
+  work: z.object({ id: z.string().min(1).max(500), title: z.string().max(2000) }).strict(),
+  phase: z.enum(["loading", "ready", "empty", "not-found", "corrupt", "error"]),
+  rev: Count.nullable(),
+  counts: z.looseObject({ arguments: Count, edges: Count }),
+  partial: z.boolean(),
+  selectedId: z.string().nullable(),
+  note: z.string().max(NOTE_MAX).optional(),
+});
+export type LegacyArgumentPage = z.infer<typeof LegacyArgumentPageSchema>;
 
-const outlineEntry = (a: Argument): ArgumentOutlineEntry => ({
+/** What a context or an observation holds under `argument`: a current page, or a saved old-format one. */
+export const ArgumentPageRecordSchema = z.union([ArgumentPageSchema, LegacyArgumentPageSchema]);
+export type ArgumentPageRecord = z.infer<typeof ArgumentPageRecordSchema>;
+/** Whether a recorded page is a current one (not an old-format page from a saved conversation). */
+export const isCurrentArgumentPage = (page: ArgumentPageRecord): page is ArgumentPage =>
+  "fingerprint" in page;
+
+const outlineEntry = (a: SharedArgument): ArgumentOutlineEntry => ({
   id: a.id,
   title: a.title,
   kind: a.kind,
+  ...(a.rank ? { rank: a.rank } : {}),
   filled: {
     claim: a.claim.trim() !== "",
-    grounds: a.grounds.trim() !== "",
+    grounds: a.grounds.some((g) => g.text.trim() !== ""),
     warrant: a.warrant.trim() !== "",
     backing: a.backing.trim() !== "",
     qualifier: a.qualifier.trim() !== "",
@@ -265,10 +299,11 @@ const outlineEntry = (a: Argument): ArgumentOutlineEntry => ({
   warrantImplicit: a.warrant_implicit,
   sources: a.sources.length,
 });
-const shortEntry = (a: Argument): ArgumentOutlineEntry => ({
+const shortEntry = (a: SharedArgument): ArgumentOutlineEntry => ({
   id: a.id,
   title: a.title,
   kind: a.kind,
+  ...(a.rank ? { rank: a.rank } : {}),
 });
 
 // ---- Notes: the page explains itself (the system prompt stays short) ------------------------------------------------ //
@@ -276,21 +311,24 @@ const shortEntry = (a: Argument): ArgumentOutlineEntry => ({
 /** Every form of every phase says why a Library page action is refused while the view is open. */
 export const ARGUMENT_ACTIONS_NOTE =
   "Library page actions (filters, selecting a Work, the exploration) are unavailable while the argument graph view is open; one that is refused is refused for that reason";
-/** Appended when the last refresh of the graph failed and the view still shows the graph it had. */
+/** Appended when the last refresh of the file failed and the view still shows the file it had. */
 export const ARGUMENT_STALE_NOTE = "The last refresh failed: this may be out of date.";
-const WHICH = "this is the Library tab showing one Work's argument graph";
-const LATER =
-  "Fetch missing text with the argument tool, read_legacy {workId} (read gives a different, new-format file); never guess it.";
-const HELD_LATER = "Fetch the text you need with argument read_legacy {workId}.";
+const WHICH = "this is the Library tab showing one Work's argument graph (its argument.json)";
+const LATER = "Fetch missing text with the argument tool, read {workId}; never guess it.";
+const HELD_LATER = "Fetch the text you need with argument read {workId}.";
 
 /** What a whole page says of itself. */
-export const ARGUMENT_WHOLE_NOTE = `${WHICH}: page.graph is the whole graph and selectedId the argument the user has open. ${ARGUMENT_ACTIONS_NOTE}.`;
+export const ARGUMENT_WHOLE_NOTE = `${WHICH}: page.graph is the whole file and selectedId the card the user has open. ${ARGUMENT_ACTIONS_NOTE}.`;
 
-const PHASE_NOTES: Record<"loading" | "not-found" | "corrupt" | "error", string> = {
+const PHASE_NOTES: Record<"loading" | "empty" | "legacy" | "not-found" | "corrupt" | "error", string> = {
   loading: "the argument graph of this Work is still loading; this page carries no graph yet",
+  empty:
+    "this Work has no argument file yet (an empty page, not an error); write one with argument replace or create",
+  legacy:
+    "this Work has no argument file, only an old-format graph that the page shows read only; argument read_legacy {workId} gives it, and it is never converted",
   "not-found": "the Work was not found in the library, so there is no argument graph to show",
   corrupt:
-    "the Work's argument graph file is damaged and cannot be read; this is an error, never an empty graph",
+    "the Work's argument file is damaged or of a version this build cannot read; this is an error, never an empty graph",
   error:
     "the argument graph could not be read (a server or network failure); this page carries no graph",
 };
@@ -302,36 +340,37 @@ const SHAPES: Record<1 | 2 | 3 | 4, Reducing> = {
   3: { text: { field: 4000, source: 500 }, edges: 300 },
   4: { text: { field: 1000, source: 200 }, edges: 100 },
 };
-const AUDIT_CAP = { ids: 30, cycles: 5, cycleIds: 20 } as const;
+/** A partial page's figure list: at most this many, each `shows` cut to this many characters. */
+const FIGURE_LIST = { count: 100, shows: 300 } as const;
 
 function levelText(level: 1 | 2 | 3 | 4): string {
   const text = SHAPES[level].text;
   const cut = text
-    ? `selected: the selected argument, fields cut to ${text.field} characters and sources to ${text.source} (reduction.truncated says which)`
-    : "selected is the selected argument in full";
-  const others = "other arguments' text is not in this page";
+    ? `selected: the selected card, fields cut to ${text.field} characters and sources to ${text.source} (reduction.truncated says which)`
+    : "selected is the selected card in full";
+  const others = "other cards' text is not in this page";
   if (level < 3)
-    return `${others}; ${cut}; outline lists every argument and which fields have text; edges lists every edge.`;
+    return `${others}; ${cut}; outline lists every card and which fields have text; edges lists every edge.`;
   if (level === 3)
-    return `${others}; ${cut}; outline lists every argument and which fields have text; edges lists only the selected argument's edges (counts.edges is the total).`;
-  return `${others}; ${cut}; outline has id, title, kind of the arguments that fit (reduction.outlineOmitted counts the rest; read_legacy lists them all); edges has only the selected argument's (counts.edges is the total); audit lists are capped (audit.total is the count).`;
+    return `${others}; ${cut}; outline lists every card and which fields have text; edges lists only the selected card's edges (counts.edges is the total).`;
+  return `${others}; ${cut}; outline has id, title, kind, rank of the cards that fit (reduction.outlineOmitted counts the rest; read lists them all); edges has only the selected card's (counts.edges is the total).`;
 }
 
 /**
- * The note of a partial page. `heldRev` set: that revision's whole graph was carried earlier in this conversation, so
- * its text may already be in the context but is not in this page. The note makes no
- * claim beyond that. Every form of every phase stays well under {@link ARGUMENT_NOTE_MAX} (a test holds each one to it).
+ * The note of a partial page. `heldFingerprint` set: that version of the file was carried whole earlier in this
+ * conversation, so its text may already be in the context but is not in this page. The note makes no claim beyond that.
+ * Every form of every phase stays well under {@link ARGUMENT_NOTE_MAX} (a test holds each one to it).
  */
 export function argumentPartialNote(
   level: 1 | 2 | 3 | 4,
-  heldRev: number | null,
+  heldFingerprint: string | null,
   stale: boolean
 ): string {
   const intro =
-    heldRev === null
+    heldFingerprint === null
       ? `${WHICH}. Partial (too large to carry whole):`
-      : `${WHICH}. Partial, revision ${heldRev} (carried earlier; its text is not repeated):`;
-  const tail = heldRev === null ? LATER : HELD_LATER;
+      : `${WHICH}. Partial, a version carried earlier (its text is not repeated):`;
+  const tail = heldFingerprint === null ? LATER : HELD_LATER;
   return `${intro} ${levelText(level)} ${tail} ${ARGUMENT_ACTIONS_NOTE}.${stale ? ` ${ARGUMENT_STALE_NOTE}` : ""}`;
 }
 /** The level-1 partial note, for the callers that only need to recognise one. */
@@ -339,23 +378,20 @@ export const ARGUMENT_PARTIAL_NOTE = argumentPartialNote(1, null, false);
 
 // ---- Reduction ------------------------------------------------------------------------------------------------------- //
 
-type WholePage = ArgumentPage & { graph: ArgumentGraph; audit: ArgumentAuditPage };
+type WholePage = ArgumentPage & { graph: SharedArgumentFile; fingerprint: string };
 const size = (value: unknown): number => JSON.stringify(value).length;
 
 /**
- * The graph's JSON length, or just over `cap` as soon as it is known to exceed it. A graph at the limits is hundreds of
- * megabytes, which `JSON.stringify` cannot even build as one string, so it is measured piece by piece.
+ * The file's JSON length, or just over `cap` as soon as it is known to exceed it. A file with hundreds of long cards is
+ * measured piece by piece rather than built as one string.
  */
-function graphLength(graph: ArgumentGraph, cap: number): number {
-  let total = size({ ...graph, arguments: [], edges: [] });
-  for (const a of graph.arguments) {
-    total += size(a) + 1;
-    if (total > cap) return cap + 1;
-  }
-  for (const e of graph.edges) {
-    total += size(e) + 1;
-    if (total > cap) return cap + 1;
-  }
+function graphLength(graph: SharedArgumentFile, cap: number): number {
+  let total = size({ ...graph, arguments: [], figures: [], edges: [] });
+  for (const list of [graph.arguments, graph.figures, graph.edges] as unknown[][])
+    for (const item of list) {
+      total += size(item) + 1;
+      if (total > cap) return cap + 1;
+    }
   return total;
 }
 
@@ -366,50 +402,60 @@ function cut(text: string, n: number): string {
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n);
 }
 
-function truncateArgument(
-  a: Argument,
+function truncateCard(
+  a: SharedArgument,
   limit: { field: number; source: number }
-): { argument: Argument; truncated: string[] } {
+): { card: SharedArgument; truncated: string[] } {
   const truncated: string[] = [];
-  const out: Argument = { ...a };
-  for (const name of SELECTED_TEXTS)
-    if (a[name].length > limit.field) {
-      out[name] = cut(a[name], limit.field);
+  const out = { ...a } as SharedArgument;
+  for (const name of SELECTED_TEXTS) {
+    const value = a[name];
+    if (value !== undefined && value.length > limit.field) {
+      out[name] = cut(value, limit.field);
       truncated.push(name);
     }
-  out.sources = a.sources.map((source, i) => {
-    if (source.text.length <= limit.source) return source;
-    truncated.push(`sources.${i}.text`);
-    return { ...source, text: cut(source.text, limit.source) };
+  }
+  out.grounds = a.grounds.map((g, i) => {
+    let next = g;
+    if (g.text.length > limit.field) {
+      next = { ...next, text: cut(g.text, limit.field) };
+      truncated.push(`grounds.${i}.text`);
+    }
+    if (g.source !== undefined && g.source.length > limit.source) {
+      next = { ...next, source: cut(g.source, limit.source) };
+      truncated.push(`grounds.${i}.source`);
+    }
+    return next;
   });
-  return { argument: out, truncated };
+  out.sources = a.sources.map((s, i) => {
+    if (s.length <= limit.source) return s;
+    truncated.push(`sources.${i}`);
+    return cut(s, limit.source);
+  });
+  return { card: out, truncated: truncated.slice(0, 80) };
 }
 
-function capAudit(audit: ArgumentAuditPage): { audit: ArgumentAuditPage; capped: boolean } {
-  const capped: ArgumentAuditPage = {
-    ...audit,
-    cycles: audit.cycles.slice(0, AUDIT_CAP.cycles).map((c) => c.slice(0, AUDIT_CAP.cycleIds)),
-    noPathToEnd: audit.noPathToEnd.slice(0, AUDIT_CAP.ids),
-    endWithOutEdge: audit.endWithOutEdge.slice(0, AUDIT_CAP.ids),
-    nativeWithInEdge: audit.nativeWithInEdge.slice(0, AUDIT_CAP.ids),
-    incomplete: audit.incomplete.slice(0, AUDIT_CAP.ids),
-  };
-  return { audit: capped, capped: size(capped) !== size(audit) };
-}
+const figureList = (graph: SharedArgumentFile): SharedFigure[] =>
+  graph.figures
+    .slice(0, FIGURE_LIST.count)
+    .map((f) => ({ ...f, shows: cut(f.shows, FIGURE_LIST.shows) }));
 
 /**
- * The reduced form of a whole page at `level`. `heldRev` set: the whole graph of that revision is already in the task's
- * context (a later observation), which the note says. The result is never longer than {@link ARGUMENT_PAGE_MAX}.
+ * The reduced form of a whole page at `level`. `heldFingerprint` set: the whole file of that version is already in the
+ * task's context (a later observation), which the note says. The result is never longer than {@link ARGUMENT_PAGE_MAX}.
  */
-function partialAt(page: WholePage, level: 1 | 2 | 3 | 4, heldRev: number | null): ArgumentPage {
+function partialAt(
+  page: WholePage,
+  level: 1 | 2 | 3 | 4,
+  heldFingerprint: string | null
+): ArgumentPage {
   const graph = page.graph;
   const shape = SHAPES[level];
   const picked = graph.arguments.find((a) => a.id === page.selectedId) ?? null;
   let selected = picked;
   let truncated: string[] = [];
-  if (picked && shape.text)
-    ({ argument: selected, truncated } = truncateArgument(picked, shape.text));
-  let edges =
+  if (picked && shape.text) ({ card: selected, truncated } = truncateCard(picked, shape.text));
+  let edges: SharedEdge[] =
     shape.edges === null
       ? graph.edges
       : picked
@@ -417,22 +463,17 @@ function partialAt(page: WholePage, level: 1 | 2 | 3 | 4, heldRev: number | null
             .filter((e) => e.from === picked.id || e.to === picked.id)
             .slice(0, shape.edges)
         : [];
-  const { audit, capped } =
-    level === 4 ? capAudit(page.audit) : { audit: page.audit, capped: false };
-  const note = argumentPartialNote(level, heldRev, !!page.note?.includes(ARGUMENT_STALE_NOTE));
+  const note = argumentPartialNote(level, heldFingerprint, !!page.note?.includes(ARGUMENT_STALE_NOTE));
   const make = (outline: ArgumentOutlineEntry[], omittedSources: number): ArgumentPage => ({
     ...page,
-    audit,
     partial: true,
     graph: null,
     outline,
     edges,
+    figures: figureList(graph),
     selected:
       selected && omittedSources
-        ? {
-            ...selected,
-            sources: selected.sources.slice(0, selected.sources.length - omittedSources),
-          }
+        ? { ...selected, sources: selected.sources.slice(0, selected.sources.length - omittedSources) }
         : selected,
     reduction: {
       level,
@@ -440,12 +481,11 @@ function partialAt(page: WholePage, level: 1 | 2 | 3 | 4, heldRev: number | null
       truncated,
       outlineOmitted: graph.arguments.length - outline.length,
       sourcesOmitted: omittedSources,
-      auditTruncated: capped,
     },
     note,
   });
   if (level < 4) return make(graph.arguments.map(outlineEntry), 0);
-  // Level 4 is the one that must fit whatever the graph is: the parts of the page that are not the outline come first,
+  // Level 4 is the one that must fit whatever the file is: the parts of the page that are not the outline come first,
   // then as many outline entries as the room left allows (the selected one always).
   let omittedSources = 0;
   let base = make([], 0);
@@ -460,17 +500,17 @@ function partialAt(page: WholePage, level: 1 | 2 | 3 | 4, heldRev: number | null
   const selectedAt = graph.arguments.findIndex((a) => a.id === page.selectedId);
   if (selectedAt >= 0) {
     chosen.add(selectedAt);
-    room -= size(shortEntry(graph.arguments[selectedAt] as Argument)) + 1;
+    room -= size(shortEntry(graph.arguments[selectedAt] as SharedArgument)) + 1;
   }
   for (let i = 0; i < graph.arguments.length; i++) {
     if (chosen.has(i)) continue;
-    const cost = size(shortEntry(graph.arguments[i] as Argument)) + 1;
+    const cost = size(shortEntry(graph.arguments[i] as SharedArgument)) + 1;
     if (cost > room) break;
     room -= cost;
     chosen.add(i);
   }
   return make(
-    [...chosen].sort((a, b) => a - b).map((i) => shortEntry(graph.arguments[i] as Argument)),
+    [...chosen].sort((a, b) => a - b).map((i) => shortEntry(graph.arguments[i] as SharedArgument)),
     omittedSources
   );
 }
@@ -481,11 +521,11 @@ function partialAt(page: WholePage, level: 1 | 2 | 3 | 4, heldRev: number | null
  */
 function smallestFit(
   page: WholePage,
-  heldRev: number | null,
+  heldFingerprint: string | null,
   ceiling: number
 ): ArgumentPage | null {
   for (const level of [1, 2, 3, 4] as const) {
-    const candidate = partialAt(page, level, heldRev);
+    const candidate = partialAt(page, level, heldFingerprint);
     const length = size(candidate);
     if (length <= ARGUMENT_PAGE_MAX && length < ceiling) return candidate;
   }
@@ -493,15 +533,18 @@ function smallestFit(
 }
 
 /**
- * The page for what the view shows. A graph whose JSON is within {@link ARGUMENT_PAGE_FULL_MAX} goes whole, as does any
- * graph whose whole page fits {@link ARGUMENT_PAGE_MAX} and that no reduction makes shorter; every other graph goes as
- * the smallest reduction within the ceiling. Pure: the same input gives the same page.
+ * The page for what the view shows. A file whose JSON is within {@link ARGUMENT_PAGE_FULL_MAX} goes whole, as does any
+ * file whose whole page fits {@link ARGUMENT_PAGE_MAX} and that no reduction makes shorter; every other file goes as the
+ * smallest reduction within the ceiling. Pure: the same input gives the same page.
  */
 export function buildArgumentPage(input: {
   workId: string;
   title: string;
-  phase: "loading" | "ready" | "not-found" | "corrupt" | "error";
-  graph: ArgumentGraph | null;
+  phase: Exclude<ArgumentPagePhase, "ready"> | "ready";
+  /** The Work's argument file; null when it has none (or while the phase is not `ready`). */
+  graph: SharedArgumentFile | null;
+  /** The fingerprint of `graph` as read. */
+  fingerprint?: string | null;
   selectedId: string | null;
   /** The last refresh failed and `graph` is the one the view had before. */
   stale?: boolean;
@@ -509,22 +552,23 @@ export function buildArgumentPage(input: {
   const { graph } = input;
   const base = { work: { id: input.workId, title: input.title } };
   const stale = input.stale ? ` ${ARGUMENT_STALE_NOTE}` : "";
-  if (!graph || input.phase !== "ready") {
+  const fingerprint = input.fingerprint ?? null;
+  if (!graph || fingerprint === null || input.phase !== "ready") {
     const phase = input.phase === "ready" ? "loading" : input.phase;
     return {
       ...base,
       phase,
-      rev: null,
-      counts: { arguments: 0, edges: 0 },
-      audit: null,
+      fingerprint: null,
+      counts: { arguments: 0, figures: 0, edges: 0 },
       selectedId: null,
       partial: false,
       graph: null,
       outline: null,
       edges: null,
+      figures: null,
       selected: null,
       reduction: null,
-      note: `${PHASE_NOTES[phase]}. ${ARGUMENT_ACTIONS_NOTE}.`,
+      note: `${PHASE_NOTES[phase]}.${stale} ${ARGUMENT_ACTIONS_NOTE}.`,
     };
   }
   const selectedId = graph.arguments.some((a) => a.id === input.selectedId)
@@ -532,75 +576,96 @@ export function buildArgumentPage(input: {
     : null;
   const whole: WholePage = {
     ...base,
-    phase: graph.arguments.length === 0 ? "empty" : "ready",
-    rev: graph.rev,
-    counts: { arguments: graph.arguments.length, edges: graph.edges.length },
-    audit: auditPage(graph),
+    phase: "ready",
+    fingerprint,
+    counts: {
+      arguments: graph.arguments.length,
+      figures: graph.figures.length,
+      edges: graph.edges.length,
+    },
     selectedId,
     partial: false,
     graph,
     outline: null,
     edges: null,
+    figures: null,
     selected: null,
     reduction: null,
     note: `${ARGUMENT_WHOLE_NOTE}${stale}`,
   };
   const measured = graphLength(graph, ARGUMENT_PAGE_MAX);
-  // A graph longer than the ceiling cannot make a whole page that fits; no need to measure the page then.
+  // A file longer than the ceiling cannot make a whole page that fits; no need to measure the page then.
   const wholeLength = measured > ARGUMENT_PAGE_MAX ? Number.POSITIVE_INFINITY : size(whole);
   if (measured <= ARGUMENT_PAGE_FULL_MAX && wholeLength <= ARGUMENT_PAGE_MAX) return whole;
-  const reduced = whole.phase === "ready" ? smallestFit(whole, null, wholeLength) : null;
+  const reduced = smallestFit(whole, null, wholeLength);
   return reduced ?? (wholeLength <= ARGUMENT_PAGE_MAX ? whole : partialAt(whole, 4, null));
 }
 
-/** The key under which a task's context holds a whole graph at a revision (like a Reader's reading key). */
-export const argumentKey = (workId: string, rev: number): string => `argument:${rev}:${workId}`;
+/** The key under which a task's context holds a whole file at a fingerprint (like a Reader's reading key). */
+export const argumentKey = (workId: string, fingerprint: string): string =>
+  `argument:${fingerprint}:${workId}`;
 
 /**
- * A page as a later observation shows it. A whole graph the task's context already holds (same Work and revision) is not
- * repeated: the observation is a reduced form, which still carries the selection with the selected argument, so clicking
- * through arguments does not resend the graph. Only a ready page is reduced (an empty one has nothing to list), and never
- * into something longer than the whole page it replaces. A graph the task's context does not hold stays whole.
+ * A page as a later observation shows it. A whole file the task's context already holds (same Work and fingerprint) is not
+ * repeated: the observation is a reduced form, which still carries the selection with the selected card, so clicking
+ * through cards does not resend the file. Only a ready page is reduced, and never into something longer than the whole
+ * page it replaces. A file the task's context does not hold stays whole.
  */
-export function observationArgumentPage<T extends { argument?: ArgumentPage | null }>(
+export function observationArgumentPage<T extends { argument?: ArgumentPageRecord | null }>(
   source: T,
   held: ReadonlySet<string> = new Set()
 ): T {
   const page = source.argument;
   if (
     !page ||
+    !isCurrentArgumentPage(page) ||
     page.partial ||
     page.phase !== "ready" ||
     !page.graph ||
-    !held.has(argumentKey(page.work.id, page.graph.rev))
+    page.fingerprint === null ||
+    !held.has(argumentKey(page.work.id, page.fingerprint))
   )
     return source;
-  const reduced = smallestFit(page as WholePage, page.graph.rev, size(page));
+  const reduced = smallestFit(page as WholePage, page.fingerprint, size(page));
   return reduced ? { ...source, argument: reduced } : source;
 }
 
-/** What a message records of the argument graph page it carried. */
+/**
+ * What a message records of the argument graph page it carried. `rev` and `findings` belong to the old page format and are
+ * only read back from conversations saved before it changed.
+ */
 export const ArgumentContextSummarySchema = z
   .object({
-    state: ArgumentPagePhaseSchema,
-    rev: Count.nullable(),
+    state: z.enum(["loading", "ready", "empty", "legacy", "not-found", "corrupt", "error"]),
+    rev: Count.nullable().optional(),
+    fingerprint: z.string().max(128).nullable().optional(),
     arguments: Count,
+    figures: Count.optional(),
     edges: Count,
-    findings: Count,
+    findings: Count.optional(),
     selectedId: Id.nullable(),
-    /** The selected argument's short title (what the user sees; the id is not). */
-    selectedTitle: z.string().max(ARGUMENT_GRAPH_LIMITS.titleChars).nullable().optional(),
+    /** The selected card's short title (what the user sees; the id is not). */
+    selectedTitle: z.string().max(2000).nullable().optional(),
     partial: z.boolean(),
   })
   .strict();
 export type ArgumentContextSummary = z.infer<typeof ArgumentContextSummarySchema>;
-export function summarizeArgumentPage(page: ArgumentPage): ArgumentContextSummary {
+export function summarizeArgumentPage(page: ArgumentPageRecord): ArgumentContextSummary {
+  if (!isCurrentArgumentPage(page))
+    return {
+      state: page.phase,
+      rev: page.rev,
+      arguments: page.counts.arguments,
+      edges: page.counts.edges,
+      selectedId: page.selectedId,
+      partial: page.partial,
+    };
   return {
     state: page.phase,
-    rev: page.rev,
+    fingerprint: page.fingerprint,
     arguments: page.counts.arguments,
+    figures: page.counts.figures,
     edges: page.counts.edges,
-    findings: page.audit?.total ?? 0,
     selectedId: page.selectedId,
     selectedTitle:
       page.selectedId === null

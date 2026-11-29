@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "nod
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  type ArgumentPage,
+  type ArgumentPageRecord,
   argumentKey,
   buildPdfReading,
   CompactionDetailsSchema,
@@ -36,6 +36,7 @@ import {
   type FileToolAllowClass,
   IMAGE_BYTES_PER_TOKEN,
   imageTokens,
+  isCurrentArgumentPage,
   mailKey,
   type OperationConfirmation,
   observationArgumentPage,
@@ -337,10 +338,12 @@ function readingKeysOf(context: PageContext, coverage?: ContextCoverage): string
     ...(manuscript ? [writerKey(manuscript.id, manuscript.rev)] : []),
     // A whole argument graph the message carried is held at its revision (a later observation lists it instead).
     ...(context.argument &&
+    isCurrentArgumentPage(context.argument) &&
     !context.argument.partial &&
     context.argument.phase === "ready" &&
-    context.argument.graph
-      ? [argumentKey(context.argument.work.id, context.argument.graph.rev)]
+    context.argument.graph &&
+    context.argument.fingerprint !== null
+      ? [argumentKey(context.argument.work.id, context.argument.fingerprint)]
       : []),
     // The open message the task's first message carried (a later observation leaves its body out).
     ...(context.mail?.open?.status === "ok"
@@ -1840,8 +1843,17 @@ export class CopilotHost {
    */
   private listHeldArgument(loaded: Loaded, context: PageContext): PageContext {
     const page = context.argument;
-    if (!page || page.partial || page.phase !== "ready" || !page.graph) return context;
-    const needle = `"rev":${page.graph.rev}`;
+    if (
+      !page ||
+      !isCurrentArgumentPage(page) ||
+      page.partial ||
+      page.phase !== "ready" ||
+      !page.graph ||
+      page.fingerprint === null
+    )
+      return context;
+    const fingerprint = page.fingerprint;
+    const needle = `"fingerprint":${JSON.stringify(fingerprint)}`;
     const held = loaded.manager.getEntries().some((entry) => {
       if (entry.type !== "message" || entry.message.role !== "user") return false;
       const content = entry.message.content;
@@ -1854,16 +1866,17 @@ export class CopilotHost {
         const earlier = (JSON.parse(text) as { context?: PageContext }).context?.argument;
         return (
           !!earlier &&
+          isCurrentArgumentPage(earlier) &&
           !earlier.partial &&
           earlier.work.id === page.work.id &&
-          earlier.graph?.rev === page.graph?.rev
+          earlier.fingerprint === fingerprint
         );
       } catch {
         return false;
       }
     });
     return held
-      ? observationArgumentPage(context, new Set([argumentKey(page.work.id, page.graph.rev)]))
+      ? observationArgumentPage(context, new Set([argumentKey(page.work.id, fingerprint)]))
       : context;
   }
   private async buildEnvelope(
@@ -1878,7 +1891,7 @@ export class CopilotHost {
     pdf?: PdfMaterialEnvelope;
     coverage?: ContextCoverage;
     /** The argument graph page as it was really sent (a held graph is listed, not carried): what the record summarizes. */
-    argument?: ArgumentPage;
+    argument?: ArgumentPageRecord;
     /** Deliveries this message needs taken out of the conversation (`kind:id` keys); persisted only once it is accepted. */
     evictions: Set<string>;
   }> {
@@ -3338,8 +3351,15 @@ export class CopilotHost {
         // A whole argument graph this observation carried is now in the task's context at its revision: a later one
         // lists it (until the revision changes) instead of sending it again.
         const shown = observed?.page.argument;
-        if (shown && !shown.partial && shown.phase === "ready" && shown.graph)
-          state.readings.add(argumentKey(shown.work.id, shown.graph.rev));
+        if (
+          shown &&
+          isCurrentArgumentPage(shown) &&
+          !shown.partial &&
+          shown.phase === "ready" &&
+          shown.graph &&
+          shown.fingerprint !== null
+        )
+          state.readings.add(argumentKey(shown.work.id, shown.fingerprint));
         // The messages a request is made from: the SDK's own, until a compaction replaces them with its projection.
         let base = transcript.messages;
         const nextTranscript = await this.fitToWindow({

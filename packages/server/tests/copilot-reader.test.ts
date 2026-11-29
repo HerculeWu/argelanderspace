@@ -646,7 +646,7 @@ test("a reading larger than the room left is read in parts by the tool, never re
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   // 56 000 held until sci-skills-alignment tickets 08 and 05 were merged: together they add 4159 B to the instruction
   // and tool schemas (+2376 tokens at 4/7), which left no room for one whole part. Shifted by the same amount.
-  model.contextWindow = 58_376;
+  model.contextWindow = 58_395;
   model.maxTokens = 1024;
   try {
     script = [() => read(), () => ({ text: "x" })];
