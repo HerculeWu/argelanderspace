@@ -7,7 +7,6 @@
  * dataDir before and after; every refusal also checks that the Shelf has no entry.
  */
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,

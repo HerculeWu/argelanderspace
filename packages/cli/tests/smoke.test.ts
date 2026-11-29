@@ -431,7 +431,7 @@ describe("library build folds Works that have argument graphs (ticket 06, 07)", 
     expect(r.status).toBe(0);
     const json = JSON.parse(r.stdout.slice(0, r.stdout.indexOf("\n}\n") + 3)) as {
       works: number;
-      argument_graph_merges?: { outcome: string; absorbed_file: string }[];
+      argument_graph_merges?: { outcome: string; absorbed_file: string; impact?: unknown }[];
     };
     expect(json.works).toBe(1);
     expect(json.argument_graph_merges).toHaveLength(1);
