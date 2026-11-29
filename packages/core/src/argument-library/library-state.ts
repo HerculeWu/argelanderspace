@@ -455,24 +455,39 @@ export function libraryJsonState(fingerprint: string, result: Staleness): Librar
   return { state: "current", fingerprint };
 }
 
+/** How many path components below `shorts/` / `writing/` a listed file has at most (the page's file route opens the same: folder + 3 parts), and how many files. */
+export const LIBRARY_FOLDER_MAX_DEPTH = 3;
+export const LIBRARY_FOLDER_MAX_FILES = 500;
+
 /**
- * File names directly in `shorts/` (or `writing/`), sorted. Only a missing folder is empty; any other failure (a file
- * in its place, no permission) is reported as it is, so the caller does not take it for "nothing there".
+ * The regular files in `shorts/` (or `writing/`), as paths below the folder (`labels/Key.json`), sorted, down to
+ * `LIBRARY_FOLDER_MAX_DEPTH` components and at most `LIBRARY_FOLDER_MAX_FILES` of them. Folders are not listed (they cannot be
+ * opened), nor are names starting with a dot or links. Only a missing folder is empty; any other failure (a file in its
+ * place, no permission, a subfolder that cannot be read) is reported as it is, so the caller does not take it for "nothing
+ * there".
  */
 export function listLibraryFolder(
   dataDir: string,
   folder: typeof SHORTS_DIR | typeof WRITING_DIR
 ): { names: string[] } | { unreadable: string } {
+  const names: string[] = [];
+  const walk = (dir: string, prefix: string, depth: number): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : 1
+    )) {
+      if (e.name.startsWith(".")) continue;
+      if (e.isFile()) names.push(`${prefix}${e.name}`);
+      else if (e.isDirectory() && depth + 1 < LIBRARY_FOLDER_MAX_DEPTH)
+        walk(join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+      if (names.length >= LIBRARY_FOLDER_MAX_FILES) return;
+    }
+  };
   try {
-    return {
-      names: readdirSync(join(argumentLibraryDir(dataDir), folder), { withFileTypes: true })
-        .filter((e) => e.isFile() || e.isDirectory())
-        .map((e) => e.name)
-        .sort(),
-    };
+    walk(join(argumentLibraryDir(dataDir), folder), "", 0);
+    return { names: names.slice(0, LIBRARY_FOLDER_MAX_FILES).sort() };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { names: [] };
+    if (code === "ENOENT" && names.length === 0) return { names: [] };
     return { unreadable: typeof code === "string" ? code : "UNKNOWN" };
   }
 }

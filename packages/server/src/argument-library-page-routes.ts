@@ -1,33 +1,33 @@
 /**
  * The HTTP side of the Library page's argument-library mode (sci-skills-alignment ticket 09). The page cannot use the
  * operation route (it carries a run token that only a CLI process has), so it has its own: what the page reads that the
- * `argument_library.read` answer does not carry (the cards and edges of `library.json`), and one write route for each of the
- * operations the page offers. Every write is the same function the operation and the Copilot tool call, under the same
- * lock, and names the fingerprint of `links.json` the page read: a write on top of anything else is `409 conflict` and
- * writes nothing.
+ * `argument_library.read` answer does not carry (the cards and edges of `library.json`, the files of `shorts/` and
+ * `writing/`), and one write route for each of the operations the page has a control for. Every write is the same function
+ * the operation and the Copilot tool call, under the same lock, and names the fingerprint of `links.json` the page read: a
+ * write on top of anything else is `409 conflict` and writes nothing. The page only reads connections and Audit Notes, so
+ * there is no route that replaces them (whether the page may edit them is the user's to decide).
  *
  * - `GET  /api/argument-library/graph`        what `library.json` holds, in the shape the page draws (never rebuilt by a read);
+ * - `GET  /api/argument-library/file?name=`   one file of `shorts/` or `writing/` as text, read by the research page's file read;
  * - `GET  /api/argument-library/removal`      what removing a member would take, as the dialog shows it (reads only);
  * - `POST /api/argument-library/members`      `add_member`;
  * - `DELETE /api/argument-library/members/:key` `remove_member`, after the page's own confirmation dialog: the body names the
  *   digest of the numbers the dialog showed, and a digest that no longer matches is `409 expired` with nothing removed;
- * - `PUT  /api/argument-library/links`, `PUT /api/argument-library/notes`   `write_links` / `write_notes`;
- * - `POST /api/argument-library/rebuild`      `rebuild`.
+ * - `POST /api/argument-library/rebuild`      `rebuild` (the answer carries no path of this machine).
  */
 
-import { lstatSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   ArgumentLibraryAddRequestSchema,
   type ArgumentLibraryGraphResult,
-  ArgumentLibraryLinksRequestSchema,
-  ArgumentLibraryNotesRequestSchema,
   ArgumentLibraryRemoveRequestSchema,
 } from "@argelanderspace/contracts";
 import {
   argumentLibraryDir,
+  isInside,
   readLibraryJson,
-  readRegularFile,
+  readTextUnderRoot,
   SHORTS_DIR,
   WRITING_DIR,
 } from "@argelanderspace/core";
@@ -40,105 +40,183 @@ import {
   rebuildLibrary,
   removalStillHolds,
   removeMemberNow,
-  writeLinks,
-  writeNotes,
 } from "./argument-library-operations.js";
 import type { ProtectedRoutes } from "./protected-app.js";
+import { researchFileStatus } from "./research-routes.js";
 
 /** The largest file of `shorts/` or `writing/` the page opens (a Short or a calibration product is far smaller). */
 export const ARGUMENT_LIBRARY_FILE_MAX_BYTES = 1_000_000;
-type ArgumentLibraryFileFailure =
-  | "bad_path"
-  | "not_allowed"
-  | "not_found"
-  | "too_large"
-  | "unreadable";
+/** How many cards the page draws; a library with more is shown as papers and the links between them only. */
+export const ARGUMENT_LIBRARY_MAX_CARDS = 1500;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const strs = (v: unknown): string[] | null =>
-  Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null;
+
+/** A field that may be absent: absent or null is `""`, a string is itself, anything else is `BAD` (the entry is not shown). */
+const BAD = Symbol("wrong type");
+const text = (v: unknown): string | typeof BAD =>
+  v === undefined || v === null ? "" : typeof v === "string" ? v : BAD;
+const optional = (v: unknown): string | undefined | typeof BAD =>
+  v === undefined || v === null ? undefined : typeof v === "string" ? v : BAD;
+const texts = (v: unknown): string[] | typeof BAD =>
+  v === undefined || v === null
+    ? []
+    : Array.isArray(v) && v.every((x) => typeof x === "string")
+      ? (v as string[])
+      : BAD;
 
 /**
- * `library.json` as the page draws it. Entries that are not objects, or lack the identity the page needs (an id or a key),
- * are not guessed at: they are counted in `skipped` and the page says so. A field of the wrong type is left out of its
- * card, never coerced.
+ * `library.json` as the page draws it. A version this build does not know is reported as such and nothing is parsed (the
+ * file is not guessed at). An entry that lacks the identity the page needs (an id, a key), or holds a field of the wrong
+ * type, is shown whole or not at all: it is counted in `skipped` and the page says how many, and no field is rewritten.
+ * Over `maxCards` cards the cards and edges are not sent: the answer says how many there are and how many links join each
+ * pair of papers.
  */
-export function projectLibraryGraph(dataDir: string): ArgumentLibraryGraphResult {
+export function projectLibraryGraph(
+  dataDir: string,
+  maxCards = ARGUMENT_LIBRARY_MAX_CARDS
+): ArgumentLibraryGraphResult {
   const read = readLibraryJson(dataDir);
   if (read.state === "absent") return { ok: true, status: "ok", state: "absent" };
   if (read.state === "unreadable")
     return { ok: true, status: "ok", state: "unreadable", reason: read.reason };
   const lib = read.library;
+  if (lib.version !== undefined && lib.version !== 1)
+    return {
+      ok: true,
+      status: "ok",
+      state: "unknown_version",
+      version: (typeof lib.version === "string"
+        ? JSON.stringify(lib.version)
+        : String(JSON.stringify(lib.version) ?? "?")
+      ).slice(0, 40),
+    };
+  const args = lib.arguments as unknown[];
   let skipped = 0;
   const papers = (lib.papers as unknown[]).flatMap((p) => {
     if (!isObject(p) || typeof p.key !== "string") {
       skipped += 1;
       return [];
     }
-    return [
-      {
-        key: p.key,
-        label: str(p.label) ?? p.key,
-        year: typeof p.year === "number" && Number.isInteger(p.year) ? p.year : null,
-        title: str(p.title) ?? str(isObject(p.identity) ? p.identity.title : null),
-      },
-    ];
-  });
-  const cards = (lib.arguments as unknown[]).flatMap((a) => {
-    if (!isObject(a) || typeof a.id !== "string" || typeof a.paper !== "string") {
+    const label = optional(p.label);
+    const title = optional(p.title);
+    const identityTitle = isObject(p.identity) ? optional(p.identity.title) : undefined;
+    const year =
+      p.year === undefined || p.year === null
+        ? null
+        : typeof p.year === "number" && Number.isInteger(p.year)
+          ? p.year
+          : BAD;
+    if (label === BAD || title === BAD || identityTitle === BAD || year === BAD) {
       skipped += 1;
       return [];
     }
-    const grounds = Array.isArray(a.grounds)
-      ? a.grounds.flatMap((g) =>
-          isObject(g) && typeof g.text === "string"
-            ? [{ text: g.text, ...(typeof g.source === "string" ? { source: g.source } : {}) }]
-            : []
-        )
-      : [];
-    return [
-      {
-        id: a.id,
-        paper: a.paper,
-        kind: str(a.kind) ?? "unknown",
-        title: str(a.title) ?? a.id,
-        claim: str(a.claim) ?? "",
-        grounds,
-        warrant: str(a.warrant) ?? "",
-        backing: str(a.backing) ?? "",
-        qualifier: str(a.qualifier) ?? "",
-        rebuttal: str(a.rebuttal) ?? "",
-        ...(str(a.rank) !== null ? { rank: str(a.rank) as string } : {}),
-        ...(str(a.sentence) !== null ? { sentence: str(a.sentence) as string } : {}),
-        references: strs(a.references) ?? [],
-        audit: strs(a.audit) ?? [],
-      },
-    ];
+    return [{ key: p.key, label: label ?? p.key, year, title: title ?? identityTitle ?? null }];
   });
-  const edges = (Array.isArray(lib.edges) ? lib.edges : []).flatMap((e) => {
+  const edgesIn = Array.isArray(lib.edges) ? lib.edges : [];
+  const edges = edgesIn.flatMap((e) => {
     if (!isObject(e) || typeof e.from !== "string" || typeof e.to !== "string") {
       skipped += 1;
       return [];
     }
-    return [{ from: e.from, to: e.to, role: str(e.role) ?? "grounds", cross: e.cross === true }];
+    const role = optional(e.role);
+    if (role === BAD || (e.cross !== undefined && typeof e.cross !== "boolean")) {
+      skipped += 1;
+      return [];
+    }
+    return [{ from: e.from, to: e.to, role: role ?? "grounds", cross: e.cross === true }];
   });
-  return {
-    ok: true,
-    status: "ok",
-    state: "ok",
+  const keyOf = (id: string) => id.slice(0, Math.max(0, id.indexOf(":")));
+  const base = {
+    ok: true as const,
+    status: "ok" as const,
+    state: "ok" as const,
     fingerprint: read.fingerprint,
-    version:
-      lib.version === undefined || typeof lib.version === "number"
-        ? ((lib.version as number | undefined) ?? null)
-        : null,
-    papers,
-    cards,
-    edges,
-    skipped,
+    version: lib.version === 1 ? 1 : null,
   };
+  if (args.length > maxCards) {
+    const counts = new Map<string, number>();
+    for (const e of edges)
+      if (e.cross) {
+        const k = `${keyOf(e.from)}\u0000${keyOf(e.to)}`;
+        counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+    return {
+      ...base,
+      papers,
+      cards: [],
+      edges: [],
+      skipped,
+      tooLarge: {
+        cards: args.length,
+        links: [...counts].map(([k, count]) => {
+          const [from, to] = k.split("\u0000") as [string, string];
+          return { from, to, count };
+        }),
+      },
+    };
+  }
+  const cards = args.flatMap((a) => {
+    if (!isObject(a) || typeof a.id !== "string" || typeof a.paper !== "string") {
+      skipped += 1;
+      return [];
+    }
+    let grounds: { text: string; source?: string }[] | typeof BAD = [];
+    if (a.grounds !== undefined && a.grounds !== null) {
+      grounds = Array.isArray(a.grounds)
+        ? a.grounds.every(
+            (g) =>
+              isObject(g) &&
+              typeof g.text === "string" &&
+              (g.source === undefined || typeof g.source === "string")
+          )
+          ? (a.grounds as Json[]).map((g) => ({
+              text: g.text as string,
+              ...(typeof g.source === "string" ? { source: g.source } : {}),
+            }))
+          : BAD
+        : BAD;
+    }
+    const f = {
+      kind: text(a.kind),
+      title: text(a.title),
+      claim: text(a.claim),
+      warrant: text(a.warrant),
+      backing: text(a.backing),
+      qualifier: text(a.qualifier),
+      rebuttal: text(a.rebuttal),
+      rank: optional(a.rank),
+      reader: optional(a.reader),
+      sentence: optional(a.sentence),
+      references: texts(a.references),
+      audit: texts(a.audit),
+    };
+    if (grounds === BAD || Object.values(f).includes(BAD as never)) {
+      skipped += 1;
+      return [];
+    }
+    return [
+      {
+        id: a.id,
+        paper: a.paper,
+        kind: (f.kind as string) || "unknown",
+        title: (f.title as string) || a.id,
+        claim: f.claim as string,
+        grounds,
+        warrant: f.warrant as string,
+        backing: f.backing as string,
+        qualifier: f.qualifier as string,
+        rebuttal: f.rebuttal as string,
+        ...(f.rank !== undefined ? { rank: f.rank as string } : {}),
+        ...(f.reader !== undefined ? { reader: f.reader as string } : {}),
+        ...(f.sentence !== undefined ? { sentence: f.sentence as string } : {}),
+        references: f.references as string[],
+        audit: f.audit as string[],
+      },
+    ];
+  });
+  return { ...base, papers, cards, edges, skipped };
 }
 
 const HTTP_STATUS: Record<Failure["status"], 400 | 404 | 409 | 500 | 503> = {
@@ -153,9 +231,10 @@ const HTTP_STATUS: Record<Failure["status"], 400 | 404 | 409 | 500 | 503> = {
 };
 
 export function mountArgumentLibraryPageRoutes(
-  app: ProtectedRoutes,
+  routes: ProtectedRoutes,
   deps: ArgumentLibraryDeps
 ): void {
+  const app = routes.withDefaults({ noStore: true });
   const answer = (c: Context, result: { ok: boolean } & Json) =>
     result.ok
       ? c.json(result)
@@ -169,17 +248,18 @@ export function mountArgumentLibraryPageRoutes(
     return c.json(projectLibraryGraph(deps.paths.dataDir));
   });
 
-  // One file of `shorts/` or `writing/` (a Short, a calibration product), as text. Only those two folders are opened, no part
-  // of the path is a link or starts with a dot, only a regular file is read (never a pipe), and a file over the limit is
-  // reported as too large, not cut.
+  // One file of `shorts/` or `writing/` (a Short, a calibration product, up to three folders deep), as text. Which files may
+  // be asked for is decided here (those two folders, no part starting with a dot); HOW one is read is the research page's
+  // file read (`readTextUnderRoot`): every part `lstat`ed, `O_NOFOLLOW`, the handle asked, the path walked again, a file with
+  // several hard links refused, UTF-8 or `binary`. The argument library folder itself must be the real one under the data
+  // directory (not a link to somewhere else).
   app.get("/api/argument-library/file", (c) => {
-    c.header("Cache-Control", "no-store");
     const name = c.req.query("name") ?? "";
     const refuse = (
-      reason: ArgumentLibraryFileFailure,
+      status: "bad_path" | "not_allowed",
       detail: string,
-      status: 400 | 404 | 500 = 400
-    ) => c.json({ ok: false, status: reason, detail }, status);
+      code: 400 | 403 = status === "bad_path" ? 400 : 403
+    ) => c.json({ ok: false, status, detail }, code);
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
     if (name === "" || /[\u0000-\u001f\\]/.test(name)) return refuse("bad_path", "not a path");
     const parts = name.split("/");
@@ -187,38 +267,35 @@ export function mountArgumentLibraryPageRoutes(
       parts.length < 2 ||
       parts.length > 4 ||
       (parts[0] !== SHORTS_DIR && parts[0] !== WRITING_DIR) ||
-      parts.some((p) => p === "" || p.startsWith("."))
+      parts.some((p) => p === "" || p === "." || p === ".." || p.startsWith("."))
     )
       return refuse("not_allowed", "only files in shorts/ and writing/ are opened");
-    let here = argumentLibraryDir(deps.paths.dataDir);
+    const root = argumentLibraryDir(deps.paths.dataDir);
     try {
-      for (const part of parts) {
-        here = join(here, part);
-        if (lstatSync(here).isSymbolicLink())
-          return refuse("not_allowed", "a link is not opened", 400);
-      }
-      const bytes = readRegularFile(here, ARGUMENT_LIBRARY_FILE_MAX_BYTES);
-      if (bytes === null) return refuse("not_found", "there is no such file", 404);
-      return c.json({
-        ok: true,
-        status: "ok",
-        name,
-        text: bytes.toString("utf8"),
-        bytes: bytes.length,
-      });
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return refuse("not_found", "there is no such file", 404);
-      if (code === "ETOOBIG")
-        return refuse("too_large", "the file is larger than the page opens", 400);
-      if (code === "EISDIR" || code === "ENOTREGULAR")
-        return refuse("not_allowed", "not a regular file");
-      return refuse("unreadable", "the file could not be read", 500);
+      const realRoot = realpathSync(root);
+      if (
+        !isInside(realRoot, join(realpathSync(deps.paths.dataDir), "argument-library")) ||
+        !isInside(join(realpathSync(deps.paths.dataDir), "argument-library"), realRoot)
+      )
+        return refuse("not_allowed", "the argument library folder is a link, not opened");
+    } catch {
+      return c.json({ ok: false, status: "not_found", detail: "there is no such file" }, 404);
     }
+    const read = readTextUnderRoot(root, parts, { maxBytes: ARGUMENT_LIBRARY_FILE_MAX_BYTES });
+    if (read.ok)
+      return c.json({ ok: true, status: "ok", name, text: read.text, bytes: read.bytes });
+    return c.json(
+      {
+        ok: false,
+        status: read.status,
+        detail: read.detail,
+        ...(read.problem ? { problem: read.problem } : {}),
+      },
+      researchFileStatus(read)
+    );
   });
 
   app.get("/api/argument-library/removal", (c) => {
-    c.header("Cache-Control", "no-store");
     const key = c.req.query("key") ?? "";
     const fingerprint = c.req.query("fingerprint") ?? "";
     if (key === "" || fingerprint === "") return bad(c, "key and fingerprint are required");
@@ -250,17 +327,11 @@ export function mountArgumentLibraryPageRoutes(
     return answer(c, await removeMemberNow(deps, now.impact));
   });
 
-  app.put("/api/argument-library/links", async (c) => {
-    const parsed = ArgumentLibraryLinksRequestSchema.safeParse(await body(c));
-    if (!parsed.success) return bad(c, "the request must be {links, expectedFingerprint}");
-    return answer(c, await writeLinks(deps, parsed.data));
+  // The page's answer to a rebuild: what was merged and left out, never the script's own output (it names paths of this machine).
+  app.post("/api/argument-library/rebuild", async (c) => {
+    const result = await rebuildLibrary(deps);
+    if (!result.ok) return answer(c, result);
+    const { wrote: _wrote, stdout: _stdout, ...page } = result;
+    return c.json(page);
   });
-
-  app.put("/api/argument-library/notes", async (c) => {
-    const parsed = ArgumentLibraryNotesRequestSchema.safeParse(await body(c));
-    if (!parsed.success) return bad(c, "the request must be {notes, expectedFingerprint}");
-    return answer(c, await writeNotes(deps, parsed.data));
-  });
-
-  app.post("/api/argument-library/rebuild", async (c) => answer(c, await rebuildLibrary(deps)));
 }

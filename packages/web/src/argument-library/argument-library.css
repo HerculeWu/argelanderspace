@@ -1,8 +1,6 @@
 /* The Library page's argument library mode (sci-skills-alignment ticket 09). Layout follows the approved prototype
    (.scratch/sci-skills-alignment/prototype/LibraryMode.tsx); the canvas, panel and header are the argument view's own
    classes (argelander.css). Only what the mode adds is here. */
-:root { --ag-cross: oklch(0.72 0.16 55); }
-[data-theme="light"] { --ag-cross: oklch(0.58 0.17 50); }
 
 .al-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm, 5px); overflow: hidden; flex: none; }
 .al-switch-btn { height: var(--control-h, 32px); padding: 0 12px; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; white-space: nowrap; }
@@ -11,9 +9,10 @@
 .al-switch-btn.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .al-switch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-.al-banners { display: flex; flex-direction: column; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border-soft); background: var(--panel); flex: none; max-height: 40%; overflow-y: auto; }
+.al-banners { display: flex; flex-direction: column; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--border-soft); background: var(--panel); flex: none; max-height: 40%; overflow-y: auto; }
 
-.al-side { width: 300px; overflow-y: auto; }
+/* the left column keeps .lib-side's own width (250px; 198px in a narrow pane by the pane's container query), only its scroll is added */
+.al-side { overflow-y: auto; }
 .al-members { flex: none; max-height: 280px; }
 .al-member { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--radius-sm); }
 .al-member .side-ref { flex: 1; min-width: 0; }
@@ -54,12 +53,15 @@
 .al-neighbour-title { overflow-wrap: anywhere; }
 .al-problems { margin: 6px 0; padding-left: 18px; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 
-@media (max-width: 760px) {
-  .al-side { width: 170px; }
-}
 
 .ag-owner { margin: 10px 0 4px; padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; }
 .ag-owner-row { display: flex; align-items: center; gap: 7px; font-size: 12px; flex-wrap: wrap; }
 .ag-owner-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 [data-ui="argument-library-remove-body"] p { margin: 8px 0; line-height: 1.5; }
 .al-file-group .ag-hint { padding: 2px 8px; }
+
+/* an overlay panel never covers the member column (the column's width is set on the row) */
+.ag-view-row[data-layout="overlay"] .ag-panel-overlay { max-width: calc(100% - var(--al-side, 250px)); }
+
+/* a button inside a banner (retry, dismiss) does not make the banner taller than its text */
+.al-banners [data-ui] > button, .al-banners button[data-ui] { min-height: 22px; height: 22px; padding: 0 8px; font-size: var(--fs-sm); }

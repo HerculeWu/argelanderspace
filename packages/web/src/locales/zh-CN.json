@@ -4264,11 +4264,15 @@
     "audit": {
       "count_one": "{{count}} 条 Audit Note",
       "count_other": "{{count}} 条 Audit Note",
-      "across": "跨文献",
+      "across": "论证库 · 跨文献",
       "within": "文献内",
       "none": "没有 Audit Note",
       "unavailable": "Audit Note 来自 library.json，现在没有可用的。",
-      "maybeStale": "library.json 可能比文件旧，这些 Audit Note 可能不是最新的。"
+      "maybeStale": "library.json 可能比文件旧，这些 Audit Note 可能不是最新的。",
+      "title": "Audit Note",
+      "tooLarge": "论证库太大、不画卡片，所以不列 Audit Note。",
+      "countBasis": "library.json 里每条不同的 Audit Note 算一条，不论写在哪篇文献的 reading.json 还是链接清单里。",
+      "sourceUnknown": "来源不明（links.json 读不了）"
     },
     "view": {
       "label": "论证库的显示方式",
@@ -4296,8 +4300,6 @@
       "confirm": "移出成员",
       "loading": "正在读取移出会带走什么…",
       "failed": "读不了移出会带走什么的数目，所以不提供移出：{{detail}}",
-      "workNone": "文献：现在没有文献带这个引用键。",
-      "referencesNone": "提案和论文中没有对它的卡片的引用会不再能解析。",
       "changed": "这些数目首次显示之后磁盘上的内容变了，所以没有移出。下面是重新读取的数目，请按它们再决定。",
       "changedSame": "数目显示之后文件有过改动，所以没有移出。重新读取的数目相同；仍要移出请再按一次。",
       "changedUnreadable": "文件有改动，且重新读取不到数目，所以没有移出。",
@@ -4319,7 +4321,7 @@
       "refused": "没有重建：{{detail}}"
     },
     "banner": {
-      "refreshFailed": "没能重新读取论证库（{{detail}}）；显示的是上一次成功读取的内容。",
+      "refreshFailed": "没能重新读取论证库（{{detail}}）。现在显示的一切（成员和卡片）都是上一次成功读取的内容，不是当前的。",
       "readFailed": "读不了论证库（{{detail}}）。",
       "linksInvalid": {
         "unreadable": "links.json 读不了。它不会被修复也不会被覆盖；请手工处理这个文件。",
@@ -4342,7 +4344,8 @@
       "absent": "还没有 library.json：成员已列出，但没有卡片可画。重建即可生成。",
       "foldersUnreadable": "{{folders}} 读不了，所以不显示其中的文件（这不等于没有文件）。",
       "skipped_one": "library.json 里有 {{count}} 项缺 id 或键，没有显示。",
-      "skipped_other": "library.json 里有 {{count}} 项缺 id 或键，没有显示。"
+      "skipped_other": "library.json 里有 {{count}} 项缺 id 或键，没有显示。",
+      "tooLarge": "这个论证库有 {{count}} 张卡片，太多，没法一次画出来，所以只显示文献和它们之间的连接：没有卡片视图、全部卡片视图和 Audit Note 列表。"
     },
     "state": {
       "failedTitle": "读不了论证库",
@@ -4355,11 +4358,17 @@
       "noLibraryHint_other": "成员已列出（{{count}} 篇），但 library.json 还没有建，所以没有可画的。",
       "noPapersTitle": "library.json 里没有任何成员",
       "noPapersHint_one": "链接清单里有 {{count}} 篇成员，但 library.json 一篇也没列。重建可使它更新。",
-      "noPapersHint_other": "链接清单里有 {{count}} 篇成员，但 library.json 一篇也没列。重建可使它更新。"
+      "noPapersHint_other": "链接清单里有 {{count}} 篇成员，但 library.json 一篇也没列。重建可使它更新。",
+      "linksInvalidTitle": "links.json 用不了，所以不知道有哪些成员",
+      "unknownVersionTitle": "library.json 的版本是 {{version}}",
+      "unknownVersionHint": "本版本不认识这个版本，所以这个文件既不读取也不绘制。用随包脚本重建它，或更新工作台。",
+      "undrawnTitle": "{{label}} 不在 library.json 里",
+      "undrawnHint": "没有可画的内容。旁边的面板写明原因和可以怎么办。"
     },
     "members": {
       "title": "成员",
-      "none": "没有成员。"
+      "none": "没有成员。",
+      "unknown": "不知道：links.json 读不了。"
     },
     "standing": {
       "in": "在 library.json 中",
@@ -4399,7 +4408,9 @@
         "too_large": "这个文件超过页面能打开的大小（1 MB）。",
         "not_allowed": "页面不能打开这个文件（是链接，或不是普通文件）。",
         "unreachable": "服务没有答复。",
-        "other": "这个文件读不了。"
+        "other": "这个文件读不了。",
+        "not_text": "这个文件不是 UTF-8 文本，所以不显示。",
+        "hard_linked": "这个文件有多个硬链接，不打开（它的另一个名字可能是个不该从这里打开的文件）。"
       }
     },
     "legend": {
@@ -4426,10 +4437,19 @@
       "otherPaper": "在 {{label}}",
       "stale": "library.json 可能比文件旧；这张卡显示的是 library.json 里的内容。",
       "standsOn": "立在什么上",
-      "standsOnNone": "没有别的卡供给它。"
+      "standsOnNone": "没有别的卡供给它。",
+      "sentenceNote": "Sentence：逐字写进摘要和结论",
+      "reader": "读者"
     },
     "member": {
       "label": "论证库的成员"
+    },
+    "titleUnknown": "论证库",
+    "allPapers": "全部文献",
+    "allPapersTooltip": "收起这篇，回到全部文献",
+    "terms": {
+      "auditNote": "Audit Note",
+      "short": "Short"
     }
   }
 }

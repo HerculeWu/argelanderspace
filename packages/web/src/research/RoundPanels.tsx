@@ -1,3 +1,4 @@
+import { keyOfCard } from "../argument-library/model";
 import type {
   CheckRun,
   ConjectureProgress,
@@ -204,7 +205,7 @@ function LibraryBody({ card, resolution, library }: { card: ProposalCard; resolu
           <>
             <span>{t("research.library.found")}</span>{" "}
             {workspace.openArgumentLibrary && (
-              <ActionButton mode="text" label={t("research.library.openInLibrary")} tooltip={t("research.library.openInLibraryTooltip")} data-ui="research-open-library-card" onClick={() => workspace.openArgumentLibrary?.(card.id.slice(0, Math.max(0, card.id.indexOf(":"))), card.id)}>
+              <ActionButton mode="text" label={t("research.library.openInLibrary")} tooltip={t("research.library.openInLibraryTooltip")} data-ui="research-open-library-card" onClick={() => workspace.openArgumentLibrary?.(keyOfCard(card.id), card.id)}>
                 {t("research.library.openInLibrary")}
               </ActionButton>
             )}

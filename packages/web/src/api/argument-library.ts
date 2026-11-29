@@ -5,8 +5,6 @@ import {
   ArgumentLibraryReadResultSchema,
   type ArgumentLibraryRemoval,
   ArgumentLibraryRemovalSchema,
-  type Link,
-  type Note,
 } from "@argelanderspace/contracts";
 import { apiRequest, HttpError } from "./request";
 
@@ -79,7 +77,7 @@ export type LibraryWrite =
   /** The server did not answer: the write may or may not have happened. */
   | { kind: "unknown" };
 
-async function write(method: "POST" | "PUT" | "DELETE", path: string, json: unknown): Promise<LibraryWrite> {
+async function write(method: "POST" | "DELETE", path: string, json: unknown): Promise<LibraryWrite> {
   try {
     const body = await apiRequest<Record<string, unknown>>(path, { method, ...(json === undefined ? {} : { json }) });
     if (body?.ok === true)
@@ -110,22 +108,25 @@ export const addLibraryMember = (p: { workId: string; label?: string; year?: num
 export const removeLibraryMember = (key: string, p: { expectedFingerprint: string; digest: string; workUnreadable: boolean }) =>
   write("DELETE", `/api/argument-library/members/${encodeURIComponent(key)}`, p);
 
-export const putLibraryLinks = (p: { links: Link[]; expectedFingerprint: string | null }) =>
-  write("PUT", "/api/argument-library/links", p);
-
-export const putLibraryNotes = (p: { notes: Note[]; expectedFingerprint: string | null }) =>
-  write("PUT", "/api/argument-library/notes", p);
-
 export const rebuildLibrary = () => write("POST", "/api/argument-library/rebuild", undefined);
 
 /** One file of `shorts/` or `writing/` as text, or why it is not given (the server's category, never "empty"). */
 export type LibraryFile = { ok: true; name: string; text: string } | { ok: false; reason: string; detail: string };
 
+/** The server's refusal (the research page's file read) as one of the page's words. */
+function fileReason(status: string, problem: unknown): string {
+  if (status === "problem") return problem === "too_large" ? "too_large" : problem === "unreadable" ? "unreadable" : "not_allowed";
+  if (status === "binary") return "not_text";
+  if (status === "multiple_links") return "hard_linked";
+  if (status === "outside_project") return "not_allowed";
+  return status;
+}
+
 export async function fetchLibraryFile(name: string, signal?: AbortSignal): Promise<LibraryFile> {
   const shape = (body: unknown): LibraryFile | null => {
-    const b = body as { ok?: unknown; status?: unknown; detail?: unknown; text?: unknown; name?: unknown } | null;
+    const b = body as { ok?: unknown; status?: unknown; detail?: unknown; text?: unknown; name?: unknown; problem?: { kind?: unknown } } | null;
     if (b?.ok === true && typeof b.text === "string") return { ok: true, name: typeof b.name === "string" ? b.name : name, text: b.text };
-    if (b?.ok === false && typeof b.status === "string") return { ok: false, reason: b.status, detail: typeof b.detail === "string" ? b.detail : "" };
+    if (b?.ok === false && typeof b.status === "string") return { ok: false, reason: fileReason(b.status, b.problem?.kind), detail: typeof b.detail === "string" ? b.detail : "" };
     return null;
   };
   try {

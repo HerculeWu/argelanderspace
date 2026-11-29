@@ -2650,7 +2650,7 @@
       },
       "notesGroup": "Audit Notes (saved by the author, not the check’s)",
       "englishNote": "The findings below come from the bundled check script and are worded in English.",
-        "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
+      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
       "problemsN_one": "{{count}} problem",
       "problemsN_other": "{{count}} problems",
       "notesN_one": "{{count}} note",
@@ -4264,11 +4264,15 @@
     "audit": {
       "count_one": "{{count}} Audit Note",
       "count_other": "{{count}} Audit Notes",
-      "across": "Across papers",
+      "across": "Library, across papers",
       "within": "Within a paper",
       "none": "No Audit Notes",
       "unavailable": "Audit Notes come from library.json, which is not available now.",
-      "maybeStale": "library.json may be older than the files, so these notes may not be the latest."
+      "maybeStale": "library.json may be older than the files, so these notes may not be the latest.",
+      "title": "Audit Note",
+      "tooLarge": "Audit Notes are not listed for a library too large to draw its cards.",
+      "countBasis": "Each distinct Audit Note of library.json counted once, wherever it is written (a paper's reading.json or the link list).",
+      "sourceUnknown": "Source not known (links.json cannot be read)"
     },
     "view": {
       "label": "How the library is drawn",
@@ -4296,8 +4300,6 @@
       "confirm": "Remove member",
       "loading": "Reading what the removal would take with it…",
       "failed": "The numbers could not be read, so the removal is not offered: {{detail}}",
-      "workNone": "Work: no Work carries this key now.",
-      "referencesNone": "No reference in proposals and Papers to its cards will stop resolving.",
       "changed": "What is on disk changed after these numbers were first shown, so nothing was removed. The numbers below are read again; decide on them.",
       "changedSame": "The files changed after the numbers were shown, so nothing was removed. The numbers read again are the same; press the button again if you still want it.",
       "changedUnreadable": "The files changed and the numbers could not be read again, so nothing was removed.",
@@ -4319,7 +4321,7 @@
       "refused": "Not rebuilt: {{detail}}"
     },
     "banner": {
-      "refreshFailed": "The library could not be read again ({{detail}}); what is shown is from the last successful read.",
+      "refreshFailed": "The library could not be read again ({{detail}}). Everything shown, the members and the cards alike, is from the last successful read and is not current.",
       "readFailed": "The argument library could not be read ({{detail}}).",
       "linksInvalid": {
         "unreadable": "links.json cannot be read. It is neither repaired nor overwritten; fix the file by hand.",
@@ -4342,7 +4344,8 @@
       "absent": "There is no library.json yet: the members are listed, but no cards are drawn. Rebuild to make it.",
       "foldersUnreadable": "{{folders}} could not be listed, so their files are not shown (that is not the same as having none).",
       "skipped_one": "{{count}} entry of library.json lacks an id or a key and is not shown.",
-      "skipped_other": "{{count}} entries of library.json lack an id or a key and are not shown."
+      "skipped_other": "{{count}} entries of library.json lack an id or a key and are not shown.",
+      "tooLarge": "This library has {{count}} cards, too many to draw at once, so only the papers and the links between them are shown: no card view, no whole-library view, no Audit Note list."
     },
     "state": {
       "failedTitle": "The argument library could not be read",
@@ -4355,11 +4358,17 @@
       "noLibraryHint_other": "{{count}} members are listed, but library.json has not been built, so there is nothing to draw.",
       "noPapersTitle": "library.json holds none of the members",
       "noPapersHint_one": "The link list has {{count}} member, but library.json lists none of them. Rebuild to bring it up to date.",
-      "noPapersHint_other": "The link list has {{count}} members, but library.json lists none of them. Rebuild to bring it up to date."
+      "noPapersHint_other": "The link list has {{count}} members, but library.json lists none of them. Rebuild to bring it up to date.",
+      "linksInvalidTitle": "links.json cannot be used, so the members are not known",
+      "unknownVersionTitle": "library.json has version {{version}}",
+      "unknownVersionHint": "This build does not know that version, so the file is neither read nor drawn. Rebuild it with the bundled script, or update the workbench.",
+      "undrawnTitle": "{{label}} is not in library.json",
+      "undrawnHint": "There is nothing to draw for it. The panel beside gives the reason and what can be done about it."
     },
     "members": {
       "title": "Members",
-      "none": "No members."
+      "none": "No members.",
+      "unknown": "Not known: links.json cannot be read."
     },
     "standing": {
       "in": "In library.json",
@@ -4399,7 +4408,9 @@
         "too_large": "The file is larger than the page opens (1 MB).",
         "not_allowed": "This file cannot be opened from the page (a link, or not a regular file).",
         "unreachable": "The server did not answer.",
-        "other": "The file could not be read."
+        "other": "The file could not be read.",
+        "not_text": "This file is not UTF-8 text, so it is not shown.",
+        "hard_linked": "This file has several hard links, so it is not opened (another name of it may be a file that is never opened from here)."
       }
     },
     "legend": {
@@ -4426,10 +4437,19 @@
       "otherPaper": "in {{label}}",
       "stale": "library.json may be older than the files; this card is as library.json holds it.",
       "standsOn": "Stands on",
-      "standsOnNone": "Nothing feeds this card."
+      "standsOnNone": "Nothing feeds this card.",
+      "sentenceNote": "Sentence: written word for word into the abstract and the conclusions",
+      "reader": "Reader"
     },
     "member": {
       "label": "Member of the argument library"
+    },
+    "titleUnknown": "Argument library",
+    "allPapers": "All papers",
+    "allPapersTooltip": "Close this paper and show every paper of the library",
+    "terms": {
+      "auditNote": "Audit Note",
+      "short": "Short"
     }
   }
 }

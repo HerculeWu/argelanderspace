@@ -132,10 +132,11 @@ function readFileNoFollow(
   root: string,
   parts: readonly string[],
   absolute: string,
-  useProc: boolean
+  useProc: boolean,
+  maxBytes: number
 ): NoFollowRead {
   for (let attempt = 1; ; attempt++) {
-    const once = readFileNoFollowOnce(root, parts, absolute, useProc);
+    const once = readFileNoFollowOnce(root, parts, absolute, useProc, maxBytes);
     if (once.state !== "problem" || once.problem.kind !== "changed_while_reading") return once;
     try {
       chainIdentities(root, parts);
@@ -150,7 +151,8 @@ function readFileNoFollowOnce(
   root: string,
   parts: readonly string[],
   absolute: string,
-  useProc: boolean
+  useProc: boolean,
+  maxBytes: number
 ): NoFollowRead {
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
@@ -193,7 +195,7 @@ function readFileNoFollowOnce(
     }
   };
   try {
-    const bytes = readRegularFile(absolute, RESEARCH_LIMITS.openMaxBytes, { noFollow: { after } });
+    const bytes = readRegularFile(absolute, maxBytes, { noFollow: { after } });
     return bytes === null ? { state: "absent" } : { state: "ok", value: bytes };
   } catch (err) {
     switch (code(err)) {
@@ -253,6 +255,32 @@ export function readProjectText(
       "not_allowed",
       "only files in proposals/ and files the round's proposal or record points at are opened"
     );
+  return readTextUnderRoot(root, parts, {
+    maxBytes: RESEARCH_LIMITS.openMaxBytes,
+    useProc: options.useProc ?? true,
+  });
+}
+
+export interface TextUnderRootOptions {
+  maxBytes: number;
+  /** Ask the kernel where the opened file is (see `ProjectFileOptions.useProc`). */
+  useProc?: boolean;
+}
+
+/**
+ * The text of the regular file `parts` under `root`, read the way the research page's file route reads (and the argument
+ * library page's: one implementation): every part is `lstat`ed (a link, in any place, is a problem; a part before the last
+ * that is not a folder is not found), then the open is `O_NOFOLLOW`, everything is asked of the handle, the path is
+ * walked again and must name the opened file, a file with several hard links is refused, and the content is UTF-8 text or
+ * `binary`. The caller has already decided WHAT may be opened (a whitelist, the folders that are never reached); this decides
+ * that what is opened is the file the path names and nothing a link or a swap led to. `root` is the caller's to vouch for.
+ */
+export function readTextUnderRoot(
+  root: string,
+  parts: readonly string[],
+  options: TextUnderRootOptions
+): ResearchFileResult {
+  const absolute = join(root, ...parts);
   let here = root;
   for (const [index, part] of parts.entries()) {
     here = join(here, part);
@@ -276,7 +304,8 @@ export function readProjectText(
     root,
     parts,
     absolute,
-    (options.useProc ?? true) && process.platform === "linux"
+    (options.useProc ?? true) && process.platform === "linux",
+    options.maxBytes
   );
   if (bytes.state === "absent") return { ok: false, status: "not_found", detail: "not found" };
   if (bytes.state === "refused")

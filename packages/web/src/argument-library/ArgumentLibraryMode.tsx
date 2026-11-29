@@ -19,13 +19,14 @@ import { KIND_GLYPH } from "../argument/canvasModel";
 import { useElementWidth } from "../doc/auto-fold";
 import { LayeredGraphCanvas, type LayeredCanvasStash } from "../graph/LayeredGraphCanvas";
 import { Icon } from "../lib/icons";
-import { replaceArgumentLibraryUrl } from "../lib/argument-library-route";
+import { pushArgumentLibraryPaper, replaceArgumentLibraryUrl, returnToArgumentLibraryOverview } from "../lib/argument-library-route";
 import type { LibraryRef } from "../library/types";
 import { ActionButton, InlineMessage } from "../ui";
 import { PANEL_WIDTH, panelPlacement } from "../argument/layout";
 import { CardPanel, MemberPanel } from "./CardPanel";
 import { AddMemberDialog, FileDialog, RemoveMemberDialog } from "./MemberDialogs";
 import {
+  auditAvailable,
   auditNotesOf,
   buildDrill,
   buildOverview,
@@ -35,10 +36,12 @@ import {
   DEFAULT_LIBRARY_VIEW,
   type GraphOk,
   keyOfCard,
+  kindNameOf,
   libraryPage,
   type LibraryView,
   localCardId,
   neighboursOf,
+  roleNameOf,
   staleSummary,
   standingOf,
 } from "./model";
@@ -46,37 +49,39 @@ import { useArgumentLibrary } from "./useArgumentLibrary";
 import type { ArgumentLibraryPage } from "@argelanderspace/contracts";
 import "./argument-library.css";
 
-/** What the Shell asks of the open mode (a Copilot or hash request): show a paper, leave. */
-export interface ArgumentLibraryControl {
-  open: (key: string | null) => void;
+/**
+ * What asked the mode to show something: the address (`#argument-library[/<key>]`, a Back or a hand edit) or a jump from
+ * elsewhere (a research-page card). `seq` grows with every request, so asking again for the same paper or card is a request
+ * too (the card is selected again, a closed panel opens again).
+ */
+export interface ArgumentLibraryRequest {
+  key: string | null;
+  card: string | null;
+  seq: number;
 }
 
+const memberOf0 = (members: readonly LibraryMember[], key: string): LibraryMember | undefined => members.find((m) => m.key === key);
+
 export function ArgumentLibraryMode({
-  initialKey,
-  initialCard,
+  request,
   works,
   onExit,
   onOpenWorkGraph,
   onPage,
-  onControl,
 }: {
-  /** The paper the URL names, if any. */
-  initialKey: string | null;
-  /** A card (`<key>:<card id>`) to show selected, when a reference elsewhere jumped here. */
-  initialCard?: string | null;
+  request: ArgumentLibraryRequest;
   /** The literature library's Works (the members are chosen among them). */
   works: readonly LibraryRef[];
   onExit: () => void;
   /** Open a Work's own argument graph (the Library page's `#argument/<work id>` view). */
   onOpenWorkGraph: (workId: string) => void;
   onPage?: (page: ArgumentLibraryPage | null) => void;
-  onControl?: (control: ArgumentLibraryControl | null) => void;
 }) {
   const { t } = useTranslation();
   const lib = useArgumentLibrary();
   const [view, setView] = useState<LibraryView>(DEFAULT_LIBRARY_VIEW);
-  const [openKey, setOpenKey] = useState<string | null>(initialKey);
-  const [selected, setSelected] = useState<string | null>(initialCard ?? null);
+  const [openKey, setOpenKey] = useState<string | null>(request.key);
+  const [selected, setSelected] = useState<string | null>(request.card);
   const [memberDetail, setMemberDetail] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | { kind: "add" } | { kind: "remove"; key: string } | { kind: "file"; name: string }>(null);
   const [rebuilding, setRebuilding] = useState(false);
@@ -85,33 +90,49 @@ export function ArgumentLibraryMode({
   const rootRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
 
+  // A request (the address changed, or a jump from another page) drives what is open and selected, every time it is made. The
+  // first one is the state the mode started with.
+  const handled = useRef(request.seq);
   useEffect(() => {
-    if (initialCard) {
-      setSelected(initialCard);
-      setOpenKey(keyOfCard(initialCard));
-    }
-  }, [initialCard]);
+    if (handled.current === request.seq) return;
+    handled.current = request.seq;
+    setView(DEFAULT_LIBRARY_VIEW);
+    setOpenKey(request.card ? keyOfCard(request.card) : request.key);
+    setSelected(request.card);
+    setMemberDetail(null);
+  }, [request]);
 
   const read = lib.read;
   const graph: GraphOk | null = lib.graph && lib.graph.state === "ok" ? lib.graph : null;
   const fingerprint = read ? read.linkList.fingerprint : null;
 
-  const open = useCallback((key: string | null) => {
-    setOpenKey(key);
-    setSelected(null);
-    setMemberDetail(null);
-    replaceArgumentLibraryUrl(key);
-  }, []);
-  useEffect(() => {
-    onControl?.({ open });
-    return () => onControl?.(null);
-  }, [onControl, open]);
+  /** Open one paper (or none: the overview). From the overview a paper gets its own history entry (Back returns to the overview); from another paper the entry is replaced. */
+  const open = useCallback(
+    (key: string | null, from: "overview" | "paper" = "paper") => {
+      setOpenKey(key);
+      setSelected(null);
+      setMemberDetail(null);
+      if (key === null) returnToArgumentLibraryOverview();
+      else if (from === "overview") pushArgumentLibraryPaper(key);
+      else replaceArgumentLibraryUrl(key);
+    },
+    []
+  );
 
-  // a paper that left the library while it was open is no longer opened (the overview is shown, not an empty paper)
+  // An address that names a paper the library does not have (a mistyped key, a member removed meanwhile) shows the overview
+  // and says so in the address. A key that IS a member but is not in library.json stays open: its panel says why.
   const members: readonly LibraryMember[] = read?.members ?? [];
+  const listUsable = read !== null && read.linkList.state !== "invalid";
   useEffect(() => {
-    if (graph && openKey !== null && !graph.papers.some((p) => p.key === openKey) && !members.some((m) => m.key === openKey)) setOpenKey(null);
-  }, [graph, openKey, members]);
+    if (lib.loading || openKey === null || read === null) return;
+    const known = members.some((m) => m.key === openKey) || (graph?.papers.some((p) => p.key === openKey) ?? false);
+    // with no member list and no graph there is nothing to compare with: the key stays, and its panel says what is not known
+    if (!listUsable && graph === null) return;
+    if (!known) {
+      setOpenKey(null);
+      replaceArgumentLibraryUrl(null);
+    }
+  }, [lib.loading, graph, openKey, read, members, listUsable]);
   // a card that is gone from a newer read is not still "selected"
   useEffect(() => {
     if (graph && selected !== null && !graph.cards.some((c) => c.id === selected)) setSelected(null);
@@ -119,7 +140,10 @@ export function ArgumentLibraryMode({
 
   // ---- what the Copilot is told ----
   const phase = lib.loading ? "loading" : read === null ? "failed" : "ready";
-  const page = useMemo(() => libraryPage({ phase, view, read, failedRead: lib.problem !== null, openMember: openKey, selectedCard: selected }), [phase, view, read, lib.problem, openKey, selected]);
+  const linkNotes = useMemo(() => (read !== null && read.linkList.state === "invalid" ? null : new Set((read?.notes ?? []).map((n) => n.note))), [read]);
+  const notes = useMemo(() => (auditAvailable(graph) ? auditNotesOf(graph, linkNotes) : []), [graph, linkNotes]);
+  const auditCount = auditAvailable(graph) ? notes.length : null;
+  const page = useMemo(() => libraryPage({ phase, view, read, refreshFailed: lib.problem !== null, auditNotes: auditCount, openMember: openKey, selectedCard: selected }), [phase, view, read, lib.problem, auditCount, openKey, selected]);
   useEffect(() => {
     onPage?.(page);
   }, [onPage, page]);
@@ -128,8 +152,8 @@ export function ArgumentLibraryMode({
   // ---- canvas ----
   const text: CanvasText = useMemo(
     () => ({
-      roleName: (role) => (["grounds", "warrant", "backing", "rebuttal"].includes(role) ? t(`argument.canvas.role${role[0]!.toUpperCase()}${role.slice(1)}` as "argument.canvas.roleGrounds") : role),
-      kindName: (kind) => (["native", "intro", "method", "result", "discussion", "end"].includes(kind) ? t(`argument.view.kind.${kind}` as "argument.view.kind.native") : kind),
+      roleName: (role) => roleNameOf(t as never, role),
+      kindName: (kind) => kindNameOf(t as never, kind),
       auditMark: t("argumentLibrary.canvas.auditMark"),
       links: (n) => t("argumentLibrary.canvas.links", { count: n }),
       cards: (n) => t("argumentLibrary.canvas.cards", { count: n }),
@@ -147,25 +171,30 @@ export function ArgumentLibraryMode({
     (id: string | null) => {
       if (id === null) return setSelected(null);
       if (view === "overview" && openKey === null) {
-        // a paper of the overview opens into its cards
-        setOpenKey(id);
-        setSelected(null);
-        setMemberDetail(null);
-        replaceArgumentLibraryUrl(id);
+        // a paper of the overview opens into its cards (a library too large to draw its cards shows the paper's panel instead)
+        if (graph?.tooLarge) return setMemberDetail(id);
+        open(id, "overview");
         return;
       }
       setSelected(id);
       setMemberDetail(null);
     },
-    [view, openKey]
+    [view, openKey, graph, open]
   );
 
   const card = graph && selected !== null ? graph.cards.find((c) => c.id === selected) ?? null : null;
-  const placement = panelPlacement(width, card !== null || memberDetail !== null);
+  // a paper that is a member but not drawn (left out of library.json, or library.json is not drawn): the member's own panel
+  // opens with the reason, and the canvas says there is nothing to draw for it
+  const undrawn = openKey !== null && view === "overview" && !(graph?.papers.some((p) => p.key === openKey) ?? false) && members.some((m) => m.key === openKey);
+  const detailKey = memberDetail ?? (undrawn ? openKey : null);
+  const panelOpen = card !== null || (detailKey !== null && memberOf0(members, detailKey) !== undefined);
+  // the side column the members take is part of the width the panel and the canvas share
+  const sideWidth = width !== null && width <= 780 ? 198 : 250;
+  const placement = panelPlacement(width === null ? null : width - sideWidth, panelOpen);
   const overlay = placement === "overlay";
-  const coverRight = overlay ? Math.max(0, Math.min(PANEL_WIDTH, (width ?? PANEL_WIDTH + 60) - 60)) : 0;
+  const coverRight = overlay ? Math.max(0, Math.min(PANEL_WIDTH, (width === null ? PANEL_WIDTH + 60 : width - sideWidth) - 60)) : 0;
   const labelOf = (key: string): string => graph?.papers.find((p) => p.key === key)?.label ?? members.find((m) => m.key === key)?.label ?? key;
-  const memberOf = (key: string): LibraryMember | undefined => members.find((m) => m.key === key);
+  const memberOf = (key: string): LibraryMember | undefined => memberOf0(members, key);
 
   const doRebuild = async () => {
     if (rebuilding) return;
@@ -187,7 +216,8 @@ export function ArgumentLibraryMode({
 
   // ---- banners ----
   const banners: React.ReactNode[] = [];
-  if (lib.problem) banners.push(<InlineMessage key="problem" tone="warning" uiId="argument-library-read-problem">{t(read ? "argumentLibrary.banner.refreshFailed" : "argumentLibrary.banner.readFailed", { detail: lib.problem.detail })}{" "}<ActionButton mode="text" label={t("common.retry")} data-ui="retry-argument-library" onClick={() => void lib.reload()}>{t("common.retry")}</ActionButton></InlineMessage>);
+  // a refresh that failed keeps the last read, as a pair, and says so where it cannot be missed: nothing shown is current
+  if (lib.problem) banners.push(<InlineMessage key="problem" tone={read ? "danger" : "warning"} uiId="argument-library-read-problem">{t(read ? "argumentLibrary.banner.refreshFailed" : "argumentLibrary.banner.readFailed", { detail: lib.problem.detail })}{" "}<ActionButton mode="text" label={t("common.retry")} data-ui="retry-argument-library" onClick={() => void lib.reload()}>{t("common.retry")}</ActionButton></InlineMessage>);
   if (read) {
     if (read.linkList.state === "invalid") banners.push(<InlineMessage key="links" tone="danger" uiId="argument-library-links-invalid">{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`)} {read.linkList.problems.slice(0, 3).join("; ")}</InlineMessage>);
     const lj = read.library;
@@ -203,10 +233,10 @@ export function ArgumentLibraryMode({
     }
     if ((read.unreadableFolders?.length ?? 0) > 0) banners.push(<InlineMessage key="folders" tone="warning" uiId="argument-library-folders-unreadable">{t("argumentLibrary.banner.foldersUnreadable", { folders: (read.unreadableFolders ?? []).map((f) => `${f}/`).join(", ") })}</InlineMessage>);
   }
+  if (graph?.tooLarge) banners.push(<InlineMessage key="toolarge" tone="info" uiId="argument-library-too-large">{t("argumentLibrary.banner.tooLarge", { count: graph.tooLarge.cards })}</InlineMessage>);
   if (graph && graph.skipped > 0) banners.push(<InlineMessage key="skipped" tone="warning" uiId="argument-library-skipped">{t("argumentLibrary.banner.skipped", { count: graph.skipped })}</InlineMessage>);
 
   const needsRebuild = read !== null && (read.library.state === "stale" || read.library.state === "absent" || read.members.some((m) => m.leftOut?.reason === "not_rebuilt")) && read.members.length > 0;
-  const notes = graph ? auditNotesOf(graph) : [];
   const total = read?.stats;
 
   // ---- main area ----
@@ -226,6 +256,15 @@ export function ArgumentLibraryMode({
         <p>{lib.problem?.detail}</p>
       </div>
     );
+  } else if (read.linkList.state === "invalid" && !(graph !== null && graph.papers.length > 0)) {
+    // links.json cannot be read: what the members are is not known, and nothing says "no members"
+    main = (
+      <div className="empty-state" role="alert" data-ui="argument-library-links-unknown">
+        <Icon name="info" cls="ico-lg" />
+        <h3>{t("argumentLibrary.state.linksInvalidTitle")}</h3>
+        <p>{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`)}</p>
+      </div>
+    );
   } else if (read.members.length === 0 && read.linkList.state !== "invalid") {
     main = (
       <div className="empty-state" data-ui="argument-library-empty">
@@ -243,6 +282,28 @@ export function ArgumentLibraryMode({
         <Icon name="info" cls="ico-lg" />
         <h3>{t("argumentLibrary.state.graphUnreadableTitle")}</h3>
         <p>{t(`argumentLibrary.banner.libraryUnreadable.${lib.graph.reason}`)}</p>
+      </div>
+    );
+  } else if (lib.graph?.state === "unknown_version") {
+    main = (
+      <div className="empty-state" role="alert" data-ui="argument-library-graph-unknown-version">
+        <Icon name="info" cls="ico-lg" />
+        <h3>{t("argumentLibrary.state.unknownVersionTitle", { version: lib.graph.version })}</h3>
+        <p>{t("argumentLibrary.state.unknownVersionHint")}</p>
+      </div>
+    );
+  } else if (undrawn && graph !== null && graph.papers.length > 0) {
+    // a member that is not in library.json is open (a deep link, or it was left out): there is nothing to draw for it
+    const m = memberOf(openKey as string);
+    main = (
+      <div className="empty-state" data-ui="argument-library-undrawn">
+        <Icon name="info" cls="ico-lg" />
+        <h3>{t("argumentLibrary.state.undrawnTitle", { label: m?.label ?? (openKey as string) })}</h3>
+        <p>{t("argumentLibrary.state.undrawnHint")}</p>
+        <ActionButton mode="text" appearance="primary" label={t("argumentLibrary.allPapers")} data-ui="library-all-papers-empty" onClick={() => open(null)}>
+          <Icon name="arrow-left" cls="ico-sm" />
+          {t("argumentLibrary.allPapers")}
+        </ActionButton>
       </div>
     );
   } else if (graph === null || graph.papers.length === 0) {
@@ -272,11 +333,10 @@ export function ArgumentLibraryMode({
         note={view === "overview" && openKey === null ? t("argumentLibrary.canvas.noteOverview") : t("argumentLibrary.canvas.noteCards")}
         coverRight={coverRight}
         legend={
-          <>
-            {view === "overview" && openKey === null ? (
+          view === "overview" && openKey === null ? (
               <div className="cg-leg-row">
                 <span className="lg-leg-edge">
-                  <svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" className="cg-edge lg-edge" style={{ stroke: CROSS_COLOR, strokeWidth: 2.6 }} /></svg>
+                  <svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" className="cg-edge lg-edge lg-edge-heavy" style={{ stroke: CROSS_COLOR }} /></svg>
                   <span className="cg-leg-note">{t("argumentLibrary.legend.cross")}</span>
                 </span>
                 <span className="ag-leg-mark">!</span>
@@ -294,7 +354,7 @@ export function ArgumentLibraryMode({
                 </div>
                 <div className="cg-leg-row">
                   <span className="lg-leg-edge">
-                    <svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" className="cg-edge lg-edge" style={{ stroke: CROSS_COLOR, strokeWidth: 2.6 }} /></svg>
+                    <svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" className="cg-edge lg-edge lg-edge-heavy" style={{ stroke: CROSS_COLOR }} /></svg>
                     <span className="cg-leg-note">{t("argumentLibrary.legend.cross")}</span>
                   </span>
                   <span className="lg-leg-edge">
@@ -305,8 +365,7 @@ export function ArgumentLibraryMode({
                   <span className="cg-leg-note">{t("argumentLibrary.canvas.auditMark")}</span>
                 </div>
               </>
-            )}
-          </>
+            )
         }
         renderTooltip={(id) => {
           if (view === "overview" && openKey === null) {
@@ -321,6 +380,39 @@ export function ArgumentLibraryMode({
   }
 
   const staleOrUnknown = read && (read.library.state === "stale" || read.library.state === "unknown");
+
+  // Esc, with nothing above the page (a dialog, a menu, a text field): a card panel closes and the keyboard returns to its
+  // node; with no panel, an opened paper goes back to the overview
+  const refocus = useRef<string | null>(null);
+  const closePanel = useCallback(() => {
+    const active = document.activeElement;
+    const inPanel = !!rootRef.current?.querySelector('[data-ui="argument-library-card"], [data-ui="argument-library-member-detail"]')?.contains(active);
+    if (selected !== null && (inPanel || !active || active === document.body)) refocus.current = selected;
+    setSelected(null);
+    setMemberDetail(null);
+  }, [selected]);
+  useEffect(() => {
+    if (selected !== null || refocus.current === null) return;
+    const id = refocus.current;
+    refocus.current = null;
+    requestAnimationFrame(() => [...(rootRef.current?.querySelectorAll<HTMLElement>('[data-ui="argument-library-node"]') ?? [])].find((n) => n.getAttribute("data-node-id") === id)?.focus());
+  }, [selected]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || dialog !== null) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (document.querySelector('[data-ui="command-palette"], [role="dialog"][aria-modal="true"], [role="menu"]')) return;
+      if (selected !== null || memberDetail !== null) {
+        e.preventDefault();
+        closePanel();
+      } else if (openKey !== null) {
+        e.preventDefault();
+        open(null);
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [dialog, selected, memberDetail, openKey, closePanel, open]);
 
   return (
     <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-library-view" data-view={view} data-phase={phase} data-library={read?.library.state ?? "none"}>
@@ -339,25 +431,31 @@ export function ArgumentLibraryMode({
             )}
           </div>
           <div className="explore-title" data-ui="argument-library-title">
-            {t("argumentLibrary.title", { count: read?.members.length ?? 0 })}
+            {read === null || !listUsable ? t("argumentLibrary.titleUnknown") : t("argumentLibrary.title", { count: read.members.length })}
           </div>
         </div>
         <div className="history-buttons ag-header-actions">
-          {total && total.members > 0 && (
+          {openKey !== null && view === "overview" && (
+            <ActionButton mode="text" label={t("argumentLibrary.allPapers")} tooltip={t("argumentLibrary.allPapersTooltip")} data-ui="library-all-papers" onClick={() => open(null)}>
+              <Icon name="arrow-left" cls="ico-sm" />
+              {t("argumentLibrary.allPapers")}
+            </ActionButton>
+          )}
+          {total && listUsable && total.members > 0 && (
             <span className="history-count mono" data-ui="argument-library-counts">
-              {total.cards === null ? t("argumentLibrary.counts.unknown", { members: total.members }) : t("argumentLibrary.counts.known", { members: total.members, cards: total.cards, cross: total.crossEdges ?? 0 })}
+              {total.cards === null || lib.graph?.state === "unknown_version" ? t("argumentLibrary.counts.unknown", { members: total.members }) : t("argumentLibrary.counts.known", { members: total.members, cards: total.cards, cross: total.crossEdges ?? 0 })}
             </span>
           )}
-          {graph && (
-            <span className={`ag-audit-chip ${notes.length > 0 ? "warn" : "ok"}`} data-ui="argument-library-audit-count" data-count={notes.length}>
-              <Icon name={notes.length > 0 ? "triangle-alert" : "check"} cls="ico-sm" />
-              {t("argumentLibrary.audit.count", { count: notes.length })}
+          {auditCount !== null && (
+            <span className={`ag-audit-chip ${auditCount > 0 ? "warn" : "ok"}`} data-ui="argument-library-audit-count" data-count={auditCount} title={t("argumentLibrary.audit.countBasis")}>
+              <Icon name={auditCount > 0 ? "triangle-alert" : "check"} cls="ico-sm" />
+              {t("argumentLibrary.audit.count", { count: auditCount })}
             </span>
           )}
-          {graph && (
+          {graph && !graph.tooLarge && (
             <div className="al-switch" role="group" aria-label={t("argumentLibrary.view.label")} data-ui="argument-library-view-switch">
               {(["overview", "panorama"] as const).map((v) => (
-                <button key={v} type="button" className={`al-switch-btn${view === v ? " on" : ""}`} aria-pressed={view === v} data-ui="argument-library-view-option" data-ui-key={v} onClick={() => { setView(v); setSelected(null); }}>
+                <button key={v} type="button" className={`al-switch-btn${view === v ? " on" : ""}`} aria-pressed={view === v} data-ui="argument-library-view-option" data-ui-key={v} onClick={() => { setView(v); setSelected(null); setMemberDetail(null); if (v === "overview" && openKey !== null) open(null); }}>
                   {t(`argumentLibrary.view.${v}`)}
                 </button>
               ))}
@@ -394,11 +492,11 @@ export function ArgumentLibraryMode({
         </div>
       )}
 
-      <div className="view-row ag-view-row" data-layout={placement}>
+      <div className="view-row ag-view-row" data-layout={placement} style={{ "--al-side": `${sideWidth}px` } as React.CSSProperties}>
         <div className="lib-side al-side" data-ui="argument-library-side">
           <div className="lib-side-head">
             <span className="lib-side-title">{t("argumentLibrary.members.title")}</span>
-            <span className="lib-side-count mono">{read?.members.length ?? 0}</span>
+            <span className="lib-side-count mono">{read !== null && listUsable ? read.members.length : "–"}</span>
           </div>
           <div className="side-reflist al-members" data-ui="argument-library-members">
             {members.map((m) => {
@@ -406,7 +504,7 @@ export function ArgumentLibraryMode({
               const inGraph = graph?.papers.some((p) => p.key === m.key) ?? false;
               return (
                 <div key={m.key} className={`al-member${openKey === m.key || memberDetail === m.key ? " sel" : ""}`} data-ui="argument-library-member" data-ui-key={m.key} data-standing={st.kind === "left_out" ? st.reason : st.kind}>
-                  <button type="button" className="side-ref" onClick={() => { if (inGraph) { setView("overview"); open(m.key); } else setMemberDetail(m.key); }}>
+                  <button type="button" className="side-ref" onClick={() => { if (inGraph && !graph?.tooLarge) { setView("overview"); open(m.key, openKey === null && view === "overview" ? "overview" : "paper"); } else setMemberDetail(m.key); }}>
                     <span className="side-ref-mark"><Icon name="book-open" cls="ico-sm" /></span>
                     <span className="side-ref-body">
                       <span className="side-ref-title">{m.label}</span>
@@ -416,24 +514,25 @@ export function ArgumentLibraryMode({
                       {m.workState === "unreadable" && <span className="al-standing warn">{t("argumentLibrary.work.unreadable")}</span>}
                     </span>
                   </button>
-                  <ActionButton unstyled mode="icon" iconSize="small" iconName="trash-2" className="btn icon ghost al-mini" data-ui="remove-library-member" data-ui-key={m.key} label={t("argumentLibrary.remove.open", { label: m.label })} tooltip={t("argumentLibrary.remove.open", { label: m.label })} disabled={fingerprint === null} onClick={() => setDialog({ kind: "remove", key: m.key })} />
+                  <ActionButton unstyled mode="icon" iconSize="small" iconName="trash-2" className="btn icon ghost al-mini" data-ui="remove-argument-library-member" data-ui-key={m.key} label={t("argumentLibrary.remove.open", { label: m.label })} tooltip={t("argumentLibrary.remove.open", { label: m.label })} disabled={fingerprint === null} onClick={() => setDialog({ kind: "remove", key: m.key })} />
                 </div>
               );
             })}
-            {members.length === 0 && !lib.loading && <div className="ag-hint al-pad">{t("argumentLibrary.members.none")}</div>}
+            {members.length === 0 && !lib.loading && listUsable && <div className="ag-hint al-pad">{t("argumentLibrary.members.none")}</div>}
+            {read !== null && !listUsable && <div className="ag-hint al-pad" data-ui="argument-library-members-unknown">{t("argumentLibrary.members.unknown")}</div>}
           </div>
 
           <div className="lib-side-head">
-            <span className="lib-side-title">Audit Note</span>
-            <span className="lib-side-count mono">{graph ? notes.length : "–"}</span>
+            <span className="lib-side-title">{t("argumentLibrary.audit.title")}</span>
+            <span className="lib-side-count mono">{auditCount ?? "–"}</span>
           </div>
           <div className="al-notes" data-ui="argument-library-audit-list">
             {staleOrUnknown && <div className="ag-hint al-pad" data-ui="argument-library-audit-stale">{t("argumentLibrary.audit.maybeStale")}</div>}
-            {graph === null && <div className="ag-hint al-pad">{t("argumentLibrary.audit.unavailable")}</div>}
-            {graph && notes.length === 0 && <div className="ag-audit-ok al-pad"><Icon name="check" cls="ico-sm" />{t("argumentLibrary.audit.none")}</div>}
+            {auditCount === null && <div className="ag-hint al-pad">{t(graph?.tooLarge ? "argumentLibrary.audit.tooLarge" : "argumentLibrary.audit.unavailable")}</div>}
+            {auditCount !== null && notes.length === 0 && <div className="ag-audit-ok al-pad"><Icon name="check" cls="ico-sm" />{t("argumentLibrary.audit.none")}</div>}
             {notes.map((n, i) => (
-              <div key={i} className="ag-audit-note compact" data-ui="argument-library-audit-note" data-across={n.across}>
-                <div className="ag-note-head"><b>{t(n.across ? "argumentLibrary.audit.across" : "argumentLibrary.audit.within")}</b></div>
+              <div key={i} className="ag-audit-note compact" data-ui="argument-library-audit-note" data-across={String(n.across)}>
+                <div className="ag-note-head"><b>{t(n.across === null ? "argumentLibrary.audit.sourceUnknown" : n.across ? "argumentLibrary.audit.across" : "argumentLibrary.audit.within")}</b></div>
                 <div className="al-note-text">{n.note}</div>
                 <div className="ag-source-list">
                   {n.cards.map((c) => (
@@ -488,13 +587,13 @@ export function ArgumentLibraryMode({
               if (view === "overview" && openKey !== null && canvas && !canvas.nodes.some((n) => n.id === id)) open(keyOfCard(id));
               setSelected(id);
             }}
-            onClose={() => setSelected(null)}
+            onClose={closePanel}
             onOpenGraph={(workId) => onOpenWorkGraph(workId)}
             onOpenShort={(name) => setDialog({ kind: "file", name })}
           />
         )}
-        {!card && memberDetail !== null && memberOf(memberDetail) && (
-          <MemberPanel member={memberOf(memberDetail)!} overlay={overlay} hasShort={read?.shorts.includes(`${memberDetail}.md`) ?? false} onClose={() => setMemberDetail(null)} onOpenGraph={onOpenWorkGraph} onOpenShort={(name) => setDialog({ kind: "file", name })} />
+        {!card && detailKey !== null && memberOf(detailKey) && (
+          <MemberPanel member={memberOf(detailKey)!} overlay={overlay} hasShort={read?.shorts.includes(`${detailKey}.md`) ?? false} onClose={() => (memberDetail !== null ? setMemberDetail(null) : open(null))} onOpenGraph={onOpenWorkGraph} onOpenShort={(name) => setDialog({ kind: "file", name })} />
         )}
       </div>
 

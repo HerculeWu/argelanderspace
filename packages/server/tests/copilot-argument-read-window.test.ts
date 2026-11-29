@@ -206,8 +206,9 @@ describe("a Chinese graph in a real window", () => {
 
   // The graph does not fit these windows whole (the window is the instruction, the history and the room). Whatever the
   // task reads is exact; what it cannot read is an honest gap; the run itself never fails because of a read.
+  // the smallest window carries the footprint shift too (ticket 09 fix round: +174, footprint 91400 B): 50_000 has no room left at 91400 B
   for (const [kind, unit] of Object.entries(GRAPHS))
-    for (const tokens of [50_000, 60_000, 75_000, 90_000, 110_000, 150_000]) {
+    for (const tokens of [50_174, 60_000, 75_000, 90_000, 110_000, 150_000]) {
       test(`${kind}: ${tokens}-token window: the run completes, every read is ok or an honest gap, what came is exact`, async () => {
         seed(unit);
         const sink = await walkIt(tokens);
@@ -278,7 +279,8 @@ describe("a Chinese graph in a real window", () => {
     // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50122 -> 50491
     // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 50491 -> 50719
     // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 50719 -> 50738
-    await withWindow(Number(process.env.GAP_WINDOW ?? 50_738), async () => {
+    // ticket 09 (fix round): + 174 (footprint 91400 B, +305 B over the 91095 baseline of tickets 12 and 06 merged, x 4/7): 50738 -> 50912
+    await withWindow(Number(process.env.GAP_WINDOW ?? 50_912), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

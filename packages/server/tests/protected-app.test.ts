@@ -327,8 +327,6 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   // sci-skills-alignment ticket 09: the argument library mode's own writes (the page cannot use the CLI's token route)
   ["POST", "/api/argument-library/members"],
   ["DELETE", "/api/argument-library/members/:key"],
-  ["PUT", "/api/argument-library/links"],
-  ["PUT", "/api/argument-library/notes"],
   ["POST", "/api/argument-library/rebuild"],
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],

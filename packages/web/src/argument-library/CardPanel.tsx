@@ -1,12 +1,10 @@
 import type { LibraryGraphCard, LibraryMember } from "@argelanderspace/contracts";
 import { useTranslation } from "react-i18next";
+import { Md } from "../argument/ArgumentPanel";
 import { KIND_COLOR, KIND_GLYPH } from "../argument/canvasModel";
 import { Icon } from "../lib/icons";
-import { mdWithMath } from "../lib/mdWithMath";
 import { ActionButton, Badge, InlineMessage } from "../ui";
-import { keyOfCard, localCardId, standingOf } from "./model";
-
-const Md = ({ text }: { text: string }) => <div className="plan-md-body ag-md" dangerouslySetInnerHTML={{ __html: mdWithMath(text, { safe: true }) }} />;
+import { keyOfCard, kindNameOf, localCardId, roleNameOf, standingOf } from "./model";
 
 type Neighbour = { id: string; role: string; cross: boolean };
 
@@ -46,8 +44,8 @@ export function CardPanel({
   onOpenShort: (name: string) => void;
 }) {
   const { t } = useTranslation();
-  const kindName = (kind: string) => (["native", "intro", "method", "result", "discussion", "end"].includes(kind) ? t(`argument.view.kind.${kind}` as "argument.view.kind.native") : kind);
-  const roleName = (role: string) => (["grounds", "warrant", "backing", "rebuttal"].includes(role) ? t(`argument.canvas.role${role[0]!.toUpperCase()}${role.slice(1)}` as "argument.canvas.roleGrounds") : role);
+  const kindName = (kind: string) => kindNameOf(t as never, kind);
+  const roleName = (role: string) => roleNameOf(t as never, role);
   const kc = (KIND_COLOR as Record<string, string>)[card.kind] ?? "var(--ag-normal)";
   const link = (n: Neighbour) => {
     const other = cardOf(n.id);
@@ -81,7 +79,7 @@ export function CardPanel({
             {card.rank && <span className={`ag-rank rank-${card.rank}`}>{card.rank}</span>}
           </span>
           <div className="ref-detail-actions">
-            <ActionButton unstyled mode="icon" iconSize="small" iconName="x" className="btn icon ghost" data-ui="close-library-card" label={t("common.close")} tooltip={t("common.close")} onClick={onClose} />
+            <ActionButton unstyled mode="icon" iconSize="small" iconName="x" className="btn icon ghost" data-ui="close-argument-library-card" label={t("common.close")} tooltip={t("common.close")} onClick={onClose} />
           </div>
         </div>
         <h3 className="ref-detail-title" data-ui="argument-library-card-title">{card.title}</h3>
@@ -98,9 +96,9 @@ export function CardPanel({
               <span className="ag-hint" data-ui="argument-library-card-no-work">{t(member?.workState === "unreadable" ? "argumentLibrary.work.unreadable" : "argumentLibrary.work.none")}</span>
             )}
             {hasShort && (
-              <ActionButton mode="text" label="Short" data-ui="open-library-short" onClick={() => onOpenShort(`shorts/${keyOfCard(card.id)}.md`)}>
+              <ActionButton mode="text" label={t("argumentLibrary.terms.short")} data-ui="open-library-short" onClick={() => onOpenShort(`shorts/${keyOfCard(card.id)}.md`)}>
                 <Icon name="file-text" cls="ico-sm" />
-                Short
+                {t("argumentLibrary.terms.short")}
               </ActionButton>
             )}
           </div>
@@ -108,14 +106,24 @@ export function CardPanel({
 
         {card.audit.length > 0 && (
           <section className="ag-section" data-ui="argument-library-card-audit">
-            <div className="ag-section-head"><h4>Audit Note</h4><Badge tone="neutral">{card.audit.length}</Badge></div>
+            <div className="ag-section-head"><h4>{t("argumentLibrary.terms.auditNote")}</h4><Badge tone="neutral">{card.audit.length}</Badge></div>
             {card.audit.map((n, i) => <div key={i} className="ag-audit-note"><div className="al-note-text">{n}</div></div>)}
           </section>
         )}
 
         {section("Claim", card.claim)}
-        {card.sentence !== undefined && card.sentence.trim() !== "" && (
-          <blockquote className="ag-sentence" data-ui="argument-library-card-sentence"><Md text={card.sentence} /></blockquote>
+        {card.kind === "end" && (
+          <>
+            {card.reader !== undefined && card.reader.trim() !== "" && (
+              <div className="ag-end-row"><span>{t("argumentLibrary.card.reader")}</span><b data-ui="argument-library-card-reader">{card.reader}</b></div>
+            )}
+            {card.sentence !== undefined && card.sentence.trim() !== "" && (
+              <section className="ag-section" data-ui="argument-library-card-sentence">
+                <div className="ag-section-head"><h4>Sentence</h4></div>
+                <blockquote className="ag-sentence"><Md text={card.sentence} /><small>{t("argumentLibrary.card.sentenceNote")}</small></blockquote>
+              </section>
+            )}
+          </>
         )}
         <section className="ag-section" data-ui="argument-library-field" data-ui-key="grounds">
           <div className="ag-section-head"><h4>Grounds</h4></div>
@@ -178,7 +186,7 @@ export function MemberPanel({
         <div className="ref-detail-head">
           <span className="ag-panel-kind"><span className="tag mono">{member.key}</span></span>
           <div className="ref-detail-actions">
-            <ActionButton unstyled mode="icon" iconSize="small" iconName="x" className="btn icon ghost" data-ui="close-library-card" label={t("common.close")} tooltip={t("common.close")} onClick={onClose} />
+            <ActionButton unstyled mode="icon" iconSize="small" iconName="x" className="btn icon ghost" data-ui="close-argument-library-card" label={t("common.close")} tooltip={t("common.close")} onClick={onClose} />
           </div>
         </div>
         <h3 className="ref-detail-title">{member.label}</h3>
@@ -194,7 +202,7 @@ export function MemberPanel({
               {t("argumentLibrary.card.openGraph")}
             </ActionButton>
           )}
-          {hasShort && <ActionButton mode="text" label="Short" data-ui="open-library-short" onClick={() => onOpenShort(`shorts/${member.key}.md`)}><Icon name="file-text" cls="ico-sm" />Short</ActionButton>}
+          {hasShort && <ActionButton mode="text" label={t("argumentLibrary.terms.short")} data-ui="open-library-short" onClick={() => onOpenShort(`shorts/${member.key}.md`)}><Icon name="file-text" cls="ico-sm" />{t("argumentLibrary.terms.short")}</ActionButton>}
         </div>
         {!member.workId && <p className="ag-hint">{t(member.workState === "unreadable" ? "argumentLibrary.work.unreadable" : "argumentLibrary.work.none")}</p>}
       </div>

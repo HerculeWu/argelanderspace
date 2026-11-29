@@ -2,58 +2,59 @@
  * The argument library mode's route and navigation bus (sci-skills-alignment ticket 09), the same arrangement as the explore
  * and argument graph modes (`explore-route.ts`, `argument-route.ts`; the bus is `hash-route.ts`'s): the open mode owns the URL
  * as `/#argument-library` (papers and the links between them) or `/#argument-library/<url-encoded member key>` (one paper
- * opened). Entering the mode pushes one history entry (Back leaves it); moving between papers inside it only replaces the
- * entry, so Back leaves the mode instead of walking the papers. The selected card is not in the URL.
+ * opened). Entering the mode pushes one history entry (Back leaves it); opening a paper from the overview pushes another (Back
+ * returns to the overview), and moving from one paper to another replaces the entry, so Back does not walk every paper looked
+ * at. The selected card is not in the URL. The route is `hash-route.ts`'s `createHashRoute` with an optional key.
  *
  * A boot-time or hashchange request is held as `pending` until a Library page registers (the Shell meanwhile makes sure a
  * Library pane exists); a request may name the pane that must host the mode.
  */
-import { createRouteBus } from "./hash-route";
+import { createHashRoute, createRouteBus } from "./hash-route";
 
-const PATTERN = /^#argument-library(?:\/([^/?#]+))?$/;
+const route = createHashRoute("argument-library", { optionalKey: true });
 
-/** `null`: the hash is not this mode. `{ key: null }`: the overview; `{ key }`: that paper opened. */
+/** `null`: the hash is not this mode. `{ key: null }`: the overview; `{ key }`: that paper opened. A key that does not decode is the overview. */
 export function parseArgumentLibraryHash(hash: string): { key: string | null } | null {
-  const m = PATTERN.exec(hash);
-  if (!m) return null;
-  if (m[1] === undefined) return { key: null };
-  try {
-    const key = decodeURIComponent(m[1]);
-    return key === "" ? { key: null } : { key };
-  } catch {
-    return { key: null };
-  }
+  const m = route.match(hash);
+  return m === null ? null : { key: m.id };
 }
 
-export const argumentLibraryUrl = (key: string | null): string =>
-  key === null ? "/#argument-library" : `/#argument-library/${encodeURIComponent(key)}`;
+export const argumentLibraryUrl = route.url;
+/** pushState: browser Back returns to where the address was before (the overview, when a paper was opened from it). */
+export const pushArgumentLibraryUrl = route.push;
+/** The paper changed inside the open mode, or the address named something that is not shown: the same entry, a new address. */
+export const replaceArgumentLibraryUrl = route.replace;
+export const clearArgumentLibraryUrl = route.clear;
 
-const at = (): string => window.location.pathname + window.location.hash;
+/** The marker on a history entry that opening a paper from the overview pushed: Back from it is the overview. */
+const EXPANDED = { argumentLibraryExpanded: true };
 
-/** pushState: browser Back returns to the Library. A sandboxed preview that disallows History still works without it. */
-export function pushArgumentLibraryUrl(key: string | null): void {
+/** A paper opened from the overview: its own entry, so browser Back returns to the overview. */
+export function pushArgumentLibraryPaper(key: string): void {
   try {
     const target = argumentLibraryUrl(key);
-    if (at() !== target) window.history.pushState(null, "", target);
+    if (window.location.pathname + window.location.hash !== target) window.history.pushState(EXPANDED, "", target);
   } catch {
     /* ignore */
   }
 }
-/** The paper changed inside the open mode: the same entry, a new address. */
-export function replaceArgumentLibraryUrl(key: string | null): void {
+
+/**
+ * Back to the overview from an opened paper. When the paper was opened from the overview (its entry carries the marker) this
+ * is the browser's Back, so the history does not grow a second overview entry (the page follows the popstate; it has already
+ * shown the overview); otherwise (a deep link, a reload) the entry is replaced by the overview's address.
+ */
+export function returnToArgumentLibraryOverview(): void {
   try {
-    const target = argumentLibraryUrl(key);
-    if (at() !== target) window.history.replaceState(window.history.state, "", target);
+    const state = window.history.state as { argumentLibraryExpanded?: boolean } | null;
+    if (state?.argumentLibraryExpanded === true) {
+      window.history.back();
+      return;
+    }
   } catch {
     /* ignore */
   }
-}
-export function clearArgumentLibraryUrl(): void {
-  try {
-    if (parseArgumentLibraryHash(window.location.hash) !== null) window.history.pushState(null, "", window.location.pathname || "/");
-  } catch {
-    /* ignore */
-  }
+  replaceArgumentLibraryUrl(null);
 }
 
 export interface ArgumentLibraryTarget {

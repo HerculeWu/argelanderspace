@@ -20,8 +20,8 @@ import { type ExploreControl, ExploreMode } from "./ExploreMode";
 import { exploreReport, useExploreStack } from "./explore-state";
 import { exploreBus } from "../lib/explore-route";
 import { argumentBus, clearArgumentUrl, pushArgumentUrl } from "../lib/argument-route";
-import { argumentLibraryBus, clearArgumentLibraryUrl, pushArgumentLibraryUrl } from "../lib/argument-library-route";
-import { ArgumentLibraryMode, type ArgumentLibraryControl } from "../argument-library/ArgumentLibraryMode";
+import { argumentLibraryBus, clearArgumentLibraryUrl, pushArgumentLibraryUrl, replaceArgumentLibraryUrl } from "../lib/argument-library-route";
+import { ArgumentLibraryMode } from "../argument-library/ArgumentLibraryMode";
 import { useResetOnChange } from "../lib/use-reset-on-change";
 import { ArgumentGraphMode, type ArgumentModeControl } from "../argument/ArgumentGraphMode";
 import type { ArgumentPage } from "../argument/page";
@@ -286,7 +286,8 @@ function LibraryBody({
   const onArgumentPage = useCallback((page: ArgumentPage | null) => { if (paneId !== undefined) onArgument?.(paneId, page); }, [paneId, onArgument]);
 
   // ---- Argument library mode (sci-skills-alignment ticket 09): `#argument-library[/<paper key>]`, one mode at a time ---- //
-  const [libraryMode, setLibraryMode] = useState<{ key: string | null; card?: string } | null>(null);
+  // `seq` grows with every request, so a second request for the paper or card already shown is still a request
+  const [libraryMode, setLibraryMode] = useState<{ key: string | null; card: string | null; seq: number } | null>(null);
   const libraryModeOpenRef = useRef(false);
   libraryModeOpenRef.current = libraryMode !== null;
   const openLibraryMode = useCallback(
@@ -294,8 +295,10 @@ function LibraryBody({
       if (exploreRef.current.active) exploreRef.current.yieldExplore();
       // the argument graph of a Work gives way to the library (the Shell asked about its draft when the request came from the browser)
       setArgumentWorkId(null);
-      setLibraryMode({ key, ...(opts.card === undefined ? {} : { card: opts.card }) });
+      setLibraryMode((before) => ({ key, card: opts.card ?? null, seq: (before?.seq ?? 0) + 1 }));
+      // an entry of the UI writes its address; an address that arrived (Back, a hand edit) is made canonical if it was not (a key that does not decode)
       if (opts.push) pushArgumentLibraryUrl(key);
+      else replaceArgumentLibraryUrl(key);
     },
     []
   );
@@ -321,10 +324,6 @@ function LibraryBody({
   useEffect(() => {
     if (argumentWorkId !== null) setLibraryMode(null);
   }, [argumentWorkId]);
-  const libraryControl = useRef<ArgumentLibraryControl | null>(null);
-  const registerLibraryControl = useCallback((control: ArgumentLibraryControl | null) => {
-    libraryControl.current = control;
-  }, []);
   const onLibraryModePage = useCallback((page: ArgumentLibraryPage | null) => { if (paneId !== undefined) onArgumentLibrary?.(paneId, page); }, [paneId, onArgumentLibrary]);
 
   // color labels: session-local overlay (right-click menu) on top of the
@@ -610,13 +609,11 @@ function LibraryBody({
     return (
       <ArgumentLibraryMode
         key="argument-library"
-        initialKey={libraryMode.key}
-        initialCard={libraryMode.card ?? null}
+        request={libraryMode}
         works={refs}
         onExit={leaveLibraryMode}
         onOpenWorkGraph={(workId) => openArgument(workId, { push: true })}
         onPage={onLibraryModePage}
-        onControl={registerLibraryControl}
       />
     );
   }

@@ -22,6 +22,11 @@ export type LibraryView = "overview" | "panorama";
 /** The default is this one constant (spec, prototype item 7): change it, not the code. */
 export const DEFAULT_LIBRARY_VIEW: LibraryView = "overview";
 
+type T = (key: string, options?: Record<string, unknown>) => string;
+/** The words for a card's kind and for an edge's role (the argument view's own); a name this build does not know is shown as it is. */
+export const kindNameOf = (t: T, kind: string): string => (["native", "intro", "method", "result", "discussion", "end"].includes(kind) ? t(`argument.view.kind.${kind}`) : kind);
+export const roleNameOf = (t: T, role: string): string => (["grounds", "warrant", "backing", "rebuttal"].includes(role) ? t(`argument.canvas.role${role[0]!.toUpperCase()}${role.slice(1)}`) : role);
+
 /** A card id is `<key>:<card id>`; the key is everything before the first colon (a key never holds one). */
 export const keyOfCard = (id: string): string => id.slice(0, Math.max(0, id.indexOf(":")));
 export const localCardId = (id: string): string => id.slice(id.indexOf(":") + 1);
@@ -35,19 +40,16 @@ export type MemberStanding =
   | { kind: "no_library" };
 
 export function standingOf(m: LibraryMember): MemberStanding {
-  if (m.leftOut) {
-    switch (m.leftOut.reason) {
-      case "not_rebuilt":
-        return { kind: "not_rebuilt" };
-      case "check_failed":
-        return { kind: "left_out", reason: "check_failed", lines: m.leftOut.problems };
-      default:
-        return { kind: "left_out", reason: m.leftOut.reason, lines: [m.leftOut.detail] };
-    }
+  // a reason the check gave stands whether or not library.json can be read: the check does not look at it
+  if (m.leftOut && m.leftOut.reason !== "not_rebuilt") {
+    return m.leftOut.reason === "check_failed"
+      ? { kind: "left_out", reason: "check_failed", lines: m.leftOut.problems }
+      : { kind: "left_out", reason: m.leftOut.reason, lines: [m.leftOut.detail] };
   }
-  if (m.inLibrary === true) return { kind: "in" };
+  // no readable library.json: whether the member is in it is not known (not "not yet", not "built before it joined")
   if (m.inLibrary === null) return { kind: "no_library" };
-  // not in library.json and no reason given: it was made before this member joined
+  if (m.inLibrary === true) return { kind: "in" };
+  // not in library.json, the check passed (or no reason was given): it was made before this member joined
   return { kind: "not_rebuilt" };
 }
 
@@ -77,26 +79,35 @@ export function cutText(text: string, max: number): { text: string; cut: boolean
   return text.length <= max ? { text, cut: false } : { text: text.slice(0, max), cut: true };
 }
 
-/** What the Library page tells the Copilot (small: no card text, ids cut and marked). */
+/**
+ * What the Library page tells the Copilot (small: no card text, ids cut and marked). A number the page could not read is
+ * `null`, never 0; after a refresh that failed the fields are the last read's and `refreshFailed` says so; the states never
+ * contradict the phase (`failed` only when nothing was ever read).
+ */
 export function libraryPage(input: {
   phase: ArgumentLibraryPage["phase"];
   view: LibraryView;
   read: ReadOk | null;
-  failedRead: boolean;
+  /** The latest refresh failed (what is held is from before it). */
+  refreshFailed: boolean;
+  /** Audit Notes as `auditNotesOf(graph)` counts them; null when `library.json` is not drawn. */
+  auditNotes: number | null;
   openMember: string | null;
   selectedCard: string | null;
 }): ArgumentLibraryPage {
   const { read } = input;
   const member = input.openMember === null ? null : cutText(input.openMember, 200);
   const card = input.selectedCard === null ? null : cutText(input.selectedCard, 600);
+  const listKnown = read !== null && read.linkList.state !== "invalid";
   return {
     phase: input.phase,
+    ...(input.phase === "ready" && input.refreshFailed ? { refreshFailed: true } : {}),
     mode: input.view,
-    members: read?.members.length ?? 0,
-    linkListState: input.failedRead ? "failed" : read ? read.linkList.state : "loading",
-    libraryState: input.failedRead ? "failed" : libraryWord(read),
-    leftOut: read ? read.members.filter((m) => m.leftOut !== undefined && m.leftOut.reason !== "not_rebuilt").length : 0,
-    auditNotes: read?.stats.notes ?? 0,
+    members: listKnown ? read.members.length : null,
+    linkListState: read ? (read.linkList.state === "invalid" ? `invalid:${read.linkList.reason}` : read.linkList.state) : input.phase === "failed" ? "failed" : "loading",
+    libraryState: read ? libraryWord(read) : input.phase === "failed" ? "failed" : "loading",
+    leftOut: listKnown ? read.members.filter((m) => m.leftOut !== undefined && m.leftOut.reason !== "not_rebuilt").length : null,
+    auditNotes: input.auditNotes,
     openMember: member === null ? null : { key: member.text, ...(member.cut ? { cut: true } : {}) },
     selectedCard: card === null ? null : { id: card.text, ...(card.cut ? { cut: true } : {}) },
   };
@@ -125,15 +136,22 @@ export function auditedPapers(graph: GraphOk): Set<string> {
   return new Set(graph.cards.filter((c) => c.audit.length > 0).map((c) => c.paper));
 }
 
-/** The overview: one node per paper, one edge per ordered pair of papers a link joins, labelled with how many links. */
+/**
+ * The overview: one node per paper, one edge per ordered pair of papers a link joins, labelled with how many links. The
+ * connections are the "link across papers" of the legend: that colour at rest and when lit, that thickness (`heavy`).
+ */
 export function buildOverview(graph: GraphOk, text: CanvasText): { nodes: LayeredNodeSpec[]; edges: LayeredEdgeSpec[] } {
   const audited = auditedPapers(graph);
   const count = new Map<string, number>();
-  for (const e of graph.edges)
-    if (e.cross) {
-      const k = `${keyOfCard(e.from)}\u0000${keyOfCard(e.to)}`;
-      count.set(k, (count.get(k) ?? 0) + 1);
-    }
+  if (graph.tooLarge) {
+    for (const l of graph.tooLarge.links) count.set(`${l.from}\u0000${l.to}`, l.count);
+  } else {
+    for (const e of graph.edges)
+      if (e.cross) {
+        const k = `${keyOfCard(e.from)}\u0000${keyOfCard(e.to)}`;
+        count.set(k, (count.get(k) ?? 0) + 1);
+      }
+  }
   const perPaper = new Map<string, number>();
   for (const c of graph.cards) perPaper.set(c.paper, (perPaper.get(c.paper) ?? 0) + 1);
   const known = new Set(graph.papers.map((p) => p.key));
@@ -141,7 +159,7 @@ export function buildOverview(graph: GraphOk, text: CanvasText): { nodes: Layere
     (p): LayeredNodeSpec => ({
       id: p.key,
       label: p.label,
-      name: [p.label, text.cards(perPaper.get(p.key) ?? 0), ...(audited.has(p.key) ? [text.auditMark] : [])].join(", "),
+      name: graph.tooLarge ? p.label : [p.label, text.cards(perPaper.get(p.key) ?? 0), ...(audited.has(p.key) ? [text.auditMark] : [])].join(", "),
       color: MEMBER_COLOR,
       ringed: false,
       mark: audited.has(p.key) ? { text: "!", label: text.auditMark, color: WARN, textColor: WARN_TEXT } : undefined,
@@ -151,7 +169,7 @@ export function buildOverview(graph: GraphOk, text: CanvasText): { nodes: Layere
   for (const [k, n] of count) {
     const [from, to] = k.split("\u0000") as [string, string];
     if (!known.has(from) || !known.has(to)) continue;
-    edges.push({ id: `${from}>${to}`, from, to, color: CROSS_COLOR, label: text.links(n), showLabel: true, heavy: true, tag: "cross" });
+    edges.push({ id: `${from}>${to}`, from, to, color: CROSS_COLOR, restingColor: CROSS_COLOR, label: text.links(n), showLabel: true, heavy: true, tag: "cross" });
   }
   return { nodes, edges };
 }
@@ -223,9 +241,23 @@ export function neighboursOf(graph: GraphOk, id: string): { standsOn: { id: stri
   };
 }
 
-/** Audit Notes of the whole library: each distinct text once, with the cards (ids) it sits on. */
-export function auditNotesOf(graph: GraphOk): { note: string; cards: string[]; across: boolean }[] {
+/**
+ * Audit Notes of the library as the page counts and lists them: each distinct text once, wherever it is written, with the
+ * cards it sits on. A note is `across` (the library's own, between papers) when it comes from the link list (`linkNotes`: the
+ * texts of `links.json`'s `notes`, a citing paper set against the paper it cites) or names cards of more than one paper (a
+ * cycle across papers); a note from one paper's `reading.json` is `within`. Only `library.json`'s cards are counted, so the
+ * number is `null` where they are not drawn. With `linkNotes` null (`links.json` cannot be read) a note on one paper has no known
+ * source (`across: null`).
+ */
+export function auditNotesOf(graph: GraphOk, linkNotes: ReadonlySet<string> | null = new Set()): { note: string; cards: string[]; across: boolean | null }[] {
   const byText = new Map<string, string[]>();
   for (const c of graph.cards) for (const n of c.audit) byText.set(n, [...(byText.get(n) ?? []), c.id]);
-  return [...byText].map(([note, cards]) => ({ note, cards, across: new Set(cards.map(keyOfCard)).size > 1 }));
+  return [...byText].map(([note, cards]) => {
+    if (new Set(cards.map(keyOfCard)).size > 1) return { note, cards, across: true };
+    // with no readable link list a note that names one paper may come from it or from the paper: its source is not known
+    return { note, cards, across: linkNotes === null ? null : linkNotes.has(note) };
+  });
 }
+
+/** What the page can say of the Audit Notes: the list, or that they are not available (library.json not drawn, or too large). */
+export const auditAvailable = (graph: GraphOk | null): graph is GraphOk => graph !== null && graph.tooLarge === undefined;

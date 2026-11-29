@@ -60,8 +60,12 @@ Audit Notes go with the member and how many references in proposals and Papers w
 could not be read is "at least" or "not known", never 0). If the files change while the dialog is open nothing is
 removed and the new numbers are shown. A member that is not in `library.json` says why (not rebuilt yet, a key the
 upstream script does not accept, the script's check failed, a folder that is not allowed). `library.json` that is older than
-its inputs, of a version this build does not know, or partly unreadable is said so on the page, and *Rebuild library.json*
-runs the bundled merge. The Shorts and calibration files are listed and open as text. Nothing here starts a research skill.
+its inputs, of a version this build does not know (it is then not read or drawn), or partly unreadable is said so on the page,
+and *Rebuild library.json* runs the bundled merge. A `links.json` that cannot be read is said so and nothing claims
+"no members". *All papers* (or Esc, or the *Papers* switch) leaves an opened paper; the browser's Back does too when the
+paper was opened from the overview. The Shorts and calibration files (also those in subfolders such as
+`writing/labels/`) are listed and open as text; a link, a hard-linked file, a file over 1 MB or one that is not UTF-8 is
+refused. A library with more than 1500 cards is shown as papers and the links between them only. Nothing here starts a research skill.
 
 ## Install the guides
 

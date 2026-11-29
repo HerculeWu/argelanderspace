@@ -1,3 +1,4 @@
+import { removalSentences } from "../copilot/confirmations/library-removal-sentences";
 import type { ArgumentLibraryRemoval } from "@argelanderspace/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -118,22 +119,9 @@ type Loaded =
   /** The numbers could not be read: the removal is not offered on numbers nobody has seen. */
   | { state: "failed"; why: "unreachable" | "refused" | "unreadable" | "answer"; detail: string };
 
-/** The same sentences the Copilot's confirmation card says, so every entrance tells a removal in the same words. */
-export function removalLines(impact: Impact, t: (key: string, o?: Record<string, unknown>) => string): { scope: string; references: string; work: string } {
-  const { known, unknown } = impact.references;
-  const files = t("copilot.confirmation.libraryMemberFiles", { count: unknown });
-  return {
-    work: impact.work ? t("copilot.confirmation.libraryMemberWork", { title: impact.work.title || impact.work.id }) : impact.workUnreadable ? t("copilot.confirmation.libraryMemberWorkUnknown") : t("argumentLibrary.remove.workNone"),
-    scope: t("copilot.confirmation.libraryMemberScope", { links: t("copilot.confirmation.libraryMemberLinks", { count: impact.links }), notes: t("copilot.confirmation.libraryMemberNotes", { count: impact.notes }) }),
-    references:
-      unknown === 0
-        ? known === 0
-          ? t("argumentLibrary.remove.referencesNone")
-          : t("copilot.confirmation.libraryMemberReferences", { count: known })
-        : known === 0
-          ? t("copilot.confirmation.libraryMemberReferencesUnknownOnly", { files })
-          : t("copilot.confirmation.libraryMemberReferencesUnknown", { count: known, files }),
-  };
+/** The same sentences the Copilot's confirmation card says (one function: `removalSentences`). */
+export function removalLines(impact: Impact, t: (key: string, o?: Record<string, unknown>) => string) {
+  return removalSentences({ links: impact.links, notes: impact.notes, references: impact.references, work: impact.work, workUnknown: impact.workUnreadable }, t);
 }
 
 /**
@@ -230,10 +218,10 @@ export function RemoveMemberDialog({
       width={500}
       footer={
         <>
-          <ActionButton ref={cancelRef} mode="text" label={t("common.cancel")} data-ui="cancel-remove-library-member" disabled={busy} onClick={onClose}>
+          <ActionButton ref={cancelRef} mode="text" label={t("common.cancel")} data-ui="cancel-remove-argument-library-member" disabled={busy} onClick={onClose}>
             {t("common.cancel")}
           </ActionButton>
-          <ActionButton mode="text" appearance="primary" tone="danger" label={t("argumentLibrary.remove.confirm")} data-ui="confirm-remove-library-member" busy={busy} disabled={loaded.state !== "ready"} onClick={() => void confirm()}>
+          <ActionButton mode="text" appearance="primary" tone="danger" label={t("argumentLibrary.remove.confirm")} data-ui="confirm-remove-argument-library-member" busy={busy} disabled={loaded.state !== "ready"} onClick={() => void confirm()}>
             {t("argumentLibrary.remove.confirm")}
           </ActionButton>
         </>
@@ -253,7 +241,7 @@ export function RemoveMemberDialog({
         )}
         {lines && (
           <>
-            <p data-ui="argument-library-remove-work">{lines.work}</p>
+            {lines.work !== null && <p data-ui="argument-library-remove-work">{lines.work}</p>}
             <p data-ui="argument-library-remove-scope">{lines.scope}</p>
             <p role="status" data-ui="argument-library-remove-references">
               {lines.references}
@@ -299,7 +287,7 @@ export function FileDialog({ name, onClose }: { name: string; onClose: () => voi
       {file === null && <p role="status">{t("argumentLibrary.file.loading")}</p>}
       {file && !file.ok && (
         <InlineMessage tone="danger" uiId="argument-library-file-failed">
-          {file.reason === "not_found" ? t("argumentLibrary.file.reason.not_found") : file.reason === "too_large" ? t("argumentLibrary.file.reason.too_large") : file.reason === "not_allowed" ? t("argumentLibrary.file.reason.not_allowed") : file.reason === "unreachable" ? t("argumentLibrary.file.reason.unreachable") : t("argumentLibrary.file.reason.other")}
+          {file.reason === "not_found" ? t("argumentLibrary.file.reason.not_found") : file.reason === "too_large" ? t("argumentLibrary.file.reason.too_large") : file.reason === "not_allowed" ? t("argumentLibrary.file.reason.not_allowed") : file.reason === "hard_linked" ? t("argumentLibrary.file.reason.hard_linked") : file.reason === "not_text" ? t("argumentLibrary.file.reason.not_text") : file.reason === "unreachable" ? t("argumentLibrary.file.reason.unreachable") : t("argumentLibrary.file.reason.other")}
         </InlineMessage>
       )}
       {file?.ok && name.endsWith(".md") && <div className="plan-md-body ag-md al-file-md" data-ui="argument-library-file-text" dangerouslySetInnerHTML={{ __html: mdWithMath(file.text, { safe: true }) }} />}
