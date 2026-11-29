@@ -3,7 +3,7 @@
  * from one place and is computed from what an answer finally holds, so a reader that follows ONLY the note's words, or ONLY
  * the structured fields, reads everything back, whatever room the model's window has left.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readRound } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -282,6 +282,23 @@ describe("a very long character does not take the bound away", () => {
 });
 
 describe("what changed while reading", () => {
+  test("library.json changing between two pages is `changed` (the cards' library state would differ across pages)", () => {
+    writeBig();
+    const first = proposalRead(deps, { name: "big", round: 1 }) as Json;
+    const file = join(dataDir, "argument-library/library.json");
+    const library = JSON.parse(readFileSync(file, "utf8"));
+    library.arguments = library.arguments.filter((c: Json) => c.id !== "Alpha2020:A_setup");
+    writeFileSync(file, JSON.stringify(library));
+    const after = proposalRead(deps, {
+      name: "big",
+      round: 1,
+      list: "cards",
+      from: 1,
+      fingerprint: first.fingerprint,
+    }) as Json;
+    expect(after).toMatchObject({ ok: false, status: "changed" });
+  });
+
   test("a page that carries the previous fingerprint is refused when the files changed", () => {
     writeBig();
     const first = proposalRead(deps, { name: "big", round: 1 }) as Json;

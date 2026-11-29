@@ -9,6 +9,7 @@ import type {
   RoundChecksResult,
   VerificationProgress,
   WaitingItem,
+  WaitingState,
 } from "@argelanderspace/contracts";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -356,14 +357,15 @@ export function VerificationProgressBlock({ progress, onOpen }: { progress: Veri
           <span className="mono">{progress.design}</span>
         </Field>
       )}
-      <ListField label={t("research.field.decided")} items={progress.decided.map((d) => d.text)} open={progress.decided.map((d) => d.open)} onOpen={onOpen} />
+      <ListField label={t("research.field.decided")} items={progress.decided.map((d) => d.text)} open={progress.decided.map((d) => d.open)} continued={progress.decided.map((d) => d.continuation)} onOpen={onOpen} />
       <ListField label={t("research.field.results")} items={progress.results} onOpen={onOpen} />
       <ListField label={t("research.field.deviations")} items={progress.deviations} onOpen={onOpen} />
     </section>
   );
 }
 
-function ListField({ label, items, open, onOpen }: { label: string; items: string[]; open?: boolean[]; onOpen: (path: string) => void }) {
+function ListField({ label, items, open, continued, onOpen }: { label: string; items: string[]; open?: boolean[]; continued?: (string[] | undefined)[]; onOpen: (path: string) => void }) {
+  const { t } = useTranslation();
   if (items.length === 0) return null;
   return (
     <Field label={label}>
@@ -371,6 +373,14 @@ function ListField({ label, items, open, onOpen }: { label: string; items: strin
         {items.map((item, i) => (
           <li key={`${i}:${item}`} className={open?.[i] ? "rs-open-item" : ""}>
             <PointerText text={item} onOpen={onOpen} />
+            {continued?.[i] && (
+              <span className="rs-continued" data-ui="research-decided-continuation">
+                <span className="rs-muted">{t("research.waiting.continuedLines")}</span>
+                {continued[i]?.map((line, j) => (
+                  <span key={`${j}:${line}`} className="rs-continued-line mono">{line}</span>
+                ))}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -415,13 +425,25 @@ export function ConjectureProgressBlock({ progress, onOpen }: { progress: Conjec
 const GROUPS = [1, 2, 3] as const;
 
 /** What waits on the user: only listed and located here, nothing is written from this page (ticket 13 adds the controls). */
-export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelect: (id: string) => void }) {
+export function WaitingList({ items, state, onSelect }: { items: WaitingItem[]; state: WaitingState; onSelect: (id: string) => void }) {
   const { t } = useTranslation();
+  // "not known" is not "nothing": a record that cannot be read says so instead of an empty list
+  if (state.state === "unknown") {
+    if (state.reason === "not_latest") return null;
+    const why = state.reason.startsWith("proposal_") || state.reason.startsWith("record_")
+      ? t(`research.waiting.unknownWhy.${state.reason.startsWith("proposal_") ? "proposal" : "record"}`, { kind: t(`research.problemShort.${state.reason.replace(/^(proposal|record)_/, "")}`, { defaultValue: state.reason }) })
+      : t(`research.waiting.unknownWhy.${state.reason}`, { defaultValue: state.reason });
+    return (
+      <p className="rs-muted rs-pad" data-ui="research-waiting-unknown">
+        {t("research.waiting.unknown", { why })}
+      </p>
+    );
+  }
   if (items.length === 0) return <p className="rs-muted rs-pad">{t("research.waiting.none")}</p>;
   const maybe = items.filter((item) => item.type === "decision" && item.maybeDecided !== undefined).length;
   return (
     <div className="rs-waiting" data-ui="research-waiting">
-      {maybe > 0 && <p className="rs-muted rs-pad" data-ui="research-waiting-maybe-count">{t("research.waiting.maybeCount", { n: maybe })}</p>}
+      {maybe > 0 && <p className="rs-muted rs-pad" data-ui="research-waiting-maybe-count">{maybe === 1 ? t("research.waiting.maybeCountOne") : t("research.waiting.maybeCount", { n: maybe })}</p>}
       {GROUPS.map((group) => {
         const mine = items.filter((item) => item.group === group);
         if (mine.length === 0) return null;
@@ -435,7 +457,7 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
                 const target = item.type === "judgement" ? item.conjecture : item.verification;
                 const textOf = item.type === "decision" || item.type === "go_check" ? item.text : "";
                 return (
-                  <li key={`${item.type}:${target}:${textOf}`}>
+                  <li key={`${item.type}:${target}:${"field" in item && item.field ? item.field : textOf}`}>
                     <button type="button" className="rs-waiting-item" onClick={() => onSelect(target)} data-ui="research-waiting-item" data-ui-key={`${item.type}:${target}`}>
                       <span className="rs-waiting-kind">{t(`research.waiting.kind.${item.type}`)}</span>
                       <span className="mono rs-waiting-id">{target}</span>
@@ -449,7 +471,7 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
                       {item.type === "go" && <span className="rs-waiting-text">{t("research.waiting.goText")}</span>}
                       {item.type === "go_check" && <span className="rs-waiting-text" data-ui="research-waiting-go-check">{t("research.waiting.goCheckText", { line: item.text })}</span>}
                       {item.type === "decision" && item.maybeDecided !== undefined && (
-                        <span className="rs-waiting-maybe" data-ui="research-waiting-maybe">{t("research.waiting.maybeDecided", { line: item.maybeDecided })}</span>
+                        <span className="rs-waiting-maybe" data-ui="research-waiting-maybe">{t("research.waiting.maybeDecided", { line: item.maybeDecided })}{item.maybeDecidedContinued && <> {t("research.waiting.continued")}</>}</span>
                       )}
                     </button>
                   </li>

@@ -31,6 +31,7 @@ const ready = {
     proposalFile: "ok",
     recordFile: "bad_format",
     waiting: 5,
+    waitingState: "known",
     judged: { judged: 1, total: 5 },
   },
   selected: { id: "C1", kind: "conjecture" },

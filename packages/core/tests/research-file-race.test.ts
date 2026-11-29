@@ -63,6 +63,35 @@ function swapper(dir: string, target: string, ms: number): Promise<void> {
   });
 }
 
+describe("an editor's save (write a temporary file, rename it over) is not a link", () => {
+  it("never reports symbolic_link for it: the file is read, or changed_while_reading after the retries", async () => {
+    writeFileSync(join(root, "proposals/p/x.txt"), "one\n");
+    const script = `
+      const fs = require("node:fs");
+      process.chdir(${JSON.stringify(join(root, "proposals/p"))});
+      const end = Date.now() + 1500; let n = 0;
+      while (Date.now() < end) { fs.writeFileSync("e.tmp", "v" + (n++) + "\\n"); fs.renameSync("e.tmp", "x.txt"); }`;
+    const child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+    const done = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+    const kinds = new Map<string, number>();
+    let reads = 0;
+    const end = Date.now() + 1400;
+    while (Date.now() < end) {
+      const answer = read("proposals/p/x.txt");
+      reads++;
+      const kind = answer.ok ? "ok" : (answer.problem?.kind ?? answer.status);
+      kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+      if (reads % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    await done;
+    expect(reads).toBeGreaterThan(50);
+    expect([...kinds.keys()].filter((k) => k !== "ok" && k !== "changed_while_reading")).toEqual(
+      []
+    );
+    expect(kinds.get("ok") ?? 0).toBeGreaterThan(0);
+  });
+});
+
 describe("a swap between the check and the read", () => {
   it("never yields the secret (bounded run: 1.5 s of a link swapped in and out)", async () => {
     writeFileSync(join(root, "proposals/p/x.txt"), "DECOY\n");

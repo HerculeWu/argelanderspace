@@ -31,6 +31,7 @@ const entry = (judged: number) => ({
   latest: 1,
   standing: { state: "judged", judged, total: 2 },
   waiting: 0,
+  waitingState: { state: "known" },
   table: { state: "absent" },
 });
 const list = (judged: number) => ({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [entry(judged)], truncated: false } });
@@ -58,6 +59,7 @@ const round = (status: string) => ({
       value: { title: "# Progress · demo · round 1", verifications: [], conjectures: [{ id: "C1", status, fingerprint: null, result: null, refuting: null, user: null, fromRound: null }], log: [], handedOver: false },
     },
     waiting: [],
+    waitingState: { state: "known" },
     library: { state: "absent", cards: {} },
     table: { state: "absent" },
   },
@@ -138,7 +140,7 @@ describe("ResearchView", () => {
       phase: "ready",
       listState: "ok",
       proposals: 1,
-      open: { name: "demo", round: 1, latest: 1, proposalFile: "ok", recordFile: "ok", waiting: 1, judged: { judged: 0, total: 1 } },
+      open: { name: "demo", round: 1, latest: 1, proposalFile: "ok", recordFile: "ok", waiting: 1, waitingState: "known", judged: { judged: 0, total: 1 } },
       selected: { id: "C1", kind: "conjecture" },
     });
     expect(JSON.stringify(last?.[1])).not.toContain("a claim");
@@ -255,6 +257,24 @@ describe("ResearchView", () => {
     expect(document.querySelector('[data-ui="research-waiting-maybe"]')?.textContent).toContain("2026-11-21");
     expect(document.querySelector('[data-ui="research-waiting-go-check"]')?.textContent).toContain("not yet");
     expect(lastContext(onContext)?.open).toMatchObject({ waiting: 2, maybeDecided: 1 });
+  });
+
+  it("a record that cannot be read: the waiting tab says it is not known, the tab shows no 0, the context says unknown", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("open");
+    (r.data as { record: unknown }).record = { state: "problem", problem: { kind: "bad_format", messages: ["x"] } };
+    (r.data as { waitingState: unknown }).waitingState = { state: "unknown", reason: "record_bad_format" };
+    fetchRound.mockResolvedValue(r);
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    expect(document.querySelector('[data-ui="research-waiting-unknown-count"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /waiting on you|等你处理|not known|不知道/i }));
+    await waitFor(() => expect(document.querySelector('[data-ui="research-waiting-unknown"]')).toBeTruthy());
+    expect(document.querySelector('[data-ui="research-waiting-unknown"]')?.textContent).toMatch(/^(What waits on you is not known|不知道有什么在等你)/);
+    expect(document.querySelector('[data-ui="research-waiting"]')).toBeNull();
+    expect(lastContext(onContext)?.open).toMatchObject({ waiting: 0, waitingState: "unknown" });
+    expect(ResearchPageSchema.safeParse(lastContext(onContext)).success).toBe(true);
   });
 
   it("switching round never publishes the new choice with the old round's numbers", async () => {

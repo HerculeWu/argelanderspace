@@ -81,7 +81,9 @@ export const JUDGED_STATUSES = ["held", "failed", "not done"] as const;
  *   one), so the file was not trusted;
  * - `bad_format`: a progress record that is not in upstream's layout (`messages` says how);
  * - `canvas_only`: a round that exists only as an Obsidian canvas (convert it with `proposal convert`);
- * - `too_many_entries`: a folder with more entries than the limit.
+ * - `too_many_entries`: a folder with more entries than the limit;
+ * - `changed_while_reading`: the file was replaced while it was being read (an editor's write-a-temporary-then-rename save)
+ *   and stayed so across the retries; it is not a link, try again.
  */
 export const ReadProblemKindSchema = z.enum([
   "symbolic_link",
@@ -96,6 +98,7 @@ export const ReadProblemKindSchema = z.enum([
   "bad_format",
   "canvas_only",
   "too_many_entries",
+  "changed_while_reading",
 ]);
 export type ReadProblemKind = z.infer<typeof ReadProblemKindSchema>;
 
@@ -154,7 +157,16 @@ export type ProposalRound = z.infer<typeof ProposalRoundSchema>;
 
 /** One line under **Decided**: the decision as written, whether it is still `→ open`, whether it is the go. */
 export const DecidedItemSchema = z
-  .object({ text: z.string(), open: z.boolean(), go: z.boolean() })
+  .object({
+    text: z.string(),
+    open: z.boolean(),
+    go: z.boolean(),
+    /**
+     * The indented or otherwise unmarked lines that follow the item (upstream's `listField` drops them). They are not
+     * parsed: an item that has some is never taken for a letter-for-letter decision. Absent when there are none.
+     */
+    continuation: z.array(z.string()).optional(),
+  })
   .strict();
 export type DecidedItem = z.infer<typeof DecidedItemSchema>;
 
@@ -207,6 +219,18 @@ export const ProgressRecordSchema = z
   .strict();
 export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
 
+/**
+ * Whether what waits on the user is KNOWN for a round: `known` (the list, possibly empty, is read off the proposal and its
+ * record, or the proposal alone when no record was started), or `unknown` with the reason: the round is not the highest
+ * (`not_latest`), the folder was cut short (`truncated`), or one of its files cannot be taken (`proposal_<category>`,
+ * `record_<category>`, `no_round`). An unknown state is never shown or told as "nothing is waiting".
+ */
+export const WaitingStateSchema = z.union([
+  z.object({ state: z.literal("known") }).strict(),
+  z.object({ state: z.literal("unknown"), reason: z.string() }).strict(),
+]);
+export type WaitingState = z.infer<typeof WaitingStateSchema>;
+
 // ---- What waits on the user --------------------------------------------------------------------------- //
 
 /**
@@ -239,6 +263,8 @@ export const WaitingDecisionSchema = z
     field: z.string().optional(),
     /** Where the line of `maybeDecided` is read whole: `progress.decided.N`. */
     maybeDecidedField: z.string().optional(),
+    /** The line of `maybeDecided` has continuation lines that are not parsed: "this line has a continuation, not read". */
+    maybeDecidedContinued: z.boolean().optional(),
   })
   .strict();
 export const WaitingItemSchema = z.discriminatedUnion("type", [
@@ -318,6 +344,8 @@ export const ProposalEntrySchema = z
      */
     waiting: z.number().int(),
     maybeDecided: z.number().int().optional(),
+    /** Whether `waiting` is known at all: with `unknown` the number is 0 and means nothing. */
+    waitingState: WaitingStateSchema,
     /** The highest round's conjectures by status (for a bar), when its record was taken. */
     conjectures: z.record(z.string(), z.number().int()).optional(),
     /** `table.md`: present (its size), absent, or why it is not taken. */
@@ -382,8 +410,10 @@ export const RoundResultSchema = z
     rounds: z.array(RoundEntrySchema),
     proposal: outcome(ProposalRoundSchema),
     record: outcome(ProgressRecordSchema),
-    /** Empty unless this is the highest round and both files were taken. */
+    /** Empty unless `waitingState` is `known`: with `unknown` the list says nothing (it is not "nothing waits"). */
     waiting: z.array(WaitingItemSchema),
+    /** Whether `waiting` is known: only the highest round, its proposal taken, its record taken or not yet started. */
+    waitingState: WaitingStateSchema,
     /** The round's library cards looked up in the argument library (empty `cards` when the proposal was not taken). */
     library: LibraryResolutionSchema,
     table: z.union([
@@ -506,6 +536,8 @@ export const ResearchPageSchema = z
         /** Items with no line of the record that may have decided them; `maybeDecided` counts the listed others. */
         waiting: z.number().int().nonnegative(),
         maybeDecided: z.number().int().nonnegative().optional(),
+        /** `unknown`: `waiting` is not a count (not read, not the highest round, a file that cannot be taken). */
+        waitingState: z.enum(["known", "unknown"]),
         judged: z
           .object({ judged: z.number().int().nonnegative(), total: z.number().int().nonnegative() })
           .strict()

@@ -6,6 +6,7 @@
  */
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -19,7 +20,7 @@ import { RESEARCH_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { readProjectText } from "../src/research/file.js";
 import { proposalsFingerprint } from "../src/research/fingerprint.js";
-import { listProposals, readRound } from "../src/research/proposals.js";
+import { listProposals, problemOf, readRound } from "../src/research/proposals.js";
 import { parseProgressRecord } from "../src/research/record.js";
 import { waitingItems } from "../src/research/waiting.js";
 import { plantFifo, stopFifoHelpers } from "./fifo-fixture.js";
@@ -827,6 +828,76 @@ describe("opening a file a pointer names", () => {
       ok: false,
       status: "problem",
       problem: { kind: "not_regular_file" },
+    });
+  });
+});
+
+describe("whether what waits on the user is known (fourth review)", () => {
+  const askV = {
+    ...V("V1", "costly"),
+    for_user: ["which disk"],
+    needs: [{ text: "GPU hours", met: false }],
+  };
+  it("a round with no record yet lists what the cards ask: for_user, unmet needs, the go", () => {
+    const root = project();
+    put(root, "proposals/a/round-1.json", round([askV, C("C1")]));
+    const r = readRound(root, "a", 1, ok);
+    expect(r).toMatchObject({ ok: true, waitingState: { state: "known" } });
+    if (r.ok)
+      expect(r.waiting.map((w) => (w.type === "decision" ? w.field : w.type))).toEqual([
+        "for_user.0",
+        "needs.0.text",
+        "go",
+      ]);
+    expect(listProposals(root, ok).proposals[0]).toMatchObject({
+      standing: { state: "no_record" },
+      waiting: 3,
+      waitingState: { state: "known" },
+    });
+  });
+  it("a record that cannot be taken, a proposal that cannot be taken, an older round: unknown, with the reason", () => {
+    const root = project();
+    put(root, "proposals/a/round-1.json", round([askV, C("C1")]));
+    put(root, "proposals/a/round-1.progress.md", "not a record");
+    const bad = readRound(root, "a", 1, ok);
+    expect(bad).toMatchObject({
+      ok: true,
+      waiting: [],
+      waitingState: { state: "unknown", reason: "record_bad_format" },
+    });
+    expect(listProposals(root, ok).proposals[0]).toMatchObject({
+      waitingState: { state: "unknown", reason: "record_bad_format" },
+    });
+    put(root, "proposals/b/round-1.json", "{not json");
+    expect(readRound(root, "b", 1, ok)).toMatchObject({ waitingState: { state: "unknown" } });
+    put(root, "proposals/a/round-2.json", round([askV, C("C1")]));
+    expect(readRound(root, "a", 1, ok)).toMatchObject({
+      waitingState: { state: "unknown", reason: "not_latest" },
+    });
+  });
+  it("a record with no entry for a card still lists that card's asks", () => {
+    const root = project();
+    put(root, "proposals/a/round-1.json", round([askV, C("C1")]));
+    put(
+      root,
+      "proposals/a/round-1.progress.md",
+      "# Progress · a · round 1\n## Verifications\n## Conjectures\n### C1 · open\n## Log\n"
+    );
+    const r = readRound(root, "a", 1, ok);
+    if (r.ok) expect(r.waiting).toHaveLength(3);
+  });
+});
+
+describe("the round, the record and table.md are opened without following a link, and with hard links allowed", () => {
+  it("a file with a second name (a backed-up Project) is read", () => {
+    const root = project();
+    put(root, "proposals/a/round-1.json", round([V("V1"), C("C1")]));
+    linkSync(join(root, "proposals/a/round-1.json"), join(root, "proposals/a/copy.json"));
+    expect(readRound(root, "a", 1, ok)).toMatchObject({ ok: true, proposal: { state: "ok" } });
+  });
+  it("ELOOP from the open itself reads as a symbolic link", () => {
+    expect(problemOf(Object.assign(new Error("x"), { code: "ELOOP" }))).toEqual({
+      kind: "symbolic_link",
     });
   });
 });

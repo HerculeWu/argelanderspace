@@ -114,16 +114,44 @@ function chainIdentities(root: string, parts: readonly string[]): string[] {
 /** Walks (and real-path questions) after the open where the kernel cannot say where the opened file is. */
 const WALKS_AFTER_OPEN = 4;
 
+/** How often a read whose path changed under it is started again before it is reported as `changed_while_reading`. */
+const READ_ATTEMPTS = 3;
+
+type NoFollowRead =
+  | { state: "ok"; value: Buffer }
+  | { state: "absent" }
+  | { state: "refused"; detail: string }
+  | { state: "problem"; problem: ReturnType<typeof problemOf> };
+
+/**
+ * One read, retried while the path changes under it (an editor saving by writing a temporary file and renaming it over
+ * this one): a link is reported as a link only when one is SEEN, by the open itself or by a walk of the path afterwards; a
+ * path that merely differs from the one the open saw is `changed_while_reading`, and the read is made again first.
+ */
 function readFileNoFollow(
   root: string,
   parts: readonly string[],
   absolute: string,
   useProc: boolean
-):
-  | { state: "ok"; value: Buffer }
-  | { state: "absent" }
-  | { state: "refused"; detail: string }
-  | { state: "problem"; problem: ReturnType<typeof problemOf> } {
+): NoFollowRead {
+  for (let attempt = 1; ; attempt++) {
+    const once = readFileNoFollowOnce(root, parts, absolute, useProc);
+    if (once.state !== "problem" || once.problem.kind !== "changed_while_reading") return once;
+    try {
+      chainIdentities(root, parts);
+    } catch (err) {
+      if (code(err) === "ELOOP") return { state: "problem", problem: { kind: "symbolic_link" } };
+    }
+    if (attempt >= READ_ATTEMPTS) return once;
+  }
+}
+
+function readFileNoFollowOnce(
+  root: string,
+  parts: readonly string[],
+  absolute: string,
+  useProc: boolean
+): NoFollowRead {
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
   let before: string[] | null = null;
@@ -144,23 +172,23 @@ function readFileNoFollow(
       if (where !== null) {
         procOk = true;
         if (where !== join(realpathSync(root), ...parts))
-          throw errno("ELOOP", "the opened file is not at the written path");
+          throw errno("ECHANGED", "the opened file is not at the written path");
       }
     }
     const first = chainIdentities(root, parts);
     const last = first[first.length - 1];
     if (last !== `${handle.dev}:${handle.ino}`)
-      throw errno("ELOOP", "the path no longer names the file that was opened");
+      throw errno("ECHANGED", "the path no longer names the file that was opened");
     if (!procOk) {
       // no kernel answer: ask for the real path and walk again, several times; every walk must agree with the one before the
       // open, so a swap has to be in place at the open and out of it, then in again, then out, ... across all of them
       if (before === null || !same(before, first))
-        throw errno("ELOOP", "the path changed while it was opened");
+        throw errno("ECHANGED", "the path changed while it was opened");
       for (let round = 0; round < WALKS_AFTER_OPEN; round++) {
         if (realpathSync(absolute) !== join(realpathSync(root), ...parts))
-          throw errno("ELOOP", "the path leads through a link");
+          throw errno("ECHANGED", "the path leads through a link");
         if (!same(first, chainIdentities(root, parts)))
-          throw errno("ELOOP", "the path changed while it was opened");
+          throw errno("ECHANGED", "the path changed while it was opened");
       }
     }
   };
@@ -175,6 +203,8 @@ function readFileNoFollow(
         return { state: "refused", detail: "has several hard links, not opened" };
       case "ELOOP":
         return { state: "problem", problem: { kind: "symbolic_link" } };
+      case "ECHANGED":
+        return { state: "problem", problem: { kind: "changed_while_reading" } };
       default:
         return { state: "problem", problem: problemOf(err) };
     }

@@ -37,11 +37,13 @@ import {
   type RoundResult,
   type RoundStanding,
   TABLE_FILE,
+  type WaitingItem,
+  type WaitingState,
 } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 import { resolveLibraryCards } from "./library.js";
 import { parseProgressRecord } from "./record.js";
-import { waitingCounts, waitingItems } from "./waiting.js";
+import { EMPTY_RECORD, waitingCounts, waitingItems } from "./waiting.js";
 
 /**
  * What a round file is checked with: the schema's problems as text (empty: it passes), or `null` when no check can be made
@@ -68,18 +70,24 @@ export function problemOf(err: unknown): ReadProblem {
     case "EISDIR":
     case "ENOTREGULAR":
       return { kind: "not_regular_file" };
+    case "ELOOP":
+      return { kind: "symbolic_link" };
     default:
       return { kind: "unreadable", code: code(err) };
   }
 }
 
-/** The bytes of one file of the Project: absent only for ENOENT; never follows a link, never opens a non-regular file. */
+/**
+ * The bytes of one file of the Project: absent only for ENOENT; never follows a link (the open is `O_NOFOLLOW`, so a link
+ * put in place after the `lstat` is a link too), never opens a non-regular file, everything asked of the handle. Several
+ * hard links are allowed here: a Project that was backed up with hard links must still read (the file route refuses them).
+ */
 export function readProjectFileBytes(absolute: string, maxBytes: number): ReadOutcome<Buffer> {
   try {
     const stat = lstatSync(absolute);
     if (stat.isSymbolicLink()) return { state: "problem", problem: { kind: "symbolic_link" } };
     if (!stat.isFile()) return { state: "problem", problem: { kind: "not_regular_file" } };
-    const bytes = readRegularFile(absolute, maxBytes);
+    const bytes = readRegularFile(absolute, maxBytes, { noFollow: { allowMultipleLinks: true } });
     return bytes === null ? { state: "absent" } : { state: "ok", value: bytes };
   } catch (err) {
     if (code(err) === "ENOENT") return { state: "absent" };
@@ -289,13 +297,36 @@ function standingOf(
   standing: RoundStanding;
   waiting: number;
   maybeDecided?: number;
+  waitingState: WaitingState;
   conjectures?: Record<string, number>;
 } {
+  const unknown = (reason: string) => ({ state: "unknown" as const, reason });
   if (round.state === "absent" && !roundCanvasOnly)
-    return { standing: { state: "no_round" }, waiting: 0 };
-  if (round.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
-  if (record.state === "absent") return { standing: { state: "no_record" }, waiting: 0 };
-  if (record.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
+    return { standing: { state: "no_round" }, waiting: 0, waitingState: unknown("no_round") };
+  if (round.state !== "ok")
+    return {
+      standing: { state: "unknown" },
+      waiting: 0,
+      waitingState: unknown(
+        round.state === "problem" ? `proposal_${round.problem.kind}` : "proposal_absent"
+      ),
+    };
+  if (record.state === "absent") {
+    // a new round whose record is not made yet: what the cards ask of the user is what waits
+    const counts = waitingCounts(waitingItems(round.value, EMPTY_RECORD));
+    return {
+      standing: { state: "no_record" },
+      waiting: counts.open,
+      maybeDecided: counts.maybeDecided,
+      waitingState: { state: "known" },
+    };
+  }
+  if (record.state !== "ok")
+    return {
+      standing: { state: "unknown" },
+      waiting: 0,
+      waitingState: unknown(`record_${record.problem.kind}`),
+    };
   const total = record.value.conjectures.length;
   const judged = record.value.conjectures.filter((c) =>
     ["held", "failed", "not done"].includes(c.status)
@@ -307,6 +338,7 @@ function standingOf(
       : { state: "judged", judged, total },
     waiting: counts.open,
     maybeDecided: counts.maybeDecided,
+    waitingState: { state: "known" },
     conjectures: countOf(record.value),
   };
 }
@@ -343,6 +375,7 @@ export function listProposals(
         latest: null,
         standing: { state: "unknown" },
         waiting: 0,
+        waitingState: { state: "unknown", reason: "folder_problem" },
         table: { state: "absent" },
       });
       continue;
@@ -360,6 +393,7 @@ export function listProposals(
         latest: null,
         standing: { state: "unknown" },
         waiting: 0,
+        waitingState: { state: "unknown", reason: "folder_problem" },
         table: { state: "absent" },
       });
       continue;
@@ -375,6 +409,7 @@ export function listProposals(
         latest: highest(found),
         standing: { state: "unknown" },
         waiting: 0,
+        waitingState: { state: "unknown", reason: "truncated" },
         table: tableOf(dir, found),
         truncated: true,
       });
@@ -407,6 +442,7 @@ export function listProposals(
       latest,
       standing: standing.standing,
       waiting: standing.waiting,
+      waitingState: standing.waitingState,
       ...(standing.maybeDecided ? { maybeDecided: standing.maybeDecided } : {}),
       ...(standing.conjectures ? { conjectures: standing.conjectures } : {}),
       table: tableOf(dir, found),
@@ -565,6 +601,27 @@ function lstatOrProblem(
   }
 }
 
+/** What waits on the user in one round and whether that is known (see `WaitingStateSchema`). */
+function waitingOfRound(
+  isLatest: boolean,
+  truncated: boolean,
+  proposal: ReadOutcome<ProposalRound>,
+  record: ReadOutcome<ProgressRecord>
+): { items: WaitingItem[]; state: WaitingState } {
+  const unknown = (reason: string) => ({ items: [], state: { state: "unknown" as const, reason } });
+  if (!isLatest) return unknown("not_latest");
+  if (truncated) return unknown("truncated");
+  if (proposal.state !== "ok")
+    return unknown(
+      proposal.state === "problem" ? `proposal_${proposal.problem.kind}` : "proposal_absent"
+    );
+  if (record.state === "problem") return unknown(`record_${record.problem.kind}`);
+  return {
+    items: waitingItems(proposal.value, record.state === "ok" ? record.value : EMPTY_RECORD),
+    state: { state: "known" },
+  };
+}
+
 /** One round: its proposal and record (each taken or reported), the highest round number, what waits on the user. */
 export function readRound(
   projectRoot: string,
@@ -608,6 +665,7 @@ export function readRound(
       record: record.state === "problem" ? record.problem.kind : entry.record,
     };
   });
+  const waited = waitingOfRound(round === latest, truncated === true, proposal, record);
   return {
     ok: true,
     name,
@@ -617,10 +675,8 @@ export function readRound(
     proposal,
     record,
     ...(truncated ? { truncated: true } : {}),
-    waiting:
-      round === latest && !truncated && proposal.state === "ok" && record.state === "ok"
-        ? waitingItems(proposal.value, record.value)
-        : [],
+    waiting: waited.items,
+    waitingState: waited.state,
     library: options.libraryJson
       ? resolveLibraryCards(options.libraryJson, proposal.state === "ok" ? proposal.value : null)
       : { state: "absent", cards: {} },

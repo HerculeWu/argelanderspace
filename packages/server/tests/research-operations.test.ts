@@ -33,6 +33,35 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 // biome-ignore lint/suspicious/noExplicitAny: answers are read field by field and checked against the schemas
 type Json = any;
 
+describe("what waits is known, or said not to be (fourth review)", () => {
+  test("list and read say `unknown` for a record that cannot be read, and give the two counts under one name", () => {
+    const list = proposalList(deps) as Json;
+    expect(PROPOSAL_LIST_OPERATION.result.safeParse(list).success).toBe(true);
+    const bad = list.proposals.find((p: Json) => p.name === "bad-record");
+    expect(bad).toMatchObject({ waiting: 0, waitingState: "unknown" });
+    expect(bad.waitingUnknown).toMatch(/^record_/);
+    const read = proposalRead(deps, { name: "bad-record" }) as Json;
+    expect(PROPOSAL_READ_OPERATION.result.safeParse(read).success).toBe(true);
+    expect(read).toMatchObject({
+      waitingState: "unknown",
+      waiting: [],
+      waitingTotal: 0,
+      waitingOpen: 0,
+      maybeDecided: 0,
+    });
+    expect(read.waitingUnknown).toMatch(/^record_/);
+  });
+  test("a round with no record yet lists what its cards ask, and says it is known", () => {
+    const list = proposalList(deps) as Json;
+    const fresh = list.proposals.find((p: Json) => p.name === "not-yet");
+    expect(fresh.waitingState).toBe("known");
+    const read = proposalRead(deps, { name: "not-yet" }) as Json;
+    expect(read.waitingState).toBe("known");
+    expect(read.waitingTotal).toBe(read.waitingOpen + read.maybeDecided);
+    expect(fresh.waiting).toBe(read.waitingOpen);
+  });
+});
+
 describe("proposal.list", () => {
   test("lists the proposals with standing and waiting, and fits its catalog result", () => {
     const answer = proposalList(deps) as Json;

@@ -23,6 +23,7 @@ import {
   listProposals,
   readRound,
   validProposalName,
+  waitingCounts,
 } from "@argelanderspace/core";
 import { proposalValidator } from "./research-routes.js";
 
@@ -141,6 +142,8 @@ export function proposalList(
       latest: p.latest,
       standing: p.standing,
       waiting: p.waiting,
+      waitingState: p.waitingState.state,
+      ...(p.waitingState.state === "unknown" ? { waitingUnknown: p.waitingState.reason } : {}),
       ...(p.maybeDecided ? { maybeDecided: p.maybeDecided } : {}),
       ...(p.problem ? { problem: p.problem.kind } : {}),
       ...(p.problem?.code ? { problemCode: p.problem.code } : {}),
@@ -151,6 +154,8 @@ export function proposalList(
       latest: null,
       standing: { state: "unknown" as const },
       waiting: 0,
+      waitingState: "unknown" as const,
+      waitingUnknown: "unread",
       unread: true as const,
       hasTable: false,
     })),
@@ -311,7 +316,7 @@ export function proposalRead(
   const read = readRound(deps.projectRoot, params.name, round, { validate, libraryJson });
   if (!read.ok) return failure(read.status === "bad_name" ? "bad_name" : read.status, read.detail);
   // what the two files hold now: a reader paging through sends it back and learns that they changed under it
-  const fingerprint = fingerprintOf(round, read.proposal, read.record, read.latest);
+  const fingerprint = fingerprintOf(round, read.proposal, read.record, read.latest, read.library);
   if (params.fingerprint !== undefined && params.fingerprint !== fingerprint)
     return failure("changed", changed().detail);
   const proposal: ProposalRound | null = read.proposal.state === "ok" ? read.proposal.value : null;
@@ -407,6 +412,7 @@ export function proposalRead(
   }
 
   const waitingAll = read.waiting;
+  const maybeCount = waitingCounts(waitingAll).maybeDecided;
   const cards = proposal?.cards ?? [];
   const edges = proposal?.edges ?? [];
   const cardsFrom = pageOf("cards");
@@ -491,6 +497,13 @@ export function proposalRead(
         };
       }),
       waitingFrom,
+      /** Both counts below and `waitingTotal` (= their sum) count the same items; `waiting` above is the list itself. */
+      waitingState: read.waitingState.state,
+      ...(read.waitingState.state === "unknown"
+        ? { waitingUnknown: read.waitingState.reason }
+        : {}),
+      waitingOpen: waitingAll.length - maybeCount,
+      maybeDecided: maybeCount,
       waitingTotal: waitingAll.length,
       library: read.library.state,
       ...(read.truncated ? { truncated: true } : {}),

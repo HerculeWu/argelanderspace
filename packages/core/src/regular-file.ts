@@ -28,7 +28,11 @@ import {
  */
 export interface RegularFileOptions {
   /** Open without following a link in the last place, refuse hard-linked files, and run `after` on the handle (see above). */
-  noFollow?: { after?: (handle: Stats, fd: number) => void };
+  noFollow?: {
+    after?: (handle: Stats, fd: number) => void;
+    /** Do not refuse a file with several hard links (a backed-up Project's files have them): only `O_NOFOLLOW` and the handle. */
+    allowMultipleLinks?: boolean;
+  };
 }
 
 export function readRegularFile(
@@ -51,7 +55,7 @@ export function readRegularFile(
     const handle = fstatSync(fd);
     if (!handle.isFile()) throw notRegular(handle.isDirectory());
     if (options.noFollow) {
-      if (handle.nlink > 1) throw multiLinked(handle.nlink);
+      if (handle.nlink > 1 && !options.noFollow.allowMultipleLinks) throw multiLinked(handle.nlink);
       options.noFollow.after?.(handle, fd);
     }
     if (maxBytes !== undefined && handle.size > maxBytes) throw tooBig(handle.size, maxBytes);

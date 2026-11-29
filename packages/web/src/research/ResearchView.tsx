@@ -7,6 +7,7 @@ import {
   type ResearchPage,
   type RoundChecksResult,
   type RoundResult,
+  type WaitingState,
 } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
@@ -138,6 +139,9 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     [body]
   );
   const waiting = body?.waiting ?? [];
+  // what waits on the user is known only when the server says so; a round not read yet says nothing either way
+  const waitingState: WaitingState = body ? body.waitingState : { state: "unknown", reason: "loading" };
+  const waitingKnown = waitingState.state === "known";
   const maybeN = waiting.filter((w) => w.type === "decision" && w.maybeDecided !== undefined).length;
   const goTo = (id: string) => {
     setCardId(id);
@@ -156,12 +160,12 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     // a round that has not been read yet (just chosen, or being read again) says so; nothing of an earlier choice is carried over
     // a read that has not come back says "loading"; one that failed says how (the request failed, or the server's category), never "loading" for good
     const readState = round === null ? "loading" : !round.ok ? "failed" : !round.data.ok ? round.data.status : "loading";
-    const reading = (s: NonNullable<Selection>) => ({ name, ...(s.name.length > 200 ? { nameCut: true } : {}), round: s.round, latest: null, proposalFile: readState, recordFile: readState, waiting: 0, judged: null });
+    const reading = (s: NonNullable<Selection>) => ({ name, ...(s.name.length > 200 ? { nameCut: true } : {}), round: s.round, latest: null, proposalFile: readState, recordFile: readState, waiting: 0, waitingState: "unknown" as const, judged: null });
     return {
       phase: "ready",
       listState,
       proposals: list.data.total ?? list.data.proposals.length,
-      open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length - maybeN, ...(maybeN > 0 ? { maybeDecided: maybeN } : {}), judged: counts } : reading(selection)) : null,
+      open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length - maybeN, waitingState: body.waitingState.state, ...(maybeN > 0 ? { maybeDecided: maybeN } : {}), judged: counts } : reading(selection)) : null,
       selected: card ? { id: card.id.slice(0, 600), ...(card.id.length > 600 ? { idCut: true } : {}), kind: card.kind.slice(0, 40) } : null,
     };
   }, [list, selection, round, body, proposal, cardId, maybeN]);
@@ -267,7 +271,12 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                         label: (
                           <span className="rs-tab-label">
                             {t("research.tabs.waiting")}
-                            {waiting.length > 0 && (
+                            {!waitingKnown && body && (
+                              <span className="rs-count rs-count-unknown" role="img" aria-label={t("research.waiting.unknownShort")} data-ui="research-waiting-unknown-count">
+                                ?
+                              </span>
+                            )}
+                            {waitingKnown && waiting.length > 0 && (
                               <span className="rs-count" role="img" aria-label={maybeN > 0 ? t("research.waiting.countMaybe", { open: waiting.length - maybeN, maybe: maybeN }) : t("research.waiting.count", { n: waiting.length })}>
                                 {waiting.length - maybeN}
                                 {maybeN > 0 && <span className="rs-count-maybe">+{maybeN}</span>}
@@ -290,7 +299,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                     {tab === "waiting" && (
                       <>
                         {body && !body.truncated && body.round !== body.latest && <p className="rs-muted rs-pad">{t("research.waiting.olderRound", { n: body.latest })}</p>}
-                        <WaitingList items={waiting} onSelect={goTo} />
+                        <WaitingList items={waiting} state={waitingState} onSelect={goTo} />
                       </>
                     )}
                     {tab === "checks" && <ChecksPanel checks={checks} loading={checksLoading} onReload={() => selection && void loadChecks(selection)} />}
@@ -371,7 +380,12 @@ function ProposalList({ list, selection, onChoose }: { list: ResearchRead<Propos
                   {!folderProblem && <span className={`rs-standing rs-standing-${p.standing.state}`}>{standingText(t, p)}</span>}
                 </span>
                 {folderProblem && <span className="rs-proposal-problem">{t(`research.problem.${folderProblem.kind}`)}</span>}
-                {(p.waiting > 0 || (p.maybeDecided ?? 0) > 0) && (
+                {p.waitingState.state === "unknown" && p.problem === undefined && (
+                  <span className="rs-count rs-count-unknown" role="img" aria-label={t("research.waiting.unknownShort")} data-ui="research-proposal-waiting-unknown">
+                    ?
+                  </span>
+                )}
+                {p.waitingState.state === "known" && (p.waiting > 0 || (p.maybeDecided ?? 0) > 0) && (
                   <span className="rs-count" role="img" aria-label={p.maybeDecided ? t("research.waiting.countMaybe", { open: p.waiting, maybe: p.maybeDecided }) : t("research.waiting.count", { n: p.waiting })}>
                     {p.waiting}
                     {p.maybeDecided ? <span className="rs-count-maybe">+{p.maybeDecided}</span> : null}

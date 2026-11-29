@@ -112,6 +112,9 @@ export const ProposalOpListResultSchema = z.union([
             latest: z.number().int().nullable(),
             standing: RoundStandingSchema,
             waiting: z.number().int(),
+            /** `unknown`: `waiting` is not a count (the record cannot be read, the folder is cut short, ...); see `waitingUnknown`. */
+            waitingState: z.enum(["known", "unknown"]),
+            waitingUnknown: z.string().optional(),
             /** Items listed with a note that a line of the record may have decided them (not in `waiting`). */
             maybeDecided: z.number().int().optional(),
             /** Only the name was listed (past the reader's 200 folders): read it with `proposal read`. */
@@ -217,6 +220,16 @@ export const ProposalOpReadResultSchema = z.union([
         ])
       ),
       waitingFrom: z.number().int(),
+      /**
+       * `known`, or `unknown` with the reason in `waitingUnknown` (not the highest round, a file that cannot be read, the
+       * folder cut short): then `waiting` is empty and says NOTHING. `waitingOpen` (no line of the record may have decided
+       * the item) and `maybeDecided` (a line may have; the item is still waiting) are the two counts, named and meant the
+       * same in `proposal.list` (`waiting`, `maybeDecided`) and the page context; `waitingTotal` is their sum.
+       */
+      waitingState: z.enum(["known", "unknown"]),
+      waitingUnknown: z.string().optional(),
+      waitingOpen: z.number().int(),
+      maybeDecided: z.number().int(),
       waitingTotal: z.number().int(),
       /** Lists shortened to fit the model's room: how many of each were kept (read on with `list` and `from`). */
       listed: z.record(z.string(), z.number().int()).optional(),

@@ -43,7 +43,21 @@
  *
  * Within a group the order is the proposal's own (cards as written).
  */
-import type { ProgressRecord, ProposalRound, WaitingItem } from "@argelanderspace/contracts";
+import type {
+  ProgressRecord,
+  ProposalRound,
+  VerificationProgress,
+  WaitingItem,
+} from "@argelanderspace/contracts";
+
+/** The record of a round whose record file is not made yet: no card has an entry, nothing is decided. */
+export const EMPTY_RECORD: ProgressRecord = {
+  title: "",
+  verifications: [],
+  conjectures: [],
+  log: [],
+  handedOver: false,
+};
 
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
@@ -75,8 +89,78 @@ const hasPhrase = (hay: string, phrase: string): boolean =>
 export const exactText = (text: string): string =>
   text.normalize("NFC").replace(/\s+/g, " ").trim();
 
-/** `<separator><decision> — user, <date>` after an item's own text (the separators the examples of progress-format use). */
-const SEPARATED = /^\s*(?:=|→|->|⇒|:)\s*(\S.*?)\s+[—–]\s*user,\s*\d{4}-\d{2}-\d{2}(?=$|[:.;,\s])/u;
+/** A signature: `— user, <date>` (`–` is the same dash), preceded by a space, followed by the end of a word. */
+const SIGNATURE = /\s[—–]\s*user,\s*(\d{4})-(\d{2})-(\d{2})(?=$|[:.;,\s])/u;
+const SEPARATOR = /^\s*(?:=|→|->|⇒|:)/u;
+
+/** A real calendar date (`2026-02-30`, `2026-13-45` and `0000-00-00` are not). */
+export function validDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const days = [31, leap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][
+    month - 1
+  ] as number;
+  return day <= days;
+}
+const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/**
+ * What is allowed after the signature (the shapes of `progress-format.md`): nothing, or `: "<the user's words>"` and then
+ * pointers (`` `notes/phidbl.md` `` or a plain path, with an optional "See"). Anything else is a tail the reader has not
+ * understood (`— revoked, ask again`, `; not decided yet`): the line is no letter-for-letter decision.
+ */
+const POINTER = "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+)[.,;]?";
+const AFTER_SIGNATURE = new RegExp(
+  `^(?::\\s*(?:"[^"\\n]*"|“[^”\\n]*”)(?:\\s+(?:[Ss]ee\\s+)?${POINTER}(?:\\s+${POINTER})*)?)?$`,
+  "u"
+);
+
+/**
+ * A decision that says nothing is decided: after folding away brackets, emphasis and quotes it is, or begins with, one
+ * of these (as whole words), or it is a question. Written as a table so that a new way of saying "not yet" is one line.
+ */
+export const UNDECIDED_WORDS: readonly string[] = [
+  "open",
+  "opened",
+  "still open",
+  "leave it open",
+  "leave open",
+  "keep open",
+  "left open",
+  "undecided",
+  "not decided",
+  "tbd",
+  "tba",
+  "tbc",
+  "not yet",
+  "pending",
+  "unknown",
+  "unsure",
+  "unclear",
+  "to be decided",
+  "to be determined",
+  "待定",
+  "未定",
+  "未决",
+  "尚未决定",
+  "还没决定",
+  "还没定",
+  "暂未",
+];
+const undecidedDecision = (decision: string): boolean => {
+  const bare = decision
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[()[\]{}*_~`"'“”‘’「」《》<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (bare === "" || /^[?？!.…,;:\s-]*$/.test(bare)) return true;
+  if (/[?？]$/.test(bare) || bare.startsWith("?") || bare.startsWith("？")) return true;
+  return UNDECIDED_WORDS.some((w) => {
+    if (!bare.startsWith(w)) return false;
+    const next = bare.slice(w.length)[0];
+    return next === undefined || !/[\p{L}\p{N}]/u.test(next) || /[\p{Script=Han}]/u.test(w);
+  });
+};
 
 /** Quotation marks balanced: a signature inside a quotation is no signature. */
 const balanced = (text: string): boolean =>
@@ -85,15 +169,25 @@ const balanced = (text: string): boolean =>
 
 /**
  * Does the **Decided** line `line` correspond to the item `item` letter for letter: it begins with the item's own text,
- * then a separator, a decision and the user's signature with a date? (The caller has already left out open lines and the
- * go.) Nothing looser takes an item out of the list.
+ * then a separator, a decision that is not an "undecided" and the user's signature with a real date, and after the
+ * signature only what `progress-format.md` shows? (The caller has already left out open lines and the go.) Nothing looser
+ * takes an item out of the list.
  */
 export function correspondsTo(line: string, item: string): boolean {
   const key = exactText(item);
   const text = exactText(line);
   if (key === "" || !text.startsWith(key)) return false;
-  const m = SEPARATED.exec(text.slice(key.length));
-  return m !== null && balanced(text.slice(key.length, key.length + m[0].length));
+  const rest = text.slice(key.length);
+  const sep = SEPARATOR.exec(rest);
+  if (sep === null) return false;
+  const body = rest.slice(sep[0].length);
+  const sig = SIGNATURE.exec(body);
+  if (sig === null) return false;
+  const decision = body.slice(0, sig.index).trim();
+  if (decision === "" || !balanced(body.slice(0, sig.index + sig[0].length))) return false;
+  if (!validDate(Number(sig[1]), Number(sig[2]), Number(sig[3]))) return false;
+  if (undecidedDecision(decision)) return false;
+  return AFTER_SIGNATURE.test(body.slice(sig.index + sig[0].length).trim());
 }
 
 /** Words in a go line's own text that read like a refusal rather than a go: a prompt for the user to check, nothing more. */
@@ -129,6 +223,9 @@ interface Candidate {
  * marker, that is not the go and either names the item as whole words or states a decision (12 characters or more) that
  * occurs in this item only.
  */
+/** An item of fewer than 3 characters or a single word is too short to be found in a line by its words (`N` in `N-body`). */
+const shortItem = (key: string): boolean => key.length < 3 || !key.includes(" ");
+
 function maybeDecidedBy(
   candidates: readonly Candidate[],
   decided: readonly { text: string; open: boolean; go: boolean }[]
@@ -137,7 +234,9 @@ function maybeDecidedBy(
   for (const [at, line] of decided.entries()) {
     if (line.go || line.open || !userSigned(line.text)) continue;
     const hay = fold(line.text);
-    const named = candidates.flatMap((c, i) => (hasPhrase(hay, c.key) ? [i] : []));
+    const named = candidates.flatMap((c, i) =>
+      !shortItem(c.key) && hasPhrase(hay, c.key) ? [i] : []
+    );
     const head = fold(decisionOf(line.text));
     const holding =
       named.length === 0 && head.length >= 12
@@ -157,8 +256,17 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
   const conjectures = new Map(record.conjectures.map((c) => [c.id, c]));
   for (const card of round.cards) {
     if (card.kind === "verification") {
-      const progress = verifications.get(card.id);
-      if (!progress || progress.status === "done" || progress.status === "dropped") continue;
+      // a card the record has no entry for is a card nobody has started: what it asks of the user is listed all the same
+      const progress: VerificationProgress = verifications.get(card.id) ?? {
+        id: card.id,
+        status: "not started",
+        on: null,
+        design: null,
+        decided: [],
+        results: [],
+        deviations: [],
+      };
+      if (progress.status === "done" || progress.status === "dropped") continue;
       progress.decided.forEach((item, at) => {
         if (item.open)
           decisions.push({
@@ -202,11 +310,28 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
             : []
         ),
       ];
-      const lines = progress.decided.filter((d) => !d.go && !d.open);
       const noted = maybeDecidedBy(candidates, progress.decided);
+      // one line moves at most one item out: the longest of the items it corresponds to (ties: all of equal text). A line
+      // with a continuation is not read to its end, so it moves nothing and is shown as a note on the items it matches.
+      const hidden = new Set<number>();
+      progress.decided.forEach((d, at) => {
+        if (d.go || d.open) return;
+        const hits = candidates.flatMap((c, i) => (correspondsTo(d.text, c.text) ? [i] : []));
+        if (hits.length === 0) return;
+        if (d.continuation && d.continuation.length > 0) {
+          for (const i of hits) if (!noted.has(i)) noted.set(i, at);
+          return;
+        }
+        const longest = Math.max(
+          ...hits.map((i) => exactText((candidates[i] as Candidate).text).length)
+        );
+        for (const i of hits)
+          if (exactText((candidates[i] as Candidate).text).length === longest) hidden.add(i);
+      });
       candidates.forEach((c, i) => {
-        if (lines.some((d) => correspondsTo(d.text, c.text))) return;
+        if (hidden.has(i)) return;
         const maybe = noted.get(i);
+        const maybeLine = maybe === undefined ? undefined : progress.decided[maybe];
         decisions.push({
           type: "decision",
           group: 1,
@@ -218,17 +343,20 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
           ...(maybe === undefined
             ? {}
             : {
-                maybeDecided: progress.decided[maybe]?.text ?? "",
+                maybeDecided: maybeLine?.text ?? "",
                 maybeDecidedField: `progress.decided.${maybe}`,
+                ...(maybeLine?.continuation && maybeLine.continuation.length > 0
+                  ? { maybeDecidedContinued: true }
+                  : {}),
               }),
         });
       });
       if (
         card.cost === "costly" &&
         ["not started", "in progress", "waiting"].includes(progress.status) &&
-        !progress.decided.some((d) => d.go) &&
+        !progress.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) &&
         // an item the record already wrote as `go → open` is that very go, listed above as it was written
-        !progress.decided.some((d) => d.open && /^go\s*→/i.test(d.text))
+        !progress.decided.some((d) => d.open && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(d.text))
       )
         decisions.push({ type: "go", group: 1, verification: card.id });
       const goAt = progress.decided.findIndex((d) => d.go);
@@ -237,7 +365,7 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
         card.cost === "costly" &&
         ["not started", "in progress", "waiting"].includes(progress.status) &&
         goLine &&
-        goLooksRefused(goLine.text)
+        (goLooksRefused(goLine.text) || (goLine.continuation && goLine.continuation.length > 0))
       )
         decisions.push({
           type: "go_check",

@@ -180,5 +180,8 @@
 }
 
 .rs-count-maybe { font-weight: 500; opacity: 0.8; }
+.rs-count-unknown { opacity: 0.75; }
+.rs-continued { display: block; margin-top: 2px; padding-left: 10px; border-left: 2px solid var(--border, currentColor); }
+.rs-continued-line { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rs-waiting-maybe { display: block; font-size: var(--fs-xs); color: var(--text-faint); border-left: 2px solid var(--line); padding-left: 6px; margin-top: 2px; }
 .rs-waiting-source { font-size: var(--fs-xs); color: var(--text-faint); }

@@ -4034,7 +4034,21 @@
       "goText": "昂贵的 Verification 还没有 go",
       "goCheckText": "请核对：这一行记成了 go，但话里像是没同意：{{line}}",
       "maybeDecided": "记录里有一行可能已决定它：{{line}}",
+      "maybeCountOne": "另有 1 项列出，并标注记录里可能已决定它",
       "maybeCount": "另有 {{n}} 项列出，并标注记录里可能已决定它们",
+      "continued": "（这一行有续行，未解析）",
+      "continuedLines": "它后面的续行，不当作决定的一部分：",
+      "unknownShort": "不知道有什么在等你",
+      "unknown": "不知道有什么在等你：{{why}}。这不等于「没有等你处理的事」。",
+      "unknownWhy": {
+        "proposal": "这一轮的提案读不了（{{kind}}）",
+        "record": "进度记录读不了（{{kind}}）",
+        "truncated": "文件夹里的文件太多，列不全",
+        "no_round": "没有轮次文件",
+        "folder_problem": "这个提案的文件夹读不了",
+        "loading": "这一轮还没有读到",
+        "unread": "这个提案没有被读取"
+      },
       "source": {
         "for_user": "留给用户决定",
         "need": "未满足的 Need"
@@ -4061,6 +4075,7 @@
     },
     "problem": {
       "symbolic_link": "符号链接，没有跟随",
+      "changed_while_reading": "这个文件在读取时被替换了，再试一次",
       "not_regular_file": "不是普通文件，没有打开",
       "unreadable": "系统不让读",
       "too_large": "太大，没有读取",
@@ -4118,6 +4133,7 @@
     },
     "problemShort": {
       "symbolic_link": "符号链接",
+      "changed_while_reading": "读取时被替换",
       "not_regular_file": "不是文件",
       "unreadable": "读不了",
       "too_large": "太大",

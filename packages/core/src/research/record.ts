@@ -12,9 +12,12 @@
  * record, the layout example of `progress-format.md` and 25-odd odd variants, and compares every card and field. A change
  * to upstream's parsing shows up there as a red case, at the next sync of `sci-skills/`.
  *
- * Two readings are ours, taken from `progress-format.md`'s words on **Decided**: an item that carries `→ open` (also `->`, any case, text after it) is not yet
- * decided, and the go is the item `go — user, <date>…` (lower case `go`, then a dash and `user`): a decision whose words only
- * begin with "Go" is not the go. Nothing is written: this is a reader.
+ * Two readings are ours, taken from `progress-format.md`'s words on **Decided**: an item that carries an open marker
+ * (`→ open`, also `->`, `⇒`, `=`, `:` before the word, any case, text after it) is not yet decided, and the go is the item
+ * `go — user, <date>…` (lower case `go`, a dash, `user` and a date): a decision whose words only begin with "Go", or a
+ * `go — user` without a date, is not the go. The lines that follow a **Decided** item (indented continuation) are kept on
+ * the item as `continuation`, unparsed; upstream's `listField` drops them, and the items themselves are the same as its.
+ * Nothing is written: this is a reader.
  */
 import {
   CONJECTURE_STATUSES,
@@ -36,8 +39,9 @@ const SECTIONS = ["## Verifications", "## Conjectures", "## Log"] as const;
  * parenthesis (`→ open (asked 2026-11-21)`) or more text. A mark that is not recognised would read as "decided" and hide an
  * item from the user, so the reading is wide: `→ open-ended` is the only word that is not the marker.
  */
-const OPEN_ITEM = /(?:→|->)\s*open(?![\p{L}\p{N}_-])/iu;
-const GO_ITEM = /^go\s+—\s+user\b/;
+const OPEN_ITEM = /(?:→|->|⇒|=>|=|:|：)\s*open(?![\p{L}\p{N}_-])/iu;
+/** The go as upstream writes it: `go — user, <date>…`; a go without a date is a decision like any other. */
+const GO_ITEM = /^go\s+—\s+user,\s*\d{4}-\d{2}-\d{2}/;
 
 const normalize = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -62,6 +66,25 @@ function listField(body: readonly string[], label: string): string[] {
   for (const line of body.slice(start + 1)) {
     if (line.trim().startsWith("**")) break;
     if (line.trim().startsWith("- ")) items.push(line.trim().slice(2));
+  }
+  return items;
+}
+
+/**
+ * The items of **Decided** with the lines that follow each (upstream's `listField` drops them, and so do the other list
+ * fields here; this one keeps them apart so that the waiting list does not read a line whose end it has not seen).
+ * The items themselves are exactly `listField`'s.
+ */
+function decidedItems(body: readonly string[]): { text: string; continuation: string[] }[] {
+  const start = body.findIndex((line) => line.trim() === "**Decided**");
+  if (start === -1) return [];
+  const items: { text: string; continuation: string[] }[] = [];
+  for (const line of body.slice(start + 1)) {
+    const t = line.trim();
+    if (t.startsWith("**")) break;
+    if (t.startsWith("- ")) items.push({ text: t.slice(2), continuation: [] });
+    else if (t !== "" && items.length > 0)
+      (items[items.length - 1] as { continuation: string[] }).continuation.push(t);
   }
   return items;
 }
@@ -163,10 +186,11 @@ export function parseProgressRecord(text: string): ParsedRecord {
         status: c.status as VerificationStatus,
         on: field(c.body, "on"),
         design: field(c.body, "design"),
-        decided: listField(c.body, "Decided").map((text) => ({
+        decided: decidedItems(c.body).map(({ text, continuation }) => ({
           text,
           open: OPEN_ITEM.test(text),
           go: GO_ITEM.test(text),
+          ...(continuation.length > 0 ? { continuation } : {}),
         })),
         results: listField(c.body, "Results"),
         deviations: listField(c.body, "Deviations"),

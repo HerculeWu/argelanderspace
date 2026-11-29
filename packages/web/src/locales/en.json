@@ -4034,7 +4034,21 @@
       "goText": "this costly Verification has no go yet",
       "goCheckText": "The record has this as the go, but the words read as if the user did not agree: {{line}}",
       "maybeDecided": "A line of the record may have decided this one: {{line}}",
+      "maybeCountOne": "1 more listed with a note that the record may have decided it",
       "maybeCount": "{{n}} more listed with a note that the record may have decided them",
+      "continued": "(this line has a continuation, not read)",
+      "continuedLines": "The lines that follow it, not read as part of the decision:",
+      "unknownShort": "What waits on you is not known",
+      "unknown": "What waits on you is not known: {{why}}. This is not \"nothing is waiting\".",
+      "unknownWhy": {
+        "proposal": "the round's proposal cannot be taken ({{kind}})",
+        "record": "the progress record cannot be taken ({{kind}})",
+        "truncated": "the folder holds more files than can be listed",
+        "no_round": "there is no round file",
+        "folder_problem": "the proposal's folder cannot be read",
+        "loading": "the round has not been read yet",
+        "unread": "this proposal was not read"
+      },
       "source": {
         "for_user": "For the user to decide",
         "need": "Need not met"
@@ -4061,6 +4075,7 @@
     },
     "problem": {
       "symbolic_link": "A symbolic link, not followed",
+      "changed_while_reading": "This file was replaced while it was being read; try again",
       "not_regular_file": "Not a regular file, not opened",
       "unreadable": "The system refused to read it",
       "too_large": "Too large, not read",
@@ -4118,6 +4133,7 @@
     },
     "problemShort": {
       "symbolic_link": "symbolic link",
+      "changed_while_reading": "changed while reading",
       "not_regular_file": "not a file",
       "unreadable": "unreadable",
       "too_large": "too large",
