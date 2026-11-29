@@ -86,7 +86,7 @@ describe("GET /api/research/proposals", () => {
       latest: 2,
       standing: { state: "judged", judged: 0, total: 5 },
       // V1's two open items and its go, then C1 (a benchmark that V1 stands on), then C2
-      waiting: 5,
+      waiting: 6,
       table: { state: "present" },
     });
     expect(by["not-yet"]).toMatchObject({ standing: { state: "no_record" } });
@@ -157,6 +157,14 @@ describe("GET /api/research/proposals/:name/rounds/:n", () => {
         text: "whether to keep the shift after removal or drop it → open",
       },
       { type: "go", group: 1, verification: "V1" },
+      {
+        type: "decision",
+        group: 1,
+        verification: "V3",
+        text: "the V2 profile",
+        source: "need",
+        waitingOn: ["V2"],
+      },
       { type: "judgement", group: 2, conjecture: "C1" },
       { type: "judgement", group: 3, conjecture: "C2" },
     ]);
@@ -480,8 +488,8 @@ describe("GET /api/research/file", () => {
     writeFileSync(
       join(root, "proposals/leak/round-1.progress.md"),
       SAMPLE.RECORD_1.replace("# Progress · tail-widths", "# Progress · leak").replace(
-        "## Log\n",
-        `## Log\n\n- 2026-11-01 · see ${paths.map((p) => `\`${p}\``).join(" and ")}.\n`
+        "**Results**\n",
+        `**Results**\n- see ${paths.map((p) => `\`${p}\``).join(" and ")}.\n`
       )
     );
   };
@@ -507,6 +515,30 @@ describe("GET /api/research/file", () => {
       ok: false,
       problem: { kind: "not_regular_file" },
     });
+  });
+
+  test("a path written in the Log, a card's text, design or the user's words is shown as text and is not opened", async () => {
+    mkdirSync(join(root, "proposals/leak"), { recursive: true });
+    writeFileSync(
+      join(root, "proposals/leak/round-1.json"),
+      JSON.stringify({
+        ...SAMPLE.ROUND_1,
+        name: "leak",
+        goal: { ...SAMPLE.ROUND_1.goal, question: "see `notes-in-goal.md`" },
+      })
+    );
+    writeFileSync(
+      join(root, "proposals/leak/round-1.progress.md"),
+      SAMPLE.RECORD_1.replace("# Progress · tail-widths", "# Progress · leak")
+        .replace("**Results**\n", "**Results**\n- `analysis/out/v2_profile_t1.csv`\n")
+        .replace("## Log\n", "## Log\n\n- 2026-11-02 · looked at `in-log.md`.\n")
+        .replace('"C1 holds, the setup is sound."', '"C1 holds, `in-user.md`"')
+    );
+    for (const name of ["in-log.md", "in-user.md", "notes-in-goal.md"])
+      writeFileSync(join(root, name), "x");
+    expect((await file("analysis/out/v2_profile_t1.csv", "leak/1")).status).toBe(200);
+    for (const name of ["in-log.md", "in-user.md", "notes-in-goal.md"])
+      expect((await file(name, "leak/1")).status).toBe(403);
   });
 
   test("a Project file no pointer of the named round names is refused: .env, .git, .scratch, any dot name, any other file", async () => {

@@ -280,10 +280,7 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
         libraryJson: join(argumentLibraryDir(deps.dataDir), LIBRARY_FILE),
       });
       if (read.ok)
-        pointed = pointerPaths(
-          read.proposal.state === "ok" ? read.proposal.value : null,
-          read.record.state === "ok" ? read.record.value : null
-        );
+        pointed = pointerPaths(read.record.state === "ok" ? read.record.value : null);
     }
     const read = readProjectText(deps.projectRoot, c.req.query("path") ?? "", {
       forbidden: [deps.dataDir],

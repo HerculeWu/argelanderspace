@@ -4,7 +4,7 @@
  * general file reader. What may be opened is a whitelist:
  *
  * (a) a regular file inside `proposals/` (`table.md`, a proposal's notes), or
- * (b) a path that the proposal or progress record of the round the caller names POINTS AT, as the caller re-read it
+ * (b) a path that the progress record of the round the caller names POINTS AT, in a field the page shows with a button (`pointerPaths`), as the caller re-read it
  *     (`pointed`: the route builds it from `pointerPaths`; a path not in it is refused).
  *
  * On top of the whitelist, always refused: a path that after every link is followed (`realpath`, and by device+inode of its

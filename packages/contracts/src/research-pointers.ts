@@ -1,5 +1,5 @@
 /**
- * The project paths a proposal or its progress record points at (sci-skills-alignment ticket 12). A pointer is a token in
+ * The project paths a progress record points at (sci-skills-alignment ticket 12). A pointer is a token in
  * backticks that looks like a path (`sims/r1-v1-t1/status.json`): the page offers to open it, and the server opens a file
  * outside `proposals/` ONLY when a round it re-reads names it this way. One definition, so what the page offers and what the
  * server accepts cannot differ. Pure.
@@ -51,28 +51,28 @@ const stringsOf = (value: unknown, depth = 0): string[] => {
   return Object.values(value).flatMap((v) => stringsOf(v, depth + 1));
 };
 
-/** Every path the round's cards and goal and the record's fields and Log name. */
-export function pointerPaths(
-  round: ProposalRound | null | undefined,
-  record: ProgressRecord | null | undefined
-): Set<string> {
+/**
+ * The texts of a Verification's record entry that the page shows with its project paths as buttons: **on**, every **Decided**
+ * line, **Results**, **Deviations**. The page's `VerificationProgressBlock` and the server's whitelist both go by this
+ * list, so a path the page offers is exactly a path the server opens; a path in any other text (the Log, **design**, a card's
+ * own words) is shown as text and is not opened.
+ */
+export const verificationPointerTexts = (v: {
+  on: string | null;
+  decided: readonly { text: string }[];
+  results: readonly string[];
+  deviations: readonly string[];
+}): string[] => [v.on ?? "", ...v.decided.map((d) => d.text), ...v.results, ...v.deviations];
+
+/** The same for a Conjecture's record entry: its **Result**. */
+export const conjecturePointerTexts = (c: { result: string | null }): string[] => [c.result ?? ""];
+
+/** Every path the page offers to open for this record: the fields above, nothing else. */
+export function pointerPaths(record: ProgressRecord | null | undefined): Set<string> {
   const texts: string[] = [];
-  if (round) {
-    texts.push(...stringsOf(round.goal));
-    for (const card of round.cards) texts.push(...stringsOf(card));
-  }
   if (record) {
-    for (const v of record.verifications)
-      texts.push(
-        v.on ?? "",
-        v.design ?? "",
-        ...v.decided.map((d) => d.text),
-        ...v.results,
-        ...v.deviations
-      );
-    for (const c of record.conjectures)
-      texts.push(c.result ?? "", c.user ?? "", c.fromRound?.text ?? "");
-    texts.push(...record.log);
+    for (const v of record.verifications) texts.push(...verificationPointerTexts(v));
+    for (const c of record.conjectures) texts.push(...conjecturePointerTexts(c));
   }
   return new Set(texts.flatMap(pathsIn).filter((p) => p !== ""));
 }
