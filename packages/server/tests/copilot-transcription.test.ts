@@ -430,7 +430,8 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Its fix round (the argument prompt sentence names read_legacy): +34 B. Measured 84030.
   // tickets 08 and 05 merged (+2029 + 347 tokens; final footprint 87581 B)
   // Sci-skills-alignment ticket 12 added the proposal tool (description, parameter schema) and `research` to the switch_view enum: +1740 B. Measured 89321 (baseline 87581; ticket 06 adds its own delta in parallel).
-  expect(footprint).toBeLessThan(89_321 + 300);
+  // Its second review: the page.research sentence in the base instruction and the `list` / `from` parameters (paging) of the tool: +696 B. Measured 90017; the ticket's total delta over the 87581 baseline is +2436 B.
+  expect(footprint).toBeLessThan(90_017 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 

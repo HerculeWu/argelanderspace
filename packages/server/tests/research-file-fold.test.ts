@@ -46,8 +46,8 @@ beforeEach(() => {
   writeFileSync(
     join(root, "proposals/leak/round-1.progress.md"),
     SAMPLE.RECORD_1.replace("# Progress · tail-widths", "# Progress · leak").replace(
-      "## Log\n",
-      "## Log\n\n- 2026-11-01 · see `Data/workbench.json`.\n"
+      "**Results**\n",
+      "**Results**\n- see `Data/workbench.json`.\n"
     )
   );
   writeFileSync(join(root, "data/workbench.json"), '{"token":"secret"}');

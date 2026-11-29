@@ -12,9 +12,9 @@ import {
 import { libraryPaths } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
+import { fitProposalAnswer } from "../src/copilot-proposal-tool.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
-import { fitProposalAnswer } from "../src/copilot-proposal-tool.js";
 import { clip, proposalList, proposalRead, takeEnd } from "../src/research-operations.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { SAMPLE, writeSampleProject } from "./research-fixture.js";

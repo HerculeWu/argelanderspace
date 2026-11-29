@@ -648,7 +648,8 @@ test("a reading larger than the room left is read in parts by the tool, never re
   // 56 000 held until sci-skills-alignment tickets 08 and 05 were merged: together they add 4159 B to the instruction
   // and tool schemas (+2376 tokens at 4/7), which left no room for one whole part. Shifted by the same amount.
   // + 994 for sci-skills-alignment ticket 12 (the proposal tool, footprint 87581 -> 89321 B, +1740 B x 4/7; ticket 06 adds its own delta in parallel): 58376 -> 59370
-  model.contextWindow = 59_370;
+  // second review of ticket 12: + 398 (footprint 89321 -> 90017 B; total delta over baseline 87581 B +2436 B x 4/7 = +1392): 59370 -> 59768
+  model.contextWindow = 59_768;
   model.maxTokens = 1024;
   try {
     script = [() => read(), () => ({ text: "x" })];
