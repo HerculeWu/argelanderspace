@@ -559,7 +559,7 @@ export function ArgumentGraphMode({
 
   return (
     <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-graph-view" data-ui-key={workId} data-phase={state.phase} data-format={showLegacy ? "legacy" : "shared"}>
-      <div className="explore-header" data-ui="argument-graph-header">
+      <div className="explore-header ag-header" data-ui="argument-graph-header">
         <ActionButton unstyled mode="icon" iconSize="small" iconName="arrow-left" className="btn icon ghost" data-ui="argument-return-to-library" label={t("argument.view.back")} tooltip={t("argument.view.backTooltip")} onClick={exit} />
         <div className="explore-context">
           <div className="explore-eyebrow">

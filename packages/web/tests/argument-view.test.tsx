@@ -562,9 +562,15 @@ describe("the page the Copilot sees", () => {
     await waitFor(() => expect(pages[pages.length - 1]).toMatchObject({ phase: "ready", fingerprint: FP, selectedId: null, partial: false, counts: { arguments: 6, figures: 2, edges: 7 } }));
     select(container, "m-sim");
     await waitFor(() => expect(pages[pages.length - 1]?.selectedId).toBe("m-sim"));
-    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { fingerprint: FP3 }) });
+    const changed = sharedFile();
+    changed.arguments.find((a) => a.id === "m-sim")!.claim = "The claim an agent wrote in the meantime.";
+    srv.read = () => ({ status: 200, body: readOf(changed, { fingerprint: FP3 }) });
+    expect(within(container).queryByText("The claim an agent wrote in the meantime.")).toBeNull();
     act(() => argumentChanged(null));
     await waitFor(() => expect(pages[pages.length - 1]?.fingerprint).toBe(FP3));
-    expect(within(container).queryByText("zzz")).toBeNull();
+    // the selected card's panel shows the new text, the old text is gone, and the selection is kept
+    await waitFor(() => expect(within(container).queryByText("The claim an agent wrote in the meantime.")).not.toBeNull());
+    expect(within(container).queryByText("Claim of N-body runs follow the cluster")).toBeNull();
+    expect(pages[pages.length - 1]?.selectedId).toBe("m-sim");
   });
 });

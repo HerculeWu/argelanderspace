@@ -1056,6 +1056,12 @@ svg.ui-icon.ui-icon { width: var(--ui-icon-side) !important; height: var(--ui-ic
 .ag-header-actions { gap: 8px; }
 .ag-header-actions .history-count { margin-right: 4px; }
 .ag-header-actions .btn { gap: 5px; white-space: nowrap; }
+.ag-header { height: auto; min-height: 60px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+.ag-header .explore-eyebrow > span { white-space: nowrap; }
+@media (max-width: 860px) {
+  .ag-header .explore-context { flex: 1 1 calc(100% - 60px); min-width: 0; }
+  .ag-header .ag-header-actions { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; }
+}
 .ag-chip-anchor { position: relative; flex: none; }
 .ag-refresh-failed { flex: none; padding: 6px 16px; border-bottom: 1px solid var(--border-soft); }
 .ag-audit-chip { white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 13px; font-size: 11px; border: 1px solid var(--border-soft); }
