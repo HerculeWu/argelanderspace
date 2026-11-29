@@ -364,6 +364,58 @@ test.each(["missing-context", "bad-objects", "bad-envelope", "wrong-reference"])
   }
 );
 
+test.each(["old", "current"])(
+  "a conversation whose page was an argument graph page of the %s format reloads",
+  async (format) => {
+    const snapshot = await create();
+    const work = { id: "doi:10.1/old", title: "W" };
+    const base = page();
+    const argument =
+      format === "old"
+        ? {
+            work,
+            phase: "ready",
+            rev: 4,
+            counts: { arguments: 1, edges: 0 },
+            partial: false,
+            selectedId: null,
+          }
+        : buildArgumentPage({
+            workId: work.id,
+            title: work.title,
+            phase: "legacy",
+            graph: null,
+            fingerprint: null,
+            selectedId: null,
+          });
+    const context = {
+      ...base,
+      view: "library",
+      status: "complete",
+      plan: null,
+      library: null,
+      argument,
+    } as unknown as PageContext;
+    expect((await send(snapshot.conversation.id, context)).status).toBe(202);
+    await settled(snapshot.conversation.id);
+    await host.close();
+    const path = historyPath(snapshot);
+    const bytes = readFileSync(path, "utf8");
+    const reference = bytes
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((entry) => entry.type === "custom" && entry.customType === "argelander.context.v1");
+    // What the page recorded: the old page's own rev (as an earlier version wrote it), a current page's 0.
+    expect(reference.data.context.objects).toEqual([
+      { id: work.id, rev: format === "old" ? 4 : 0 },
+    ]);
+    buildApp();
+    expect((await request(`/conversations/${snapshot.conversation.id}`)).status).toBe(200);
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+  }
+);
+
 test("closing during auth capture blocks provider admission", async () => {
   const snapshot = await create();
   const original = settings.captureConversation.bind(settings);

@@ -217,6 +217,20 @@ describe("PageContext", () => {
       { id: "doi:10.1/x", rev: 0 },
     ]);
   });
+  it("gives an old-format page its own recorded rev back (a saved conversation reloads byte for byte)", () => {
+    const old = {
+      work: { id: "doi:10.1/x", title: "W" },
+      phase: "ready",
+      rev: 7,
+      counts: { arguments: 1, edges: 0 },
+      partial: false,
+      selectedId: null,
+    };
+    expect(copilotContextObjects({ argument: old })).toEqual([{ id: "doi:10.1/x", rev: 7 }]);
+    expect(copilotContextObjects({ argument: { ...old, rev: null } })).toEqual([
+      { id: "doi:10.1/x", rev: 0 },
+    ]);
+  });
   it("still reads an old-format page back (saved conversations), and tells it from a current one", () => {
     const old = {
       work: { id: "doi:10.1/x", title: "W" },
