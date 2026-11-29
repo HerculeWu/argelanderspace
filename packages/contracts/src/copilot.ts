@@ -198,7 +198,11 @@ export const SkillLaunchObjectSchema = z
       .max(200)
       // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
       .regex(/^[^\u0000-\u001f\u007f]+$/),
-    label: z.string().max(SKILL_LAUNCH_LABEL_MAX).optional(),
+    // counted in code points, the unit the page truncates in (a title with characters outside the BMP is not refused for its length)
+    label: z
+      .string()
+      .refine((label) => [...label].length <= SKILL_LAUNCH_LABEL_MAX)
+      .optional(),
   })
   .strict();
 export type SkillLaunchObject = z.infer<typeof SkillLaunchObjectSchema>;
@@ -219,7 +223,7 @@ export const CopilotMessageRequestSchema = z
       .refine((text) => !!text.trim()),
     viewId: CopilotIdSchema,
     contextRevision: z.number().int().nonnegative(),
-    /** Starts a research skill with this message (a new conversation's first message only; the host checks). */
+    /** Starts a research skill with this message: a new conversation's first message only (the host refuses it on a conversation that has messages, `launch_not_first`, and while it runs, `busy`). */
     launch: SkillLaunchRequestSchema.optional(),
   })
   .strict();
@@ -955,6 +959,8 @@ export const SkillLaunchEnvelopeSchema = z
     objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
     note: z.string().max(4000),
     adaptation: z.string().max(20_000),
+    /** The skill's folder on this machine: the skill text's relative paths resolve against it (a local path, given to the model; never shown in the panel's mark). */
+    skillFolder: z.string().max(4096).optional(),
     skillText: z.string().max(400_000),
     glossary: z.string().max(400_000).nullable(),
   })
@@ -1109,7 +1115,7 @@ export interface ResearchSkillEntry {
   name: string;
   /** The skill's own one-line description (upstream's front matter, English). */
   description: string;
-  /** Only the user starts it: the model is not told it exists and cannot load it in another conversation. */
+  /** Only the user starts it: the base prompt and the skill list do not name it, and `read` refuses its SKILL.md in a conversation that did not start it (a guardrail, not a wall; docs/research.md). */
   userOnly: boolean;
   /** Bytes of the text a start puts into the conversation (the skill, the vocabulary and the adaptation); 0 when unavailable. */
   bytes: number;

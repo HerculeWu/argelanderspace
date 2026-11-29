@@ -105,7 +105,10 @@ export interface FileToolsContext extends Pick<ToolHostContext, "admitting" | "t
    * Whether a `read` of this target is refused, and in what words (sci-skills-alignment ticket 11: the SKILL.md of a research
    * skill that only the user starts, in a conversation that did not start it). Absent: nothing is refused.
    */
-  readRefusal?: (target: { absolute: string; real: string | null }) => string | null;
+  readRefusal?: (
+    target: { absolute: string; real: string | null },
+    platform: NodeJS.Platform
+  ) => string | null | Promise<string | null>;
   /** A call began to run / ended: the host shows a running call with its start time. */
   lifecycle?: {
     started(toolCallId: string, startedAt: string): void;
@@ -1031,7 +1034,10 @@ export function createFileTools(context: FileToolsContext): {
         }
         if (kind === "read" && context.readRefusal && context.permission() !== "off") {
           const raw = str(params.path);
-          const refusal = context.readRefusal(await resolveTarget(raw, context.cwd, platform));
+          const refusal = await context.readRefusal(
+            await resolveTarget(raw, context.cwd, platform),
+            platform
+          );
           if (refusal) return refuse(toolName, toolCallId, "rejected", base, refusal);
         }
         const g = await gate(toolName, toolCallId, base, null, () => {

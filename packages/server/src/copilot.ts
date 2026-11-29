@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -53,6 +53,7 @@ import {
   readingKey,
   type SkillLaunchEnvelope,
   type SkillLaunchRequest,
+  type SkillUnavailableReason,
   STEER_QUEUE_TYPE,
   type SubsessionStatus,
   type SubsessionSummary,
@@ -202,11 +203,15 @@ export class CopilotError extends Error {
       /** A manual compaction whose summary could not be made: the conversation and its history are unchanged. */
       | "compaction_failed"
       /** A manual compaction of a conversation that has nothing to summarize yet. */
-      | "too_short",
+      | "too_short"
+      /** A research skill that cannot start (`reason`, the entry's own word): the request was refused before anything was written. */
+      | "skill_unavailable"
+      /** A research skill start sent to a conversation that already has messages: a start is only ever a new conversation's first message. */
+      | "launch_not_first",
     /** With `capacity`: the request did not fit, and the compaction that was tried to make room did not finish. */
     readonly compactionFailed = false,
-    /** With `capabilities` for a research skill that cannot start (the file tools are off, the copy is altered, ...): the entry's own reason word; nothing was written. */
-    readonly reason?: string
+    /** With `skill_unavailable`: why the skill cannot start (the file tools are off, the copy is altered, ...), the entry's own word; nothing was written. */
+    readonly reason?: SkillUnavailableReason
   ) {
     super(code);
   }
@@ -1009,6 +1014,27 @@ export class CopilotHost {
     });
     return this.snapshot(id);
   }
+  /**
+   * Removes a conversation that has no message and never ran: the empty one a refused research-skill start left behind.
+   * Anything else (a message, a run) is refused as `busy` and kept: a conversation with history is never removed here.
+   */
+  async discardEmpty(id: string): Promise<void> {
+    const loaded = await this.get(id);
+    await loaded.lock.run(async () => {
+      if (
+        loaded.record.run !== null ||
+        loaded.manager.getEntries().some((entry) => entry.type === "message")
+      )
+        throw new CopilotError("busy");
+      try {
+        rmSync(join(this.recordsDir, `${id}.json`), { force: true });
+        rmSync(this.history(loaded.record), { force: true });
+      } catch {
+        throw new CopilotError("storage");
+      }
+      this.loaded.delete(id);
+    });
+  }
   private async get(id: string): Promise<Loaded> {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new CopilotError("not_found");
     this.guard();
@@ -1531,9 +1557,16 @@ export class CopilotHost {
         // While the context is compacted by hand nothing is sent: the summary is made from the history as it is now.
         if (loaded.compaction && !loaded.run) throw new CopilotError("busy");
         // A research skill starts a run of its own: it is not steering (a message that arrives while the run works is the
-        // user adding to the task, and carries no skill text).
+        // user adding to the task, and carries no skill text), and it is only ever the first message of a new
+        // conversation (a second skill, or a skill after a conversation, is a new conversation too).
         if (request.launch && (isLive(status) || status === "stopping"))
           throw new CopilotError("busy");
+        if (
+          request.launch &&
+          (loaded.record.run !== null ||
+            loaded.manager.getEntries().some((entry) => entry.type === "message"))
+        )
+          throw new CopilotError("launch_not_first");
 
         // A skill that cannot start is refused here, before anything is written, with the entry's own reason.
         const launch = request.launch ? this.prepareLaunch(request.launch) : undefined;
@@ -1561,7 +1594,7 @@ export class CopilotHost {
     const built = buildLaunch(this.researchSkillsDir, permission, request.skill, request.objects);
     if ("launch" in built) return built.launch;
     if (built.refused === "unknown_skill") throw new CopilotError("invalid_input");
-    throw new CopilotError("capabilities", false, built.reason);
+    throw new CopilotError("skill_unavailable", false, built.reason);
   }
   /** Explicit continue after Stop, a failure or a restart. Never automatic, never replays a write. */
   async resume(
@@ -3783,6 +3816,8 @@ const COPILOT_RUN_ERROR_CODES = allOf<CopilotRunErrorCode>()([
   "unreadable",
   "compaction_failed",
   "too_short",
+  "skill_unavailable",
+  "launch_not_first",
   "provider_capacity",
   "rate_limit",
   "transient",

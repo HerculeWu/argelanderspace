@@ -96,7 +96,7 @@ import {
   type SciScriptName,
   sciCommandEffect,
 } from "@argelanderspace/contracts";
-import { ARGUMENT_LIBRARY_DIR } from "@argelanderspace/core";
+import { ARGUMENT_LIBRARY_DIR, readRegularFile } from "@argelanderspace/core";
 import {
   type ExternalObserver,
   type ExternalScriptStatus,
@@ -766,40 +766,93 @@ function plan(spec: CommandSpec, args: readonly string[], areas: Areas): Plan | 
 
 // ---------------------------------------------------------------- the pinned files
 
+/** One file of the bundled copy that is not what `PINNED.json` records, and in which way. */
+export interface PinnedFileProblem {
+  file: string;
+  /** `unreadable`: a system error other than "absent" (an errno-style `detail`); `too_big`: over the size limit asked for. */
+  kind: "not_listed" | "missing" | "differs" | "unreadable" | "too_big";
+  detail?: string;
+}
+
+/**
+ * The files of `files` (relative to the bundled copy) with their bytes and what is not as `PINNED.json` records; or why the
+ * record cannot be read (`code` is the errno-style class of a system error, absent when the record is simply not there or
+ * not JSON). The bytes are the ones that were compared: one read, so a caller that uses them is not racing a second one.
+ * Only regular files are read (a pipe swapped in for a file is refused, never waited on) and, with `maxBytes`, none
+ * larger. `PINNED.json` sits in the same folder as the files it checks: this finds a copy that was edited or damaged,
+ * not one whose record was rewritten with it (an integrity check against accident, not a security boundary).
+ */
+export function readPinned(
+  root: string,
+  files: readonly string[],
+  maxBytes?: number
+):
+  | { unreadable: string; code?: string }
+  | { problems: PinnedFileProblem[]; bytes: Map<string, Buffer> } {
+  let record: { files?: { path: string; sha256: string; bytes: number }[] };
+  try {
+    const raw = readRegularFile(join(root, "PINNED.json"), 4 * 1024 * 1024);
+    if (raw === null) throw Object.assign(new Error("absent"), { code: "ENOENT" });
+    record = JSON.parse(raw.toString("utf8"));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return {
+      unreadable: "PINNED.json of the bundled research skills is missing or not readable",
+      ...(typeof code === "string" && code !== "ENOENT" ? { code } : {}),
+    };
+  }
+  if (!Array.isArray(record.files)) return { unreadable: "PINNED.json lists no files" };
+  const listed = new Map(record.files.map((entry) => [entry.path, entry]));
+  const problems: PinnedFileProblem[] = [];
+  const bytes = new Map<string, Buffer>();
+  for (const file of files) {
+    const entry = listed.get(file);
+    if (!entry) {
+      problems.push({ file, kind: "not_listed" });
+      continue;
+    }
+    let content: Buffer | null;
+    try {
+      content = readRegularFile(join(root, file), maxBytes);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "EIO";
+      problems.push({ file, kind: code === "ETOOBIG" ? "too_big" : "unreadable", detail: code });
+      continue;
+    }
+    if (content === null) {
+      problems.push({ file, kind: "missing" });
+      continue;
+    }
+    if (
+      content.length !== entry.bytes ||
+      createHash("sha256").update(content).digest("hex") !== entry.sha256
+    ) {
+      problems.push({ file, kind: "differs" });
+      continue;
+    }
+    bytes.set(file, content);
+  }
+  return { problems, bytes };
+}
+
 /** The files of `files` (relative to the bundled copy) that are not what `PINNED.json` records; or why it cannot be told. */
 export function pinnedProblems(
   root: string,
   files: readonly string[]
 ): { problems: string[] } | { unreadable: string } {
-  let record: { files?: { path: string; sha256: string; bytes: number }[] };
-  try {
-    record = JSON.parse(readFileSync(join(root, "PINNED.json"), "utf8"));
-  } catch {
-    return { unreadable: "PINNED.json of the bundled research skills is missing or not readable" };
-  }
-  if (!Array.isArray(record.files)) return { unreadable: "PINNED.json lists no files" };
-  const listed = new Map(record.files.map((entry) => [entry.path, entry]));
-  const problems: string[] = [];
-  for (const file of files) {
-    const entry = listed.get(file);
-    if (!entry) {
-      problems.push(`${file}: not in PINNED.json`);
-      continue;
-    }
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(join(root, file));
-    } catch {
-      problems.push(`${file}: missing`);
-      continue;
-    }
-    if (
-      bytes.length !== entry.bytes ||
-      createHash("sha256").update(bytes).digest("hex") !== entry.sha256
-    )
-      problems.push(`${file}: differs from the pinned copy`);
-  }
-  return { problems };
+  const read = readPinned(root, files);
+  if ("unreadable" in read) return { unreadable: read.unreadable };
+  return {
+    problems: read.problems.map((problem) =>
+      problem.kind === "not_listed"
+        ? `${problem.file}: not in PINNED.json`
+        : problem.kind === "missing"
+          ? `${problem.file}: missing`
+          : problem.kind === "differs"
+            ? `${problem.file}: differs from the pinned copy`
+            : `${problem.file}: cannot be read (${problem.detail ?? problem.kind})`
+    ),
+  };
 }
 
 // ---------------------------------------------------------------- the child

@@ -14,7 +14,6 @@
  * method, sci-skills-alignment ticket 02). They are listed apart in the prompt.
  */
 
-import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type LoadSkillsResult,
@@ -22,7 +21,11 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { PDF_TRANSCRIPTION_INSTRUCTION } from "./copilot-transcription-instruction.js";
-import { isUserOnlySkill, RESEARCH_GLOSSARY_FILE } from "./research-launch.js";
+import {
+  isUserOnlySkill,
+  RESEARCH_GLOSSARY_FILE,
+  readResearchGlossary,
+} from "./research-launch.js";
 
 /**
  * The Copilot's skills from the folder that ships with the application: every bundled skill, nothing from any other
@@ -57,27 +60,18 @@ export function loadResearchSkills(root: string | null | undefined): LoadSkillsR
 
 export { RESEARCH_GLOSSARY_FILE };
 
-/** The most bytes of the vocabulary taken; the pinned file is a few kilobytes. */
-const GLOSSARY_MAX_BYTES = 200 * 1024;
-
 /**
  * The research method's vocabulary (`sci-skills/GLOSSARY.md` of the pinned copy, `root` being its folder) as a block of
- * text to put into a context, or null when the copy or the file is not there or cannot be read. The text is the file
- * as shipped, never edited; the block says where it comes from. A sub-session starts with it (sci-skills-alignment
- * ticket 10, spec Q17); a conversation that starts a research skill gets it through this same function.
+ * text to put into a context, or null when the copy or the file is not there, cannot be read, or is not what
+ * `PINNED.json` records. The text is the file as shipped, never edited (not even trimmed); the block says where it comes
+ * from. A sub-session starts with it (sci-skills-alignment ticket 10, spec Q17); a conversation that starts a research
+ * skill reads it with the same function, `readResearchGlossary`, under the same size limit.
  */
 export function researchGlossaryBlock(root: string | null | undefined): string | null {
   if (!root) return null;
-  try {
-    const file = join(root, RESEARCH_GLOSSARY_FILE);
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > GLOSSARY_MAX_BYTES) return null;
-    const text = readFileSync(file, "utf8").trim();
-    if (!text) return null;
-    return `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${text}\n</research_glossary>`;
-  } catch {
-    return null;
-  }
+  const read = readResearchGlossary(root);
+  if ("problem" in read || !read.text.trim()) return null;
+  return `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${read.text}\n</research_glossary>`;
 }
 
 const escapeXml = (text: string) =>

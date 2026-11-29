@@ -3,19 +3,22 @@
  * the text a start carries, and the `read` guard. The copy is the repository's pinned one (read only) or a temporary
  * copy of it that a test edits.
  */
-import { readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
 import { createFileTools } from "../src/copilot-file-tools.js";
 import { loadResearchSkills } from "../src/copilot-resources.js";
 import {
   buildLaunch,
-  frontMatterDisablesModel,
+  GLOSSARY_MAX_BYTES,
   launchedSkillsOf,
   listResearchSkills,
   RESEARCH_ADAPTATION,
   RESEARCH_SKILL_TABLE,
   RESEARCH_TABLE_COMMIT,
+  readResearchGlossary,
+  skillFolderOf,
   userOnlySkillReadRefusal,
 } from "../src/research-launch.js";
 import { copyOfSciSkills, editCopy, REPO_SCI_SKILLS } from "./sci-fixture.js";
@@ -45,14 +48,15 @@ test("the table is bound to the pinned commit and names exactly the skills of th
 });
 
 test("every skill the copy itself marks user-only is user-only in the table; the two upstream has not marked yet are too", () => {
-  const marked = onDisk().filter((name) =>
-    frontMatterDisablesModel(
-      readFileSync(join(REPO_SCI_SKILLS, "skills", name, "SKILL.md"), "utf8")
-    )
-  );
+  // the front matter is read by the parser Pi loads a skill with, not by a second one of ours
+  const marked = loadSkillsFromDir({ dir: join(REPO_SCI_SKILLS, "skills"), source: "research" })
+    .skills.filter((skill) => skill.disableModelInvocation)
+    .map((skill) => skill.name);
   expect(marked.length).toBeGreaterThan(0);
   for (const name of marked) expect(RESEARCH_SKILL_TABLE[name]?.userOnly, name).toBe(true);
-  // the user's decision (spec Q18, "upstream changes needed" 2): the table, not the front matter, is the source
+  // The workbench's table, not the front matter, is the source here. Its basis is the prototype the user reviewed (the
+  // grouping in the skill menu); the spec's own text says upstream changes and the workbench does not patch, so this
+  // difference is for the user to confirm (ticket 11, comments 2026-11-30).
   expect(RESEARCH_SKILL_TABLE["research-proposal"]?.userOnly).toBe(true);
   expect(RESEARCH_SKILL_TABLE["implement-proposal"]?.userOnly).toBe(true);
   expect(
@@ -98,7 +102,9 @@ test("a start carries the skill text and the vocabulary as shipped, byte for byt
   expect(launch.skillText).toBe(
     readFileSync(join(REPO_SCI_SKILLS, "skills/read-a-paper/SKILL.md"), "utf8")
   );
-  expect(launch.glossary).toBe(readFileSync(join(REPO_SCI_SKILLS, "GLOSSARY.md"), "utf8").trim());
+  // byte for byte: nothing trimmed
+  expect(launch.glossary).toBe(readFileSync(join(REPO_SCI_SKILLS, "GLOSSARY.md"), "utf8"));
+  expect(launch.skillFolder).toBe(skillFolderOf(REPO_SCI_SKILLS, "read-a-paper"));
   expect(launch.commit).toBe(RESEARCH_TABLE_COMMIT);
   expect(launch.adaptation).toBe(RESEARCH_ADAPTATION);
   // the adaptation says how each thing is done here
@@ -188,20 +194,20 @@ test("the history names the skills a conversation started, and only those", () =
 });
 
 const target = (path: string) => ({ absolute: path, real: path });
-test("reading the SKILL.md of a user-only skill is refused unless this conversation started it; other files and skills are not", () => {
+test("reading the SKILL.md of a user-only skill is refused unless this conversation started it; other files and skills are not", async () => {
   const skill = (name: string) => join(REPO_SCI_SKILLS, "skills", name, "SKILL.md");
   const none = () => new Set<string>();
-  const refusal = userOnlySkillReadRefusal(
+  const refusal = await userOnlySkillReadRefusal(
     REPO_SCI_SKILLS,
     target(skill("build-paper-argument")),
     none
   );
   expect(refusal).toContain("only the user starts");
   expect(
-    userOnlySkillReadRefusal(REPO_SCI_SKILLS, target(skill("research-proposal")), none)
+    await userOnlySkillReadRefusal(REPO_SCI_SKILLS, target(skill("research-proposal")), none)
   ).not.toBeNull();
   expect(
-    userOnlySkillReadRefusal(
+    await userOnlySkillReadRefusal(
       REPO_SCI_SKILLS,
       target(skill("build-paper-argument")),
       () => new Set(["build-paper-argument"])
@@ -209,23 +215,25 @@ test("reading the SKILL.md of a user-only skill is refused unless this conversat
   ).toBeNull();
   // started another skill: still refused for this one
   expect(
-    userOnlySkillReadRefusal(
+    await userOnlySkillReadRefusal(
       REPO_SCI_SKILLS,
       target(skill("write-paper")),
       () => new Set(["read-a-paper"])
     )
   ).not.toBeNull();
   // the model-invocable skills, the shared schema inside a user-only skill's folder, references, other places
-  expect(userOnlySkillReadRefusal(REPO_SCI_SKILLS, target(skill("read-a-paper")), none)).toBeNull();
   expect(
-    userOnlySkillReadRefusal(
+    await userOnlySkillReadRefusal(REPO_SCI_SKILLS, target(skill("read-a-paper")), none)
+  ).toBeNull();
+  expect(
+    await userOnlySkillReadRefusal(
       REPO_SCI_SKILLS,
       target(join(REPO_SCI_SKILLS, "skills/build-paper-argument/schema/argument.schema.json")),
       none
     )
   ).toBeNull();
-  expect(userOnlySkillReadRefusal(REPO_SCI_SKILLS, target("/etc/hostname"), none)).toBeNull();
-  expect(userOnlySkillReadRefusal(null, target(skill("write-paper")), none)).toBeNull();
+  expect(await userOnlySkillReadRefusal(REPO_SCI_SKILLS, target("/etc/hostname"), none)).toBeNull();
+  expect(await userOnlySkillReadRefusal(null, target(skill("write-paper")), none)).toBeNull();
 });
 
 test("the read tool applies the guard, also through a symbolic link, and the launched conversation reads it", async () => {
@@ -258,4 +266,138 @@ test("the read tool applies the guard, also through a symbolic link, and the lau
   expect(allowed.content[0]?.text).toContain("# write-paper");
   const other = await run(join(REPO_SCI_SKILLS, "skills/read-a-paper/SKILL.md"), []);
   expect(other.details.status).toBe("ok");
+});
+
+// ---- the comparison is the file tools' own path guard (core `isInside` / `reachesFolder`), not a string equality
+
+test("the guard names the SKILL.md by the platform's own path rules: case, `..`, relative, a link, a trailing slash", async () => {
+  const skill = join(REPO_SCI_SKILLS, "skills", "write-paper", "SKILL.md");
+  const none = () => new Set<string>();
+  const refused = async (absolute: string, real: string | null, platform: NodeJS.Platform) =>
+    (await userOnlySkillReadRefusal(REPO_SCI_SKILLS, { absolute, real }, none, platform)) !== null;
+  // this machine is case-sensitive: with its own rules a different case is simply another file
+  expect(await refused(skill.replace("SKILL.md", "skill.md"), null, "linux")).toBe(false);
+  // on a platform that folds case, the same spelling is the file (macOS: NFC and lower case; Windows: lower case)
+  expect(await refused(skill.replace("SKILL.md", "skill.md"), null, "darwin")).toBe(true);
+  expect(await refused(skill.replace("write-paper", "Write-Paper"), null, "win32")).toBe(true);
+  expect(await refused(skill.replace("/skills/", "/Skills/"), null, "darwin")).toBe(true);
+  // the lexical routes
+  expect(
+    await refused(
+      join(REPO_SCI_SKILLS, "skills/read-a-paper/../write-paper/SKILL.md"),
+      null,
+      "linux"
+    )
+  ).toBe(true);
+  expect(await refused(`${skill}/`, null, "linux")).toBe(true);
+  expect(
+    await refused(join(REPO_SCI_SKILLS, "skills/./write-paper//SKILL.md"), null, "linux")
+  ).toBe(true);
+  // where it really lands: a link to it, however it is named
+  expect(await refused(join(REPO_SCI_SKILLS, "elsewhere", "x.md"), skill, "linux")).toBe(true);
+  // not it: the folder, its references, another skill
+  expect(await refused(join(REPO_SCI_SKILLS, "skills/write-paper"), null, "linux")).toBe(false);
+  expect(await refused(join(REPO_SCI_SKILLS, "skills/write-paper/sources.md"), null, "linux")).toBe(
+    false
+  );
+});
+
+test("the read tool refuses the variants of a user-only SKILL.md name: relative path, `..`, trailing slash, link to the folder", async () => {
+  const work = dirname(copy());
+  mkdirSync(join(work, "x"), { recursive: true });
+  symlinkSync(join(REPO_SCI_SKILLS, "skills"), join(work, "x", "skl"));
+  const { tools } = createFileTools({
+    cwd: work,
+    permission: () => "ask",
+    protectedFolders: () => [],
+    allowed: () => false,
+    admitting: () => true,
+    readRefusal: (t, platform) =>
+      userOnlySkillReadRefusal(REPO_SCI_SKILLS, t, () => new Set<string>(), platform),
+  });
+  const read = tools.find((tool) => tool.name === "read");
+  const run = async (path: string) =>
+    // biome-ignore lint/suspicious/noExplicitAny: the tool's own call shape
+    (await (read as any).execute("c1", { path }, undefined, undefined, {})) as {
+      details: { status: string };
+    };
+  const skill = join(REPO_SCI_SKILLS, "skills/write-paper/SKILL.md");
+  for (const path of [
+    skill,
+    `${skill}/`,
+    join(REPO_SCI_SKILLS, "skills/read-a-paper/../write-paper/SKILL.md"),
+    "x/skl/write-paper/SKILL.md",
+    // relative to the cwd, going up and back down
+    `${"../".repeat(12)}${skill.slice(1)}`,
+  ])
+    expect((await run(path)).details.status, path).toBe("rejected");
+});
+
+test("the file tools hand the guard the platform they run for", async () => {
+  const seen: NodeJS.Platform[] = [];
+  const { tools } = createFileTools({
+    cwd: REPO_SCI_SKILLS,
+    permission: () => "ask",
+    protectedFolders: () => [],
+    allowed: () => false,
+    admitting: () => true,
+    platform: "linux",
+    readRefusal: (_t, platform) => {
+      seen.push(platform);
+      return null;
+    },
+  });
+  const read = tools.find((tool) => tool.name === "read");
+  // biome-ignore lint/suspicious/noExplicitAny: the tool's own call shape
+  await (read as any).execute("c1", { path: "README.md" }, undefined, undefined, {});
+  expect(seen).toEqual(["linux"]);
+});
+
+test("the vocabulary has one reader: checked, byte for byte, under one limit (and a skill start and a sub-session get the same text)", async () => {
+  const text = readFileSync(join(REPO_SCI_SKILLS, "GLOSSARY.md"), "utf8");
+  const read = readResearchGlossary(REPO_SCI_SKILLS);
+  expect(read).toEqual({ text });
+  expect(text.endsWith("\n")).toBe(true);
+  const { researchGlossaryBlock } = await import("../src/copilot-resources.js");
+  expect(researchGlossaryBlock(REPO_SCI_SKILLS)).toContain(`\n${text}\n</research_glossary>`);
+  // a changed vocabulary is refused for both, not only at a start
+  const altered = copy();
+  editCopy(altered, "GLOSSARY.md", "changed\n", { keepRecord: true });
+  expect(readResearchGlossary(altered)).toMatchObject({ problem: "altered" });
+  expect(researchGlossaryBlock(altered)).toBeNull();
+  expect(GLOSSARY_MAX_BYTES).toBe(200 * 1024);
+});
+
+test("a vocabulary that is not a regular file is not read (and not waited on), and a system error keeps its class", () => {
+  const swapped = copy();
+  rmSync(join(swapped, "GLOSSARY.md"));
+  mkdirSync(join(swapped, "GLOSSARY.md"));
+  const read = readResearchGlossary(swapped);
+  expect(read).toMatchObject({ problem: "unreadable", code: "EISDIR" });
+  const gone = copy();
+  rmSync(join(gone, "GLOSSARY.md"));
+  expect(readResearchGlossary(gone)).toMatchObject({ problem: "unreadable" });
+});
+
+test("what a start puts into the message includes where the skill's folder is, and the listing counts it", () => {
+  for (const name of ["read-a-paper", "write-paper", "implement-proposal"]) {
+    const built = buildLaunch(REPO_SCI_SKILLS, "ask", name, undefined);
+    if (!("launch" in built)) throw new Error("refused");
+    expect(built.launch.skillFolder).toBe(join(REPO_SCI_SKILLS, "skills", name));
+    expect(built.launch.note).toContain("skillFolder");
+    expect(built.launch.note).toContain("sci tool");
+    const bytes = Buffer.byteLength(JSON.stringify(built.launch));
+    const listed = listResearchSkills(REPO_SCI_SKILLS, "ask").skills.find((s) => s.name === name);
+    // the listing's number is the text itself, within the JSON's own quoting
+    expect(listed?.bytes).toBeLessThanOrEqual(bytes);
+    expect(listed?.bytes).toBeGreaterThan(bytes * 0.8);
+  }
+});
+
+test("an object label loses bidirectional controls, zero-width characters and line separators", () => {
+  const built = buildLaunch(REPO_SCI_SKILLS, "ask", "read-a-paper", [
+    { kind: "work", id: "w", label: "a\u202eb\u200bc\u2028d\u2029e\u2066f\u2069g\u200fh\u0085i" },
+  ]);
+  if (!("launch" in built)) throw new Error("refused");
+  expect(built.launch.objects?.[0]?.label).toBe("a b c d e f g h i");
 });

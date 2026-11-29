@@ -377,8 +377,11 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
         allowed: deps.fileAllow,
         lifecycle: deps.fileLifecycle,
         // `read` of the SKILL.md of a skill that only the user starts is refused unless this conversation started it.
-        readRefusal: (target: { absolute: string; real: string | null }) =>
-          userOnlySkillReadRefusal(deps.researchSkillsDir(), target, deps.launchedSkills),
+        readRefusal: (
+          target: { absolute: string; real: string | null },
+          platform: NodeJS.Platform
+        ) =>
+          userOnlySkillReadRefusal(deps.researchSkillsDir(), target, deps.launchedSkills, platform),
       };
     },
     // The names come from the tools built for this run (the permission as read now, and the platform), never a list.

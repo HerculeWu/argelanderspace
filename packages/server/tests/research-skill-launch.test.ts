@@ -61,7 +61,7 @@ afterEach(async () => {
 
 const skillText = (name: string) =>
   readFileSync(join(RESEARCH, "skills", name, "SKILL.md"), "utf8");
-const glossary = () => readFileSync(join(RESEARCH, "GLOSSARY.md"), "utf8").trim();
+const glossary = () => readFileSync(join(RESEARCH, "GLOSSARY.md"), "utf8");
 const historyText = () => {
   const dir = join(H.dataDir, "copilot", "sessions");
   return readdirSync(dir)
@@ -245,10 +245,11 @@ test("a start that cannot start is refused with its reason and writes nothing", 
   };
   const findPapers = await refused("find-papers");
   expect(findPapers.status).toBe(400);
-  expect(findPapers.body).toMatchObject({ code: "capabilities", reason: "ads_pending" });
+  // its own code: a client that does not know the reason still cannot show it as "the model lacks a capability"
+  expect(findPapers.body).toMatchObject({ code: "skill_unavailable", reason: "ads_pending" });
   setPermission("off");
   const off = await refused("read-a-paper");
-  expect(off.body).toMatchObject({ code: "capabilities", reason: "file_tools_off" });
+  expect(off.body).toMatchObject({ code: "skill_unavailable", reason: "file_tools_off" });
   setPermission("ask");
   const unknown = await refused("not-a-skill");
   expect(unknown.status).toBe(400);
@@ -362,4 +363,225 @@ test("a start the model's window cannot hold is refused as capacity, nothing is 
   } finally {
     Object.assign(model, original);
   }
+});
+
+const settled = (id: string) =>
+  vi.waitFor(
+    async () =>
+      expect(["completed", "failed", "stopped"]).toContain(
+        (await snapshot(id)).conversation.run?.status
+      ),
+    { timeout: 12000 }
+  );
+const resultsOf = (context: unknown) =>
+  JSON.stringify((context as TranscriptContext).messages.filter((m) => m.role === "toolResult"));
+const sendPlain = async (id: string, text: string, extra: object = {}) => {
+  const view = viewing();
+  await H.app.request(`/api/copilot/views/${view.viewId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(view),
+  });
+  return H.app.request(`/api/copilot/conversations/${id}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      clientMessageId: randomUUID(),
+      text,
+      viewId: view.viewId,
+      contextRevision: view.revision,
+      ...extra,
+    }),
+  });
+};
+
+test("every skill that can be started carries its folder, and the model reads a file beside its SKILL.md by it", async () => {
+  const listing = (await (
+    await H.app.request("/api/copilot/research-skills")
+  ).json()) as ResearchSkillListing;
+  const startable = listing.skills.filter((skill) => !skill.unavailable).map((skill) => skill.name);
+  expect(startable.sort()).toEqual(
+    readdirSync(join(RESEARCH, "skills"))
+      .filter((name) => name !== "find-papers")
+      .sort()
+  );
+  for (const name of startable) {
+    // a reference file the skill names by a relative path (the first one beside its SKILL.md)
+    const attached = readdirSync(join(RESEARCH, "skills", name), { withFileTypes: true }).find(
+      (entry) => entry.isFile() && entry.name !== "SKILL.md"
+    )?.name;
+    const reference =
+      attached ??
+      join("scripts", readdirSync(join(RESEARCH, "skills", name, "scripts"))[0] as string);
+    H.seen = [];
+    H.script = [
+      (context) => {
+        const folder = envelopes(context)[0]?.launch as { skillFolder?: string } | undefined;
+        return {
+          tool: "read",
+          call: { path: join(folder?.skillFolder ?? "NO-FOLDER", reference) },
+        };
+      },
+      () => ({ text: "read it" }),
+    ];
+    const { id, res } = await launch(name, undefined, `Start ${name}.`);
+    expect(res.status, name).toBe(202);
+    await settled(id);
+    const first = envelopes(H.seen[0] as TranscriptContext)[0]?.launch as unknown as {
+      skillFolder: string;
+      note: string;
+    };
+    expect(first.skillFolder, name).toBe(join(RESEARCH, "skills", name));
+    expect(first.note).toContain("skillFolder");
+    // the file was read, not refused, and it is the file's own text
+    const result = resultsOf(H.seen[1]);
+    expect(result, name).not.toContain("only the user starts");
+    expect(result, name).not.toContain("NO-FOLDER");
+    const firstLine = readFileSync(join(RESEARCH, "skills", name, reference), "utf8").split(
+      "\n"
+    )[0] as string;
+    expect(result, name).toContain(JSON.stringify(firstLine).slice(1, -1).slice(0, 30));
+    // the folder is for the model, not for the panel: the mark carries no path
+    expect(JSON.stringify((await snapshot(id)).messages[0])).not.toContain(RESEARCH);
+  }
+});
+
+test("a start never steers a running conversation (busy) and never joins a conversation that already has messages", async () => {
+  H.script = [() => ({ hang: true })];
+  const running = await newConversation();
+  expect((await sendPlain(running, "work on this")).status).toBe(202);
+  await vi.waitFor(
+    async () => expect((await snapshot(running)).conversation.run?.status).toBe("running"),
+    { timeout: 8000 }
+  );
+  const steered = await sendPlain(running, "now start it", { launch: { skill: "read-a-paper" } });
+  expect(steered.status).toBe(409);
+  expect(((await steered.json()) as { code: string }).code).toBe("busy");
+  // nothing was queued as a steer or written
+  expect((await snapshot(running)).messages.map((m) => m.text)).toEqual(["work on this"]);
+  await H.app.request(`/api/copilot/conversations/${running}/stop`, { method: "POST" });
+  await vi.waitFor(
+    async () => expect((await snapshot(running)).conversation.run?.status).toBe("stopped"),
+    { timeout: 8000 }
+  );
+
+  // an idle conversation with messages: refused with its own reason, nothing written, no model request
+  H.seen = [];
+  H.script = [() => ({ text: "first" })];
+  const used = await newConversation();
+  expect((await sendPlain(used, "hello")).status).toBe(202);
+  await settled(used);
+  const seen = H.seen.length;
+  for (const skill of ["read-a-paper", "write-paper"]) {
+    const late = await sendPlain(used, "start it", { launch: { skill } });
+    expect(late.status).toBe(409);
+    const body = (await late.json()) as { code: string; retryable: boolean };
+    expect(body).toMatchObject({ code: "launch_not_first", retryable: false });
+  }
+  expect(H.seen).toHaveLength(seen);
+  expect((await snapshot(used)).messages.map((m) => m.text)).toEqual(["hello", "first"]);
+  // and a conversation that a skill started takes no second skill
+  H.script = [() => ({ text: "started" })];
+  const { id } = await launch("read-a-paper");
+  await settled(id);
+  const second = await sendPlain(id, "and this", { launch: { skill: "write-paper" } });
+  expect(((await second.json()) as { code: string }).code).toBe("launch_not_first");
+});
+
+test("an empty conversation a refused start left can be discarded; one with messages never is", async () => {
+  H.script = [() => ({ text: "never" })];
+  const { id, res } = await launch("find-papers");
+  expect(res.status).toBe(400);
+  expect((await snapshot(id)).messages).toEqual([]);
+  const discard = (target: string) =>
+    H.app.request(`/api/copilot/conversations/${target}/discard-empty`, { method: "POST" });
+  expect((await discard(id)).status).toBe(200);
+  expect((await H.app.request(`/api/copilot/conversations/${id}`)).status).toBe(404);
+  expect(
+    (
+      (await (await H.app.request("/api/copilot/conversations")).json()) as {
+        conversations: { id: string }[];
+      }
+    ).conversations.map((c) => c.id)
+  ).not.toContain(id);
+  // one that has a message stays, whatever the request says
+  H.script = [() => ({ text: "answer" })];
+  const kept = await newConversation();
+  await sendPlain(kept, "hello");
+  await settled(kept);
+  const refused = await discard(kept);
+  expect(refused.status).toBe(409);
+  expect((await snapshot(kept)).messages.map((m) => m.text)).toEqual(["hello", "answer"]);
+  // and a started skill's conversation too
+  const started = await launch("read-a-paper");
+  await settled(started.id);
+  expect((await discard(started.id)).status).toBe(409);
+  expect((await snapshot(started.id)).messages[0]?.launch?.skill).toBe("read-a-paper");
+});
+
+test("a sub-session shares the launching conversation's started skills: it reads that skill's SKILL.md, not another's", async () => {
+  const own = join(RESEARCH, "skills", "build-paper-argument", "SKILL.md");
+  const other = join(RESEARCH, "skills", "write-paper", "SKILL.md");
+  H.script = [
+    // the conversation delegates
+    () => ({
+      tool: "subsession",
+      call: { action: "run", brief: "Read the skill and report its title." },
+    }),
+    // the sub-session reads the skill the conversation started, then one it did not
+    () => ({ tool: "read", call: { path: own } }),
+    () => ({ tool: "read", call: { path: other } }),
+    () => ({ text: "REPORT: done" }),
+    () => ({ text: "all done" }),
+  ];
+  const { id } = await launch("build-paper-argument", undefined, "Start build-paper-argument.");
+  await settled(id);
+  const subRequests = H.seen.slice(1, 4);
+  expect(resultsOf(subRequests[1])).toContain("# build-paper-argument");
+  const refused = resultsOf(subRequests[2]);
+  expect(refused).toContain("only the user starts");
+  expect(refused).not.toContain("# write-paper");
+});
+
+test("after a compaction the conversation still reads the SKILL.md it started, and still not another's", async () => {
+  const own = join(RESEARCH, "skills", "build-paper-argument", "SKILL.md");
+  const other = join(RESEARCH, "skills", "write-paper", "SKILL.md");
+  const filler = (tag: string) => `${tag} ${"lorem ipsum ".repeat(4000)}`;
+  H.script = [
+    () => ({ text: "started" }),
+    () => ({ text: "two" }),
+    () => ({ text: "three" }),
+    () => ({ text: "four" }),
+    // the summary request
+    () => ({ text: "SUMMARY of the earlier conversation." }),
+    () => ({ tool: "read", call: { path: own } }),
+    () => ({ tool: "read", call: { path: other } }),
+    () => ({ text: "done" }),
+  ];
+  const { id } = await launch(
+    "build-paper-argument",
+    [{ kind: "work", id: WORK }],
+    "Start build-paper-argument."
+  );
+  await settled(id);
+  for (const tag of ["B", "C", "D"]) {
+    expect((await sendPlain(id, filler(tag))).status).toBe(202);
+    await settled(id);
+  }
+  const compacted = await H.app.request(`/api/copilot/conversations/${id}/compact`, {
+    method: "POST",
+  });
+  expect(compacted.status).toBe(200);
+  const summaryInput = JSON.stringify(H.seen[4]);
+  // the summary is told which skill was started and for which objects, not given the skill's text
+  expect(summaryInput).toContain(
+    `[research skill started: build-paper-argument; objects: work:${WORK}]`
+  );
+  expect(summaryInput).not.toContain("Toulmin");
+  expect((await snapshot(id)).compactions).toHaveLength(1);
+  expect((await sendPlain(id, "read the skill again")).status).toBe(202);
+  await settled(id);
+  expect(resultsOf(H.seen[6])).toContain("# build-paper-argument");
+  const refused = resultsOf(H.seen[7]);
+  expect(refused).toContain("only the user starts");
 });
