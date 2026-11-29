@@ -30,7 +30,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
   type ArgumentGraphMergeNote,
@@ -47,6 +47,7 @@ import {
 } from "../library/store.js";
 import { readRegularFile } from "../regular-file.js";
 import { citationImpactOf, citationStandingAt } from "./citation.js";
+import { errnoOf, existsStrict, isRealDirectory, lstatOrNull, writeNewFile } from "./fs-safe.js";
 import {
   ARGUMENT_FILE,
   ArgumentLibraryFileError,
@@ -83,29 +84,10 @@ function cleanStaleStages(dataDir: string): void {
   }
 }
 
-/** Whether anything is at `path` (a link counts, whether or not it leads anywhere). */
-function exists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A folder is only read through when it is a real directory, not a link to somewhere else. */
-function isRealDirectory(path: string): boolean {
-  try {
-    return lstatSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 type FolderState =
   | { kind: "none" }
   | { kind: "graph"; file: SharedArgumentFile }
-  | { kind: "unreadable" }
+  | { kind: "unreadable"; code: string }
   | { kind: "name_collision" }
   | { kind: "unusable_key" };
 
@@ -120,18 +102,59 @@ function folderState(dataDir: string, key: string): FolderState {
     if (err instanceof ArgumentLibraryFileError) {
       if (err.kind === "unsafe_key") return { kind: "unusable_key" };
       if (err.kind === "name_collision") return { kind: "name_collision" };
+      const p = err.problem;
+      return { kind: "unreadable", code: p.reason === "unreadable" ? p.code : "UNKNOWN" };
     }
+    return { kind: "unreadable", code: errnoOf(err) };
+  }
+}
+
+/**
+ * The survivor's old-format graph (`argument-graphs/<work id>.json`), which the page shows when there is no `argument.json`.
+ * `graph`: a non-empty one; `none`: no file or a graph without arguments (the page's own reading of "no graph");
+ * `unreadable`: it cannot be read, so it may well be the survivor's only copy.
+ */
+function legacyState(
+  dataDir: string,
+  workId: string
+): { kind: "none" } | { kind: "graph" } | { kind: "unreadable" } {
+  try {
+    const graph = readLegacyArgumentGraph(dataDir, workId);
+    return graph === null || graph.arguments.length === 0 ? { kind: "none" } : { kind: "graph" };
+  } catch (err) {
+    if (err instanceof ArgumentGraphFileError && err.kind === "unsafe_id") return { kind: "none" };
     return { kind: "unreadable" };
   }
 }
 
 type Adoption =
   | { kind: "adopted"; skipped: number }
-  | { kind: "failed"; error: "absorbed_unreadable" | "write_failed" };
+  | { kind: "failed"; error: NonNullable<ArgumentGraphMergeNote["error"]>; code?: string };
+
+/** A failure of the copy with the kind it is reported as. */
+class CopyFailure extends Error {
+  constructor(
+    readonly error: NonNullable<ArgumentGraphMergeNote["error"]>,
+    readonly code?: string
+  ) {
+    super(error);
+  }
+}
+
+/** Run a read of the ORIGINAL: whatever fails there is "the original cannot be read", never a failed write. */
+function fromOriginal<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (err) {
+    throw new CopyFailure("absorbed_unreadable", errnoOf(err));
+  }
+}
 
 /**
  * Copy the absorbed paper's files into a staging folder and rename it into the survivor's folder. Called only when the
- * survivor's folder name is free. A failure removes the staging folder; nothing else is ever created.
+ * survivor's folder name is free. A failure removes the staging folder; nothing else is ever created. Each file keeps the
+ * permission bits of its original. Entries of `figures/` that are not plain files, and names starting with a dot (`.DS_Store`),
+ * are not copied and are counted.
  */
 function adoptByCopy(
   dataDir: string,
@@ -142,11 +165,61 @@ function adoptByCopy(
   const libraryDir = argumentLibraryDir(dataDir);
   const from = join(libraryDir, argumentFolderName(absorbedKey));
   const to = join(libraryDir, argumentFolderName(survivorKey));
-  // Not through a link: the absorbed folder and its figures are only copied when they are what they look like.
-  if (!isRealDirectory(from)) return { kind: "failed", error: "absorbed_unreadable" };
   const stage = join(libraryDir, `.adopt-${randomBytes(8).toString("hex")}.tmp`);
   let made = false;
-  const fail = (error: "absorbed_unreadable" | "write_failed"): Adoption => {
+  try {
+    // Not through a link: the absorbed folder and its figures are only copied when they are what they look like.
+    if (!fromOriginal(() => isRealDirectory(from))) throw new CopyFailure("absorbed_unreadable");
+    const argument: SharedArgumentFile = {
+      ...source,
+      paper: { ...source.paper, id: survivorKey },
+    };
+    if (sharedArgumentProblems(argument).length > 0) throw new CopyFailure("schema_invalid");
+    mkdirSync(stage);
+    made = true;
+    writeNewFile(
+      join(stage, ARGUMENT_FILE),
+      serializeArgumentFile(argument),
+      fromOriginal(() => modeOfFile(join(from, ARGUMENT_FILE)))
+    );
+    const readingFrom = join(from, READING_FILE);
+    const reading = fromOriginal(() => readRegularFile(readingFrom));
+    if (reading !== null)
+      writeNewFile(
+        join(stage, READING_FILE),
+        reading,
+        fromOriginal(() => modeOfFile(readingFrom))
+      );
+    let skipped = 0;
+    const figuresFrom = join(from, FIGURES_DIR);
+    const figuresStat = fromOriginal(() => lstatOrNull(figuresFrom));
+    if (figuresStat !== null) {
+      if (!figuresStat.isDirectory()) skipped += 1;
+      else {
+        mkdirSync(join(stage, FIGURES_DIR));
+        const names = fromOriginal(() => readdirSync(figuresFrom));
+        for (const name of names) {
+          const path = join(figuresFrom, name);
+          if (name.startsWith(".")) {
+            skipped += 1;
+            continue;
+          }
+          const st = fromOriginal(() => lstatSync(path));
+          if (!st.isFile()) {
+            skipped += 1;
+            continue;
+          }
+          const bytes = fromOriginal(() => readRegularFile(path));
+          if (bytes === null) throw new CopyFailure("absorbed_unreadable", "ENOENT");
+          writeNewFile(join(stage, FIGURES_DIR, name), bytes, st.mode);
+        }
+      }
+    }
+    // The name must still be free right before it is taken (a rename would also replace an empty folder there).
+    if (existsStrict(to)) throw new CopyFailure("survivor_folder_exists");
+    renameSync(stage, to);
+    return { kind: "adopted", skipped };
+  } catch (err) {
     if (made) {
       try {
         rmSync(stage, { recursive: true, force: true });
@@ -154,63 +227,20 @@ function adoptByCopy(
         /* only clutter */
       }
     }
-    return { kind: "failed", error };
-  };
-  try {
-    mkdirSync(stage);
-    made = true;
-    const argument: SharedArgumentFile = {
-      ...source,
-      paper: { ...source.paper, id: survivorKey },
-    };
-    if (sharedArgumentProblems(argument).length > 0) return fail("write_failed");
-    writeFileSync(join(stage, ARGUMENT_FILE), serializeArgumentFile(argument), {
-      encoding: "utf8",
-      flag: "wx",
-    });
-    let reading: Buffer | null;
-    try {
-      reading = readRegularFile(join(from, READING_FILE));
-    } catch {
-      return fail("absorbed_unreadable"); // present but unreadable: the copy would silently lack it
-    }
-    if (reading !== null) writeFileSync(join(stage, READING_FILE), reading, { flag: "wx" });
-    let skipped = 0;
-    const figuresFrom = join(from, FIGURES_DIR);
-    if (exists(figuresFrom)) {
-      if (!isRealDirectory(figuresFrom)) skipped += 1;
-      else {
-        mkdirSync(join(stage, FIGURES_DIR));
-        let names: string[];
-        try {
-          names = readdirSync(figuresFrom);
-        } catch {
-          return fail("absorbed_unreadable");
-        }
-        for (const name of names) {
-          const path = join(figuresFrom, name);
-          let bytes: Buffer | null;
-          try {
-            if (!lstatSync(path).isFile()) {
-              skipped += 1;
-              continue;
-            }
-            bytes = readRegularFile(path);
-          } catch {
-            return fail("absorbed_unreadable"); // a source that cannot be read is not a failed write
-          }
-          if (bytes === null) return fail("absorbed_unreadable");
-          writeFileSync(join(stage, FIGURES_DIR, name), bytes, { flag: "wx" });
-        }
-      }
-    }
-    // The name must still be free right before it is taken (a rename would also replace an empty folder there).
-    if (exists(to)) return fail("write_failed");
-    renameSync(stage, to);
-    return { kind: "adopted", skipped };
-  } catch {
-    return fail("write_failed");
+    if (err instanceof CopyFailure)
+      return {
+        kind: "failed",
+        error: err.error,
+        ...(err.code !== undefined ? { code: err.code } : {}),
+      };
+    return { kind: "failed", error: "write_failed", code: errnoOf(err) };
   }
+}
+
+/** The permission bits of a file (not followed through a link: a link is not a file to copy). */
+function modeOfFile(path: string): number | null {
+  const st = lstatOrNull(path);
+  return st === null ? null : st.mode & 0o777;
 }
 
 function folderPath(dataDir: string, key: string | null): string {
@@ -279,46 +309,65 @@ function keyedNote(
   };
   const absorbed = folderState(dataDir, absorbedKey);
   if (absorbed.kind === "none") return null;
+  if (survivorKey === absorbedKey) {
+    // The merge gave the survivor the absorbed Work's key: the folder is the survivor's own now, readable or not.
+    if ((fold.survivorKeyBefore ?? null) !== null) return null;
+    return {
+      ...base,
+      outcome: "inherited",
+      ...(absorbed.kind !== "graph" ? { error: "absorbed_unreadable" as const } : {}),
+      ...(absorbed.kind === "unreadable" ? { code: absorbed.code } : {}),
+    };
+  }
+  // One folder, one owner: another Work still in the library carries the absorbed key.
+  if (keyHeldByAnother(absorbedKey)) return null;
+  const survivor = survivorGraph(dataDir, fold.survivor, survivorKey);
   if (absorbed.kind !== "graph")
     // A folder that is there but cannot be read may be someone's only copy: said, never touched.
     return {
       ...base,
       outcome: "transfer_failed",
       error: absorbed.kind === "name_collision" ? "name_collision" : "absorbed_unreadable",
+      ...(absorbed.kind === "unreadable" ? { code: absorbed.code } : {}),
+      ...(survivor.kind === "graph" ? { survivor_graph: survivor.format } : {}),
       impact: impactOf(paths, absorbedKey),
     };
-  if (survivorKey === absorbedKey) {
-    // The merge gave the survivor the absorbed Work's key: the folder is the survivor's own now.
-    return (fold.survivorKeyBefore ?? null) === null ? { ...base, outcome: "inherited" } : null;
-  }
-  // One folder, one owner: another Work still in the library carries the absorbed key.
-  if (keyHeldByAnother(absorbedKey)) return null;
   const left = (error: NonNullable<ArgumentGraphMergeNote["error"]>): ArgumentGraphMergeNote => ({
     ...base,
     outcome: "left_in_place",
     error,
     impact: impactOf(paths, absorbedKey),
   });
-  if (survivorKey === null || survivorKey === "") return left("survivor_name_unusable");
-  const survivor = folderState(dataDir, survivorKey);
-  if (survivor.kind === "unusable_key") return left("survivor_name_unusable");
-  if (survivor.kind === "name_collision") return left("name_collision");
-  if (survivor.kind === "graph" || survivor.kind === "unreadable")
-    // Its graph (or one that cannot be read, which is never replaced) stays the survivor's.
+  // The survivor's own graph, in either format, is never replaced and never given a second one beside it.
+  if (survivor.kind === "graph")
     return {
       ...base,
       outcome: "kept_survivor",
-      ...(survivor.kind === "unreadable" ? { survivor_unreadable: true } : {}),
+      survivor_graph: survivor.format,
+      ...(survivor.unreadable ? { survivor_unreadable: true } : {}),
       impact: impactOf(paths, absorbedKey),
     };
+  if (survivor.kind === "unusable_key") return left("survivor_name_unusable");
+  if (survivor.kind === "name_collision") return left("name_collision");
   // The survivor has no graph. Nothing is put into a folder that already has something in it.
-  if (exists(survivorFolder)) return left("survivor_folder_exists");
-  const done = adoptByCopy(dataDir, absorbedKey, survivorKey, absorbed.file);
+  try {
+    if (existsStrict(survivorFolder)) return left("survivor_folder_exists");
+  } catch (err) {
+    return {
+      ...base,
+      outcome: "transfer_failed",
+      error: "write_failed",
+      code: errnoOf(err),
+      impact: impactOf(paths, absorbedKey),
+    };
+  }
+  const done = adoptByCopy(dataDir, absorbedKey, survivorKey as string, absorbed.file);
   if (done.kind === "failed")
     return {
       ...base,
       outcome: "transfer_failed",
       error: done.error,
+      ...(done.code !== undefined ? { code: done.code } : {}),
       impact: impactOf(paths, absorbedKey),
     };
   return {
@@ -327,6 +376,28 @@ function keyedNote(
     ...(done.skipped > 0 ? { skipped_files: done.skipped } : {}),
     impact: impactOf(paths, absorbedKey),
   };
+}
+
+type SurvivorGraph =
+  | { kind: "graph"; format: "new" | "old"; unreadable: boolean }
+  | { kind: "none" }
+  | { kind: "unusable_key" }
+  | { kind: "name_collision" };
+
+/**
+ * Whether the survivor has a graph, in either format (the page shows the old one only while there is no `argument.json`, so
+ * a copy made beside it would hide it): the shared-schema `argument.json` under its key, or a non-empty old-format graph
+ * under its Work id. A graph that cannot be read counts as one (it is never replaced); an old graph without arguments is none.
+ */
+function survivorGraph(dataDir: string, survivorId: string, key: string | null): SurvivorGraph {
+  let keyState: FolderState = { kind: "unusable_key" };
+  if (key !== null && key !== "") keyState = folderState(dataDir, key);
+  if (keyState.kind === "graph") return { kind: "graph", format: "new", unreadable: false };
+  if (keyState.kind === "unreadable") return { kind: "graph", format: "new", unreadable: true };
+  const legacy = legacyState(dataDir, survivorId);
+  if (legacy.kind === "graph") return { kind: "graph", format: "old", unreadable: false };
+  if (legacy.kind === "unreadable") return { kind: "graph", format: "old", unreadable: true };
+  return keyState.kind === "none" ? { kind: "none" } : { kind: keyState.kind };
 }
 
 export interface FoldNote {
@@ -370,8 +441,21 @@ export function followFolds(paths: LibraryPaths, store: LibraryStore): FoldNote[
         )
           took.add(fold.survivorWork);
       }
-    } catch {
-      /* a note that could not even be worked out is not invented; the library merge itself stands */
+    } catch (err) {
+      // Nothing is claimed about what happened to the graphs, but the user is told the following itself failed.
+      out.push({
+        fold,
+        note: {
+          outcome: "transfer_failed",
+          absorbed_id: fold.absorbed,
+          survivor_id: fold.survivor,
+          absorbed_file: folderPath(paths.dataDir, fold.absorbedKey ?? null),
+          survivor_file: "",
+          absorbed_key: fold.absorbedKey ?? null,
+          error: "processing_failed",
+          code: errnoOf(err),
+        },
+      });
     }
   }
   return out;
@@ -435,7 +519,15 @@ const ERROR_TEXT: Record<NonNullable<ArgumentGraphMergeNote["error"]>, string> =
   write_failed: "the copy could not be written",
   name_collision: "a folder that differs only in case or Unicode form is there",
   survivor_folder_exists: "the surviving Work's folder already exists",
+  schema_invalid: "the copy, with the surviving Work's key as its paper id, would not fit the schema",
+  processing_failed: "following the merge's argument graphs failed",
 };
+
+/** The reason text of a note's error, with the errno category when the system gave one. */
+function errorText(note: ArgumentGraphMergeNote): string {
+  const text = ERROR_TEXT[note.error ?? "write_failed"];
+  return note.code !== undefined && note.code !== "UNKNOWN" ? `${text}: ${note.code}` : text;
+}
 
 /** How many references name the absorbed key, as a sentence tail ("" when none or told elsewhere). */
 function impactText(note: ArgumentGraphMergeNote): string {
@@ -447,11 +539,15 @@ function impactText(note: ArgumentGraphMergeNote): string {
   if ((impact.broken ?? 0) > 0)
     parts.push(`${impact.broken} place(s) in proposals and Papers cite its cards`);
   if (impact.state === "member") {
+    // The member's own entry in the link list's `papers` names the key too, whatever else does.
+    parts.push("its entry in the link list's papers (it is a member of the Argument Library)");
     if ((impact.links ?? 0) > 0) parts.push(`${impact.links} link(s) in the link list`);
     if ((impact.notes ?? 0) > 0) parts.push(`${impact.notes} Audit Note(s) in the link list`);
   }
   if ((impact.unreadable ?? 0) > 0)
-    parts.push(`at least that many: ${impact.unreadable} file(s) could not be read`);
+    parts.push(
+      `${impact.unreadable} file(s) could not be read, so there may be more references than counted`
+    );
   return parts.length === 0
     ? ""
     : ` References are not rewritten: ${parts.join("; ")} name its key, no Work shows that folder now.`;
@@ -466,15 +562,15 @@ export function describeArgumentGraphMerge(note: ArgumentGraphMergeNote): string
         ? `${who}; its argument graph now belongs to ${note.survivor_id} (${note.survivor_file}), but the original file could not be removed and is still at ${note.absorbed_file}, unused.`
         : `${who}; its argument graph was moved to ${note.survivor_id} (${note.survivor_file}).`;
     case "inherited":
-      return `${who} and ${note.survivor_id} took over its cite key ${JSON.stringify(note.absorbed_key)}, so its argument graph folder ${note.absorbed_file} is now ${note.survivor_id}'s own.`;
+      return `${who} and ${note.survivor_id} took over its cite key ${JSON.stringify(note.absorbed_key)}, so its argument graph folder ${note.absorbed_file} is now ${note.survivor_id}'s own${note.error === "absorbed_unreadable" ? `, but it cannot be read${note.code !== undefined && note.code !== "UNKNOWN" ? ` (${note.code})` : ""}; it was not touched` : ""}.`;
     case "adopted":
-      return `${who}; ${note.survivor_id} had no argument graph, so a copy of it was made at ${note.survivor_file}. The original stays at ${note.absorbed_file}, not shown and not deleted.${note.skipped_files ? ` ${note.skipped_files} entr(ies) of its figures/ that were not plain files were not copied.` : ""}${impactText(note)}`;
+      return `${who}; ${note.survivor_id} had no argument graph, so a copy of it was made at ${note.survivor_file} (the copy, the one now shown). The original at ${note.absorbed_file} stays as it was, not shown and not deleted.${note.skipped_files ? ` ${note.skipped_files} entr(ies) of its figures/ that were not plain files or began with a dot were not copied.` : ""}${impactText(note)}`;
     case "kept_survivor":
-      return `${who}; both had an argument graph${note.survivor_unreadable === true ? " (the file of the surviving Work could not be read and was not replaced)" : ""}. ${note.survivor_id}'s was kept; the one of ${note.absorbed_id} stays on disk at ${note.absorbed_file}, not shown and not deleted.${impactText(note)}`;
+      return `${who}; both had an argument graph${note.survivor_graph === "old" ? " (the surviving Work's is in the old format, which is only read and never replaced)" : ""}${note.survivor_unreadable === true ? " (the surviving Work's could not be read and was not replaced)" : ""}. ${note.survivor_id}'s was kept and nothing was copied; the one of ${note.absorbed_id} stays on disk at ${note.absorbed_file}, not shown and not deleted.${impactText(note)}`;
     case "left_in_place":
-      return `${who}; ${note.survivor_id} has no argument graph but none was copied (${ERROR_TEXT[note.error ?? "write_failed"]}). The graph of ${note.absorbed_id} stays at ${note.absorbed_file}, not shown and not deleted.${impactText(note)}`;
+      return `${who}; ${note.survivor_id} has no argument graph but none was copied (${errorText(note)}). The graph of ${note.absorbed_id} stays at ${note.absorbed_file}, not shown and not deleted.${impactText(note)}`;
     case "transfer_failed":
-      return `${who}; its argument graph could not be copied (${ERROR_TEXT[note.error ?? "write_failed"]}). It is untouched at ${note.absorbed_file}.${impactText(note)}`;
+      return `${who}; its argument graph could not be copied (${errorText(note)}). It is untouched at ${note.absorbed_file}${note.survivor_graph !== undefined ? `, and ${note.survivor_id} keeps its own graph` : ""}.${impactText(note)}`;
     case "legacy_left":
       return `${who}; it had an argument graph in the old format${note.error ? " (its file could not be read)" : ""}. Old-format files are read only and are never moved, so it stays at ${note.absorbed_file}, not shown and not deleted.`;
   }

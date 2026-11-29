@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -24,6 +25,7 @@ import { join } from "node:path";
 import type { ArgumentGraphMergeNote, SharedArgumentFile } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { replaceArgumentGraph } from "../src/argument-graphs/store.js";
+import { existsStrict } from "../src/argument-library/fs-safe.js";
 import { describeArgumentGraphMerge, followWorkFolds } from "../src/argument-library/merge.js";
 import {
   argumentFolderPath,
@@ -845,4 +847,307 @@ describe("the call paths that can fold Works", () => {
     const merges = out.flatMap((o) => (o.status === "error" ? [] : (o.argumentGraphMerges ?? [])));
     expect(merges.map((n) => n.outcome)).toEqual(["adopted", "kept_survivor"]);
   });
+});
+
+// ---- the repair round (ticket 07, 2026-11-30) ----
+
+/** A non-empty old-format graph for a Work id (what the page shows while there is no argument.json). */
+function putLegacy(dataDir: string, workId: string, cards = 1): string {
+  const argument = (id: string) => ({
+    id,
+    title: "old",
+    claim: "c",
+    grounds: "g",
+    warrant: "w",
+    backing: "",
+    qualifier: "",
+    rebuttal: "",
+    warrant_implicit: false,
+    kind: "end" as const,
+    sources: [],
+  });
+  const out = replaceArgumentGraph(dataDir, {
+    version: 1,
+    rev: 0,
+    work_id: workId,
+    arguments: Array.from({ length: cards }, (_, i) => argument(`a${i + 1}`)),
+    edges: [],
+  });
+  if (!("saved" in out)) throw new Error("fixture");
+  return join(dataDir, "argument-graphs");
+}
+
+describe("the survivor's own old-format graph counts as a graph (it is shown while there is no argument.json)", () => {
+  it("a non-empty old graph on the survivor: kept_survivor, no copy beside it, the old file untouched", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const legacyDir = putLegacy(paths.dataDir, A);
+    const before = snapshot(legacyDir);
+    const notes = await merge(paths);
+    expect(notes.map((n) => n.outcome)).toEqual(["kept_survivor"]);
+    expect(notes[0]).toMatchObject({ survivor_graph: "old" });
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]); // no folder for A: the old graph stays what the page shows
+    expect(snapshot(legacyDir)).toEqual(before);
+    const text = describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote);
+    expect(text).toMatch(/old format/);
+    expect(text).not.toMatch(/had no argument graph/);
+  });
+
+  it("an EMPTY old graph (no arguments) is no graph: the copy is made, as the page would show no graph", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    putLegacy(paths.dataDir, A, 0);
+    const notes = await merge(paths);
+    expect(notes[0]?.outcome).toBe("adopted");
+  });
+
+  it("an old graph of the survivor that cannot be read is never taken for none: kept_survivor, unreadable, nothing copied", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    const legacyDir = putLegacy(paths.dataDir, A);
+    const [name] = readdirSync(legacyDir);
+    writeFileSync(join(legacyDir, name as string), "{ broken");
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({
+      outcome: "kept_survivor",
+      survivor_graph: "old",
+      survivor_unreadable: true,
+    });
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+    expect(read(join(legacyDir, name as string))).toBe("{ broken");
+  });
+
+  it("a survivor without a cite key and with an old graph is not given a copy either", async () => {
+    const paths = seed({ A: null });
+    putPaper(paths.dataDir, KC);
+    putLegacy(paths.dataDir, A);
+    const notes = await merge(paths);
+    // the key came with the merge (inherited): the folder is the survivor's own, so there is nothing to copy at all
+    expect(notes.map((n) => n.outcome)).toEqual(["inherited"]);
+  });
+});
+
+describe("notes that say what really happened", () => {
+  it("inherited key whose folder cannot be read: told as inherited (the folder is the survivor's now), unreadable", async () => {
+    const paths = seed({ A: null });
+    const dir = argumentFolderPath(paths.dataDir, KC);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "argument.json"), "{ not json");
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "inherited", error: "absorbed_unreadable" });
+    expect(describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote)).toMatch(
+      /is now a2001's own, but it cannot be read|own, but it cannot be read/
+    );
+    expect(read(join(dir, "argument.json"))).toBe("{ not json");
+  });
+
+  it("the absorbed graph cannot be read while the survivor has its own: the text says the survivor keeps it", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KA, "mine");
+    const theirs = argumentFolderPath(paths.dataDir, KC);
+    mkdirSync(theirs, { recursive: true });
+    writeFileSync(join(theirs, "argument.json"), "{ not json");
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({
+      outcome: "transfer_failed",
+      error: "absorbed_unreadable",
+      survivor_graph: "new",
+    });
+    expect(describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote)).toMatch(
+      /keeps its own graph/
+    );
+  });
+
+  it("a member with no references still says it is a member (its entry in papers names the key)", async () => {
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    mkdirSync(argumentLibraryDir(paths.dataDir), { recursive: true });
+    writeFileSync(
+      join(argumentLibraryDir(paths.dataDir), "links.json"),
+      JSON.stringify({ papers: [{ key: KC, dir: KC }], links: [], notes: [] })
+    );
+    const notes = await merge(paths);
+    expect(notes[0]?.impact).toEqual({ state: "member", broken: 0 });
+    expect(describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote)).toMatch(
+      /member of the Argument Library/
+    );
+  });
+
+  it("a folds step that throws is reported as processing_failed, never silently dropped", () => {
+    const paths = seed();
+    const store = LibraryStore.load(paths);
+    const a = store.get(A);
+    if (!a) throw new Error("fixture");
+    const boom = { get cite_key(): string { throw new Error("boom"); } };
+    store.folds.push({
+      absorbed: C,
+      survivor: A,
+      stored: true,
+      absorbedKey: KC,
+      survivorWork: boom,
+    } as never);
+    const notes = followWorkFolds(paths, store);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ outcome: "transfer_failed", error: "processing_failed" });
+    expect(describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote)).toMatch(/failed/);
+  });
+
+  it("the English impact line reads as a sentence (plural keys, no 'at least that many')", async () => {
+    const paths = seed();
+    const root = paths.projectRoot as string;
+    putPaper(paths.dataDir, KC);
+    mkdirSync(join(root, "proposals", "p"), { recursive: true });
+    writeFileSync(join(root, "proposals", "p", "round-1.json"), "{ not json");
+    const notes = await merge(paths);
+    const text = describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote);
+    expect(text).not.toMatch(/at least that many/);
+    expect(text).toMatch(/1 file\(s\) could not be read/);
+  });
+});
+
+describe("how the copy classifies and keeps what it copies", () => {
+  it("the copy keeps the permission bits of every original file", async () => {
+    const paths = seed();
+    const original = putPaper(paths.dataDir, KC);
+    chmodSync(join(original, "argument.json"), 0o600);
+    chmodSync(join(original, "reading.json"), 0o640);
+    chmodSync(join(original, "figures", `${KC}-f-widths.png`), 0o600);
+    await merge(paths);
+    const copy = argumentFolderPath(paths.dataDir, KA);
+    const mode = (p: string) => statSync(p).mode & 0o777;
+    expect(mode(join(copy, "argument.json"))).toBe(0o600);
+    expect(mode(join(copy, "reading.json"))).toBe(0o640);
+    expect(mode(join(copy, "figures", `${KC}-f-widths.png`))).toBe(0o600);
+  });
+
+  it("names starting with a dot in figures/ (.DS_Store) are skipped and counted, like entries that are not plain files", async () => {
+    const paths = seed();
+    const original = putPaper(paths.dataDir, KC);
+    writeFileSync(join(original, "figures", ".DS_Store"), "x");
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "adopted", skipped_files: 1 });
+    expect(readdirSync(join(argumentFolderPath(paths.dataDir, KA), "figures"))).toEqual([
+      `${KC}-f-widths.png`,
+    ]);
+  });
+
+  it("a figures/ that cannot be listed (a system error, not 'absent') fails the copy with its errno category", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    const original = putPaper(paths.dataDir, KC);
+    chmodSync(join(original, "figures"), 0o000);
+    try {
+      const notes = await merge(paths);
+      expect(notes[0]).toMatchObject({
+        outcome: "transfer_failed",
+        error: "absorbed_unreadable",
+        code: "EACCES",
+      });
+      expect(describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote)).toMatch(/EACCES/);
+    } finally {
+      chmodSync(join(original, "figures"), 0o755);
+    }
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+  });
+
+  it("the library directory not writable: write_failed carries the errno category", async () => {
+    if (process.getuid?.() === 0) return;
+    const paths = seed();
+    putPaper(paths.dataDir, KC);
+    chmodSync(argumentLibraryDir(paths.dataDir), 0o555);
+    const notes = await merge(paths);
+    chmodSync(argumentLibraryDir(paths.dataDir), 0o755);
+    expect(notes[0]).toMatchObject({ error: "write_failed", code: "EACCES" });
+  });
+
+  it("only 'nothing there' is absence: a path that cannot even be looked at is thrown, not taken for free", () => {
+    const long = join(tmpdir(), "x".repeat(300));
+    expect(() => existsStrict(long)).toThrow();
+    expect(existsStrict(join(tmpdir(), "aspace-definitely-not-there-0001"))).toBe(false);
+  });
+});
+
+describe("whatever a merge does, nothing but the new copy changes under argument-library/ and argument-graphs/", () => {
+  const everything = (dataDir: string) => {
+    const out: Record<string, string> = {};
+    const walk = (d: string, prefix: string) => {
+      let entries: import("node:fs").Dirent[];
+      try {
+        entries = readdirSync(d, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p, `${prefix}${e.name}/`);
+        else if (e.isFile())
+          out[`${prefix}${e.name}`] =
+            `${(statSync(p).mode & 0o777).toString(8)}:${readFileSync(p).toString("base64")}`;
+      }
+    };
+    walk(join(dataDir, "argument-library"), "argument-library/");
+    walk(join(dataDir, "argument-graphs"), "argument-graphs/");
+    return out;
+  };
+
+  const cases: [string, (p: ReturnType<typeof seed>) => void, string[]][] = [
+    ["adopted", (p) => void putPaper(p.dataDir, KC), ["adopted"]],
+    [
+      "kept_survivor",
+      (p) => {
+        putPaper(p.dataDir, KA, "mine");
+        putPaper(p.dataDir, KC);
+      },
+      ["kept_survivor"],
+    ],
+    [
+      "kept_survivor (old format)",
+      (p) => {
+        putPaper(p.dataDir, KC);
+        putLegacy(p.dataDir, A);
+      },
+      ["kept_survivor"],
+    ],
+    [
+      "left_in_place",
+      (p) => {
+        putPaper(p.dataDir, KC);
+        mkdirSync(argumentFolderPath(p.dataDir, KA), { recursive: true });
+      },
+      ["left_in_place"],
+    ],
+    [
+      "transfer_failed",
+      (p) => {
+        const d = argumentFolderPath(p.dataDir, KC);
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, "argument.json"), "{ nope");
+      },
+      ["transfer_failed"],
+    ],
+    ["legacy_left", (p) => void putLegacy(p.dataDir, C), ["legacy_left"]],
+  ];
+  for (const [name, setup, outcomes] of cases)
+    it(`${name}: every byte and mode is as before (a copy folder aside), and the copy has nothing extra`, async () => {
+      const paths = seed();
+      setup(paths);
+      const before = everything(paths.dataDir);
+      const notes = await merge(paths);
+      expect(notes.map((n) => n.outcome)).toEqual(outcomes);
+      const after = everything(paths.dataDir);
+      const copyPrefix = `argument-library/${KA}/`;
+      for (const [k, v] of Object.entries(after)) {
+        if (k.startsWith(copyPrefix) && !(k in before)) continue;
+        expect(v, k).toBe(before[k]);
+      }
+      for (const k of Object.keys(before)) expect(after[k], k).toBeDefined();
+      if (name === "adopted")
+        expect(
+          Object.keys(after)
+            .filter((k) => k.startsWith(copyPrefix))
+            .map((k) => k.slice(copyPrefix.length))
+            .sort()
+        ).toEqual(["argument.json", "figures/c2001-f-widths.png", "reading.json"]);
+      expect(libraryFolders(paths.dataDir).filter((n) => n.startsWith("."))).toEqual([]);
+    });
 });

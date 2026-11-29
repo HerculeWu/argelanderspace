@@ -8,7 +8,8 @@
  * directory in every response; absolute from core and the CLI's own process), `""` when there is none.
  *
  * - `inherited`: the survivor had no cite key and took the absorbed Work's with the merge, so the folder named after it is now
- *   the survivor's own; nothing moved, no reference changed.
+ *   the survivor's own; nothing moved, no reference changed (`error: absorbed_unreadable`: the folder is the survivor's now but it
+ *   cannot be read).
  * - `adopted`: the survivor had no graph (and no folder) under its own key; the absorbed Work's `argument.json` (with
  *   `paper.id` set to the survivor's key), `reading.json` and `figures/` were COPIED into a new folder named after the survivor's
  *   key. The absorbed Work's folder stays where it is, unshown, not deleted. `skipped_files` counts entries of its `figures/`
@@ -43,6 +44,10 @@ export const ArgumentGraphMergeErrorKindSchema = z.enum([
   "name_collision",
   /** The survivor's folder exists (without an `argument.json`): nothing is put into a folder that has something in it. */
   "survivor_folder_exists",
+  /** The absorbed Work's `argument.json` with `paper.id` set to the survivor's key would not fit the schema (nothing was written). */
+  "schema_invalid",
+  /** Following the merge's argument graphs threw something unexpected: nothing is claimed about what happened to them. */
+  "processing_failed",
 ]);
 
 export const ArgumentGraphMergeNoteSchema = z.object({
@@ -64,6 +69,14 @@ export const ArgumentGraphMergeNoteSchema = z.object({
   error: ArgumentGraphMergeErrorKindSchema.optional(),
   /** `kept_survivor` only: the survivor's file exists but could not be read, so it was not replaced. */
   survivor_unreadable: z.boolean().optional(),
+  /**
+   * The format of the survivor's graph when it has one (`kept_survivor`, and a `transfer_failed` in which the survivor keeps
+   * its own): `new` = the shared-schema `argument.json`, `old` = a non-empty old-format graph (`argument-graphs/<id>.json`,
+   * which the workbench never rewrites). A survivor that only has an old-format graph is never given a copy.
+   */
+  survivor_graph: z.enum(["new", "old"]).optional(),
+  /** The errno category (`EACCES`, `ENOSPC`, ...) of a `write_failed`/`absorbed_unreadable` that came from the system. */
+  code: z.string().optional(),
   /** `moved` (earlier versions) only: the absorbed file could not be removed. */
   absorbed_file_left: z.boolean().optional(),
   /** The cite keys concerned (new notes only). */

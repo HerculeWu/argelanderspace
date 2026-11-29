@@ -57,6 +57,7 @@ export * from "./annotations/store.js";
 export * from "./argument-graphs/store.js";
 export * from "./argument-library/citation.js";
 export * from "./argument-library/folder-name.js";
+export * from "./argument-library/fs-safe.js";
 export * from "./argument-library/library-state.js";
 export * from "./argument-library/link-list.js";
 export * from "./argument-library/merge.js";
