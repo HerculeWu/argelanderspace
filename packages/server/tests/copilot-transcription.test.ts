@@ -425,8 +425,8 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Sci-skills-alignment ticket 10 added the subsession tool (description, parameter schema) and one prompt paragraph: measured 81949 -> 83308 (+1359 B).
   // Its repair round: the description says an unfinished sub-session's result lists the writes it made: +114 B. Measured 83422.
   // Sci-skills-alignment ticket 08 added the argument_library tool (description, parameter schema): +3002 B. Measured 86424.
-  // Its repair round: the tool's parameter schema got the bounds of the catalog's zod (minLength, maxLength, minimum, maximum, maxItems), +243 B. Measured 86667.
-  expect(footprint).toBeLessThan(86_667 + 300);
+  // Its repair round: the tool's parameter schema got the bounds of the catalog's zod (minLength, maxLength, minimum, maximum, maxItems), +243 B. Measured 86667. Its second repair round: the tool description tells the new read fields (+306 B). Measured 86973.
+  expect(footprint).toBeLessThan(86_973 + 300);
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 

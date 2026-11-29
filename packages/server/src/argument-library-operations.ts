@@ -32,6 +32,7 @@ import {
   argumentFolderName,
   argumentLibraryDir,
   compareLibrary,
+  hasProtoKey,
   LIBRARY_FILE,
   type LibraryPaths,
   LibraryStore,
@@ -166,10 +167,15 @@ function screenMember(deps: ArgumentLibraryDeps, entry: MemberEntry): MemberLeft
     };
   const problem = memberFolderProblem(deps.paths.dataDir, entry.dir);
   if (problem !== null)
-    return {
-      reason: "dir_outside_library",
-      detail: `${problem}; the member is left out of library.json and the others are merged: fix "dir" in ${LINK_LIST_FILE}`,
-    };
+    return problem.kind === "file"
+      ? {
+          reason: "not_regular_file",
+          detail: `${problem.message}; the member is left out of library.json and the others are merged: replace the file in the member's folder`,
+        }
+      : {
+          reason: "dir_outside_library",
+          detail: `${problem.message}; the member is left out of library.json and the others are merged: fix "dir" in ${LINK_LIST_FILE}`,
+        };
   return null;
 }
 
@@ -454,6 +460,7 @@ export interface RemovalImpact {
 function impactDigest(
   fingerprint: string,
   key: string,
+  work: { id: string; title: string } | null,
   references: ReferenceCount,
   workUnreadable: boolean
 ): string {
@@ -462,6 +469,7 @@ function impactDigest(
       JSON.stringify([
         fingerprint,
         key,
+        work === null ? null : [work.id, work.title],
         references.known,
         references.unknown,
         references.files,
@@ -498,6 +506,7 @@ export function describeRemoval(
   const workUnreadable = works === "error";
   const work = works === "error" ? undefined : works.find((w) => w.citeKey === key);
   const references = readReferenceCount(deps.projectRoot, { key });
+  const shownWork = work ? { id: work.id, title: work.title } : null;
   const links = list.list.links.filter((l) => l.from.paper === key || l.to.paper === key).length;
   const notes = list.list.notes.filter((n) => n.paper === key).length;
   return {
@@ -505,20 +514,20 @@ export function describeRemoval(
     impact: {
       key,
       label: entry.label ?? key,
-      work: work ? { id: work.id, title: work.title } : null,
+      work: shownWork,
       workUnreadable,
       links,
       notes,
       references,
       fingerprint: list.fingerprint,
-      digest: impactDigest(list.fingerprint, key, references, workUnreadable),
+      digest: impactDigest(list.fingerprint, key, shownWork, references, workUnreadable),
     },
   };
 }
 
 /**
  * Is the removal still what the card showed, after the click or at a background check? A change the card tells of (the
- * link list, the numbers of the references, the Work) is `expired`; something that could not be looked at is a system
+ * link list, the numbers of the references, the Work's id and title it showed) is `expired`; something that could not be looked at is a system
  * `error`, never a change: the link list or the literature library cannot be read now though it could be then.
  */
 export function removalStillHolds(
@@ -585,6 +594,9 @@ function knownMembers(raw: Record<string, unknown>): Set<string> {
   return new Set(memberKeys(raw));
 }
 
+const PROTO_REFUSAL = (field: string): string =>
+  `${LINK_LIST_FILE} has a key named "__proto__" in \`${field}\`, which the tools cannot carry through a read and a write; replacing it would drop that key silently. Edit the file by hand`;
+
 export async function writeLinks(
   deps: ArgumentLibraryDeps,
   params: { links: Link[]; expectedFingerprint: string | null }
@@ -603,6 +615,7 @@ export async function writeLinks(
           );
       });
       if (problems.length > 0) return new LinkListRefusal(problems.slice(0, 10).join("; "));
+      if (hasProtoKey(raw.links)) return new LinkListRefusal(PROTO_REFUSAL("links"));
       return { ...raw, links: params.links };
     });
     return answerOf(deps, outcome);
@@ -623,6 +636,7 @@ export async function writeNotes(
         if (note.note.trim() === "") problems.push(`notes[${i}]: empty "note"`);
       });
       if (problems.length > 0) return new LinkListRefusal(problems.slice(0, 10).join("; "));
+      if (hasProtoKey(raw.notes)) return new LinkListRefusal(PROTO_REFUSAL("notes"));
       return { ...raw, notes: params.notes };
     });
     return answerOf(deps, outcome);

@@ -20,7 +20,15 @@
  * temporary file renamed over the target; a change that leaves the bytes as they are writes nothing. The caller holds the
  * argument-library lock; a write from another process at the same moment is unsupported (I013), as for `argument.json`.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -157,6 +165,18 @@ export function readLinkList(dataDir: string): LinkListRead {
   };
 }
 
+/**
+ * Whether a parsed value holds an own key named `__proto__` anywhere (JSON.parse makes one an ordinary own property). The
+ * tool and catalog layers that carry links and notes between a read and a write parse with schemas that cannot keep
+ * such a key, so a write that would replace a part holding one is refused rather than dropping it silently.
+ */
+export function hasProtoKey(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasProtoKey);
+  if (typeof value !== "object" || value === null) return false;
+  if (Object.hasOwn(value, "__proto__")) return true;
+  return Object.values(value).some(hasProtoKey);
+}
+
 /** What a change function may answer instead of the new content: nothing is written. */
 export class LinkListRefusal {
   constructor(readonly refused: string) {}
@@ -205,8 +225,14 @@ export function writeLinkList(
   const libraryDir = argumentLibraryDir(dataDir);
   mkdirSync(libraryDir, { recursive: true });
   const tmp = join(libraryDir, `.${LINK_LIST_FILE}.${process.pid}.tmp`);
+  // exclusive creation: a file or link already there under that name is not followed or reused; the error is reported
+  const fd = openSync(tmp, "wx");
   try {
-    writeFileSync(tmp, text, "utf8");
+    try {
+      writeSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, file);
   } catch (err) {
     try {

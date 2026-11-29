@@ -8,11 +8,22 @@
  * with. Instead the CONTENT of `library.json` is compared with the content of the inputs, along the shape
  * `build-argument-library/merging.md` documents for what `merge` writes: each member's cards (`arguments`, `figures`) with
  * their fields unchanged and the id prefixed `<key>:`, its edges, its reference entries and Audit Notes (the paper's own,
- * then the link list's), the member entry (dir, label, year) and identity (title, authors, doi, arxiv, bibcode), and the
- * cross-paper links. A difference in any of these is a reason, named; nothing is rewritten. What the comparison does not
- * cover — a link or note naming a card that no longer exists — is not judged here (`merge` reports those when it runs).
- * The cycle notes `merge` appends after a card's Audit Notes are the only thing allowed beyond what the inputs give. The test suite pins this comparison to the real script: a library
- * the script just wrote is "current", and each kind of change to an input makes it "stale".
+ * then the link list's, then the cycle note merge appends), the member entry (dir, label, year) and identity (title,
+ * authors, doi, arxiv, bibcode), and the cross-paper links. A difference in any of these is a reason, named; nothing is
+ * rewritten.
+ *
+ * The comparison runs FROM THE INPUTS: it asks whether everything the inputs call for is in `library.json` as `merge` would
+ * write it. It does not ask the other way round, so what `library.json` holds ADDITIONALLY, belonging to no member that
+ * is compared (a card of a paper that is no member, an extra `cross: false` edge, an extra field on a card or a paper
+ * entry, a top-level key), takes no part in the judgement; such things can only come from editing the generated file by
+ * hand. Equally outside it: a link or note naming a card that no longer exists (`merge` reports those when it runs), and
+ * the ORDER of members or links, which `merge` carries into the file but which changes nothing a reader sees (swapping it
+ * is still "current"; a card's own Audit Notes, whose order is what a card shows, are compared in order).
+ *
+ * The cycle note is computed, not recognized by its text: from `library.json`'s own edges, as `merge` finds cycles
+ * ({@link cycleNotes}), every card must carry exactly the note its component calls for, and no card any other. The test
+ * suite pins this comparison to the real script: a library the script just wrote is "current", and each kind of change to
+ * an input makes it "stale".
  *
  * A member whose folder cannot be read cannot be compared: it is listed as unreadable, and when nothing else is stale the
  * answer is "unknown", never "current".
@@ -107,48 +118,74 @@ export interface MemberInputs {
   };
 }
 
+/** Why a member cannot be read: its `dir` is no folder of the library (`dir`), or one of its two files is not a regular file (`file`). */
+export interface MemberFolderProblem {
+  kind: "dir" | "file";
+  message: string;
+}
+
 /**
  * Why a member's `dir` may not name its folder, or `null`. The same limits as the runner's merge guard (`sci-scripts.ts`,
  * "the folders a link list names"): the folder and its two files lie inside the argument library, so `merge` never reads
  * what the link list's author pointed elsewhere. Stricter in one respect: no part of the path below the library is a
  * symbolic link (the runner accepts one that resolves back inside). The read, the staleness check and the rebuild all
  * ask this one function, so they look at the same folder and agree on which members are left out.
+ *
+ * Also: `argument.json` and `reading.json` must be regular files when they exist. A FIFO, a socket, a device or a
+ * folder in their place is refused here, before anything opens it (opening a FIFO for reading blocks the process until
+ * a writer comes) and before the runner's `library check` is started on the folder.
  */
-export function memberFolderProblem(dataDir: string, dir: string): string | null {
+export function memberFolderProblem(dataDir: string, dir: string): MemberFolderProblem | null {
+  const refuse = (message: string): MemberFolderProblem => ({ kind: "dir", message });
   if (dir === "" || isAbsolute(dir) || /^[A-Za-z]:/.test(dir))
-    return `${JSON.stringify(dir)} is an absolute path; "dir" is relative to the argument library`;
+    return refuse(
+      `${JSON.stringify(dir)} is an absolute path; "dir" is relative to the argument library`
+    );
   if (dir.split(/[\\/]+/).includes(".."))
-    return `${JSON.stringify(dir)} contains ".."; "dir" must name a folder inside the argument library`;
+    return refuse(
+      `${JSON.stringify(dir)} contains ".."; "dir" must name a folder inside the argument library`
+    );
   const library = resolve(argumentLibraryDir(dataDir));
   const folder = resolve(library, dir);
   const inside = relative(library, folder);
   if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
-    return `${JSON.stringify(dir)} does not name a folder inside the argument library`;
+    return refuse(`${JSON.stringify(dir)} does not name a folder inside the argument library`);
   // no component below the library may be a link (a missing one is for the script's check to report)
   let at = library;
   for (const part of inside.split(sep)) {
     at = join(at, part);
     try {
       if (lstatSync(at).isSymbolicLink())
-        return `${JSON.stringify(dir)} goes through a symbolic link; the member's folder must be a real folder inside the argument library`;
+        return refuse(
+          `${JSON.stringify(dir)} goes through a symbolic link; the member's folder must be a real folder inside the argument library`
+        );
     } catch {
       return null;
     }
   }
   for (const file of ["argument.json", "reading.json"]) {
+    let stat: ReturnType<typeof lstatSync>;
     try {
-      if (lstatSync(join(folder, file)).isSymbolicLink())
-        return `${JSON.stringify(dir)}: ${file} is a symbolic link; it must be a regular file inside the argument library`;
+      stat = lstatSync(join(folder, file));
     } catch {
-      /* missing: the check says so */
+      continue; // missing: the check says so
     }
+    if (stat.isSymbolicLink())
+      return refuse(
+        `${JSON.stringify(dir)}: ${file} is a symbolic link; it must be a regular file inside the argument library`
+      );
+    if (!stat.isFile())
+      return {
+        kind: "file",
+        message: `${JSON.stringify(dir)}: ${file} is not a regular file (a pipe, socket, device or folder); it is never opened`,
+      };
   }
   try {
     const realFolder = realpathSync.native(folder);
     const realLibrary = realpathSync.native(library);
     const rel = relative(realLibrary, realFolder);
     if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-      return `${JSON.stringify(dir)} resolves to a place outside the argument library`;
+      return refuse(`${JSON.stringify(dir)} resolves to a place outside the argument library`);
   } catch {
     /* not there yet */
   }
@@ -201,18 +238,86 @@ function sourceCard(card: unknown, key: string): Json | null {
 const stringList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
-/** What `merge` appends to every card of a cross-paper cycle (`library.mjs`), after the notes it takes from the inputs. */
-const CYCLE_NOTE = "Circular dependency across papers, through:";
+/** What `merge` appends to the cards of a cross-paper cycle (`library.mjs`), after the notes it takes from the inputs. */
+const cycleNote = (loop: string[]): string =>
+  `Circular dependency across papers, through: ${loop.join(", ")}.`;
 
 /**
- * A card's Audit Notes in `library.json` against what the inputs give: exactly those, in order, and after them only the
- * cycle notes `merge` itself appends. Anything else — a note whose source was deleted, one added by hand — is a
- * difference.
+ * The cycle note every card of `library.json` must carry, computed as `merge` computes it (`library.mjs`, the end of
+ * `merge`): the strongly connected components of the library's own edges (cross-paper ones included), of more than one
+ * card or one with an edge to itself, that a cross-paper edge lies inside; each member id sorted, and every card of such a
+ * component gets `Circular dependency across papers, through: <ids>.` once. A card is in at most one component, so the
+ * order the script finds them in does not matter here. Iterative, so a long chain of cards cannot overflow the stack.
  */
-function auditMatches(actual: unknown, expected: string[]): boolean {
-  const have = stringList(actual);
-  if (!isDeepStrictEqual(have.slice(0, expected.length), expected)) return false;
-  return have.slice(expected.length).every((note) => note.startsWith(CYCLE_NOTE));
+function cycleNotes(library: Json): Map<string, string> {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const ids: string[] = [];
+  for (const card of [...list(library.arguments), ...list(library.figures)])
+    if (isObject(card) && typeof card.id === "string") ids.push(card.id);
+  const known = new Set(ids);
+  const next = new Map<string, string[]>(ids.map((id) => [id, []]));
+  const crossing: [string, string][] = [];
+  const self = new Set<string>();
+  for (const e of list(library.edges)) {
+    if (!isObject(e) || typeof e.from !== "string" || typeof e.to !== "string") continue;
+    if (!known.has(e.from) || !known.has(e.to)) continue;
+    next.get(e.from)?.push(e.to);
+    if (e.from === e.to) self.add(e.from);
+    if (e.cross === true) crossing.push([e.from, e.to]);
+  }
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+  for (const root of next.keys()) {
+    if (index.has(root)) continue;
+    const work: { id: string; at: number }[] = [{ id: root, at: 0 }];
+    index.set(root, index.size);
+    low.set(root, index.get(root) as number);
+    stack.push(root);
+    onStack.add(root);
+    while (work.length > 0) {
+      const frame = work[work.length - 1] as { id: string; at: number };
+      const edges = next.get(frame.id) as string[];
+      if (frame.at < edges.length) {
+        const w = edges[frame.at++] as string;
+        if (!index.has(w)) {
+          index.set(w, index.size);
+          low.set(w, index.get(w) as number);
+          stack.push(w);
+          onStack.add(w);
+          work.push({ id: w, at: 0 });
+        } else if (onStack.has(w)) {
+          low.set(frame.id, Math.min(low.get(frame.id) as number, index.get(w) as number));
+        }
+        continue;
+      }
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent)
+        low.set(parent.id, Math.min(low.get(parent.id) as number, low.get(frame.id) as number));
+      if (low.get(frame.id) !== index.get(frame.id)) continue;
+      const component: string[] = [];
+      let w: string;
+      do {
+        w = stack.pop() as string;
+        onStack.delete(w);
+        component.push(w);
+      } while (w !== frame.id);
+      components.push(component);
+    }
+  }
+  const notes = new Map<string, string>();
+  for (const component of components) {
+    const first = component[0] as string;
+    if (component.length === 1 && !self.has(first)) continue;
+    const members = new Set(component);
+    if (!crossing.some(([from, to]) => members.has(from) && members.has(to))) continue;
+    const note = cycleNote([...component].sort());
+    for (const id of component) notes.set(id, note);
+  }
+  return notes;
 }
 
 export interface StalenessInput {
@@ -239,6 +344,7 @@ export function compareLibrary({ library, list, included, inputs }: StalenessInp
 
   for (const key of inLibrary)
     if (!included.has(key)) reasons.push({ kind: "member_removed", key });
+  const cycles = cycleNotes(library);
   const librarians = library.papers as unknown[];
   const links = list.links.filter((l) => included.has(l.from.paper) && included.has(l.to.paper));
   const notes = list.notes.filter((n) => included.has(n.paper));
@@ -297,25 +403,33 @@ export function compareLibrary({ library, list, included, inputs }: StalenessInp
     // the cards' reference entries and Audit Notes: the paper's own (reading.json), then the link list's, in that order
     const refsOf = (id: string) =>
       input.reading.references.filter((r) => r.card === id).map((r) => referenceText(r));
+    // merge writes an entry's note once for every time the card is named in it
     const ownAudit = (id: string) =>
-      input.reading.audit.filter((a) => stringList(a.cards).includes(id)).map((a) => a.note.trim());
+      input.reading.audit.flatMap((a) =>
+        stringList(a.cards)
+          .filter((c) => c === id)
+          .map(() => a.note.trim())
+      );
     const listAudit = (id: string) =>
       notes.filter((n) => n.paper === key && n.card === id).map((n) => n.note.trim());
+    // …then the cycle note `merge` appends to the cards of a cross-paper cycle, computed from library.json's own edges
+    const expectedAudit = (id: string, full = `${key}:${id}`): string[] => {
+      const cycle = cycles.get(full);
+      return [...ownAudit(id), ...listAudit(id), ...(cycle === undefined ? [] : [cycle])];
+    };
     let referencesDiffer = false;
     let auditDiffers = false;
     for (const { card, source } of cards) {
       const id = source.id as string;
       if (!isDeepStrictEqual(stringList(card.references), refsOf(id))) referencesDiffer = true;
-      const expected = [...ownAudit(id), ...listAudit(id)];
-      if (!auditMatches(card.audit, expected)) auditDiffers = true;
+      if (!isDeepStrictEqual(stringList(card.audit), expectedAudit(id))) auditDiffers = true;
     }
     // an audit note of reading.json on a figure: figures carry `audit` too
     for (const f of (Array.isArray(library.figures) ? library.figures : []) as unknown[]) {
       const source = sourceCard(f, key);
       if (source === null || !isObject(f)) continue;
       const id = source.id as string;
-      const expected = [...ownAudit(id), ...listAudit(id)];
-      if (!auditMatches(f.audit, expected)) auditDiffers = true;
+      if (!isDeepStrictEqual(stringList(f.audit), expectedAudit(id))) auditDiffers = true;
     }
     if (referencesDiffer) changed(key, "references");
     if (auditDiffers) changed(key, "audit");

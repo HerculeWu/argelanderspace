@@ -51,10 +51,13 @@ export function namesTarget(name: string, target: ReferenceTarget): boolean {
  * and a Paper's `LIBRARY_REF` (`build-paper-argument/scripts/paper-argument.mjs`). Same shape as theirs — no whitespace
  * inside the backticks, a name that starts like a URL (`//`) is not a card, the Paper pattern also refuses a leading `/` —
  * except that the key part is any run of characters other than whitespace, backtick and `:` (theirs is
- * `[A-Za-z0-9._-]+`), so a key with `&`, `+` or a non-ASCII letter, which this workbench keeps, is counted too.
+ * `[A-Za-z0-9._-]+`), so a key with `&`, `+` or a non-ASCII letter, which this workbench keeps, is counted too. The
+ * closing backtick is looked at, not consumed: a name the upstream pattern does not take (a key with `ö`) followed
+ * directly by one it does (`` `röser2019:x`Smith2021:e-main` ``) must not eat the second one's opening backtick, so no
+ * text counts fewer here than upstream counts.
  */
-const CARD_REF = /`([^`\s:]+):([^`\s]+)`/g;
-const LIBRARY_REF = /`([^`\s:]+):([^`\s/][^`\s]*)`/g;
+const CARD_REF = /`([^`\s:]+):([^`\s]+)(?=`)/g;
+const LIBRARY_REF = /`([^`\s:]+):([^`\s/][^`\s]*)(?=`)/g;
 
 /** The backticked names of a text that are the target. */
 function backticked(text: string, target: ReferenceTarget, pattern: RegExp): number {

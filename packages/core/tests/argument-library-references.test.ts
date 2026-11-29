@@ -70,6 +70,16 @@ describe("which backticked text is a card name (the shape the upstream scripts r
     expect(inProposal("`K:/e`")).toBe(1);
     expect(inPaper("`K:/e`")).toBe(0);
   });
+
+  it("never fewer than the upstream scripts: a name whose key they do not accept, right before one they do, does not eat its opening backtick", () => {
+    for (const count of [inProposal, inPaper]) {
+      expect(count("`röser2019:x`K:e-main`")).toBe(1);
+      expect(count("`A&A:x`K:e-main`")).toBe(1);
+      expect(count("`(see)`K:e-main`")).toBe(1);
+      expect(count("``K:e-main``")).toBe(1);
+      expect(count("`K:a``K:b`")).toBe(2);
+    }
+  });
 });
 
 describe("counting in the parsed files", () => {

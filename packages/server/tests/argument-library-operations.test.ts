@@ -4,7 +4,7 @@
  * lookups, the reference count and the confirmed removal — against a temporary Project, with the real `library.mjs`
  * (the pinned copy in the repository) run by the same runner as `sci run-script-write`.
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -1125,6 +1125,316 @@ describe("remove_member: what is looked at again after the click (changed, or an
     ).toMatchObject({ ok: false, status: "expired" });
     expect(readdirSync(libraryDir).filter((n) => n.startsWith("."))).toEqual([]);
     expect(JSON.parse(readFileSync(linksFile(), "utf8")).papers).toHaveLength(2);
+  });
+});
+
+describe("the cycle notes are computed from the library's own edges, not waved through by their prefix", () => {
+  const K1 = "kx1";
+  const K2 = "kx2";
+  const K3 = "kx3";
+  const CYCLE = "Circular dependency across papers, through:";
+  const link = (a: string, b: string) => ({
+    from: { paper: a, card: "e-main" },
+    to: { paper: b, card: "e-main" },
+    role: "grounds",
+  });
+  async function build(keys: string[], links: object[], notes: object[] = []) {
+    for (const k of keys) paper(k);
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: keys.map((k) => ({ key: k, dir: k })), links, notes })
+    );
+    await rebuild();
+  }
+  const state = async () => {
+    const s = (await read()).library;
+    return s.state === "stale" ? s.reasons : s.state;
+  };
+  const libFile = () => join(libraryDir, "library.json");
+  const editLibrary = (
+    change: (library: { arguments: { id: string; audit: string[] }[] }) => void
+  ) => {
+    const library = JSON.parse(readFileSync(libFile(), "utf8"));
+    change(library);
+    writeFileSync(libFile(), json(library));
+  };
+  const cycleNotes = () =>
+    (
+      JSON.parse(readFileSync(libFile(), "utf8")).arguments as { id: string; audit: string[] }[]
+    ).map((c) => [c.id, c.audit.filter((n) => n.startsWith(CYCLE))] as const);
+  const edit = (key: string, file: string, change: (v: Record<string, unknown>) => void) => {
+    const path = join(libraryDir, key, file);
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    change(value);
+    writeFileSync(path, json(value));
+  };
+
+  test("what the script writes is current: no cycle, one cycle, two cycles sharing a card, a cycle through three papers", async () => {
+    await build([K1, K2], [link(K1, K2)]);
+    expect(cycleNotes().flatMap(([, n]) => n)).toEqual([]);
+    expect(await state()).toBe("current");
+
+    await build([K1, K2], [link(K1, K2), link(K2, K1)]);
+    expect(cycleNotes().flatMap(([, n]) => n)).toHaveLength(2);
+    expect(await state()).toBe("current");
+
+    await build([K1, K2, K3], [link(K1, K2), link(K2, K1), link(K2, K3), link(K3, K2)]);
+    expect(cycleNotes().flatMap(([, n]) => n)).toHaveLength(3);
+    expect(await state()).toBe("current");
+
+    await build([K1, K2, K3], [link(K1, K2), link(K2, K3), link(K3, K1)]);
+    expect(cycleNotes().map(([, n]) => n)).toEqual([
+      [`${CYCLE} ${K1}:e-main, ${K2}:e-main, ${K3}:e-main.`],
+      [`${CYCLE} ${K1}:e-main, ${K2}:e-main, ${K3}:e-main.`],
+      [`${CYCLE} ${K1}:e-main, ${K2}:e-main, ${K3}:e-main.`],
+    ]);
+    expect(await state()).toBe("current");
+  });
+
+  test("a user note that starts like a cycle note, deleted after the rebuild: stale (links.json and reading.json)", async () => {
+    const note = `${CYCLE} my own observation.`;
+    await build([K1, K2], [], [{ paper: K2, card: "e-main", note }]);
+    expect(await state()).toBe("current");
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: [K1, K2].map((k) => ({ key: k, dir: k })), links: [], notes: [] })
+    );
+    expect(await state()).toEqual([{ kind: "member_changed", key: K2, what: "audit" }]);
+
+    paper(K1);
+    edit(K1, "reading.json", (v) => {
+      v.audit = [{ cards: ["e-main"], note }];
+    });
+    await rebuild();
+    expect(await state()).toBe("current");
+    edit(K1, "reading.json", (v) => {
+      v.audit = [];
+    });
+    expect(await state()).toEqual([{ kind: "member_changed", key: K1, what: "audit" }]);
+  });
+
+  test("library.json edited by hand: a cycle note added to a card outside any cycle, removed from one inside, altered, duplicated: stale", async () => {
+    await build([K1, K2], [link(K1, K2)]);
+    editLibrary((l) => {
+      l.arguments.find((c) => c.id === `${K2}:e-main`)?.audit.push(`${CYCLE} forged.`);
+    });
+    expect(await state()).toEqual([{ kind: "member_changed", key: K2, what: "audit" }]);
+
+    await build([K1, K2], [link(K1, K2), link(K2, K1)]);
+    expect(await state()).toBe("current");
+    const original = readFileSync(libFile(), "utf8");
+    const variants: [string, (a: string[]) => string[]][] = [
+      ["removed", (a) => a.filter((n) => !n.startsWith(CYCLE))],
+      [
+        "altered",
+        (a) => a.map((n) => (n.startsWith(CYCLE) ? n.replace("through:", "through: Z") : n)),
+      ],
+      ["duplicated", (a) => [...a, ...a.filter((n) => n.startsWith(CYCLE))]],
+    ];
+    for (const [, change] of variants) {
+      writeFileSync(libFile(), original);
+      editLibrary((l) => {
+        const card = l.arguments.find((c) => c.id === `${K1}:e-main`);
+        if (card) card.audit = change(card.audit);
+      });
+      expect(await state()).toEqual([{ kind: "member_changed", key: K1, what: "audit" }]);
+    }
+    writeFileSync(libFile(), original);
+    expect(await state()).toBe("current");
+  });
+
+  test("the same card named twice in one audit entry of reading.json: merge writes the note twice, and the rebuild is current at once", async () => {
+    paper(K1, "T", {
+      reading: {
+        paper: { title: "T", year: 2020 },
+        references: [],
+        audit: [{ cards: ["e-main", "e-main"], note: "Twice." }],
+      },
+    });
+    paper(K2);
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: [K1, K2].map((k) => ({ key: k, dir: k })), links: [], notes: [] })
+    );
+    await rebuild();
+    expect(
+      JSON.parse(readFileSync(libFile(), "utf8")).arguments.find(
+        (c: { id: string }) => c.id === `${K1}:e-main`
+      ).audit
+    ).toEqual(["Twice.", "Twice."]);
+    expect(await state()).toBe("current");
+  });
+
+  test("members or links swapped in order only: still current", async () => {
+    await build([K1, K2, K3], [link(K1, K2), link(K2, K3)]);
+    const list = JSON.parse(readFileSync(join(libraryDir, "links.json"), "utf8"));
+    list.links.reverse();
+    list.papers.reverse();
+    writeFileSync(join(libraryDir, "links.json"), json(list));
+    expect(await state()).toBe("current");
+  });
+});
+
+describe("a member's files that are not regular files never block a read", () => {
+  const writeList = (keys: string[]) =>
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: keys.map((k) => ({ key: k, dir: k })), links: [], notes: [] })
+    );
+  const fifo = (path: string) => execFileSync("mkfifo", [path]);
+
+  test("a FIFO as argument.json or reading.json, a folder in their place: left out with its own reason, in time, by read and by rebuild", async () => {
+    paper(A);
+    paper("pipe-arg", "P", { graph: null });
+    fifo(join(libraryDir, "pipe-arg", "argument.json"));
+    paper("pipe-read", "P", { reading: null });
+    fifo(join(libraryDir, "pipe-read", "reading.json"));
+    paper("dir-arg", "P", { graph: null });
+    mkdirSync(join(libraryDir, "dir-arg", "argument.json"));
+    const bad = ["pipe-arg", "pipe-read", "dir-arg"];
+    writeList([A, ...bad]);
+    const t0 = Date.now();
+    const result = await read();
+    for (const key of bad)
+      expect(result.members.find((m) => m.key === key)?.leftOut).toMatchObject({
+        reason: "not_regular_file",
+      });
+    expect(result.members[0]?.leftOut).toMatchObject({ reason: "not_rebuilt" });
+    const rebuilt = await rebuild();
+    expect(rebuilt.included).toEqual([A]);
+    expect(rebuilt.excluded.map((e) => [e.key, e.leftOut.reason])).toEqual(
+      bad.map((k) => [k, "not_regular_file"])
+    );
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    // a member that is in library.json is judged the same way: its files are never opened
+    writeList([A]);
+    await rebuild();
+    paper("pipe-late", "P", { graph: null });
+    fifo(join(libraryDir, "pipe-late", "argument.json"));
+    writeList([A, "pipe-late"]);
+    const again = await read();
+    expect(again.members[1]?.leftOut).toMatchObject({ reason: "not_regular_file" });
+    expect(again.library).toMatchObject({ state: "current" });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+});
+
+describe("a confirmation card is bound to the Work it showed", () => {
+  async function setUp() {
+    paper(A);
+    paper(B);
+    await add(KNOWN_WORK_ID);
+    await add(B_WORK);
+  }
+  const worksFile = () => join(dataDir, "library", "library.json");
+  const editWork = (change: (w: Record<string, unknown>) => void) => {
+    const library = JSON.parse(readFileSync(worksFile(), "utf8"));
+    change(library.works.find((w: { id: string }) => w.id === KNOWN_WORK_ID));
+    writeFileSync(worksFile(), json(library));
+  };
+  const kind = () =>
+    createConfirmationKinds({ argumentLibrary: deps } as unknown as Workbench)
+      .argument_library_remove_member;
+  function card() {
+    const described = describeRemoval(deps, A, fingerprint());
+    if (!described.ok) throw new Error(described.answer.detail);
+    return confirmationCard(
+      kind() as never,
+      "c1",
+      "r1",
+      copilotRequestOf(removalCard(described.impact), "call") as never
+    );
+  }
+
+  test("the Work's title or cite key changed after the card was shown: changed", async () => {
+    await setUp();
+    expect(await kind().check(card() as never)).toBe("valid");
+    const shown = card();
+    editWork((w) => {
+      w.title = "A different title";
+    });
+    expect(await kind().check(shown as never)).toBe("changed");
+    const second = card();
+    expect(await kind().check(second as never)).toBe("valid");
+    editWork((w) => {
+      w.cite_key = "renamed2025";
+    });
+    expect(await kind().check(second as never)).toBe("changed");
+  });
+
+  test("the same through the CLI's card channel: expired, nothing removed", async () => {
+    await setUp();
+    const before = readFileSync(join(libraryDir, "links.json"), "utf8");
+    const answer = await ARGUMENT_LIBRARY_HANDLERS["argument_library.remove_member"](
+      {
+        library: {} as never,
+        argumentLibrary: deps,
+        confirm: {
+          ask: () => {
+            editWork((w) => {
+              w.title = "Changed while the card waited";
+            });
+            return Promise.resolve({ answer: "approved", settle: () => {} });
+          },
+        },
+      } as never,
+      { key: A, expectedFingerprint: fingerprint() },
+      {}
+    );
+    expect(answer).toMatchObject({ ok: false, status: "expired" });
+    expect(readFileSync(join(libraryDir, "links.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("the link list's own writes", () => {
+  test("the temporary file is created exclusively: a planted link of that name is not followed, the error is reported", async () => {
+    paper(A);
+    await add(KNOWN_WORK_ID);
+    const victim = join(root, "victim.txt");
+    writeFileSync(victim, "keep");
+    symlinkSync(victim, join(libraryDir, `.links.json.${process.pid}.tmp`));
+    await expect(add(B_WORK)).rejects.toThrow(/EEXIST/);
+    expect(readFileSync(victim, "utf8")).toBe("keep");
+    expect(JSON.parse(readFileSync(join(libraryDir, "links.json"), "utf8")).papers).toHaveLength(1);
+  });
+
+  test("a key named __proto__ in a link or a note is never dropped silently: the replacing write is refused, the file stays", async () => {
+    paper(A);
+    paper(B);
+    const hand = `{
+  "papers": [{ "key": "${A}", "dir": "${A}" }, { "key": "${B}", "dir": "${B}" }],
+  "links": [{ "from": { "paper": "${A}", "card": "e-main" }, "to": { "paper": "${B}", "card": "e-main" }, "role": "grounds", "__proto__": { "x": 1 } }],
+  "notes": [{ "paper": "${B}", "card": "e-main", "note": "n", "__proto__": { "y": 2 } }]
+}
+`;
+    writeFileSync(join(libraryDir, "links.json"), hand);
+    const links = (await read()).links;
+    expect(
+      await writeLinks(deps, {
+        links: links.map(({ from, to, role }) => ({ from, to, role })),
+        expectedFingerprint: fingerprint(),
+      })
+    ).toMatchObject({
+      ok: false,
+      status: "invalid",
+      detail: expect.stringContaining("__proto__"),
+    });
+    expect(
+      await writeNotes(deps, {
+        notes: [{ paper: B, card: "e-main", note: "n" }],
+        expectedFingerprint: fingerprint(),
+      })
+    ).toMatchObject({
+      ok: false,
+      status: "invalid",
+      detail: expect.stringContaining("__proto__"),
+    });
+    expect(readFileSync(join(libraryDir, "links.json"), "utf8")).toBe(hand);
+    expect(({} as { x?: number }).x).toBeUndefined();
+    // a write that does not replace the part holding it is fine, and keeps it
+    expect(
+      await addMember(deps, { workId: KNOWN_WORK_ID, expectedFingerprint: fingerprint() })
+    ).toMatchObject({ ok: true });
   });
 });
 

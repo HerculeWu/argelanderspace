@@ -26,9 +26,10 @@
 ```
 
 - **成员** = `papers` 的一项：`key` 是 Work 的引用键（与 Work 的对应靠 `cite_key === key`；Work 被合并掉或删除后，成员仍在清单里，读时标出「没有 Work 带这个键」`workState: "none"`；文献库本身读不了时标 `workState: "unreadable"`，那是「不知道」，不是「没有」，`workId` 为 `null` 不能当作后者）；`dir` 是 `argumentFolderName(key)`（相对清单所在目录）；`label`、`year` 可省，省了就是上游的默认（键；`reading.json` 里的年份）。
-- **`dir` 是读、检查、合并的同一个文件夹。** 过期判断、`library check` 与 `library merge` 都按各成员的 `papers[].dir` 找文件夹（不是按引用键推出的文件夹名；手写清单可以让 `dir` 指到库内别的文件夹）。`dir` 须是相对路径、不含 `..`、解析后落在论证库目录内，且从库往下的路径里没有符号链接，`argument.json`、`reading.json` 也不是符号链接（core `memberFolderProblem`；比运行器的合并护栏——解析后落在库内的链接也放行——更严一档）。不合格的成员 `read` 与 `rebuild` **一致地**列为 `dir_outside_library` 并说明原因，其余成员照常合并，不会因它让整次重建被运行器拒绝；改好 `dir` 后重建即可。
+- **`dir` 是读、检查、合并的同一个文件夹。** 过期判断、`library check` 与 `library merge` 都按各成员的 `papers[].dir` 找文件夹（不是按引用键推出的文件夹名；手写清单可以让 `dir` 指到库内别的文件夹）。`dir` 须是相对路径、不含 `..`、解析后落在论证库目录内，且从库往下的路径里没有符号链接，`argument.json`、`reading.json` 也不是符号链接（core `memberFolderProblem`；比运行器的合并护栏——解析后落在库内的链接也放行——更严一档）。`argument.json`、`reading.json` 存在时还必须是**普通文件**：管道（FIFO）、套接字、设备、文件夹一律不合格，且**不被打开**（打开 FIFO 读会无限阻塞整个进程），也先于 `library check` 进程被拦下（不必等运行器超时）。不合格的成员 `read` 与 `rebuild` **一致地**列出：`dir` 的问题是 `dir_outside_library`，文件不是普通文件是 `not_regular_file`，都说明具体原因，其余成员照常合并，不会因它让整次重建被运行器拒绝；改好 `dir` 后重建即可。
 - 成员是**用户显式选定**的：`add_member` 一次一个 Work；不会把「有论证图的全部 Work」自动当作成员（CONTEXT）。
-- 工作台读写时**原样保留**清单里的未知键（顶层、成员、连接、连接的端点、记录都是）：`read` 给出的连接与记录带着它们，原样传回 `write_links` / `write_notes` 被接受，文件字节不变（schema 对这三种项是透传的，不是严格的）；这两个写操作永远不动 `papers`。写入是上游同样的文本（`JSON.stringify(v, null, 2)` 加换行），先写同目录的点开头临时文件再改名；写出的字节与原文件相同则不写。
+- 工作台读写时**原样保留**清单里的未知键（顶层、成员、连接、连接的端点、记录都是）：`read` 给出的连接与记录带着它们，原样传回 `write_links` / `write_notes` 被接受，文件字节不变（schema 对这三种项是透传的，不是严格的）；这两个写操作永远不动 `papers`。**例外：键名恰为 `__proto__`**——工具层的 schema 保不住这种键，所以当要被整体替换的 `links`（或 `notes`）里任何位置有它时，`write_links`（`write_notes`）以 `invalid` 如实拒绝、不写，请手改文件；不替换那一部分的写（如 `add_member`）照常保留它。写入是上游同样的文本（`JSON.stringify(v, null, 2)` 加换行），先以**排他创建**（`wx`）写同目录的点开头临时文件再改名（该名字已被占用，包括预置的符号链接，则不跟随写入，如实报错）；写出的字节与原文件相同则不写。
+- **论证库目录本身是符号链接时（现状，行为不改）：** 运行器的合并护栏拒绝（`merge` 不读也不写链接之外），而清单（`links.json`）的读写会跟随该链接；`memberFolderProblem` 另用 realpath 比较，成员文件夹不得解析到库外。
 - `links.json` 本身是符号链接时（现状，与票 04 对 `argument.json` 一致）：读按链接指向的内容读；写用同目录临时文件改名，把链接换成一个普通文件，链接的目标不动。
 - `add_member` 对键的比较是字符串精确的：与已有成员只差大小写的键（两个 Work 的引用键只差大小写）被当作**另一个**成员加入，不算 `noop`。在区分大小写的文件系统上它们是两个文件夹；在不区分的文件系统上两者指向同一个文件夹，合并出两份相同内容。这是现行为，未做裁决。
 - 清单读不出、不是 JSON、没有可用的 `papers`/`links`/`notes` 时，读如实报告（`linkList.state: "invalid"`，原因类别 `unreadable` / `not_json` / `shape` 与问题清单）；**任何写都拒绝**（`error`），不重置、不修复、不覆盖。
@@ -53,7 +54,7 @@
 
 **哪些要确认卡，以及为什么**：只有 `remove_member`。它让清单丢掉成员的连接与 Audit Note（那是用户的判断，重建不回来），并使提案与 Paper 里对它的卡片的引用悬空，而这两样都不能由输入重建。`write_links` / `write_notes` 虽然整体替换，但调用方必须带着刚读到的指纹，它改的只是清单里的判断，不涉及清单之外的任何文件，所以不设卡；如果用户希望「覆盖非空清单」也要卡，加一个条件确认即可（`conditional` 的先例是 `argument.replace`），本票没有这样定。`rebuild` 只是用输入重写 `library.json`，与票 03 对 `library merge` 的补定（e）一致，不设卡。
 
-**确认卡的内容与绑定**：卡片种类 `argument_library_remove_member`（contracts `copilot.ts`；服务端 `copilot-confirmations/argument-library-remove.ts`；页面 `copilot/confirmations/argument-library-remove.tsx`）。卡上有成员的标签与 Work、将随之移出的连接数与 Audit Note 数、**引用计数**（`known` 与 `unknown`：有文件读不了时写「至少 N 处，另有 M 个文件读不了」，从不写成 0）。`objectDigest` 绑定 `links.json` 的指纹、引用计数（含各文件的计数）与 Work 的状态。卡上的 Work：文献库读不了时 `work: null` 加 `workUnknown: true`，写作「文献：不知道」，不写成「没有这个 Work」。批准前、点击时的检查（Copilot 的卡 `check`，CLI 卡通道的 `recheck`，共用 `removalStillHolds`）区分三种：**没变**——放行；**变了**——链接清单不在了、指纹变了、成员已不在其中，或引用数（含 `known`、`unknown` 与各文件的计数）变了，或卡上写着文献库读不了而现在读得了：Copilot `changed`、CLI `expired`，什么都没移除；**读不了**——链接清单读不了或不合格式、文献库读不了而卡上写的是已知的 Work：这是系统错误，Copilot 给 `{ error }`（页面显示「确认时的检查无法读取…」，不当作用户的改动），CLI 答 `error`，同样什么都没移除。提案或 Paper 文件读不了、或读不了的又能读了，改变的是卡上告知的 `unknown` 数与文件列表，所以算「变了」，不是读不了。经 CLI 时卡片出现在运行中的工作台里（退出码 3 拒绝、4 中断、130 Ctrl-C，工作台未运行 `workbench_required`，见 [operation-catalog](operation-catalog.md)「确认卡」）。
+**确认卡的内容与绑定**：卡片种类 `argument_library_remove_member`（contracts `copilot.ts`；服务端 `copilot-confirmations/argument-library-remove.ts`；页面 `copilot/confirmations/argument-library-remove.tsx`）。卡上有成员的标签与 Work、将随之移出的连接数与 Audit Note 数、**引用计数**（`known` 与 `unknown`：有文件读不了时写「至少 N 处，另有 M 个文件读不了」，从不写成 0）。`objectDigest` 绑定 `links.json` 的指纹、引用计数（含各文件的计数）与卡上展示的 **Work 本身**（id 与标题；`impactDigest` 绑定）。所以卡显示后该 Work 改了引用键（成员随之找不到它）或标题，卡作废（`changed` / `expired`）。卡上的 Work：文献库读不了时 `work: null` 加 `workUnknown: true`，写作「文献：不知道」，不写成「没有这个 Work」。批准前、点击时的检查（Copilot 的卡 `check`，CLI 卡通道的 `recheck`，共用 `removalStillHolds`）区分三种：**没变**——放行；**变了**——链接清单不在了、指纹变了、成员已不在其中，或引用数（含 `known`、`unknown` 与各文件的计数）变了，或卡上写着文献库读不了而现在读得了：Copilot `changed`、CLI `expired`，什么都没移除；**读不了**——链接清单读不了或不合格式、文献库读不了而卡上写的是已知的 Work：这是系统错误，Copilot 给 `{ error }`（页面显示「确认时的检查无法读取…」，不当作用户的改动），CLI 答 `error`，同样什么都没移除。提案或 Paper 文件读不了、或读不了的又能读了，改变的是卡上告知的 `unknown` 数与文件列表，所以算「变了」，不是读不了。经 CLI 时卡片出现在运行中的工作台里（退出码 3 拒绝、4 中断、130 Ctrl-C，工作台未运行 `workbench_required`，见 [operation-catalog](operation-catalog.md)「确认卡」）。
 
 ## 重建 `library.json`
 
@@ -62,6 +63,7 @@
 **成员校验的五种「没进来」**（`read` 的 `members[].leftOut.reason`；`read` 与 `rebuild` 的判断是同一个，一个成员不会在 `read` 里「只差重建」而在 `rebuild` 里被排除，反之亦然）：
 
 - `dir_outside_library`：成员的 `dir` 不合格（见上文），说明为具体原因。先于其余各项判断。
+- `not_regular_file`：成员的 `argument.json` 或 `reading.json` 是管道、套接字、设备或文件夹（见上文）：不打开、不起 `check`，其余成员照常合并。
 
 - `check_failed`：`library check` 不通过，`problems` 是脚本的逐条原因（缺 `reading.json`、不合 schema、有环而没有 Audit Note 点名……）。
 - `upstream_key_rule`：成员的引用键不满足上游 `KEY` 规则（含 `&`、`+`、非 ASCII 字母），说明为「上游 key 规则暂不接受」。**不绕过、不改随包脚本**（契约第七款；Q7 的代价就是上游要放宽字符集）：这样的成员留在清单里、读时如实报告、重建时被排除；上游放宽后（随包副本换成新提交）无需改动数据，重建即可。
@@ -72,9 +74,11 @@
 
 `read` 的 `library` 字段：`absent`（还没有）、`current`、`stale`（带 `reasons`）、`unknown`（有输入读不了，不能下结论，`unreadable` 列出）、`unreadable`（`library.json` 自己读不了）。**不重建、不写任何东西。**
 
-**做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（论文自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
+**做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入从输入出发逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（论文自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
 
-Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit Note 必须恰好是输入给出的（论文自己的、再接链接清单的，按顺序），之后只允许出现 `merge` 自己追加的跨文献环说明（以 `Circular dependency across papers, through:` 开头，取自随包 `library.mjs` 的输出）；输入里删掉的记录、手动加进去的条目都算差别，不会因为「前面的都对」而漏判。每个成员读的是它自己的 `dir` 文件夹（同上）。`library.json` 的 `version` 不是 1（缺省不算一个值）时内容不能与重建结果比较，报 `unknown`（`problem: "unknown_version"`，带 `version`），不报 `current`。
+Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit Note 必须恰好是输入给出的（论文自己的——同一张卡在一条记录的 `cards` 里写两遍则 `merge` 写两遍，期望值也算两遍——再接链接清单的，按顺序），再接 `merge` 为跨文献环追加的那一条环说明。环说明**不靠文字前缀放行，而是算出来逐条相等比较**：core 的 `cycleNotes` 按 `library.json` 自己的边（含跨文献边）复算 `merge` 的做法——强连通分量（多于一张卡，或有自环）且其中有一条跨文献边，成员 id 排序，该分量每张卡恰得一条 `Circular dependency across papers, through: <ids>.`（一张卡只属于一个分量，所以不涉及发现顺序）；每张卡的 Audit Note 必须与期望值逐条相等，不多不少。所以用户或 agent 写了一条以该前缀开头的普通记录后又删掉、手改 `library.json` 加/删/改/重复环说明，都是 `stale`；真环仍是 `current`。每个成员读的是它自己的 `dir` 文件夹（同上）。`library.json` 的 `version` 不是 1（缺省不算一个值）时内容不能与重建结果比较，报 `unknown`（`problem: "unknown_version"`，带 `version`），不报 `current`。
+
+**比较从输入出发，不是逐项双向比较**：它问「输入要求的内容是否都在 `library.json` 里、且与 `merge` 写出的一样」，不反过来问「`library.json` 里还有没有别的」。`library.json` 里**多出来的**、不属于任何被比较成员的内容——非成员的卡片或图表、`cross: false` 的额外边、卡片或成员条目上多余的字段、顶层多余的键——不参与判断（它们只可能来自手改生成文件；一条多出来的边若让 `library.json` 自己的边多出一个环，该环的说明仍按上文复算要求）。同样不参与的还有成员与连接的**顺序**：只调换 `papers` 或 `links` 的先后仍算 `current`；而一张卡自己的 Audit Note 的先后是读者看到的，按顺序比较。
 
 不比较的：指向已不存在的卡片的连接或记录（`merge` 运行时会报告）。**这个比较与脚本的输出形状绑在一起**：上游改了形状会让所有库变成「过期」（假阳性，安全方向）；测试用真脚本的输出钉住它（刚重建 → `current`；改论证、改身份、改 Audit Note、改连接、增删成员 → 各自 `stale` 并点名），并验证只改 mtime 不改内容仍是 `current`。
 

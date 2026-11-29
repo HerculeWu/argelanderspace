@@ -205,6 +205,11 @@ export const MemberLeftOutSchema = z.discriminatedUnion("reason", [
    * others are merged. Fix `dir` by hand.
    */
   z.object({ reason: z.literal("dir_outside_library"), detail: z.string() }),
+  /**
+   * The member's `argument.json` or `reading.json` is not a regular file (a pipe, a socket, a device, a folder): it is
+   * never opened (a pipe would block the read), and `library check` is not run on the folder.
+   */
+  z.object({ reason: z.literal("not_regular_file"), detail: z.string() }),
 ]);
 export type MemberLeftOut = z.infer<typeof MemberLeftOutSchema>;
 

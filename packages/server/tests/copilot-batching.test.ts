@@ -292,7 +292,8 @@ async function send(id: string, context: PageContext, text: string) {
 // sci-skills-alignment ticket 10 repair round (the subsession description says the unfinished report lists the writes): footprint 83308 -> 83422 bytes (+114 B): +114 * 4/7 = +65 tokens, 68786 -> 68851.
 // sci-skills-alignment ticket 08 (the argument_library tool: description and parameter schema): footprint 83422 -> 86424 bytes (+3002 B): +3002 * 4/7 = +1715 tokens, 68851 -> 70566.
 // sci-skills-alignment ticket 08 repair round (the tool's parameter schema got the bounds of the catalog's zod: minLength/maxLength/minimum/maximum/maxItems): footprint 86424 -> 86667 bytes (+243 B): +243 * 4/7 = +139 tokens, 70566 -> 70705.
-const WINDOW_BIG_DOC = 70_705;
+// Its second repair round (the tool description tells the new read fields): footprint 86667 -> 86973 bytes (+306 B): +306 * 4/7 = +175 tokens, 70705 -> 70880.
+const WINDOW_BIG_DOC = 70_880;
 
 // ---- Reader: a document many windows long -------------------------------------------------------------- //
 test("a Reader document several windows long is delivered in parts with its range; reading on reaches the last unique marker, earlier parts leave the conversation and the record stays", async () => {
@@ -612,7 +613,7 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
   };
   // ticket 33: lane 1 removed attachment tool text, lane 3 added download_original, lane 4 undo_delete_task; merged: 49700 -> 50_300.
   // Review rounds A and B: bound to the fixed footprint like the others, +1440 tokens (see WINDOW_BIG_DOC for the derivation).
-  await withWindow(60_005, async () => {
+  await withWindow(60_180, async () => {
     // 51_740 + 800 (copilot ticket 58, see WINDOW_BIG_DOC) + 1_710 (shelf ticket 07, see WINDOW_BIG_DOC) + 556 (project intake ticket 01) + 839 (project intake ticket 02) + 236 (ticket 02 repair round) + 63 (ticket 02 second repair round) + 375 (project intake ticket 03) + 317 (ticket 03 fix round); - 3 (ticket 03 closing touch-up); + 44 (ticket 04 repair round); + 120 (ticket 04 repair round 2); + 512 (release-0.2 ticket 09) + 777 (sci-skills-alignment ticket 10) + 65 (its repair round) + 1_715 (sci-skills-alignment ticket 08) + 139 (its repair round)
     const reader: ScriptStep = (c) => {
       const state = progress(c);
