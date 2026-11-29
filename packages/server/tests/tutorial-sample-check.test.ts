@@ -114,7 +114,7 @@ describe("chapter 5's check counts are what the check reports", () => {
       const t = locale(lang);
       const number = (text: string) => Number(/(\d+)\s*(?:problem|个问题)/.exec(text)?.[1]);
       expect(number(t.audit.body)).toBe(expected.start);
-      expect(number(t["create"].body)).toBe(expected.afterNewCard);
+      expect(number(t.create.body)).toBe(expected.afterNewCard);
       expect(number(t["link-end"].body)).toBe(expected.afterLinkEnd);
     }
   );
