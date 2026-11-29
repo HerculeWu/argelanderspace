@@ -28,15 +28,15 @@ import {
   readArgumentFolder,
   writeArgumentAndReading,
 } from "@argelanderspace/core";
+import type { WorkKey } from "./argument-library-actions.js";
+import { citationImpactOf } from "./argument-library-operations.js";
 import {
   type ArgumentOpDeps,
   type LoadedState,
   loadForTool,
   writeFile,
 } from "./copilot-argument-tool.js";
-import { citationImpactOf } from "./argument-library-operations.js";
 import type { AsyncLock } from "./lock.js";
-import type { WorkKey } from "./argument-library-actions.js";
 
 // ---- impact ------------------------------------------------------------------------------------------------ //
 

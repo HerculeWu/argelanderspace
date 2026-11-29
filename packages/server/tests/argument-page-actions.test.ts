@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
+import { setCitationScenario } from "./argument-citations-fixture.js";
 import {
   collectBroadcasts,
   KNOWN_WORK_ID,
@@ -19,7 +20,6 @@ import {
   stubPipelines,
   stubSources,
 } from "./helpers.js";
-import { setCitationScenario } from "./argument-citations-fixture.js";
 
 const KEY = "huisjes2025";
 let dataDir: string;
@@ -89,9 +89,11 @@ const readingOf = (audit: unknown[], references: unknown[]) => ({
 const fp = (name: string) => argumentFingerprint(readFileSync(join(folder(), name)));
 const listing = () => readdirSync(folder(), { recursive: true }).map(String).sort();
 const get = async () => (await app.request(url())).json() as Promise<Record<string, unknown>>;
+// biome-ignore lint/suspicious/noExplicitAny: answers are read by shape
+type Impact = Record<string, any>;
 const impact = async (query: string) => {
   const res = await app.request(url(`/impact?${query}`));
-  return { status: res.status, body: (await res.json()) as Record<string, any> };
+  return { status: res.status, body: (await res.json()) as Impact };
 };
 const put = (body: unknown) =>
   app.request(url(), {

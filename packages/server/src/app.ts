@@ -128,11 +128,6 @@ import {
   type AnnotationsRead,
   createAnnotationAccess,
 } from "./annotations-access.js";
-import {
-  argumentImpact,
-  clearArgumentForPage,
-  writeArgumentWithRenames,
-} from "./argument-page-actions.js";
 import { readArgumentGraph } from "./argument-graph-actions.js";
 import {
   readArgumentFor,
@@ -146,6 +141,11 @@ import {
   countReferences,
   readArgumentLibrary,
 } from "./argument-library-operations.js";
+import {
+  argumentImpact,
+  clearArgumentForPage,
+  writeArgumentWithRenames,
+} from "./argument-page-actions.js";
 import { logWriterCompileFailure } from "./compile-failure-log.js";
 import { CopilotHost } from "./copilot.js";
 import { type ArgumentOpDeps, ArgumentUndoRegistry, checkAnswer } from "./copilot-argument-tool.js";

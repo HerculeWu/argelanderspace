@@ -15,6 +15,7 @@
  */
 
 import {
+  type ReadingFile,
   SHARED_ARGUMENT_PROBLEM_LIMIT,
   type SharedArgument,
   type SharedArgumentFile,
@@ -22,7 +23,6 @@ import {
   type SharedArgumentProblem,
   type SharedEdge,
   type SharedFigure,
-  type ReadingFile,
   type SharedGround,
   sharedArgumentProblems,
 } from "./argument-library.js";
