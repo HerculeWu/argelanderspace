@@ -78,11 +78,12 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
 
   // the open round and its checks: when the choice changes, and when the server says its proposal's files changed
   useEffect(() => {
-    if (!selection) {
-      setRound(null);
-      setChecks(null);
-      return;
-    }
+    // the old round must not stand beside the new choice (its cards, its waiting count, its latest)
+    roundSeq.current++;
+    checksSeq.current++;
+    setRound(null);
+    setChecks(null);
+    if (!selection) return;
     void loadRound(selection);
     void loadChecks(selection);
   }, [selection, loadRound, loadChecks]);
@@ -112,7 +113,9 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
   // a first choice: the proposal with something waiting, else the first; the highest round
   useEffect(() => {
     if (selection || proposals.length === 0) return;
-    const first = proposals.find((p) => p.waiting > 0 && p.latest !== null) ?? proposals.find((p) => p.latest !== null);
+    // an entry whose files were more than the reader lists does not know its highest round: it is never opened by itself
+    const sure = (p: ProposalEntry) => p.latest !== null && !p.truncated;
+    const first = proposals.find((p) => p.waiting > 0 && sure(p)) ?? proposals.find(sure);
     if (first && first.latest !== null) setSelection({ name: first.name, round: first.latest });
   }, [proposals, selection]);
   // a chosen proposal that is gone (deleted from outside) leaves the choice empty rather than showing a stale page
@@ -127,7 +130,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     setSelection({ name, round: latest });
   };
 
-  const body = round?.ok && round.data.ok ? round.data : null;
+  const body = round?.ok && round.data.ok && selection && round.data.name === selection.name && round.data.round === selection.round ? round.data : null;
   const proposal = body && body.proposal.state === "ok" ? body.proposal.value : null;
   const record = body && body.record.state === "ok" ? body.record.value : null;
   const dangling = useMemo(
@@ -142,15 +145,21 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
 
   // what the Copilot is told of this page: the open round and the selected card, no file text (the `proposal` tool reads that)
   const published = useMemo<ResearchPage>(() => {
-    if (!list || !list.ok) return { phase: list ? "ready" : "loading", proposals: 0, open: null, selected: null };
+    if (!list) return { phase: "loading", listState: "loading", proposals: 0, open: null, selected: null };
+    if (!list.ok) return { phase: "failed", listState: "failed", proposals: 0, open: null, selected: null };
+    const listState = list.data.folder.state === "problem" ? list.data.folder.problem.kind : list.data.folder.state;
     const fileState = (outcome: { state: string; problem?: { kind: string } } | undefined) => (outcome ? (outcome.state === "problem" ? (outcome.problem?.kind ?? "problem") : outcome.state) : "absent");
     const counts = body && body.record.state === "ok" ? judgedCounts(body.record.value) : null;
     const card = proposal && cardId ? proposal.cards.find((c) => c.id === cardId) : undefined;
+    const name = selection ? selection.name.slice(0, 200) : "";
+    // a round that has not been read yet (just chosen, or being read again) says so; nothing of an earlier choice is carried over
+    const reading = (s: NonNullable<Selection>) => ({ name, ...(s.name.length > 200 ? { nameCut: true } : {}), round: s.round, latest: null, proposalFile: "loading", recordFile: "loading", waiting: 0, judged: null });
     return {
       phase: "ready",
+      listState,
       proposals: list.data.proposals.length,
-      open: selection && body ? { name: selection.name, round: selection.round, latest: body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length, judged: counts } : null,
-      selected: card ? { id: card.id, kind: card.kind } : null,
+      open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length, judged: counts } : reading(selection)) : null,
+      selected: card ? { id: card.id.slice(0, 600), ...(card.id.length > 600 ? { idCut: true } : {}), kind: card.kind.slice(0, 40) } : null,
     };
   }, [list, selection, body, proposal, cardId]);
   const publishedText = JSON.stringify(published);
@@ -219,7 +228,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                 <div className="rs-center">
                   {body?.truncated && (
                     <p className="rs-muted rs-pad" data-ui="research-truncated">
-                      {t("research.roundTruncated")}
+                      {t("research.roundTruncated")} {t("research.notLatest", { n: body.latest })}
                     </p>
                   )}
                   {body && body.proposal.state !== "ok" && (
@@ -272,7 +281,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                       ))}
                     {tab === "waiting" && (
                       <>
-                        {body && body.round !== body.latest && <p className="rs-muted rs-pad">{t("research.waiting.olderRound", { n: body.latest })}</p>}
+                        {body && !body.truncated && body.round !== body.latest && <p className="rs-muted rs-pad">{t("research.waiting.olderRound", { n: body.latest })}</p>}
                         <WaitingList items={waiting} onSelect={goTo} />
                       </>
                     )}
@@ -349,8 +358,9 @@ function ProposalList({ list, selection, onChoose }: { list: ResearchRead<Propos
               <button type="button" className={`rs-proposal${on ? " on" : ""}`} aria-current={on ? "true" : undefined} data-ui="research-proposal" data-ui-key={p.name} disabled={p.latest === null} onClick={() => onChoose(p.name, p.latest)}>
                 <span className="rs-proposal-name">{p.name}</span>
                 <span className="rs-proposal-line">
-                  {p.latest !== null && <span>{t("research.roundN", { n: p.latest })}</span>}
-                  <span className={`rs-standing rs-standing-${p.standing.state}`}>{standingText(t, p)}</span>
+                  {p.latest !== null && <span>{t(p.truncated ? "research.roundAtLeast" : "research.roundN", { n: p.latest })}</span>}
+                  {/* a folder with a problem says it once, in the line below; the standing word would repeat it */}
+                  {!folderProblem && <span className={`rs-standing rs-standing-${p.standing.state}`}>{standingText(t, p)}</span>}
                 </span>
                 {folderProblem && <span className="rs-proposal-problem">{t(`research.problem.${folderProblem.kind}`)}</span>}
                 {p.waiting > 0 && <span className="rs-count" role="img" aria-label={t("research.waiting.count", { n: p.waiting })}>{p.waiting}</span>}
@@ -398,11 +408,18 @@ function RoundHeader({
   const { t } = useTranslation();
   const counts = body && body.record.state === "ok" ? judgedCounts(body.record.value) : null;
   const rounds = entry?.rounds ?? body?.rounds ?? [];
+  // hundreds of rounds do not fit: the bar scrolls, and the open round is brought into view (centred) when it changes
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = bar.current;
+    const on = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (strip && on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+  }, [selection.round, selection.name, rounds.length]);
   return (
     <header className="rs-header">
       <div className="rs-header-line">
         <h1 className="rs-title">{selection.name}</h1>
-        <div className="rs-rounds" role="group" aria-label={t("research.rounds")}>
+        <div className="rs-rounds" role="group" aria-label={t("research.rounds")} ref={bar} data-ui="research-rounds">
           {rounds.map((r) => (
             <button key={r.round} type="button" className={`rs-round-btn${r.round === selection.round ? " on" : ""}`} aria-pressed={r.round === selection.round} data-ui="research-round" data-ui-key={String(r.round)} onClick={() => onRound(r.round)}>
               {t("research.roundShort", { n: r.round })}
@@ -461,7 +478,8 @@ function FileDialog({ path, round, onClose }: { path: string; round: Selection; 
         </pre>
       ) : (
         <InlineMessage tone={result?.status === "not_found" ? "info" : "warning"} title={t(`research.file.${result?.status ?? "problem"}`)}>
-          {result?.problem ? <ProblemText problem={result.problem} /> : result?.detail}
+          {/* the server's English detail for "not found" says nothing the title does not; the title is the word list's */}
+          {result?.problem ? <ProblemText problem={result.problem} /> : result?.status === "not_found" ? null : result?.detail}
         </InlineMessage>
       )}
     </Dialog>

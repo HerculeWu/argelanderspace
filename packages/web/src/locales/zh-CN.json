@@ -4022,7 +4022,8 @@
       "source": {
         "for_user": "留给用户决定",
         "need": "未满足的 Need"
-      }
+      },
+      "waitsOn": "可能在等 {{ids}}"
     },
     "refuting": {
       "met": "refuting condition：met",
@@ -4054,7 +4055,7 @@
       "unchecked": "没有可用来校验的随包 schema，所以不信任这份文件",
       "bad_format": "不是上游进度记录的格式，没有解析",
       "canvas_only": "这一轮还是 Obsidian 画布，先用 proposal convert 转成 JSON",
-      "too_many_entries": "条目太多，只读了前面一部分"
+      "too_many_entries": "轮次与记录文件太多，列不全：不知道最高是哪一轮"
     },
     "file": {
       "not_found": "项目里没有这个文件（可能还没有生成）",
@@ -4072,15 +4073,15 @@
       "backing": "Backing",
       "qualifier": "Qualifier",
       "rebuttal": "Rebuttal",
-      "design": "Design",
-      "needs": "Needs",
-      "yields": "Yields",
-      "scale": "Scale",
-      "yardstick": "Yardstick",
-      "criterion": "Criterion",
-      "holds": "Holds",
-      "fails": "Fails",
-      "exception": "Exception",
+      "design": "design",
+      "needs": "needs",
+      "yields": "yields",
+      "scale": "scale",
+      "yardstick": "yardstick",
+      "criterion": "criterion",
+      "holds": "holds",
+      "fails": "fails",
+      "exception": "exception",
       "recordOn": "on",
       "recordDesign": "design",
       "decided": "Decided",
@@ -4113,6 +4114,8 @@
       "too_many_entries": "文件太多"
     },
     "roundTooMany": "这个提案的轮次与记录文件多于能列出的数量，所以不知道这一轮是否存在",
-    "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。"
+    "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。",
+    "roundAtLeast": "至少第 {{n}} 轮",
+    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。"
   }
 }

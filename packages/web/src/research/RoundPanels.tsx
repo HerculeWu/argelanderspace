@@ -437,6 +437,11 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
                       <span className="rs-waiting-kind">{t(`research.waiting.kind.${item.type}`)}</span>
                       <span className="mono rs-waiting-id">{target}</span>
                       {item.type === "decision" && item.source && item.source !== "record" && <span className="rs-waiting-source">{t(`research.waiting.source.${item.source}`)}</span>}
+                      {item.type === "decision" && item.waitingOn && item.waitingOn.length > 0 && (
+                        <span className="rs-waiting-source" data-ui="research-waiting-on">
+                          {t("research.waiting.waitsOn", { ids: item.waitingOn.join(", ") })}
+                        </span>
+                      )}
                       {item.type === "decision" && <span className="rs-waiting-text">{item.text}</span>}
                       {item.type === "go" && <span className="rs-waiting-text">{t("research.waiting.goText")}</span>}
                     </button>

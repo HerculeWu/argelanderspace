@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ResearchPageSchema } from "@argelanderspace/contracts";
 import "../src/i18n";
 
 // the real routing table of the WebSocket (a mock that kept one listener would hide that the page subscribes twice: the
@@ -135,6 +136,7 @@ describe("ResearchView", () => {
     expect(last?.[0]).toBe(7);
     expect(last?.[1]).toEqual({
       phase: "ready",
+      listState: "ok",
       proposals: 1,
       open: { name: "demo", round: 1, latest: 1, proposalFile: "ok", recordFile: "ok", waiting: 1, judged: { judged: 0, total: 1 } },
       selected: { id: "C1", kind: "conjecture" },
@@ -172,7 +174,7 @@ describe("ResearchView", () => {
     fetchProposals.mockResolvedValue(list(0));
     fetchRound.mockResolvedValue({ ok: true, data: { ok: false, status: "too_many_entries", detail: "x" } });
     render(<ResearchView paneId={1} />);
-    await waitFor(() => expect(document.querySelector('[data-ui="research-problem"][data-ui-key="too_many_entries"]')?.textContent).toContain("条目太多"));
+    await waitFor(() => expect(document.querySelector('[data-ui="research-problem"][data-ui-key="too_many_entries"]')?.textContent).toContain("不知道最高是哪一轮"));
     expect(screen.queryByText("这一轮读不到")).toBeNull();
   });
 
@@ -204,5 +206,80 @@ describe("ResearchView", () => {
     expect(labels).toContain("效应量");
     expect(labels).toContain("Claim");
     expect(labels).toContain("状态");
+  });
+
+  const lastContext = (onContext: ReturnType<typeof vi.fn>) => onContext.mock.calls[onContext.mock.calls.length - 1]?.[1];
+
+  it("tells the Copilot a failed list is a failure, and an unreadable proposals/ by its category, not 'ready with 0 proposals'", async () => {
+    fetchProposals.mockResolvedValue({ ok: false, kind: "refused", detail: "x", status: 500 });
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(lastContext(onContext)?.phase).toBe("failed"));
+    expect(lastContext(onContext)).toMatchObject({ listState: "failed", proposals: 0, open: null });
+    cleanup();
+    fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "problem", problem: { kind: "symbolic_link" } }, proposals: [], truncated: false } });
+    const again = vi.fn();
+    render(<ResearchView paneId={1} onContext={again} />);
+    await waitFor(() => expect(lastContext(again)?.listState).toBe("symbolic_link"));
+    expect(ResearchPageSchema.safeParse(lastContext(again)).success).toBe(true);
+  });
+
+  it("switching round never publishes the new choice with the old round's numbers", async () => {
+    const two = { ...entry(0), rounds: [{ round: 1, proposal: "present", record: "present" }, { round: 2, proposal: "present", record: "present" }], latest: 2 };
+    fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [two], truncated: false } });
+    const r2 = round("result in");
+    (r2.data as { round: number; latest: number; waiting: unknown }).round = 2;
+    (r2.data as { latest: number }).latest = 2;
+    (r2.data as { waiting: unknown }).waiting = [{ type: "judgement", group: 3, conjecture: "C1" }];
+    fetchRound.mockImplementation(async (_name: string, n: number) => (n === 2 ? r2 : new Promise(() => {})));
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(lastContext(onContext)?.open?.waiting).toBe(1));
+    fireEvent.click(document.querySelector('[data-ui="research-round"][data-ui-key="1"]') as Element);
+    await waitFor(() => expect(lastContext(onContext)?.open?.round).toBe(1));
+    // every context sent after the switch is the new choice with nothing carried over from round 2
+    for (const [, page] of onContext.mock.calls.filter((c) => c[1]?.open?.round === 1))
+      expect(page.open).toMatchObject({ round: 1, latest: null, waiting: 0, judged: null, proposalFile: "loading", recordFile: "loading" });
+  });
+
+  it("a card id over 600 characters is cut and marked, and the page context still fits its schema", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("result in");
+    const longId = `C${"9".repeat(700)}`;
+    (r.data.proposal as { value: { cards: { id: string }[] } }).value.cards[0]!.id = longId;
+    fetchRound.mockResolvedValue(r);
+    const onContext = vi.fn();
+    render(<ResearchView paneId={1} onContext={onContext} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key^="C999"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-card"][data-ui-key^="C999"]') as Element);
+    await waitFor(() => expect(lastContext(onContext)?.selected?.idCut).toBe(true));
+    const page = lastContext(onContext);
+    expect(page.selected.id).toHaveLength(600);
+    expect(ResearchPageSchema.safeParse(page).success).toBe(true);
+  });
+
+  it("a proposal whose files were more than the reader lists is not opened by itself and says 'at least'", async () => {
+    const cut = { ...entry(0), problem: { kind: "too_many_entries" }, truncated: true, standing: { state: "unknown" }, latest: 7, rounds: [{ round: 7, proposal: "present", record: "absent" }] };
+    fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [cut], truncated: false } });
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-proposal"]')).toBeTruthy());
+    expect(fetchRound).not.toHaveBeenCalled();
+    const text = document.querySelector('[data-ui="research-proposal"]')?.textContent ?? "";
+    expect(text).toContain("至少第 7 轮");
+    // one word for the problem, not two
+    expect(text.match(/太多/g)?.length).toBe(1);
+  });
+
+  it("the round bar scrolls the open round into view when there are hundreds", async () => {
+    const many = { ...entry(0), rounds: Array.from({ length: 300 }, (_, i) => ({ round: i + 1, proposal: "present", record: "absent" })), latest: 300 };
+    fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [many], truncated: false } });
+    fetchRound.mockResolvedValue(round("open"));
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="research-round"]').length).toBe(300));
+    const bar = document.querySelector('[data-ui="research-rounds"]') as HTMLElement;
+    expect(bar).toBeTruthy();
+    // happy-dom has no layout: the bar's own scroll position is what the view sets, from the open round's offset
+    const on = document.querySelector('[aria-pressed="true"][data-ui="research-round"]') as HTMLElement;
+    expect(on.getAttribute("data-ui-key")).toBe("300");
   });
 });

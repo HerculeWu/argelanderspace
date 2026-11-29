@@ -4022,7 +4022,8 @@
       "source": {
         "for_user": "For the user to decide",
         "need": "Need not met"
-      }
+      },
+      "waitsOn": "may be waiting on {{ids}}"
     },
     "refuting": {
       "met": "refuting condition: met",
@@ -4054,7 +4055,7 @@
       "unchecked": "No bundled schema to check it with, so the file is not trusted",
       "bad_format": "Not the upstream progress-record layout, not parsed",
       "canvas_only": "This round is still an Obsidian canvas; convert it with proposal convert",
-      "too_many_entries": "Too many entries, only the first were read"
+      "too_many_entries": "Too many round and record files to list: the highest round is not known"
     },
     "file": {
       "not_found": "The Project has no such file (it may not exist yet)",
@@ -4072,15 +4073,15 @@
       "backing": "Backing",
       "qualifier": "Qualifier",
       "rebuttal": "Rebuttal",
-      "design": "Design",
-      "needs": "Needs",
-      "yields": "Yields",
-      "scale": "Scale",
-      "yardstick": "Yardstick",
-      "criterion": "Criterion",
-      "holds": "Holds",
-      "fails": "Fails",
-      "exception": "Exception",
+      "design": "design",
+      "needs": "needs",
+      "yields": "yields",
+      "scale": "scale",
+      "yardstick": "yardstick",
+      "criterion": "criterion",
+      "holds": "holds",
+      "fails": "fails",
+      "exception": "exception",
       "recordOn": "on",
       "recordDesign": "design",
       "decided": "Decided",
@@ -4113,6 +4114,8 @@
       "too_many_entries": "too many files"
     },
     "roundTooMany": "This proposal holds more round and record files than can be listed, so it is not known whether this round exists",
-    "roundTruncated": "The folder holds more round files than can be listed: the round list is partial."
+    "roundTruncated": "The folder holds more round files than can be listed: the round list is partial.",
+    "roundAtLeast": "At least round {{n}}",
+    "notLatest": "The list is partial: round {{n}} is the highest known, not necessarily the latest."
   }
 }

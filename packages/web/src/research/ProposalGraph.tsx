@@ -172,7 +172,7 @@ function CanvasGraph({ round, record, selected, onSelect, dangling }: GraphProps
 
   const fitView = useCallback((): View => {
     const pad = 24;
-    const k = Math.min(1.2, Math.max(0.2, Math.min((size.w - 2 * pad) / (layout.width + NODE_W * 0), (size.h - 2 * pad) / (layout.height + NODE_H))));
+    const k = Math.min(1.2, Math.max(0.2, Math.min((size.w - 2 * pad) / layout.width, (size.h - 2 * pad) / (layout.height + NODE_H))));
     return { k, tx: (size.w - layout.width * k) / 2, ty: (size.h - (layout.height + NODE_H) * k) / 2 };
   }, [size, layout]);
 

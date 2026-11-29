@@ -448,13 +448,22 @@ export type ResearchFileResult = z.infer<typeof ResearchFileResultSchema>;
  */
 export const ResearchPageSchema = z
   .object({
-    phase: z.enum(["loading", "ready"]),
+    /** `loading` before the first answer; `failed`: the request for the list failed (nothing is known); `ready` once it answered. */
+    phase: z.enum(["loading", "ready", "failed"]),
+    /**
+     * How `proposals/` itself reads: `ok`, `absent`, a problem category (`symbolic_link`, `unreadable`, ...), `failed`
+     * (the request failed) or `loading`. A list of 0 proposals means "none" only when this is `ok` or `absent`.
+     */
+    listState: z.string().max(40),
     /** Proposal folders in the list. */
     proposals: z.number().int().nonnegative(),
     open: z
       .object({
         name: z.string().max(200),
+        /** The name was longer than 200 characters and is cut here. */
+        nameCut: z.boolean().optional(),
         round: z.number().int().nonnegative(),
+        /** The highest round; null while this round has not been read or when the list could not say. */
         latest: z.number().int().nonnegative().nullable(),
         proposalFile: z.string().max(40),
         recordFile: z.string().max(40),
@@ -467,7 +476,12 @@ export const ResearchPageSchema = z
       .strict()
       .nullable(),
     selected: z
-      .object({ id: z.string().max(600), kind: z.string().max(40) })
+      .object({
+        id: z.string().max(600),
+        /** The id was longer than 600 characters and is cut here (one long id must not void the whole page context). */
+        idCut: z.boolean().optional(),
+        kind: z.string().max(40),
+      })
       .strict()
       .nullable(),
   })

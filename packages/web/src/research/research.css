@@ -5,7 +5,7 @@
 
 /* left: two groups */
 .rs-side { width: 232px; flex: none; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--border-soft); padding: 8px 0; }
-.rs-group-title { margin: 8px var(--pad) 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--text-faint); }
+.rs-group-title { margin: 8px var(--pad) 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; color: var(--text-faint); }
 .rs-list-nav { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 2px; }
 .rs-proposal { position: relative; display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 34px 6px 8px; border-radius: var(--radius-sm); text-align: left; color: var(--text-dim); min-width: 0; }
 .rs-proposal:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -32,7 +32,7 @@
 .rs-rounds, .rs-mode { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .rs-round-btn, .rs-mode-btn { height: calc(var(--control-h) - 4px); padding: 0 10px; font-size: var(--fs-sm); color: var(--text-dim); background: var(--surface); }
 .rs-round-btn + .rs-round-btn, .rs-mode-btn + .rs-mode-btn { border-left: 1px solid var(--border); }
-.rs-rounds { max-width: 46%; overflow-x: auto; }
+.rs-rounds { max-width: 46%; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .rs-round-btn, .rs-mode-btn { white-space: nowrap; flex: none; }
 .rs-round-btn:hover, .rs-mode-btn:hover { color: var(--text); background: var(--hover); }
 .rs-round-btn.on, .rs-mode-btn.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
@@ -46,7 +46,7 @@
 /* bands */
 .rs-bands { display: flex; flex-direction: column; gap: 10px; padding: 12px var(--pad) 16px; }
 .rs-band { border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); padding: 6px 8px 8px; }
-.rs-band-title { margin: 0 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--text-faint); }
+.rs-band-title { margin: 0 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; color: var(--text-faint); }
 .rs-band-cards { display: flex; flex-wrap: wrap; gap: 6px; }
 .rs-band-empty { color: var(--text-faint); font-size: var(--fs-sm); }
 .rs-chip { display: flex; flex-direction: column; gap: 2px; width: 188px; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-left-width: 3px; border-radius: var(--radius-sm); background: var(--bg); text-align: left; color: var(--text); transition: opacity .1s, border-color .1s; }
@@ -116,7 +116,7 @@
 .rs-card-id { font-weight: 600; }
 .rs-card-title { flex-basis: 100%; margin: 2px 0 0; font-size: var(--fs); font-weight: 600; }
 .rs-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.rs-field-label { font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--text-faint); margin-bottom: 2px; }
+.rs-field-label { font-size: 10.5px; font-weight: 600; letter-spacing: .5px; color: var(--text-faint); margin-bottom: 2px; }
 .rs-field-body { font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
 .rs-md > :first-child { margin-top: 0; }
 .rs-md > :last-child { margin-bottom: 0; }
@@ -142,7 +142,7 @@
 .rs-waiting-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .rs-waiting-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; width: 100%; text-align: left; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .rs-waiting-item:hover { border-color: var(--text-faint); }
-.rs-waiting-kind { font-size: var(--fs-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: .4px; }
+.rs-waiting-kind { font-size: var(--fs-xs); color: var(--text-faint); letter-spacing: .4px; }
 .rs-waiting-id { font-weight: 600; }
 .rs-waiting-text { flex-basis: 100%; font-size: var(--fs-sm); color: var(--text-dim); overflow-wrap: anywhere; }
 
