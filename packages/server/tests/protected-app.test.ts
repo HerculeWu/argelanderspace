@@ -322,6 +322,7 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["PUT", "/api/plans"],
   ["PUT", "/api/works/:workId/argument-graph"],
   ["PUT", "/api/works/:workId/argument"],
+  ["DELETE", "/api/works/:workId/argument"], // the page's Clear (sci-skills-alignment ticket 06 fix round)
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],
   ["POST", "/api/writer/manuscripts/:id/numbering/refresh"],
