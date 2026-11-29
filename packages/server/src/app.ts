@@ -182,6 +182,7 @@ import { createProtectedApp, type ProtectedRoutes } from "./protected-app.js";
 import { mountProviderRoutes } from "./provider-routes.js";
 import { ProviderSettings } from "./providers.js";
 import { createReaderOps } from "./reader-ops-deps.js";
+import { mountResearchRoutes } from "./research-routes.js";
 import { createSciScriptRunner } from "./sci-scripts.js";
 import { mountSettingsRoutes, readSettings, shownPath, withAppearance } from "./settings.js";
 import { createShelfWriter, mountShelfWriteRoutes, shelfStoreOf } from "./shelf-add.js";
@@ -1947,6 +1948,14 @@ export function createApp(deps: AppDeps): Hono {
     const id = c.req.query("id") ?? "";
     const counted = countReferences(argumentLibraryOps, id);
     return c.json(counted, counted.ok ? 200 : 400);
+  });
+
+  // ---- /api/research/... (proposals and their progress records, read-only; sci-skills-alignment ticket 12) ------- //
+  mountResearchRoutes(app, {
+    projectRoot,
+    dataDir: paths.dataDir,
+    researchSkillsDir: deps.researchSkillsDir,
+    sci: sciRunner,
   });
 
   app.get("/api/works/:workId/argument/legacy", (c) => {

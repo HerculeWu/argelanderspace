@@ -1,0 +1,195 @@
+/**
+ * The progress record of one round (`proposals/<name>/round-N.progress.md`), read as upstream's `progress-format.md` lays
+ * it out (sci-skills-alignment ticket 12; the bundled `progress.mjs` is the authority and its `check` is run beside this
+ * read, see the server's `research-checks.ts`). This parser takes the STRUCTURE the page needs: the title, the three
+ * sections, every `### V<n> · status` / `### C<n> · status` card with a status word upstream knows, in its own section
+ * and once. A record that fails any of these is `bad_format` and is not parsed at all: no card is guessed. What a card
+ * must carry beyond its heading (`**on**` for a waiting Verification, ...) is NOT a parse condition: a missing field reads
+ * as absent here and `progress.mjs check` names it.
+ *
+ * The rules are `parseRecord` / `checkRecord`'s own (title pattern, sections, heading pattern, id and status words) — the
+ * status words come from contracts and are compared by `tests/research-record.test.ts` with the bundled script's lists.
+ * Nothing is written: this is a reader.
+ */
+import {
+  CONJECTURE_STATUSES,
+  type ConjectureProgress,
+  type ConjectureStatus,
+  JUDGED_STATUSES,
+  type ProgressRecord,
+  REFUTING_CONDITIONS,
+  type VerificationProgress,
+  VERIFICATION_STATUSES,
+  type VerificationStatus,
+} from "@argelanderspace/contracts";
+
+const TITLE = /^# Progress · .+ · round \d+$/;
+const CARD_HEADING = /^### (\S+) · (.*)$/;
+const SECTIONS = ["## Verifications", "## Conjectures", "## Log"] as const;
+const OPEN_ITEM = /→\s*open\s*$/;
+const GO_ITEM = /^go\b/i;
+
+const normalize = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** `**<label>**: …` up to the next blank line or the next line starting with `**` (upstream `field`); null when absent. */
+function field(body: readonly string[], label: string): string | null {
+  const prefix = `**${label}**:`;
+  const start = body.findIndex((line) => line.trim().startsWith(prefix));
+  if (start === -1) return null;
+  const parts = [(body[start] as string).trim().slice(prefix.length)];
+  for (const line of body.slice(start + 1)) {
+    if (line.trim() === "" || line.trim().startsWith("**")) break;
+    parts.push(line);
+  }
+  return normalize(parts.join(" "));
+}
+
+/** The `- ` lines of a bold-only list field (`**Decided**`, `**Results**`) up to the next bold line (upstream `listField`). */
+function listField(body: readonly string[], label: string): string[] {
+  const start = body.findIndex((line) => line.trim() === `**${label}**`);
+  if (start === -1) return [];
+  const items: string[] = [];
+  for (const line of body.slice(start + 1)) {
+    if (line.trim().startsWith("**")) break;
+    if (line.trim().startsWith("- ")) items.push(line.trim().slice(2));
+  }
+  return items;
+}
+
+/** `**from round k**: …` (written by `init` for a Conjecture carried over from round k). */
+function carriedOver(body: readonly string[]): { round: number; text: string } | null {
+  for (const line of body) {
+    const m = line.trim().match(/^\*\*from round (\d+)\*\*:(.*)$/);
+    if (m) return { round: Number(m[1]), text: normalize(m[2] as string) };
+  }
+  return null;
+}
+
+interface RawCard {
+  heading: string;
+  id: string | null;
+  status: string | null;
+  section: string | null;
+  line: number;
+  body: string[];
+}
+
+export type ParsedRecord = { ok: true; record: ProgressRecord } | { ok: false; messages: string[] };
+
+/** Read a record's text. */
+export function parseProgressRecord(text: string): ParsedRecord {
+  const lines = text.split("\n");
+  const title = lines.find((l) => l.trim() !== "") ?? "";
+  const sections: string[] = [];
+  const cards: RawCard[] = [];
+  const log: string[] = [];
+  let section: string | null = null;
+  let card: RawCard | null = null;
+  for (const [i, line] of lines.entries()) {
+    if (line.startsWith("## ")) {
+      section = line.trim();
+      sections.push(section);
+      card = null;
+    } else if (line.startsWith("### ")) {
+      const m = line.trim().match(CARD_HEADING);
+      card = {
+        heading: line.trim(),
+        id: m?.[1] ?? null,
+        status: m ? (m[2] as string).trim() : null,
+        section,
+        line: i + 1,
+        body: [],
+      };
+      cards.push(card);
+    } else if (section === "## Log") {
+      if (line.trim() !== "") log.push(line.trim());
+    } else if (card) {
+      card.body.push(line);
+    }
+  }
+
+  const problems: string[] = [];
+  if (!TITLE.test(title.trim())) problems.push('first line is not "# Progress · <name> · round N"');
+  for (const s of SECTIONS) if (!sections.includes(s)) problems.push(`no "${s}" section`);
+  for (const s of sections)
+    if (!(SECTIONS as readonly string[]).includes(s)) problems.push(`unknown section "${s}"`);
+  const seen = new Set<string>();
+  for (const c of cards) {
+    const where = `line ${c.line}`;
+    if (!c.id) {
+      problems.push(
+        `${where}: heading ${JSON.stringify(c.heading)} is not "### <V<n>|C<n>> · <status>"`
+      );
+      continue;
+    }
+    if (seen.has(c.id)) problems.push(`${where}: ${c.id} appears twice`);
+    seen.add(c.id);
+    const isV = /^V\d+$/.test(c.id);
+    const isC = /^C\d+$/.test(c.id);
+    if (!isV && !isC) {
+      problems.push(`${where}: ${JSON.stringify(c.id)} is neither V<n> nor C<n>`);
+      continue;
+    }
+    if (isV && c.section !== "## Verifications")
+      problems.push(`${where}: ${c.id} is outside "## Verifications"`);
+    if (isC && c.section !== "## Conjectures")
+      problems.push(`${where}: ${c.id} is outside "## Conjectures"`);
+    const statuses: readonly string[] = isV ? VERIFICATION_STATUSES : CONJECTURE_STATUSES;
+    if (!statuses.includes(c.status ?? "")) {
+      problems.push(
+        `${where}: ${c.id} has status ${JSON.stringify(c.status)}, not one of ${statuses.join(", ")}`
+      );
+    }
+  }
+  if (problems.length > 0) return { ok: false, messages: problems };
+
+  const verifications: VerificationProgress[] = [];
+  const conjectures: ConjectureProgress[] = [];
+  for (const c of cards) {
+    const id = c.id as string;
+    if (/^V\d+$/.test(id)) {
+      verifications.push({
+        id,
+        status: c.status as VerificationStatus,
+        on: field(c.body, "on"),
+        design: field(c.body, "design"),
+        decided: listField(c.body, "Decided").map((text) => ({
+          text,
+          open: OPEN_ITEM.test(text),
+          go: GO_ITEM.test(text),
+        })),
+        results: listField(c.body, "Results"),
+        deviations: listField(c.body, "Deviations"),
+      });
+    } else {
+      const result = field(c.body, "Result");
+      const refuting = REFUTING_CONDITIONS.find((r) =>
+        new RegExp(`refuting condition:\\s*${r}\\b`).test(result ?? "")
+      );
+      conjectures.push({
+        id,
+        status: c.status as ConjectureStatus,
+        fingerprint: field(c.body, "claim + criterion"),
+        result,
+        refuting: refuting ?? null,
+        user: field(c.body, "User"),
+        fromRound: carriedOver(c.body),
+      });
+    }
+  }
+  const byNumber = (a: { id: string }, b: { id: string }) =>
+    Number(a.id.slice(1)) - Number(b.id.slice(1));
+  verifications.sort(byNumber);
+  conjectures.sort(byNumber);
+  const judged: readonly string[] = JUDGED_STATUSES;
+  return {
+    ok: true,
+    record: {
+      title: title.trim(),
+      verifications,
+      conjectures,
+      log,
+      handedOver: conjectures.length > 0 && conjectures.every((c) => judged.includes(c.status)),
+    },
+  };
+}

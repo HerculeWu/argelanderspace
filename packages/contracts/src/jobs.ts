@@ -18,6 +18,7 @@ import { WsAnnotationChangedSchema } from "./annotations.js";
 import { WsArgumentGraphChangedSchema } from "./argument-graph.js";
 import { WsArgumentChangedSchema } from "./argument-library.js";
 import { WsArgumentLibraryChangedSchema } from "./argument-library-ops.js";
+import { WsProposalsChangedSchema } from "./research.js";
 import {
   WsCopilotEventSchema,
   WsCopilotSubscribedSchema,
@@ -122,6 +123,7 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
   WsArgumentGraphChangedSchema,
   WsArgumentChangedSchema,
   WsArgumentLibraryChangedSchema,
+  WsProposalsChangedSchema,
   WsAnnotationChangedSchema,
   WsWriterChangedSchema,
   WsPdfReadingPositionChangedSchema,

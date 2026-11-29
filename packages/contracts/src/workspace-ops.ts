@@ -20,7 +20,7 @@ export const MAX_PANES = 3;
 export const MIN_PANE_SHARE = 0.16;
 
 /** Views a pane can show. */
-export const WORKSPACE_VIEWS = ["plan", "library", "doc", "write", "mail"] as const;
+export const WORKSPACE_VIEWS = ["plan", "library", "doc", "research", "write", "mail"] as const;
 /**
  * The settings page: a pane shows it like a view, and it is opened from the foot of the navigation rail. It is kept
  * apart from `WORKSPACE_VIEWS`, the views the Copilot's `switch_view` takes.

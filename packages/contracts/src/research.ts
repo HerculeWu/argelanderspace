@@ -1,0 +1,422 @@
+/**
+ * Proposals and their progress records, read-only (sci-skills-alignment ticket 12; contracts「与 sci-skills 对齐」第四款,
+ * ADR 0016). `proposals/<name>/round-N.json`, `round-N.progress.md` and `table.md` are plain files in the Project folder
+ * (outside the data directory) written by external agents with sci-skills; the workbench reads and watches them and never
+ * writes them in this ticket. The formats are upstream's (`research-proposal/proposal-output.md`,
+ * `implement-proposal/progress-format.md`); a file this build cannot take is reported by CATEGORY and is neither parsed,
+ * repaired nor taken for absent.
+ *
+ * This file holds the vocabulary of the read: the limits, the categories, the shapes the HTTP routes answer with and the
+ * WebSocket message that says `proposals/` changed. The card content of a round is upstream's and is kept loose (the
+ * schema that decides it is the bundled `proposal.schema.json`, applied by the server).
+ */
+import { z } from "zod";
+import { validate } from "./sci-skills/json-schema.mjs";
+
+/** The folder inside the Project root that holds the proposals. */
+export const PROPOSALS_DIR = "proposals";
+/** `round-N.json` (the proposal), `round-N.progress.md` (its record), `round-N.canvas` (a round not yet converted). */
+export const ROUND_FILE_PATTERN = /^round-(\d+)\.json$/;
+export const PROGRESS_FILE_PATTERN = /^round-(\d+)\.progress\.md$/;
+export const CANVAS_FILE_PATTERN = /^round-(\d+)\.canvas$/;
+/** The overview of a proposal that `research-proposal` writes beside its rounds; the workbench lists it and can open it. */
+export const TABLE_FILE = "table.md";
+
+/**
+ * Bounds of every read and of the watch of `proposals/` (documented in `docs/research.md`). Depth is two levels:
+ * `proposals/<name>/<file>`; a folder inside a proposal's folder (`notes/`, ...) is not entered, a symbolic link is never
+ * followed and a thing that is not a regular file is never opened (a pipe would block the process).
+ */
+export const RESEARCH_LIMITS = {
+  /** Proposal folders listed; more are not read (the answer says so). */
+  maxProposals: 200,
+  /** Entries examined in one proposal's folder; more are not read (the answer says so). */
+  maxEntries: 500,
+  /** The most a round file, a record or the table may weigh to be read: 32 MiB, as the reference counter's. */
+  fileMaxBytes: 32 * 1024 * 1024,
+  /** The most a file opened from a pointer (`GET /api/research/file`) may weigh: 1 MiB, text only. */
+  openMaxBytes: 1024 * 1024,
+  /** Messages kept of a schema or format verdict. */
+  maxMessages: 20,
+} as const;
+
+/** The research views a Proposal's round is read as: the five layers of upstream's viewer, bottom to top. */
+export const PROPOSAL_CARD_KINDS = [
+  "library",
+  "motivation",
+  "discussion",
+  "benchmark",
+  "result",
+  "verification",
+  "conjecture",
+  "outlook",
+] as const;
+export type ProposalCardKind = (typeof PROPOSAL_CARD_KINDS)[number];
+
+export const VERIFICATION_STATUSES = [
+  "not started",
+  "in progress",
+  "waiting",
+  "done",
+  "dropped",
+] as const;
+export const CONJECTURE_STATUSES = ["open", "result in", "held", "failed", "not done"] as const;
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
+export type ConjectureStatus = (typeof CONJECTURE_STATUSES)[number];
+export const JUDGED_STATUSES = ["held", "failed", "not done"] as const;
+
+// ---- Why a file could not be taken --------------------------------------------------------------- //
+
+/**
+ * The category of a file or folder the read could not take, reported as it is:
+ * - `symbolic_link`, `not_regular_file` (a folder, a pipe, a device in a file's place): not opened;
+ * - `unreadable`: the system refused (`code` names it: `EACCES`, `EIO`, ...);
+ * - `too_large`: over `RESEARCH_LIMITS.fileMaxBytes`, not read;
+ * - `not_utf8`, `not_json`: the bytes are not what the file's kind is;
+ * - `unknown_version`: a round file whose `version` is not 1;
+ * - `schema_invalid`: a round file that fails the bundled proposal schema (`messages` says where);
+ * - `unchecked`: the bundled schema could not be applied (no bundled research skills, or a copy that is not the pinned
+ *   one), so the file was not trusted;
+ * - `bad_format`: a progress record that is not in upstream's layout (`messages` says how);
+ * - `canvas_only`: a round that exists only as an Obsidian canvas (convert it with `proposal convert`);
+ * - `too_many_entries`: a folder with more entries than the limit.
+ */
+export const ReadProblemKindSchema = z.enum([
+  "symbolic_link",
+  "not_regular_file",
+  "unreadable",
+  "too_large",
+  "not_utf8",
+  "not_json",
+  "unknown_version",
+  "schema_invalid",
+  "unchecked",
+  "bad_format",
+  "canvas_only",
+  "too_many_entries",
+]);
+export type ReadProblemKind = z.infer<typeof ReadProblemKindSchema>;
+
+export const ReadProblemSchema = z
+  .object({
+    kind: ReadProblemKindSchema,
+    /** The system's error code of an `unreadable` file. */
+    code: z.string().optional(),
+    /** What is wrong, in the checker's own words (the first `maxMessages`). */
+    messages: z.array(z.string()).optional(),
+    /** How many messages there were in all, when more than shown. */
+    total: z.number().int().optional(),
+  })
+  .strict();
+export type ReadProblem = z.infer<typeof ReadProblemSchema>;
+
+/** A thing read from disk: its value, nothing there, or why it cannot be taken. `absent` is only ENOENT. */
+export type ReadOutcome<T> =
+  | { state: "ok"; value: T }
+  | { state: "absent" }
+  | { state: "problem"; problem: ReadProblem };
+const outcome = <T extends z.ZodType>(value: T) =>
+  z.discriminatedUnion("state", [
+    z.object({ state: z.literal("ok"), value }).strict(),
+    z.object({ state: z.literal("absent") }).strict(),
+    z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+  ]);
+
+// ---- The proposal round (upstream's `round-N.json`, kept loose) ------------------------------------ //
+
+/** A card as upstream writes it; the fields beyond `id` and `kind` depend on the kind (proposal-output.md). */
+export const ProposalCardSchema = z.object({ id: z.string(), kind: z.string() }).loose();
+export type ProposalCard = z.infer<typeof ProposalCardSchema>;
+export const ProposalEdgeSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    role: z.string(),
+    outcome: z.string().optional(),
+  })
+  .loose();
+export type ProposalEdge = z.infer<typeof ProposalEdgeSchema>;
+export const ProposalRoundSchema = z
+  .object({
+    version: z.literal(1),
+    name: z.string(),
+    round: z.number().int(),
+    goal: z.record(z.string(), z.unknown()),
+    cards: z.array(ProposalCardSchema),
+    edges: z.array(ProposalEdgeSchema),
+  })
+  .loose();
+export type ProposalRound = z.infer<typeof ProposalRoundSchema>;
+
+// ---- The progress record (upstream's `round-N.progress.md`) ------------------------------------------ //
+
+/** One line under **Decided**: the decision as written, whether it is still `→ open`, whether it is the go. */
+export const DecidedItemSchema = z
+  .object({ text: z.string(), open: z.boolean(), go: z.boolean() })
+  .strict();
+export type DecidedItem = z.infer<typeof DecidedItemSchema>;
+
+export const VerificationProgressSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(VERIFICATION_STATUSES),
+    /** **on**: the pointer, as written. */
+    on: z.string().nullable(),
+    /** **design**: the fingerprint line, as written. */
+    design: z.string().nullable(),
+    decided: z.array(DecidedItemSchema),
+    results: z.array(z.string()),
+    deviations: z.array(z.string()),
+  })
+  .strict();
+export type VerificationProgress = z.infer<typeof VerificationProgressSchema>;
+
+/** What the Result line says of the criterion, read off its letter: `met`, `not met`, `cannot be read`, or not said. */
+export const REFUTING_CONDITIONS = ["met", "not met", "cannot be read"] as const;
+
+export const ConjectureProgressSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(CONJECTURE_STATUSES),
+    /** **claim + criterion**: the fingerprint line, as written. */
+    fingerprint: z.string().nullable(),
+    /** **Result**: as written. */
+    result: z.string().nullable(),
+    refuting: z.enum(REFUTING_CONDITIONS).nullable(),
+    /** **User**: the judgement as written (date and the user's words). */
+    user: z.string().nullable(),
+    /** **from round k**: the carried-over line (the round k and what follows the colon, as written). */
+    fromRound: z.object({ round: z.number().int(), text: z.string() }).strict().nullable(),
+  })
+  .strict();
+export type ConjectureProgress = z.infer<typeof ConjectureProgressSchema>;
+
+export const ProgressRecordSchema = z
+  .object({
+    /** The first line, as written. */
+    title: z.string(),
+    verifications: z.array(VerificationProgressSchema),
+    conjectures: z.array(ConjectureProgressSchema),
+    /** The Log lines, as written, oldest first. */
+    log: z.array(z.string()),
+    /** Every `### C<n>` heading reads held, failed or not done (and there is at least one). */
+    handedOver: z.boolean(),
+  })
+  .strict();
+export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
+
+// ---- What waits on the user --------------------------------------------------------------------------- //
+
+/**
+ * What waits on the user, in the order `implement-proposal` gives (its "Waiting on you"): 1 decisions holding a Verification
+ * (an item still `→ open`, a go a costly Verification has not got), 2 judgements other work depends on (a `benchmark`
+ * Conjecture, one that feeds another Verification or Conjecture), 3 the other results that are in. The list is read off the
+ * file as it is: a decision the agent has not written into the record yet is not in it.
+ */
+export const WaitingItemSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("decision"),
+      group: z.literal(1),
+      verification: z.string(),
+      text: z.string(),
+    })
+    .strict(),
+  z.object({ type: z.literal("go"), group: z.literal(1), verification: z.string() }).strict(),
+  z
+    .object({
+      type: z.literal("judgement"),
+      group: z.union([z.literal(2), z.literal(3)]),
+      conjecture: z.string(),
+    })
+    .strict(),
+]);
+export type WaitingItem = z.infer<typeof WaitingItemSchema>;
+
+// ---- HTTP: the list ---------------------------------------------------------------------------------------- //
+
+/** How far the highest round has come (`progress.mjs status`: no record, k of M judged, handed over). */
+export const RoundStandingSchema = z.discriminatedUnion("state", [
+  /** There is a round file and no record. */
+  z.object({ state: z.literal("no_record") }).strict(),
+  z
+    .object({
+      state: z.literal("judged"),
+      judged: z.number().int(),
+      total: z.number().int(),
+    })
+    .strict(),
+  z.object({ state: z.literal("handed_over"), total: z.number().int() }).strict(),
+  /** The round file or its record cannot be taken: see the entry's `problems`. */
+  z.object({ state: z.literal("unknown") }).strict(),
+  /** No round file at all. */
+  z.object({ state: z.literal("no_round") }).strict(),
+]);
+export type RoundStanding = z.infer<typeof RoundStandingSchema>;
+
+export const RoundEntrySchema = z
+  .object({
+    round: z.number().int(),
+    /**
+     * `round-N.json`: `present`, `absent`, or the category of a file that is not takeable (a link, a pipe in its place; a
+     * canvas-only round says `canvas_only`). Only the highest round's files are read in full for the list, so a round
+     * below it is `present` when a regular file is there, whatever its content.
+     */
+    proposal: z.enum(["present", "absent"]).or(ReadProblemKindSchema),
+    /** `round-N.progress.md`, as `proposal`. */
+    record: z.enum(["present", "absent"]).or(ReadProblemKindSchema),
+  })
+  .strict();
+export type RoundEntry = z.infer<typeof RoundEntrySchema>;
+
+export const ProposalEntrySchema = z
+  .object({
+    name: z.string(),
+    /** The folder itself could not be taken (a link, unreadable): nothing below it was read. */
+    problem: ReadProblemSchema.optional(),
+    rounds: z.array(RoundEntrySchema),
+    /** The highest round number, whatever state its files are in. */
+    latest: z.number().int().nullable(),
+    standing: RoundStandingSchema,
+    /** How many things wait on the user in the highest round. */
+    waiting: z.number().int(),
+    /** The highest round's conjectures by status (for a bar), when its record was taken. */
+    conjectures: z.record(z.string(), z.number().int()).optional(),
+    /** `table.md`: present (its size), absent, or why it is not taken. */
+    table: z.union([
+      z.object({ state: z.literal("present"), bytes: z.number().int() }).strict(),
+      z.object({ state: z.literal("absent") }).strict(),
+      z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+    ]),
+    /** More entries than the limit: the rest of the folder was not read. */
+    truncated: z.boolean().optional(),
+  })
+  .strict();
+export type ProposalEntry = z.infer<typeof ProposalEntrySchema>;
+
+export const ProposalListResultSchema = z
+  .object({
+    ok: z.literal(true),
+    /** `proposals/` itself: absent, not takeable, or listed. */
+    folder: z.union([
+      z.object({ state: z.literal("absent") }).strict(),
+      z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+      z.object({ state: z.literal("ok") }).strict(),
+    ]),
+    proposals: z.array(ProposalEntrySchema),
+    /** More folders than the limit: the rest were not listed. */
+    truncated: z.boolean(),
+  })
+  .strict();
+export type ProposalListResult = z.infer<typeof ProposalListResultSchema>;
+
+// ---- HTTP: one round ----------------------------------------------------------------------------------------- //
+
+export const RoundResultSchema = z
+  .object({
+    ok: z.literal(true),
+    name: z.string(),
+    round: z.number().int(),
+    /** The highest round number of the proposal; only that round has things waiting on the user. */
+    latest: z.number().int(),
+    rounds: z.array(RoundEntrySchema),
+    proposal: outcome(ProposalRoundSchema),
+    record: outcome(ProgressRecordSchema),
+    /** Empty unless this is the highest round and both files were taken. */
+    waiting: z.array(WaitingItemSchema),
+    table: z.union([
+      z.object({ state: z.literal("present"), bytes: z.number().int() }).strict(),
+      z.object({ state: z.literal("absent") }).strict(),
+      z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+    ]),
+  })
+  .strict();
+export type RoundResult = z.infer<typeof RoundResultSchema>;
+
+export const ResearchFailureSchema = z
+  .object({ ok: z.literal(false), status: z.enum(["bad_name", "not_found", "error"]), detail: z.string() })
+  .strict();
+export type ResearchFailure = z.infer<typeof ResearchFailureSchema>;
+export const RoundReadResultSchema = z.union([RoundResultSchema, ResearchFailureSchema]);
+
+// ---- HTTP: the bundled scripts' findings ------------------------------------------------------------------------ //
+
+/**
+ * One run of an upstream check, as it ended (the findings are the script's own lines):
+ * - `ok`: it ran and found nothing (`lines` is its output, `ok <path>`);
+ * - `findings`: it ran and reported problems (its error lines; for a warning-only run, `warnings` too);
+ * - `not_run`: it could not be run, and `reason` says why (no library.json for `proposal check`, no bundled copy, ...);
+ * - `failed`: it ended abnormally (timeout, crash); the lines are what it said.
+ */
+export const CheckRunSchema = z
+  .object({
+    state: z.enum(["ok", "findings", "not_run", "failed"]),
+    lines: z.array(z.string()),
+    warnings: z.array(z.string()),
+    reason: z.string().optional(),
+  })
+  .strict();
+export type CheckRun = z.infer<typeof CheckRunSchema>;
+
+export const RoundChecksResultSchema = z.union([
+  z
+    .object({
+      ok: z.literal(true),
+      name: z.string(),
+      round: z.number().int(),
+      /** `proposal.mjs check round-N.json library.json`. */
+      proposal: CheckRunSchema,
+      /** `progress.mjs check round-N.progress.md`. */
+      record: CheckRunSchema,
+      /** `progress.mjs align round-N.json round-N.progress.md`. */
+      align: CheckRunSchema,
+    })
+    .strict(),
+  ResearchFailureSchema,
+]);
+export type RoundChecksResult = z.infer<typeof RoundChecksResultSchema>;
+
+// ---- HTTP: open a file a pointer names ----------------------------------------------------------------------------- //
+
+/** `GET /api/research/file?path=…`: the text of a file of the Project, for a pointer or `table.md`. */
+export const ResearchFileResultSchema = z.union([
+  z.object({ ok: z.literal(true), path: z.string(), text: z.string(), bytes: z.number().int() }).strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      status: z.enum(["bad_path", "outside_project", "not_found", "binary", "problem"]),
+      detail: z.string(),
+      problem: ReadProblemSchema.optional(),
+    })
+    .strict(),
+]);
+export type ResearchFileResult = z.infer<typeof ResearchFileResultSchema>;
+
+// ---- WebSocket ------------------------------------------------------------------------------------------------------ //
+
+/**
+ * A file under `proposals/` changed (an external agent, a hand edit): the page reads the list and the open round again.
+ * `names` are the proposal folders that changed; empty when `proposals/` itself appeared, vanished or changed shape.
+ */
+export const WsProposalsChangedSchema = z.object({
+  type: z.literal("proposals.changed"),
+  names: z.array(z.string()),
+  /** ISO-8601 timestamp. */
+  at: z.string(),
+});
+export type WsProposalsChanged = z.infer<typeof WsProposalsChangedSchema>;
+
+// ---- Validation ------------------------------------------------------------------------------------------------------ //
+
+/**
+ * The problems of `value` against a JSON Schema, one line each, as upstream's `proposal.mjs check` words its schema step
+ * (the same verbatim validator the argument files use). The SCHEMA is not carried here: the server takes it from the
+ * bundled, hash-checked `research-proposal/schema/proposal.schema.json`, so a later pinned commit cannot drift from what
+ * this validates with.
+ */
+export function schemaProblemLines(schema: unknown, value: unknown): string[] {
+  return validate(schema, value).map((e) => {
+    const where = e.path.length === 0 ? "the file" : `/${e.path.map(String).join("/")}`;
+    return `${where} ${e.message}${e.rule ? ` (${e.rule})` : ""}`;
+  });
+}

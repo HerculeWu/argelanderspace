@@ -1,0 +1,476 @@
+/**
+ * Reading `proposals/` (sci-skills-alignment ticket 12; contracts「与 sci-skills 对齐」第四款): the Project folder's
+ * `proposals/<name>/round-N.json`, `round-N.progress.md` and `table.md`, as plain files that external agents write. Nothing
+ * here writes, and nothing here repairs.
+ *
+ * What is read and how it is bounded (also in `docs/research.md`):
+ * - depth two: `proposals/<name>/<file>`; a folder inside a proposal's folder is not entered;
+ * - at most `RESEARCH_LIMITS.maxProposals` proposal folders and `maxEntries` entries in one of them; beyond that the answer
+ *   says it was cut, it does not pretend to be complete;
+ * - a symbolic link is never followed (a link where a folder or a file belongs is reported as `symbolic_link`), and a thing
+ *   that is not a regular file (a pipe, a socket, a device, a folder in a file's place) is never opened: the check is an
+ *   `lstat`, and the read itself (`readRegularFile`) opens non-blocking and asks the handle again, so a swap for a pipe
+ *   between the check and the open cannot hang the process;
+ * - a file over `fileMaxBytes` is `too_large`, not read; an unreadable one is `unreadable` with the system's code
+ *   (`EACCES`, ...). ENOENT alone is "absent": a system error is never reported as absent.
+ *
+ * A round file is validated by the caller's `validate` (the server's, with the bundled `proposal.schema.json`); this
+ * module does not restate the schema. A file that is not JSON, has another `version` or fails the schema is reported by
+ * category with the checker's messages and its content is NOT returned.
+ */
+import { type Dirent, lstatSync, readdirSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import {
+  CANVAS_FILE_PATTERN,
+  type ConjectureProgress,
+  PROGRESS_FILE_PATTERN,
+  PROPOSALS_DIR,
+  type ProgressRecord,
+  type ProposalEntry,
+  type ProposalListResult,
+  type ProposalRound,
+  type ReadOutcome,
+  type ReadProblem,
+  RESEARCH_LIMITS,
+  type ResearchFileResult,
+  ROUND_FILE_PATTERN,
+  type RoundEntry,
+  type RoundResult,
+  type RoundStanding,
+  TABLE_FILE,
+} from "@argelanderspace/contracts";
+import { readRegularFile } from "../regular-file.js";
+import { parseProgressRecord } from "./record.js";
+import { waitingItems } from "./waiting.js";
+
+/**
+ * What a round file is checked with: the schema's problems as text (empty: it passes), or `null` when no check can be made
+ * (nothing bundled to check with), which makes the file `unchecked` and untrusted.
+ */
+export type RoundValidator = (value: unknown) => string[] | null;
+
+export interface ResearchReadOptions {
+  validate: RoundValidator;
+}
+
+const code = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
+
+/** Why a file cannot be taken, from the system's error. */
+function problemOf(err: unknown): ReadProblem {
+  switch (code(err)) {
+    case "ETOOBIG":
+      return { kind: "too_large" };
+    case "EISDIR":
+    case "ENOTREGULAR":
+      return { kind: "not_regular_file" };
+    default:
+      return { kind: "unreadable", code: code(err) };
+  }
+}
+
+/** The bytes of one file of the Project: absent only for ENOENT; never follows a link, never opens a non-regular file. */
+export function readProjectFileBytes(
+  absolute: string,
+  maxBytes: number
+): ReadOutcome<Buffer> {
+  try {
+    const stat = lstatSync(absolute);
+    if (stat.isSymbolicLink()) return { state: "problem", problem: { kind: "symbolic_link" } };
+    if (!stat.isFile()) return { state: "problem", problem: { kind: "not_regular_file" } };
+    const bytes = readRegularFile(absolute, maxBytes);
+    return bytes === null ? { state: "absent" } : { state: "ok", value: bytes };
+  } catch (err) {
+    if (code(err) === "ENOENT") return { state: "absent" };
+    return { state: "problem", problem: problemOf(err) };
+  }
+}
+
+function decode(bytes: Buffer): ReadOutcome<string> {
+  try {
+    return { state: "ok", value: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+  } catch {
+    return { state: "problem", problem: { kind: "not_utf8" } };
+  }
+}
+
+function readText(absolute: string): ReadOutcome<string> {
+  const bytes = readProjectFileBytes(absolute, RESEARCH_LIMITS.fileMaxBytes);
+  return bytes.state === "ok" ? decode(bytes.value) : bytes;
+}
+
+const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => ({
+  messages: messages.slice(0, RESEARCH_LIMITS.maxMessages),
+  ...(messages.length > RESEARCH_LIMITS.maxMessages ? { total: messages.length } : {}),
+});
+
+/** A round file: read, parsed, version-checked and validated; its content is returned only when all of that holds. */
+export function readRoundFile(
+  absolute: string,
+  options: ResearchReadOptions
+): ReadOutcome<ProposalRound> {
+  const text = readText(absolute);
+  if (text.state !== "ok") return text;
+  let value: unknown;
+  try {
+    value = JSON.parse(text.value);
+  } catch {
+    return { state: "problem", problem: { kind: "not_json" } };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return {
+      state: "problem",
+      problem: { kind: "schema_invalid", ...capped(["the file is not a JSON object"]) },
+    };
+  const version = (value as { version?: unknown }).version;
+  if (version !== undefined && version !== 1)
+    return {
+      state: "problem",
+      problem: { kind: "unknown_version", ...capped([`version is ${JSON.stringify(version)}, this build reads 1`]) },
+    };
+  const messages = options.validate(value);
+  if (messages === null) return { state: "problem", problem: { kind: "unchecked" } };
+  if (messages.length > 0)
+    return { state: "problem", problem: { kind: "schema_invalid", ...capped(messages) } };
+  return { state: "ok", value: value as ProposalRound };
+}
+
+/** A progress record: read, and parsed only when it has upstream's structure. */
+export function readRecordFile(absolute: string): ReadOutcome<ProgressRecord> {
+  const text = readText(absolute);
+  if (text.state !== "ok") return text;
+  const parsed = parseProgressRecord(text.value);
+  if (!parsed.ok) return { state: "problem", problem: { kind: "bad_format", ...capped(parsed.messages) } };
+  return { state: "ok", value: parsed.record };
+}
+
+// ---- the folder ------------------------------------------------------------------------------------- //
+
+type Listing =
+  | { state: "absent" }
+  | { state: "problem"; problem: ReadProblem }
+  | { state: "ok"; entries: Dirent[]; truncated: boolean };
+
+/** The entries of a folder, sorted, at most `limit`; a link or a non-folder in its place is reported, not followed. */
+function listFolder(absolute: string, limit: number): Listing {
+  try {
+    const stat = lstatSync(absolute);
+    if (stat.isSymbolicLink()) return { state: "problem", problem: { kind: "symbolic_link" } };
+    if (!stat.isDirectory()) return { state: "problem", problem: { kind: "not_regular_file" } };
+    const all = readdirSync(absolute, { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith("."))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { state: "ok", entries: all.slice(0, limit), truncated: all.length > limit };
+  } catch (err) {
+    if (code(err) === "ENOENT") return { state: "absent" };
+    return { state: "problem", problem: problemOf(err) };
+  }
+}
+
+/** What a directory entry that has a file's name is: a regular file, or why not (from the entry, never opened). */
+function entryState(entry: Dirent): "present" | ReadProblem["kind"] {
+  if (entry.isSymbolicLink()) return "symbolic_link";
+  if (!entry.isFile()) return "not_regular_file";
+  return "present";
+}
+
+interface Found {
+  rounds: Map<number, { json?: Dirent; record?: Dirent; canvas?: Dirent }>;
+  table?: Dirent;
+}
+
+function sortOut(entries: Dirent[]): Found {
+  const rounds: Found["rounds"] = new Map();
+  let table: Dirent | undefined;
+  const slot = (n: number) => {
+    let existing = rounds.get(n);
+    if (!existing) {
+      existing = {};
+      rounds.set(n, existing);
+    }
+    return existing;
+  };
+  for (const entry of entries) {
+    const json = ROUND_FILE_PATTERN.exec(entry.name);
+    const record = PROGRESS_FILE_PATTERN.exec(entry.name);
+    const canvas = CANVAS_FILE_PATTERN.exec(entry.name);
+    if (json) slot(Number(json[1])).json = entry;
+    else if (record) slot(Number(record[1])).record = entry;
+    else if (canvas) slot(Number(canvas[1])).canvas = entry;
+    else if (entry.name === TABLE_FILE) table = entry;
+  }
+  return { rounds, ...(table ? { table } : {}) };
+}
+
+function roundEntries(found: Found): RoundEntry[] {
+  return [...found.rounds.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([round, slots]) => ({
+      round,
+      proposal: slots.json ? entryState(slots.json) : slots.canvas ? "canvas_only" : "absent",
+      record: slots.record ? entryState(slots.record) : "absent",
+    }));
+}
+
+function tableOf(
+  dir: string,
+  found: Found
+): ProposalEntry["table"] {
+  if (!found.table) return { state: "absent" };
+  const state = entryState(found.table);
+  if (state !== "present") return { state: "problem", problem: { kind: state } };
+  try {
+    return { state: "present", bytes: lstatSync(join(dir, TABLE_FILE)).size };
+  } catch (err) {
+    return code(err) === "ENOENT"
+      ? { state: "absent" }
+      : { state: "problem", problem: problemOf(err) };
+  }
+}
+
+/** A proposal name the routes may take: one path segment, no separator, not `.` or `..`, no control characters. */
+export function validProposalName(name: string): boolean {
+  return (
+    name !== "" &&
+    name !== "." &&
+    name !== ".." &&
+    !name.startsWith(".") &&
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+    !/[/\\\u0000-\u001f]/.test(name) &&
+    name.length <= 200
+  );
+}
+
+function highest(found: Found): number | null {
+  const numbers = [...found.rounds.keys()];
+  return numbers.length === 0 ? null : Math.max(...numbers);
+}
+
+function countOf(record: ProgressRecord): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of record.conjectures as ConjectureProgress[]) out[c.status] = (out[c.status] ?? 0) + 1;
+  return out;
+}
+
+function standingOf(
+  round: ReadOutcome<ProposalRound>,
+  record: ReadOutcome<ProgressRecord>,
+  roundCanvasOnly: boolean
+): { standing: RoundStanding; waiting: number; conjectures?: Record<string, number> } {
+  if (round.state === "absent" && !roundCanvasOnly) return { standing: { state: "no_round" }, waiting: 0 };
+  if (round.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
+  if (record.state === "absent") return { standing: { state: "no_record" }, waiting: 0 };
+  if (record.state !== "ok") return { standing: { state: "unknown" }, waiting: 0 };
+  const total = record.value.conjectures.length;
+  const judged = record.value.conjectures.filter((c) =>
+    ["held", "failed", "not done"].includes(c.status)
+  ).length;
+  return {
+    standing: record.value.handedOver
+      ? { state: "handed_over", total }
+      : { state: "judged", judged, total },
+    waiting: waitingItems(round.value, record.value).length,
+    conjectures: countOf(record.value),
+  };
+}
+
+/** The list of proposals: each one's rounds, the standing of its highest round and what waits on the user there. */
+export function listProposals(
+  projectRoot: string,
+  options: ResearchReadOptions
+): ProposalListResult {
+  const top = listFolder(join(projectRoot, PROPOSALS_DIR), Number.MAX_SAFE_INTEGER);
+  if (top.state === "absent")
+    return { ok: true, folder: { state: "absent" }, proposals: [], truncated: false };
+  if (top.state === "problem")
+    return { ok: true, folder: { state: "problem", problem: top.problem }, proposals: [], truncated: false };
+  const proposals: ProposalEntry[] = [];
+  const folders = top.entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink());
+  for (const folder of folders.slice(0, RESEARCH_LIMITS.maxProposals)) {
+    const dir = join(projectRoot, PROPOSALS_DIR, folder.name);
+    if (folder.isSymbolicLink()) {
+      proposals.push({
+        name: folder.name,
+        problem: { kind: "symbolic_link" },
+        rounds: [],
+        latest: null,
+        standing: { state: "unknown" },
+        waiting: 0,
+        table: { state: "absent" },
+      });
+      continue;
+    }
+    const listing = listFolder(dir, RESEARCH_LIMITS.maxEntries);
+    if (listing.state !== "ok") {
+      proposals.push({
+        name: folder.name,
+        ...(listing.state === "problem" ? { problem: listing.problem } : {}),
+        rounds: [],
+        latest: null,
+        standing: { state: "unknown" },
+        waiting: 0,
+        table: { state: "absent" },
+      });
+      continue;
+    }
+    const found = sortOut(listing.entries);
+    const latest = highest(found);
+    const slots = latest === null ? undefined : found.rounds.get(latest);
+    // the highest round is read in full (its standing and what waits on the user); the others are listed from the folder
+    const round: ReadOutcome<ProposalRound> = slots?.json
+      ? entryState(slots.json) === "present"
+        ? readRoundFile(join(dir, slots.json.name), options)
+        : { state: "problem", problem: { kind: entryState(slots.json) as ReadProblem["kind"] } }
+      : { state: "absent" };
+    const record: ReadOutcome<ProgressRecord> = slots?.record
+      ? entryState(slots.record) === "present"
+        ? readRecordFile(join(dir, slots.record.name))
+        : { state: "problem", problem: { kind: entryState(slots.record) as ReadProblem["kind"] } }
+      : { state: "absent" };
+    const standing = standingOf(round, record, !!slots?.canvas && !slots.json);
+    const rounds = roundEntries(found);
+    // the highest round's two files are known to be (not) takeable now: say so instead of a bare "present"
+    const last = rounds[rounds.length - 1];
+    if (last) {
+      if (round.state === "problem") last.proposal = round.problem.kind;
+      if (record.state === "problem") last.record = record.problem.kind;
+    }
+    proposals.push({
+      name: folder.name,
+      rounds,
+      latest,
+      standing: standing.standing,
+      waiting: standing.waiting,
+      ...(standing.conjectures ? { conjectures: standing.conjectures } : {}),
+      table: tableOf(dir, found),
+      ...(listing.truncated ? { truncated: true } : {}),
+    });
+  }
+  return {
+    ok: true,
+    folder: { state: "ok" },
+    proposals,
+    truncated: folders.length > RESEARCH_LIMITS.maxProposals,
+  };
+}
+
+export type ReadRoundOutcome =
+  | RoundResult
+  | { ok: false; status: "bad_name" | "not_found" | "error"; detail: string };
+
+/** One round: its proposal and record (each taken or reported), the highest round number, what waits on the user. */
+export function readRound(
+  projectRoot: string,
+  name: string,
+  round: number,
+  options: ResearchReadOptions
+): ReadRoundOutcome {
+  if (!validProposalName(name) || !Number.isInteger(round) || round < 0)
+    return { ok: false, status: "bad_name", detail: "not a proposal name or a round number" };
+  const dir = join(projectRoot, PROPOSALS_DIR, name);
+  const listing = listFolder(dir, RESEARCH_LIMITS.maxEntries);
+  if (listing.state === "absent")
+    return { ok: false, status: "not_found", detail: `no proposal ${JSON.stringify(name)}` };
+  if (listing.state === "problem")
+    return {
+      ok: false,
+      status: "error",
+      detail: `the folder of ${JSON.stringify(name)} cannot be taken: ${listing.problem.kind}${listing.problem.code ? ` (${listing.problem.code})` : ""}`,
+    };
+  const found = sortOut(listing.entries);
+  const latest = highest(found);
+  const slots = found.rounds.get(round);
+  if (latest === null || !slots)
+    return { ok: false, status: "not_found", detail: `${name} has no round ${round}` };
+  const proposal: ReadOutcome<ProposalRound> = slots.json
+    ? entryState(slots.json) === "present"
+      ? readRoundFile(join(dir, slots.json.name), options)
+      : { state: "problem", problem: { kind: entryState(slots.json) as ReadProblem["kind"] } }
+    : slots.canvas
+      ? { state: "problem", problem: { kind: "canvas_only" } }
+      : { state: "absent" };
+  const record: ReadOutcome<ProgressRecord> = slots.record
+    ? entryState(slots.record) === "present"
+      ? readRecordFile(join(dir, slots.record.name))
+      : { state: "problem", problem: { kind: entryState(slots.record) as ReadProblem["kind"] } }
+    : { state: "absent" };
+  const rounds = roundEntries(found).map((entry) => {
+    if (entry.round !== round) return entry;
+    return {
+      ...entry,
+      proposal: proposal.state === "problem" ? proposal.problem.kind : entry.proposal,
+      record: record.state === "problem" ? record.problem.kind : entry.record,
+    };
+  });
+  return {
+    ok: true,
+    name,
+    round,
+    latest,
+    rounds,
+    proposal,
+    record,
+    waiting:
+      round === latest && proposal.state === "ok" && record.state === "ok"
+        ? waitingItems(proposal.value, record.value)
+        : [],
+    table: tableOf(dir, found),
+  };
+}
+
+// ---- opening a file a pointer names ------------------------------------------------------------------ //
+
+/**
+ * The text of a file of the Project, for a pointer in a record or `table.md`: a path relative to the Project root, with no
+ * `..`, no symbolic link on the way (each part is `lstat`ed, never followed), not inside any of `forbidden` (the data
+ * directory), a regular file of at most `openMaxBytes` that is text. Anything else is said as it is.
+ */
+export function readProjectText(
+  projectRoot: string,
+  relative: string,
+  forbidden: readonly string[]
+): ResearchFileResult {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+  if (relative === "" || /[\u0000-\u001f]/.test(relative))
+    return { ok: false, status: "bad_path", detail: "not a path" };
+  const slashed = relative.replaceAll("\\", "/");
+  if (slashed.startsWith("/") || /^[A-Za-z]:/.test(slashed))
+    return { ok: false, status: "outside_project", detail: "an absolute path is not in the Project" };
+  const parts = slashed.split("/").filter((part) => part !== "" && part !== ".");
+  if (parts.length === 0 || parts.includes(".."))
+    return { ok: false, status: "outside_project", detail: "a path with .. is not taken" };
+  const root = resolve(projectRoot);
+  const absolute = join(root, ...parts);
+  for (const folder of forbidden) {
+    const guarded = resolve(folder);
+    if (absolute === guarded || absolute.startsWith(guarded + sep))
+      return { ok: false, status: "outside_project", detail: "the data directory is not opened from here" };
+  }
+  let here = root;
+  for (const [index, part] of parts.entries()) {
+    here = join(here, part);
+    try {
+      const stat = lstatSync(here);
+      if (stat.isSymbolicLink())
+        return {
+          ok: false,
+          status: "problem",
+          detail: `${parts.slice(0, index + 1).join("/")} is a symbolic link`,
+          problem: { kind: "symbolic_link" },
+        };
+      if (index < parts.length - 1 && !stat.isDirectory())
+        return { ok: false, status: "not_found", detail: "not found" };
+    } catch (err) {
+      if (code(err) === "ENOENT") return { ok: false, status: "not_found", detail: "not found" };
+      return { ok: false, status: "problem", detail: code(err), problem: problemOf(err) };
+    }
+  }
+  const bytes = readProjectFileBytes(absolute, RESEARCH_LIMITS.openMaxBytes);
+  if (bytes.state === "absent") return { ok: false, status: "not_found", detail: "not found" };
+  if (bytes.state === "problem")
+    return { ok: false, status: "problem", detail: bytes.problem.kind, problem: bytes.problem };
+  if (bytes.value.subarray(0, 8192).includes(0))
+    return { ok: false, status: "binary", detail: "not a text file" };
+  const text = decode(bytes.value);
+  if (text.state !== "ok") return { ok: false, status: "binary", detail: "not UTF-8 text" };
+  return { ok: true, path: parts.join("/"), text: text.value, bytes: bytes.value.length };
+}

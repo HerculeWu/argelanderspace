@@ -767,7 +767,7 @@ function plan(spec: CommandSpec, args: readonly string[], areas: Areas): Plan | 
 // ---------------------------------------------------------------- the pinned files
 
 /** The files of `files` (relative to the bundled copy) that are not what `PINNED.json` records; or why it cannot be told. */
-function pinnedProblems(
+export function pinnedProblems(
   root: string,
   files: readonly string[]
 ): { problems: string[] } | { unreadable: string } {
