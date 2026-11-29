@@ -15,7 +15,7 @@
  * and the written path count), so `Literatures/…` on a case-insensitive disk or a data directory entered through an alias is
  * the same refusal.
  */
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   normalizePointerPath,
@@ -24,7 +24,8 @@ import {
   type ResearchFileResult,
 } from "@argelanderspace/contracts";
 import { reachesFolder } from "../path-inside.js";
-import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
+import { readRegularFile } from "../regular-file.js";
+import { code, decode, problemOf } from "./proposals.js";
 
 export interface ProjectFileOptions {
   /** Folders that are never opened from here (the data directory). */
@@ -71,6 +72,59 @@ function sameFolderAs(real: string, forbidden: readonly string[]): boolean {
     if (up === here) return false;
     here = up;
   }
+}
+
+/**
+ * The bytes of the file, read so that a swap between the checks above and the read cannot lead out of the Project: the open
+ * is `O_NOFOLLOW`, everything is asked of the handle, and after the open the written path is walked again (no part a
+ * symbolic link, the last one a regular file) and must name the very file that was opened (device and inode). A path that
+ * was a link, or went through one, at any moment of the open is therefore refused, not read; a file with several hard links
+ * is refused (a name of it may be inside the data directory). On Windows there is no `O_NOFOLLOW`: the walk and the
+ * identity check are what stands (a swap there needs rights to the Project folder, and NTFS reports the file id as `ino`).
+ */
+function readFileNoFollow(
+  root: string,
+  parts: readonly string[],
+  absolute: string
+):
+  | { state: "ok"; value: Buffer }
+  | { state: "absent" }
+  | { state: "refused"; detail: string }
+  | { state: "problem"; problem: ReturnType<typeof problemOf> } {
+  const after = (handle: Stats) => {
+    let here = root;
+    for (const [index, part] of parts.entries()) {
+      here = join(here, part);
+      const stat = lstatSync(here);
+      if (stat.isSymbolicLink()) throw errno("ELOOP", `${part} is a symbolic link`);
+      const last = index === parts.length - 1;
+      if (last ? !stat.isFile() : !stat.isDirectory())
+        throw errno("ENOTREGULAR", "not a regular file");
+      if (last && (stat.ino !== handle.ino || stat.dev !== handle.dev))
+        throw errno("ELOOP", "the path no longer names the file that was opened");
+    }
+  };
+  try {
+    const bytes = readRegularFile(absolute, RESEARCH_LIMITS.openMaxBytes, { noFollow: { after } });
+    return bytes === null ? { state: "absent" } : { state: "ok", value: bytes };
+  } catch (err) {
+    switch (code(err)) {
+      case "ENOENT":
+        return { state: "absent" };
+      case "EMULTILINK":
+        return { state: "refused", detail: "has several hard links, not opened" };
+      case "ELOOP":
+        return { state: "problem", problem: { kind: "symbolic_link" } };
+      default:
+        return { state: "problem", problem: problemOf(err) };
+    }
+  }
+}
+
+function errno(codeName: string, message: string): NodeJS.ErrnoException {
+  const err: NodeJS.ErrnoException = new Error(message);
+  err.code = codeName;
+  return err;
 }
 
 /** The text of one whitelisted file of the Project, or why it is not given. */
@@ -128,8 +182,9 @@ export function readProjectText(
       return { ok: false, status: "problem", detail: code(err), problem: problemOf(err) };
     }
   }
-  const bytes = readProjectFileBytes(absolute, RESEARCH_LIMITS.openMaxBytes);
+  const bytes = readFileNoFollow(root, parts, absolute);
   if (bytes.state === "absent") return { ok: false, status: "not_found", detail: "not found" };
+  if (bytes.state === "refused") return refused("not_allowed", bytes.detail);
   if (bytes.state === "problem")
     return { ok: false, status: "problem", detail: bytes.problem.kind, problem: bytes.problem };
   if (bytes.value.subarray(0, 8192).includes(0))
