@@ -384,7 +384,7 @@ export function ArgumentPanel({
                   <textarea className="ag-input area" rows={2} aria-label={t("argument.edit.groundText", { n: i + 1 })} data-ui="argument-ground-text" value={g.text} onChange={(e) => setGround(i, { text: e.target.value })} />
                   <div className="ag-ground-src">
                     <input className="ag-input mono" aria-label={t("argument.edit.groundSource", { n: i + 1 })} data-ui="argument-ground-source" placeholder={t("argument.edit.groundSourceHint")} value={g.source} onChange={(e) => setGround(i, { source: e.target.value })} />
-                    <ActionButton unstyled mode="icon" iconName="trash-2" className="btn icon ghost" data-ui="remove-argument-ground" data-ui-key={i} label={t("argument.edit.groundRemove", { n: i + 1 })} tooltip={t("argument.edit.groundRemove", { n: i + 1 })} onClick={() => onChange({ ...form, grounds: form.grounds.filter((_, j) => j !== i) })} />
+                    <ActionButton unstyled mode="icon" iconSize="small" iconName="trash-2" className="btn icon ghost" data-ui="remove-argument-ground" data-ui-key={i} label={t("argument.edit.groundRemove", { n: i + 1 })} tooltip={t("argument.edit.groundRemove", { n: i + 1 })} onClick={() => onChange({ ...form, grounds: form.grounds.filter((_, j) => j !== i) })} />
                   </div>
                 </div>
               ))}

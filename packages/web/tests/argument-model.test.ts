@@ -6,7 +6,7 @@ import { createArgumentCard, isSharedArgumentFile, updateCard } from "@argelande
 import { describe, expect, it } from "vitest";
 import { cycleEdgeKeys } from "../src/argument/canvasModel";
 import { problemLines } from "../src/argument/editText";
-import { blankForm, canSave, cardLayers, cardOfForm, draftFile, figuresOf, fileProblems, formOf, kindMismatches, locateProblem, problemKind, sameForm } from "../src/argument/model";
+import { rebaseForm, blankForm, canSave, cardLayers, cardOfForm, draftFile, figuresOf, fileProblems, formOf, kindMismatches, locateProblem, problemKind, sameForm } from "../src/argument/model";
 import i18n from "../src/i18n";
 import { KEY, sharedFile, withKindMismatches } from "./fixtures/argument-files";
 
@@ -194,5 +194,17 @@ describe("when Save is enabled", () => {
     expect(canSave({ ...ok, busy: true })).toBe(false);
     expect(canSave({ ...ok, conflicted: true })).toBe(false);
     expect(canSave({ ...ok, unavailable: true })).toBe(false);
+  });
+});
+
+describe("re-applying a draft after the card moved on", () => {
+  it("keeps what the person changed and takes the new value of what they did not touch", () => {
+    const before = sharedFile().arguments.find((a) => a.id === "m-sim")!;
+    const now = { ...before, title: "Their title", claim: "Their claim" };
+    const mine = { ...formOf(before), claim: "My claim" };
+    const out = rebaseForm(mine, before, now);
+    expect(out.claim).toBe("My claim");
+    expect(out.title).toBe("Their title");
+    expect(rebaseForm(mine, before, null)).toBe(mine);
   });
 });

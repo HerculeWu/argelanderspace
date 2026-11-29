@@ -3208,6 +3208,36 @@
         "root stroke-linecap round",
         "root stroke-linejoin round"
       ]
+    },
+    "remove-argument-ground": {
+      "set": "dazzle-line-icons",
+      "file": "trash.svg",
+      "originalHash": "ee71c06713db40da2823e1f7e9656016c8d550d801a65853bb9b7e5de5f39661",
+      "normalizedHash": "eff543f9291c71383b9a469a041e50ea7cceda4151729acd441e2f225c899b93",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
+    },
+    "rerun-check": {
+      "set": "dazzle-line-icons",
+      "file": "refresh-cw.svg",
+      "originalHash": "bb426c04af1057f6c9b92acebf503f1b244e8c1196674388110e874774b8b7e7",
+      "normalizedHash": "b2ba9363d6c8cd06a0ef51bb7807f80ba953573937ab14f913d8b3dd3a1fda06",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
     }
   }
 }
