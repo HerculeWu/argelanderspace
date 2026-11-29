@@ -70,6 +70,18 @@ export function kindMismatches(file: Pick<SharedArgumentFile, "arguments" | "edg
   return out;
 }
 
+/**
+ * The kind-against-graph hints the check has not already said. The check's own lines cover two of the same cases (the script's
+ * "nothing uses <card>" for an unused card, the workbench's "<card> is a native card, but other cards of the paper feed it"),
+ * and one case must be counted once, in the chip and on the card's mark alike: a local hint is dropped when the check's
+ * result names the card with that line.
+ */
+export function dedupeMismatches(mismatches: readonly KindMismatch[], findings: readonly { message: string; cards: readonly string[] }[]): KindMismatch[] {
+  const said = (m: KindMismatch) =>
+    findings.some((f) => f.cards.includes(m.id) && (m.code === "unused_not_end" ? /^argument\.json: nothing uses |nothing uses /.test(f.message) : /is a native card, but other cards of the paper feed it/.test(f.message)));
+  return mismatches.filter((m) => !said(m));
+}
+
 /** The figures a card shows inside itself: those a Ground names as its whole `source` (the upstream convention), once each. */
 export function figuresOf(file: Pick<SharedArgumentFile, "figures">, card: Pick<SharedArgument, "grounds">): SharedFigure[] {
   const seen = new Set<string>();
@@ -105,6 +117,9 @@ export interface CardForm {
   sentence: string;
   reader: string;
 }
+
+/** The form a new card starts from: a Work's first card is its main End (the schema wants exactly one), every other starts as a Result. */
+export const startForm = (firstCard: boolean): CardForm => (firstCard ? { ...blankForm("end"), rank: "main" } : blankForm("result"));
 
 export function blankForm(kind: SharedArgumentKind = "result"): CardForm {
   return { kind, title: "", claim: "", grounds: [{ text: "", source: "" }], warrant: "", warrantImplicit: false, backing: "", qualifier: "", rebuttal: "", sources: "", cites: "", rank: "side", sentence: "", reader: "" };
@@ -158,14 +173,23 @@ export const sameForm = (a: CardForm, b: CardForm): boolean => JSON.stringify(a)
 /**
  * The form after the card moved on under it (a conflict, re-applied): each field the person did not touch takes the card's new
  * value, each field they did change keeps their text. Nothing the other writer changed is overwritten by an old copy of it.
+ * A field both changed to different values keeps the person's text and is returned in `clashes` with what the other writer
+ * wrote, so the panel can show it (the person decides; nothing the other writer wrote vanishes unseen).
  */
-export function rebaseForm(form: CardForm, before: SharedArgument | null, now: SharedArgument | null): CardForm {
-  if (!before || !now) return form;
+export type Clashes = Partial<{ [K in keyof CardForm]: CardForm[K] }>;
+export function rebaseForm(form: CardForm, before: SharedArgument | null, now: SharedArgument | null): { form: CardForm; clashes: Clashes } {
+  if (!before || !now) return { form, clashes: {} };
   const was = formOf(before);
   const fresh = formOf(now);
   const out: Record<string, unknown> = { ...form };
-  for (const key of Object.keys(form) as (keyof CardForm)[]) if (JSON.stringify(form[key]) === JSON.stringify(was[key])) out[key] = fresh[key];
-  return out as unknown as CardForm;
+  const clashes: Record<string, unknown> = {};
+  for (const key of Object.keys(form) as (keyof CardForm)[]) {
+    const mine = JSON.stringify(form[key]) !== JSON.stringify(was[key]);
+    const theirs = JSON.stringify(fresh[key]) !== JSON.stringify(was[key]);
+    if (!mine) out[key] = fresh[key];
+    else if (theirs && JSON.stringify(form[key]) !== JSON.stringify(fresh[key])) clashes[key] = fresh[key];
+  }
+  return { form: out as unknown as CardForm, clashes: clashes as Clashes };
 }
 
 // ---- the file a draft would make --------------------------------------------------------------------------------------- //
@@ -178,6 +202,8 @@ export interface DraftFile {
   demoted: string[];
   /** The id the card had before (a kind change renames it, and the edges with it). */
   renamedFrom: string | null;
+  /** The renames this file makes (a kind change): the Work's own reading.json follows them. */
+  renames: { from: string; to: string }[];
 }
 
 /**
@@ -187,15 +213,18 @@ export interface DraftFile {
  *  - a card whose kind changed takes a new id with that kind's prefix, and its edges follow it (the schema ties id to kind);
  *  - an End made `main` demotes the End that was main to `secondary` (the schema wants exactly one, and one-by-one edits
  *    cannot swap them: the intermediate file would not fit it).
- * `random` pins the fresh id in a test.
+ * `random` pins the fresh id in a test. `reservedId` is the id the draft announced for a new card or a card whose kind changed
+ * (what the panel told is what is saved); it is used when it is still free in the file, else a fresh one is drawn.
  */
-export function draftFile(file: SharedArgumentFile | null, key: string, workTitle: string, form: CardForm, baseId: string | null, random?: () => number): DraftFile {
+export function draftFile(file: SharedArgumentFile | null, key: string, workTitle: string, form: CardForm, baseId: string | null, random?: () => number, reservedId?: string | null): DraftFile {
   const base = file ?? emptyArgumentFile(key, workTitle);
   const at = baseId === null ? -1 : base.arguments.findIndex((a) => a.id === baseId);
   const existing = at >= 0 ? (base.arguments[at] as SharedArgument) : null;
   const rest: SharedArgumentFile = existing ? { ...base, arguments: base.arguments.filter((a) => a.id !== existing.id) } : base;
   const keepsId = existing !== null && existing.kind === form.kind;
-  const id = keepsId ? existing.id : nextCardId(rest, form.kind, random);
+  const takenIds = new Set([...rest.arguments.map((a) => a.id), ...rest.figures.map((f) => f.id)]);
+  const reservedOk = !!reservedId && !takenIds.has(reservedId) && reservedId.startsWith(`${CARD_ID_PREFIX[form.kind]}-`);
+  const id = keepsId ? existing.id : reservedOk ? (reservedId as string) : nextCardId(rest, form.kind, random);
   const card = cardOfForm(form, id);
   const demoted: string[] = [];
   const others = base.arguments.map((a) => {
@@ -209,7 +238,7 @@ export function draftFile(file: SharedArgumentFile | null, key: string, workTitl
   const arguments_ = existing ? others : [...others, card];
   const renamed = existing !== null && existing.id !== id;
   const edges = renamed ? base.edges.map((e) => ({ ...e, from: e.from === existing.id ? id : e.from, to: e.to === existing.id ? id : e.to })) : base.edges;
-  return { file: { ...base, arguments: arguments_, edges }, id, demoted, renamedFrom: renamed ? existing.id : null };
+  return { file: { ...base, arguments: arguments_, edges }, id, demoted, renamedFrom: renamed ? existing.id : null, renames: renamed ? [{ from: existing.id, to: id }] : [] };
 }
 
 // ---- what the schema says ---------------------------------------------------------------------------------------------- //
@@ -260,14 +289,8 @@ export function problemKind(problem: Pick<SharedArgumentProblem, "message" | "pa
   return "raw";
 }
 
-/** Whether the file a draft makes may be saved, and why not: the schema's problems, none when it fits. */
-export function saveBlockers(draft: DraftFile): SharedArgumentProblem[] {
-  return sharedArgumentProblems(draft.file);
-}
-
 /** One page of the "can this be saved" rule: a valid file, a changed draft, nothing waiting, no conflict. */
 export function canSave(input: { problems: readonly unknown[]; dirty: boolean; busy: boolean; conflicted: boolean; unavailable: boolean }): boolean {
   return input.problems.length === 0 && input.dirty && !input.busy && !input.conflicted && !input.unavailable;
 }
 
-export { CARD_ID_PREFIX };

@@ -1447,11 +1447,16 @@
       "not-found": "论证图（找不到该文献）",
       "corrupt": "论证图（文件无法读取）",
       "error": "论证图（读取失败）",
-      "counts": "{{arguments}} 张卡片 · {{edges}} 条边",
-      "findings": "{{count}} 项审计发现",
+      "counts": "{{cards}} · {{edges}}",
       "open": "已打开卡片：{{title}}",
       "partial": "部分发送：并非每张卡片的字段内容都已发送",
-      "legacy": "论证图（旧格式，只读）"
+      "legacy": "论证图（旧格式，只读）",
+      "cardsN_one": "{{count}} 张卡片",
+      "cardsN_other": "{{count}} 张卡片",
+      "edgesN_one": "{{count}} 条边",
+      "edgesN_other": "{{count}} 条边",
+      "findings_one": "{{count}} 项审计发现",
+      "findings_other": "{{count}} 项审计发现"
     },
     "operations": {
       "count": "{{count}} 项计划操作",
@@ -2432,8 +2437,6 @@
       "breadcrumb": "论证图",
       "back": "返回文献",
       "backTooltip": "返回文献",
-      "argCount": "{{n}} 个论证",
-      "edgeCount": "{{n}} 条边",
       "newArg": "新建论证",
       "panel": {
         "label": "论证详情",
@@ -2441,7 +2444,7 @@
         "implicit": "（隐含）",
         "implicitLabel": "原文未明说，由整理者补出",
         "notFilled": "未填写",
-        "findings": "审计发现",
+        "findings": "检查发现",
         "usedBy": "被用于",
         "usedByNone": "还没有论证使用它的 Claim。",
         "asRole": "作为 {{role}}",
@@ -2454,9 +2457,10 @@
         "noSource": "没有出处",
         "figureMissing": "这个 Work 的 figures 文件夹里没有这张图的文件。",
         "figureNoImage": "这一项没有图片文件（只有标注）。",
-        "figuresIn": "本卡内显示 {{n}} 张图表",
         "citesNone": "没有 cites。",
-        "references": "参考文献条目（reading.json）"
+        "references": "参考文献条目（reading.json）",
+        "figuresIn_one": "卡片内显示 {{count}} 张图",
+        "figuresIn_other": "卡片内显示 {{count}} 张图"
       },
       "state": {
         "loading": "正在读取论证图…",
@@ -2485,6 +2489,15 @@
         "result": "结果",
         "discussion": "讨论",
         "end": "End"
+      },
+      "argCount_one": "{{count}} 个论证",
+      "argCount_other": "{{count}} 个论证",
+      "edgeCount_one": "{{count}} 条边",
+      "edgeCount_other": "{{count}} 条边",
+      "rank": {
+        "main": "主要",
+        "secondary": "次要",
+        "side": "旁支"
       }
     },
     "edit": {
@@ -2535,15 +2548,15 @@
         "title": "放弃未保存的修改？",
         "stay": "继续编辑",
         "discard": "放弃修改",
-        "body": "有 {{count}} 张卡片带未保存的草稿，现在离开会丢掉它们。"
+        "body_one": "有 {{count}} 张卡片带着未保存的草稿。现在离开会丢弃它们。",
+        "body_other": "有 {{count}} 张卡片带着未保存的草稿。现在离开会丢弃它们。"
       },
       "closeKeepDraft": "关闭（草稿保留）",
       "draftBanner": "草稿，尚未保存。关闭面板或选别的卡片，草稿仍留在这里。",
-      "draftCount": "{{count}} 个未保存草稿",
       "discardDraft": "放弃草稿",
       "kindRename": "改种类会让这张卡换一个新 id（{{from}} → {{to}}），它的边随之改指。",
       "demoteNote": "保存时会把「{{title}}」降为 secondary：一张图里只能有一个 End 是 main。",
-      "reader": "读者 reader",
+      "reader": "读者",
       "groundText": "第 {{n}} 条 Grounds：文字",
       "groundSource": "第 {{n}} 条 Grounds：出处",
       "groundSourceHint": "出处 source：Sect. 3.2，或图表 id 如 f-width",
@@ -2553,19 +2566,58 @@
       "citesHint": "ADS bibcode，19 位，用空格分隔",
       "rule": "不合 schema 的内容不能保存，未写完的留在这里作草稿。图规则问题（环、没有通向 End 的卡）可以保存，由论证检查显示。",
       "fitsSchema": "合 schema，可以保存。",
-      "problemsCount": "{{count}} 处不合 schema，不能保存：",
       "reapply": "重新读取并保留我的文字",
       "reapplyTooltip": "重读文件，把你的文字放到这张卡现在的样子上",
       "conflictBody": "你编辑期间文件在别处被改过（agent 或手改）。你的文字保留在下面；重新读取后再保存。",
       "conflictStale": "这张卡在别处被改过。你的文字保留在下面；重新读取后再保存。",
-      "conflictGone": "这张卡在别处被删除了。你的文字保留在下面；重新读取后保存会把它再加回来。",
+      "conflictGone": "这张卡在别处被删除了。你的文字保留在下面；重新读取后保存会用原来的 id 把它加回来，它原有的边不会恢复。",
       "duplicateId": "id {{id}} 已被使用。",
       "unavailableCorrupt": "论证文件此刻读不了，所以什么都保存不了。你的草稿保留着。",
       "unavailableNotFound": "这篇文献已不存在，所以什么都保存不了。你的草稿保留着。",
       "unavailableUnusable": "这篇文献此刻不能有论证文件，所以什么都保存不了。你的草稿保留着。",
       "unavailableOther": "论证文件此刻读不了，所以什么都保存不了。你的草稿保留着；请从后面的页面重试。",
       "writeUnusable": "这篇文献此刻不能有论证文件，改动没有写入。",
-      "clearConfirm": "清空"
+      "clearConfirm": "清空",
+      "draftCount_one": "{{count}} 个未保存草稿",
+      "draftCount_other": "{{count}} 个未保存草稿",
+      "problemsCount_one": "{{count}} 处不合 schema，不能保存：",
+      "problemsCount_other": "{{count}} 处不合 schema，不能保存：",
+      "rank": "层级",
+      "sources": "出处",
+      "cites": "引用（cites）",
+      "clash": "别处也改了这里，内容是：",
+      "takeTheirs": "改用那个",
+      "more": "更多操作",
+      "impact": {
+        "unknown": "没能查明有什么依赖它（论证库或其文件读不了），所以不知道有什么会失效。",
+        "titleKind": "改变这张卡的种类？它的 id 会变成 {{to}}（原来是 {{from}}）",
+        "titleDelete": "删除“{{title}}”？",
+        "confirmSave": "保存",
+        "cancel": "取消",
+        "cardsRenamed": "这张卡（旧 id）",
+        "cardsDeleted": "这张卡",
+        "cardsAll": "这张图的全部卡片",
+        "reading": "本论文的 reading.json 里有 {{notes}}和 {{references}}指向{{cards}}，之后会无处可指。",
+        "readingFollows": "本论文 reading.json 里的 {{notes}}和 {{references}}会随这次保存改指新 id。",
+        "referenceEntries_one": "{{count}} 条参考文献条目",
+        "referenceEntries_other": "{{count}} 条参考文献条目",
+        "readingUnusable": "本论文的 reading.json 读不了或不合格式，所以保持原样；它里面点名的卡不会被更新。",
+        "readingLeft": "已保存。本论文的 reading.json 读不了，所以没有更新：里面的提示可能还指着旧 id。"
+      },
+      "clear": {
+        "menu": "清空整张图…",
+        "title": "清空论证图？",
+        "scope": "这张图的全部 {{cards}}、{{figures}}和 {{edges}}都会被删除。reading.json 与 figures/ 保留。此操作无法撤销。",
+        "cards_one": "{{count}} 张论证卡",
+        "cards_other": "{{count}} 张论证卡",
+        "figures_one": "{{count}} 张图卡",
+        "figures_other": "{{count}} 张图卡",
+        "edges_one": "{{count}} 条边",
+        "edges_other": "{{count}} 条边",
+        "done": "论证图已清空。",
+        "conflict": "论证图在别处被改动了，所以没有清空；已载入最新版本。",
+        "refused": "文件里的 paper.id 不是这篇文献，所以没有清空。请先手动改正 paper.id。"
+      }
     },
     "check": {
       "title": "论证检查",
@@ -2574,7 +2626,7 @@
       "failedBody": "检查没能运行。请再试一次；没有改动任何东西。",
       "passed": "检查通过",
       "incompleteChip": "检查：图规则没有跑到",
-      "summary": "检查：{{errors}} 个问题，{{notices}} 个提示",
+      "summary": "检查：{{errors}}，{{notices}}",
       "none": "没有发现",
       "rerun": "重新检查",
       "rerunTooltip": "重新检查（运行随包脚本）",
@@ -2588,7 +2640,14 @@
         "native_fed": "「{{title}}」的种类是 Native，但本文的其他卡片在为它提供依据。"
       },
       "notesGroup": "Audit Note（作者保存的发现，不是检查的结果）",
-      "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。"
+      "footnote": "检查现算、不保存。Audit Note 是保存在 reading.json 里的发现。",
+      "problemsN_one": "{{count}} 个问题",
+      "problemsN_other": "{{count}} 个问题",
+      "notesN_one": "{{count}} 个提示",
+      "notesN_other": "{{count}} 个提示",
+      "summaryIncomplete": "{{summary}} · 没查完",
+      "incompleteTooltip": "图规则（环、End、路径）没有运行：这不是完整的检查。",
+      "failedUnreachable": "没能发起检查：工作台服务没有答复。请再试一次；没有改动任何东西。"
     },
     "problem": {
       "file": "整个文件",
@@ -2602,7 +2661,7 @@
         "title": "标题",
         "kind": "种类",
         "id": "id",
-        "rank": "rank",
+        "rank": "层级",
         "reader": "读者"
       },
       "empty": "{{field}}：不能为空。",
@@ -2627,7 +2686,13 @@
         "native": "Native",
         "end": "End",
         "normal": "普通"
-      }
+      },
+      "unreadableTitle": "旧格式的图读不了",
+      "unreadableCorrupt": "这篇文献没有新格式的图，而它的旧格式图文件已损坏或版本未知，所以不知道里面有什么。它保持原样。仍然可以新建一张图：写的是一个新文件。",
+      "unreadableUnreachable": "这篇文献没有新格式的图，旧格式的图也没能读到（工作台服务没有答复），所以不知道里面有没有内容。请重试。也可以先新建一张图：写的是一个新文件。",
+      "unreadableError": "这篇文献没有新格式的图，读取旧格式的图时服务端出错，所以不知道里面有没有内容。请重试。也可以先新建一张图：写的是一个新文件。",
+      "emptyFile": "旁边有一个空的旧格式文件，保持原样。",
+      "withDraft": "图文件已不在，而这篇文献有一张旧格式的图。你未保存的草稿仍在这里；草稿保存或丢弃后会重新显示旧图。"
     }
   },
   "settings": {

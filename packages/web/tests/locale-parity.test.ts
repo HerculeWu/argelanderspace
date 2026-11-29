@@ -98,7 +98,7 @@ const SAME_IN_BOTH: Record<string, string> = {
   "copilot.tools.result.diff": "format string: +added −removed",
   "argument.view.panel.untitled": "placeholder dash",
   "argument.problem.fields.id": "field name id",
-  "argument.problem.fields.rank": "field name rank",
+  "copilot.argument.counts": "format string of interpolations",
   "argument.legacy.kind.native": "domain term Native",
   "argument.legacy.kind.end": "domain term End",
   "tutorial.ui.rail.chapterLabel": "format string of interpolations",

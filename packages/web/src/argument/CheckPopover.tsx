@@ -46,15 +46,18 @@ export function CheckPopover({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const popId = useId();
-  const check: ArgumentCheck | null = state.phase === "done" ? state.check : state.phase === "running" || state.phase === "failed" ? state.previous : null;
+  // Only a result for the file on screen is ever held (useArgumentCheck): a run under way or a failed one has no result to show.
+  const check: ArgumentCheck | null = state.phase === "done" ? state.check : null;
   const running = state.phase === "running";
+  const failed = state.phase === "failed";
   const errors = check?.findings.filter((f) => f.severity === "error").length ?? 0;
   const warnings = check?.findings.filter((f) => f.severity === "warning").length ?? 0;
   const notices = warnings + mismatches.length;
   const incomplete = check !== null && check.graphRules !== "ran";
-  const failed = state.phase === "failed";
-  const clean = check !== null && errors === 0 && notices === 0 && !incomplete && !failed;
-  const label = running && check === null ? t("argument.check.running") : failed && check === null ? t("argument.check.failed") : check === null ? t("argument.check.title") : errors + notices > 0 ? t("argument.check.summary", { errors, notices }) : incomplete ? t("argument.check.incompleteChip") : t("argument.check.passed");
+  const clean = check !== null && errors === 0 && notices === 0 && !incomplete;
+  const summary = t("argument.check.summary", { errors: t("argument.check.problemsN", { count: errors }), notices: t("argument.check.notesN", { count: notices }) });
+  const label = running ? t("argument.check.running") : failed ? t("argument.check.failed") : check === null ? t("argument.check.title") : errors + notices > 0 ? (incomplete ? t("argument.check.summaryIncomplete", { summary }) : summary) : incomplete ? t("argument.check.incompleteChip") : t("argument.check.passed");
+  const failedText = state.phase === "failed" ? t(state.reason === "unreachable" ? "argument.check.failedUnreachable" : "argument.check.failedBody") : "";
 
   useEffect(() => {
     if (!open) return;
@@ -83,10 +86,12 @@ export function CheckPopover({
         : check.graphRules === "partial"
           ? t(readingAbsent ? "argument.check.rulesPartialNoReading" : "argument.check.rulesPartial")
           : t("argument.check.rulesNotRun");
+  // the server's own account of what ran, when the rules did not (a timeout, an interruption, no runner)
+  const rulesWhy = check !== null && check.graphRules !== "ran" ? check.note : null;
 
   return (
     <div className="ag-chip-anchor" ref={rootRef}>
-      <button type="button" className={`ag-audit-chip ${errors + notices > 0 || incomplete || failed ? "warn" : clean ? "ok" : ""}`} data-ui="argument-check-summary" data-state={state.phase} data-rules={check?.graphRules ?? "none"} aria-expanded={open} aria-controls={popId} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className={`ag-audit-chip ${errors + notices > 0 || incomplete || failed ? "warn" : clean ? "ok" : ""}`} data-ui="argument-check-summary" data-state={state.phase} data-rules={check?.graphRules ?? "none"} title={failed && state.note ? state.note : incomplete ? t("argument.check.incompleteTooltip") : undefined} aria-expanded={open} aria-controls={popId} onClick={() => setOpen((o) => !o)}>
         <Icon name={errors + notices > 0 || incomplete || failed ? "triangle-alert" : clean ? "check" : "rotate-cw"} cls="ico-sm" />
         {label}
       </button>
@@ -99,11 +104,14 @@ export function CheckPopover({
           </div>
           <div className="ag-side-check pop" data-ui="argument-check-list">
             {check === null && running && <div className="ag-hint pad">{t("argument.check.running")}</div>}
-            {failed && <div className="ag-audit-row sev-error" data-ui="argument-check-failed"><Icon name="triangle-alert" cls="ico-sm" /><span>{t("argument.check.failedBody")}</span></div>}
+            {state.phase === "failed" && <div className="ag-audit-row sev-error" data-ui="argument-check-failed"><Icon name="triangle-alert" cls="ico-sm" /><span>{failedText}{state.note ? ` ${state.note}` : ""}</span></div>}
             {rulesNote && (
               <div className={`ag-rules ${check?.graphRules === "ran" ? "ok" : "warn"}`} data-ui="argument-check-rules" data-rules={check?.graphRules}>
                 <Icon name={check?.graphRules === "ran" ? "check" : "triangle-alert"} cls="ico-sm" />
-                <span>{rulesNote}</span>
+                <span>
+                  {rulesNote}
+                  {rulesWhy ? ` ${rulesWhy}` : ""}
+                </span>
               </div>
             )}
             {check && check.findings.length === 0 && check.graphRules === "ran" && (

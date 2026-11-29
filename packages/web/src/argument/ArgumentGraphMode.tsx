@@ -13,16 +13,17 @@
  * own prompt). Every in-app question is the app's Dialog. Deleting a card is not confirmed and is undoable for a few seconds.
  * A Work with only an old-format graph is shown read only, marked as such (spec Q9).
  */
-import { type CardEditResult, type SharedArgument, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
+import { type ArgumentImpact, type CardEditResult, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type LegacyGraphLoad, fetchLegacyGraph } from "../api/argument";
+import { type LegacyGraphLoad, fetchArgumentImpact, fetchLegacyGraph } from "../api/argument";
 import type { ViewActionOutcome } from "../argelander/panes";
 import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
 import { useElementWidth } from "../doc/auto-fold";
 import { Icon } from "../lib/icons";
 import type { LibraryRef } from "../library/types";
 import { ActionButton, Dialog, InlineMessage } from "../ui";
+
 import { type ArgumentCanvasStash, ArgumentGraphCanvas } from "./ArgumentGraphCanvas";
 import { type DraftEntry, ArgumentPanel, type PanelSaveOutcome } from "./ArgumentPanel";
 import { CheckPopover } from "./CheckPopover";
@@ -32,7 +33,8 @@ import { decideArgumentSelect } from "./argument-view-actions";
 import { STALE, type StaleEdit } from "./commit";
 import { rejectionMessages, serverInvalidText } from "./editText";
 import { PANEL_WIDTH, panelPlacement } from "./layout";
-import { type CardForm, ROLE_NAME, blankForm, draftFile, fileProblems, formOf, kindMismatches, rebaseForm, sameForm } from "./model";
+import { type CardForm, ROLE_NAME, dedupeMismatches, draftFile, fileProblems, formOf, kindMismatches, rebaseForm, sameForm, startForm } from "./model";
+import { impactLines, impactNeedsAsking } from "./impactText";
 import { type ArgumentPage, captureArgumentPage } from "./page";
 import { useArgumentCheck } from "./useArgumentCheck";
 import { useArgumentFile } from "./useArgumentFile";
@@ -96,8 +98,10 @@ export function ArgumentGraphMode({
   const cite = read?.key ?? lastRead.current?.key ?? "";
   const workTitle = work?.title ?? workId;
 
-  // the old-format graph, only when the Work has no file (read only)
+  // the old-format graph, only when the Work has no file (read only). An old file that cannot be read is its own state: the
+  // page says so (it is never "no graph"), and a new graph may still be started (it is a new file; the old one is untouched).
   const [legacy, setLegacy] = useState<LegacyGraphLoad | null>(null);
+  const [legacyTry, setLegacyTry] = useState(0);
   const noFile = read !== null && read.argument === null;
   useEffect(() => {
     if (!noFile) {
@@ -110,15 +114,21 @@ export function ArgumentGraphMode({
       () => undefined
     );
     return () => controller.abort();
-  }, [noFile, workId]);
+  }, [noFile, workId, legacyTry]);
   const legacyGraph = legacy?.kind === "ok" ? legacy.graph : null;
+  /** An old-format file with no card in it has nothing to protect or to show: the Work is treated as having no graph. */
+  const legacyEmpty = legacyGraph !== null && legacyGraph.arguments.length === 0;
+  const legacyHolds = legacyGraph !== null && !legacyEmpty;
+  const legacyUnreadable = legacy?.kind === "corrupt" || legacy?.kind === "error" ? legacy : null;
 
   // ---- the check, kind against graph, Audit Notes -------------------------------------------------------------------- //
   const reading = read?.reading;
   const checkKey = read && file ? `${read.fingerprint}|${JSON.stringify(read.reading)}` : null;
-  const { state: checkState, rerun } = useArgumentCheck(workId, checkKey);
-  const check = checkState.phase === "done" ? checkState.check : checkState.phase === "running" || checkState.phase === "failed" ? checkState.previous : null;
-  const mismatches = useMemo(() => (file ? kindMismatches(file) : []), [file]);
+  const { state: checkState, rerun } = useArgumentCheck(workId, checkKey, read?.fingerprint ?? null);
+  // only the result for the file on screen (never the last run's, never one of another file)
+  const check = checkState.phase === "done" ? checkState.check : null;
+  // a hint the check already says is counted once (the check's line), in the chip and on the card alike
+  const mismatches = useMemo(() => (file ? dedupeMismatches(kindMismatches(file), check?.findings ?? []) : []), [file, check]);
   const auditNotes = useMemo(() => (reading?.state === "ok" ? (reading.reading.audit ?? []).map((a) => ({ cards: a.cards, note: a.note })) : []), [reading]);
   const byId = useMemo(() => new Map((file?.arguments ?? []).map((a) => [a.id, a])), [file]);
   const titleOf = useCallback((id: string) => byId.get(id)?.title ?? id, [byId]);
@@ -130,7 +140,7 @@ export function ArgumentGraphMode({
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   creatingRef.current = creating;
-  const isDirty = (entry: DraftEntry) => !sameForm(entry.form, entry.base ? formOf(entry.base) : blankForm(entry.form.kind));
+  const isDirty = (entry: DraftEntry) => !sameForm(entry.form, entry.initial);
   const dirtyKeys = Object.entries(drafts).filter(([, entry]) => isDirty(entry)).map(([key]) => key);
   const dirtyCount = dirtyKeys.length;
   const dirtyCountRef = useRef(0);
@@ -278,10 +288,13 @@ export function ArgumentGraphMode({
   }, [overlay, closePanel]);
 
   // ---- what the Copilot sees --------------------------------------------------------------------------------------------- //
-  const pagePhase = state.phase === "ready" ? (file ? "ready" : legacy === null ? "loading" : legacyGraph ? "legacy" : "empty") : state.phase === "unusable" ? "error" : state.phase;
+  const pagePhase =
+    state.phase === "ready" ? (file ? "ready" : legacy === null ? "loading" : legacyHolds ? "legacy" : legacyUnreadable ? "error" : "empty") : state.phase === "unusable" ? "error" : state.phase;
+  // an error page says why: the old-format graph could not be read, or the Work cannot have an argument folder (never "a server failure")
+  const pageDetail = state.phase === "unusable" ? ("no_cite_key" as const) : state.phase === "ready" && !file && legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? ("legacy_corrupt" as const) : ("legacy_unreachable" as const)) : undefined;
   const page = useMemo(
-    () => captureArgumentPage({ workId, title: work?.title ?? workId, phase: pagePhase, graph: file, fingerprint: read?.fingerprint ?? null, selectedId, stale: refreshFailed }),
-    [workId, work?.title, pagePhase, file, read?.fingerprint, selectedId, refreshFailed]
+    () => captureArgumentPage({ workId, title: work?.title ?? workId, phase: pagePhase, graph: file, fingerprint: read?.fingerprint ?? null, selectedId, stale: refreshFailed, ...(pageDetail ? { detail: pageDetail } : {}) }),
+    [workId, work?.title, pagePhase, file, read?.fingerprint, selectedId, refreshFailed, pageDetail]
   );
   useEffect(() => {
     onPage?.(page);
@@ -295,39 +308,85 @@ export function ArgumentGraphMode({
     if (undoNotice.current !== null) writes.dismiss(undoNotice.current);
     undoNotice.current = null;
   };
-  const startEdit = (card: SharedArgument) => setDrafts((all) => (all[card.id] ? all : { ...all, [card.id]: { form: formOf(card), base: card, conflict: false, messages: [] } }));
+  const startEdit = (card: SharedArgument) => setDrafts((all) => (all[card.id] ? all : { ...all, [card.id]: { form: formOf(card), initial: formOf(card), base: card, conflict: false, messages: [], reserved: null, clashes: {} } }));
+  /** The id a new card, or a card whose kind changed, will get: chosen once per kind and kept, so what the panel announces is what is saved. */
+  const reserve = (entry: DraftEntry, form: CardForm): DraftEntry["reserved"] => {
+    if (entry.base !== null && entry.base.kind === form.kind) return null;
+    if (entry.reserved && entry.reserved.kind === form.kind) return entry.reserved;
+    const there = file ?? emptyArgumentFile(cite, workTitle);
+    const rest = { ...there, arguments: there.arguments.filter((a) => a.id !== entry.base?.id) };
+    return { kind: form.kind, id: nextCardId(rest, form.kind) };
+  };
   const startCreate = () => {
     dropIfClean(creatingRef.current ? NEW : selectedIdRef.current);
     setSelectedId(null);
     setCreating(true);
     // a Work without a file starts with its main End (the schema wants exactly one, so nothing else can be the first card)
-    setDrafts((all) => (all[NEW] ? all : { ...all, [NEW]: { form: file ? blankForm("result") : { ...blankForm("end"), rank: "main" }, base: null, conflict: false, messages: [] } }));
+    setDrafts((all) => {
+      if (all[NEW]) return all;
+      const form = startForm(!file);
+      return { ...all, [NEW]: { form, initial: form, base: null, conflict: false, messages: [], reserved: reserve({ form, initial: form, base: null, conflict: false, messages: [], reserved: null, clashes: {} }, form), clashes: {} } };
+    });
   };
   const discardDraft = (key: string) => {
     dropDraft(key);
     if (key === NEW) setCreating(false);
   };
 
+  // ---- asking before a save or a delete leaves something dangling ----------------------------------------------------------- //
+  /** The question "this will leave N things pointing at nothing, go on?" being asked (the app's Dialog). */
+  const [lossAsk, setLossAsk] = useState<{ title: string; lines: string[]; confirmLabel: string; resolve: (go: boolean) => void } | null>(null);
+  const lossAskRef = useRef(lossAsk);
+  lossAskRef.current = lossAsk;
+  useEffect(() => () => lossAskRef.current?.resolve(false), []);
+  /**
+   * Asks the server what going away (or being renamed) of these card ids leaves dangling outside the card (proposal and Paper
+   * references, link-list links and Audit Notes, the Work's own reading.json) and, when any of it is not zero, or not known, asks
+   * the person first. Nothing found: true at once, no dialog. `always` asks even then (a clear).
+   */
+  const confirmLoss = async (spec: { title: string; ask: { gone: string[]; renamed: string[] }; confirmLabel: string; cards: string; intro?: string[]; always?: boolean }): Promise<boolean> => {
+    const load = await fetchArgumentImpact(workId, spec.ask);
+    const impact: ArgumentImpact | null = load.kind === "ok" ? load.impact : null;
+    if (!spec.always && impact && !impactNeedsAsking(impact)) return true;
+    const lines = [...(spec.intro ?? []), ...(impact ? impactLines(t, impact, spec.cards) : [t("argument.edit.impact.unknown")])];
+    return new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, confirmLabel: spec.confirmLabel, resolve }));
+  };
+  const answerLoss = (go: boolean) => {
+    lossAskRef.current?.resolve(go);
+    lossAskRef.current = null;
+    setLossAsk(null);
+  };
+
   const saveDraft = async (key: string): Promise<PanelSaveOutcome> => {
     const entry = draftsRef.current[key];
     if (!entry) return { kind: "refused", messages: [] };
+    const reserved = reserve(entry, entry.form);
+    // A card whose kind changed gets a new id: the old one disappears from the file. What cites it from outside the Work's own
+    // folder is told first (the Work's own reading.json follows the new id in the same write).
+    const wouldBe = entry.base && file ? draftFile(file, cite, workTitle, entry.form, entry.base.id, undefined, reserved?.id ?? null) : null;
+    if (wouldBe?.renamedFrom) {
+      const go = await confirmLoss({ title: t("argument.edit.impact.titleKind", { from: wouldBe.renamedFrom, to: wouldBe.id }), ask: { gone: [], renamed: [wouldBe.renamedFrom] }, confirmLabel: t("argument.edit.impact.confirmSave"), cards: t("argument.edit.impact.cardsRenamed") });
+      if (!go) return { kind: "cancelled" };
+    }
     // The card changing (or going) under the form is judged on the file the write runs on, not the one at click time: a Save
     // queued behind another write must not put the draft's old fields over what was written elsewhere meanwhile.
-    const outcome = await writes.commit((f): CardEditResult<{ id: string }> | StaleEdit => {
+    const outcome = await writes.commit((f): CardEditResult<{ id: string; renames: { from: string; to: string }[] }> | StaleEdit => {
       if (entry.base) {
         const stored = f?.arguments.find((a) => a.id === entry.base!.id);
+        // a card deleted elsewhere is only put back after the person re-applied (the draft then has no base)
         if (!stored || !sameCard(stored, entry.base)) return STALE;
       }
-      const made = draftFile(f, cite, workTitle, entry.form, entry.base?.id ?? null);
+      const made = draftFile(f, cite, workTitle, entry.form, entry.base?.id ?? null, undefined, reserved?.id ?? null);
       const problems = fileProblems(made.file);
       if (problems.length > 0) return { ok: false, rejection: invalidRejection(problems) };
-      return { ok: true, file: made.file, id: made.id };
+      return { ok: true, file: made.file, id: made.id, renames: made.renames };
     });
     if (outcome.kind === "ok") {
       settleUndo();
       dropDraft(key);
       setCreating(false);
       setSelectedId(outcome.id);
+      if (outcome.reading === "unusable") writes.notify("warning", t("argument.edit.impact.readingLeft"));
       return { kind: "ok" };
     }
     if (outcome.kind === "conflict") {
@@ -338,14 +397,20 @@ export function ArgumentGraphMode({
     setEntry(key, { messages });
     return { kind: "refused", messages };
   };
-  /** After a conflict or a card changed elsewhere: read the file again and base the draft on the card as it is now; the text stays. */
+  /**
+   * After a conflict or a card changed elsewhere: read the file again and base the draft on the card as it is now; the text
+   * stays. A field both sides changed keeps the person's text and is marked with what the other writer wrote. A card deleted
+   * elsewhere is put back with the id it had (its links are not restored: they went with the card).
+   */
   const reapply = async (key: string) => {
     const fresh = await writes.reload();
     if (!fresh) return;
-    const id = draftsRef.current[key]?.base?.id;
-    const now = id ? (fresh.argument?.arguments.find((a) => a.id === id) ?? null) : null;
-    // what the person changed stays; what they did not touch takes the card's new value (never an old copy over a newer one)
-    setEntry(key, (e) => ({ ...e, form: rebaseForm(e.form, e.base, now), base: now, conflict: false, messages: [] }));
+    const before = draftsRef.current[key]?.base ?? null;
+    const now = before ? (fresh.argument?.arguments.find((a) => a.id === before.id) ?? null) : null;
+    setEntry(key, (e) => {
+      const rebased = rebaseForm(e.form, e.base, now);
+      return { ...e, form: rebased.form, initial: now ? formOf(now) : e.initial, base: now, conflict: false, messages: [], clashes: rebased.clashes, reserved: now || !before ? e.reserved : { kind: before.kind, id: before.id } };
+    });
   };
   const linkEdge = async (edge: SharedEdge) => {
     const outcome = await writes.perform((f) => (f ? addCardEdge(f, edge) : STALE));
@@ -365,6 +430,10 @@ export function ArgumentGraphMode({
     else writes.notify("danger", writes.failureText(outcome) ?? "");
   };
   const removeCard = async (id: string) => {
+    // Delete stays undoable, but the proposals, Papers, links and notes of the library that name the card cannot be put back by
+    // the undo (they were never touched): when any exist the person is told first.
+    const go = await confirmLoss({ title: t("argument.edit.impact.titleDelete", { title: titleOf(id) }), ask: { gone: [id], renamed: [] }, confirmLabel: t("argument.edit.delete"), cards: t("argument.edit.impact.cardsDeleted") });
+    if (!go) return;
     const outcome = await writes.perform((f) => (f ? deleteCard(f, id) : STALE));
     if (outcome.kind !== "ok") return;
     settleUndo();
@@ -384,6 +453,46 @@ export function ArgumentGraphMode({
       action: { label: t("argument.edit.undo"), run: () => void undoDelete(removed, after) },
     });
   };
+
+  /** The page's Clear: removes `argument.json` (reading.json and figures/ stay), after the person saw what it takes with it. */
+  const clearGraph = async () => {
+    if (!file || !read || read.fingerprint === null) return;
+    const fingerprint = read.fingerprint;
+    const go = await confirmLoss({
+      title: t("argument.edit.clear.title"),
+      ask: { gone: [...file.arguments.map((a) => a.id), ...file.figures.map((f) => f.id)], renamed: [] },
+      confirmLabel: t("argument.edit.clearConfirm"),
+      cards: t("argument.edit.impact.cardsAll"),
+      always: true,
+      intro: [t("argument.edit.clear.scope", { cards: t("argument.edit.clear.cards", { count: file.arguments.length }), figures: t("argument.edit.clear.figures", { count: file.figures.length }), edges: t("argument.edit.clear.edges", { count: file.edges.length }) })],
+    });
+    if (!go) return;
+    const outcome = await writes.clear(fingerprint);
+    if (outcome.kind !== "ok") return;
+    settleUndo();
+    setCreating(false);
+    setSelectedId(null);
+    writes.notify("info", t("argument.edit.clear.done"));
+  };
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const press = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !rootRef.current?.querySelector('[data-ui="argument-more-anchor"]')?.contains(e.target)) setMenuOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", key);
+    };
+  }, [menuOpen]);
 
   // The notices float at the bottom centre of the canvas column, raised over the canvas legend when that is in the way
   const noticesRef = useRef<HTMLDivElement>(null);
@@ -444,8 +553,9 @@ export function ArgumentGraphMode({
   const panelCardId = selected?.id ?? panelEntry?.base?.id ?? null;
   const readNotes = reading?.state === "ok" ? reading.reading : null;
   const hasCards = !!file && file.arguments.length > 0;
-  const showLegacy = noFile && legacyGraph !== null;
-  const canCreate = file !== null || (noFile && legacy !== null && legacyGraph === null);
+  // An old-format graph is shown read only while there is nothing of the person's own to show beside it; a draft keeps its panel
+  const showLegacy = noFile && legacyHolds && dirtyCount === 0 && !creating;
+  const canCreate = file !== null || (noFile && legacy !== null && !legacyHolds);
 
   return (
     <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-graph-view" data-ui-key={workId} data-phase={state.phase} data-format={showLegacy ? "legacy" : "shared"}>
@@ -464,7 +574,7 @@ export function ArgumentGraphMode({
         <div className="history-buttons ag-header-actions">
           {file && (
             <span className="history-count mono" data-ui="argument-graph-counts">
-              {t("argument.view.argCount", { n: file.arguments.length })} · {t("argument.view.edgeCount", { n: file.edges.length })}
+              {t("argument.view.argCount", { count: file.arguments.length })} · {t("argument.view.edgeCount", { count: file.edges.length })}
             </span>
           )}
           {showLegacy && (
@@ -480,6 +590,19 @@ export function ArgumentGraphMode({
             </span>
           )}
           {hasCards && <CheckPopover state={checkState} mismatches={mismatches.map((m) => ({ ...m, title: titleOf(m.id) }))} auditNotes={auditNotes} readingAbsent={reading?.state === "absent"} titleOf={titleOf} onSelect={choose} onRerun={rerun} />}
+          {file && (
+            <div className="ag-chip-anchor" data-ui="argument-more-anchor">
+              <ActionButton unstyled mode="icon" iconSize="small" iconName="more" className="btn icon ghost" data-ui="argument-more-menu" label={t("argument.edit.more")} tooltip={t("argument.edit.more")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)} />
+              {menuOpen && (
+                <div className="ag-audit-pop ag-menu" role="menu" data-ui="argument-more-list" aria-label={t("argument.edit.more")}>
+                  <button type="button" role="menuitem" className="ag-audit-row sev-error" data-ui="clear-argument-graph" disabled={writes.writing} onClick={() => { setMenuOpen(false); void clearGraph(); }}>
+                    <Icon name="trash-2" cls="ico-sm" />
+                    <span>{t("argument.edit.clear.menu")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {canCreate && (
             <ActionButton mode="text" label={t("argument.view.newArg")} tooltip={t("argument.edit.newArgTooltip")} data-ui="create-argument" onClick={startCreate}>
               <Icon name="plus" cls="ico-sm" />
@@ -548,11 +671,26 @@ export function ArgumentGraphMode({
                 </ActionButton>
               </div>
             )}
-            {noFile && legacy !== null && !legacyGraph && (
-              <div className="empty-state" data-ui="argument-graph-empty">
-                <Icon name="workflow" cls="ico-lg" />
-                <h3>{t("argument.view.state.emptyTitle")}</h3>
-                <p>{t("argument.view.state.emptyHint")}</p>
+            {noFile && legacyHolds && !showLegacy && (
+              <div className="ag-refresh-failed" data-ui="argument-legacy-with-draft">
+                <InlineMessage tone="warning" uiId="argument-legacy-with-draft-message">
+                  {t("argument.legacy.withDraft")}
+                </InlineMessage>
+              </div>
+            )}
+            {noFile && legacy !== null && !legacyHolds && (
+              <div className="empty-state" role={legacyUnreadable ? "alert" : undefined} data-ui={legacyUnreadable ? "argument-legacy-unreadable" : "argument-graph-empty"} data-kind={legacyUnreadable?.kind}>
+                <Icon name={legacyUnreadable ? "info" : "workflow"} cls="ico-lg" />
+                <h3>{t(legacyUnreadable ? "argument.legacy.unreadableTitle" : "argument.view.state.emptyTitle")}</h3>
+                <p>{t(legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? "argument.legacy.unreadableCorrupt" : legacyUnreadable.unreachable ? "argument.legacy.unreadableUnreachable" : "argument.legacy.unreadableError") : "argument.view.state.emptyHint")}</p>
+                {legacyUnreadable && (
+                  <p>
+                    <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-legacy" onClick={() => { setLegacy(null); setLegacyTry((n) => n + 1); }}>
+                      {t("argument.view.state.retry")}
+                    </ActionButton>
+                  </p>
+                )}
+                {legacyEmpty && <p data-ui="argument-legacy-empty-file">{t("argument.legacy.emptyFile")}</p>}
                 <ActionButton mode="text" appearance="primary" label={t("argument.view.newEnd")} tooltip={t("argument.edit.newArgTooltip")} data-ui="create-first-argument" onClick={startCreate}>
                   {t("argument.view.newEnd")}
                 </ActionButton>
@@ -609,7 +747,7 @@ export function ArgumentGraphMode({
               busy={writes.writing || unavailable !== null}
               unavailable={unavailable}
               onStartEdit={() => selected && startEdit(selected)}
-              onChange={(form: CardForm) => setEntry(panelKey, { form, messages: [] })}
+              onChange={(form: CardForm) => setEntry(panelKey, (e) => ({ ...e, form, messages: [], reserved: reserve(e, form) }))}
               onSave={() => saveDraft(panelKey)}
               onDiscard={() => discardDraft(panelKey)}
               onDelete={() => selected && void removeCard(selected.id)}
@@ -640,6 +778,34 @@ export function ArgumentGraphMode({
             void linkEdge(edge);
           }}
         />
+      )}
+
+      {lossAsk && (
+        <Dialog
+          title={lossAsk.title}
+          uiId="argument-impact-dialog"
+          closeLabel={t("argument.view.panel.close")}
+          onClose={() => answerLoss(false)}
+          width={460}
+          footer={
+            <>
+              <ActionButton mode="text" label={t("argument.edit.impact.cancel")} data-ui="cancel-argument-impact" onClick={() => answerLoss(false)}>
+                {t("argument.edit.impact.cancel")}
+              </ActionButton>
+              <ActionButton mode="text" appearance="primary" tone="danger" label={lossAsk.confirmLabel} data-ui="confirm-argument-impact" onClick={() => answerLoss(true)}>
+                {lossAsk.confirmLabel}
+              </ActionButton>
+            </>
+          }
+        >
+          <div data-ui="argument-impact-body">
+            {lossAsk.lines.map((line, i) => (
+              <p key={i} data-ui="argument-impact-line">
+                {line}
+              </p>
+            ))}
+          </div>
+        </Dialog>
       )}
 
       {leaveAsk && (

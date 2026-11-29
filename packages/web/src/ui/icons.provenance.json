@@ -3238,6 +3238,21 @@
         "root stroke-linecap round",
         "root stroke-linejoin round"
       ]
+    },
+    "argument-more-menu": {
+      "set": "dazzle-line-icons",
+      "file": "dots-horizontal.svg",
+      "originalHash": "002ce5873fd748d62e25c334860d10d765ce1d168363778891937256a63d7fb9",
+      "normalizedHash": "a9c4ca40f1f573cb47ab58c4cd92621a0f8135149b09b7ca342b1ea9eb083699",
+      "modifications": [
+        "removed XML declaration",
+        "removed comments",
+        "removed root download dimensions",
+        "monochrome paint to currentColor",
+        "removed explicit stroke widths (preset-owned)",
+        "root stroke-linecap round",
+        "root stroke-linejoin round"
+      ]
     }
   }
 }

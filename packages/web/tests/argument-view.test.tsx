@@ -31,11 +31,16 @@ const FP2 = "b".repeat(64);
 const FP3 = "c".repeat(64);
 
 type Reply = { status: number; body: unknown };
+/** What `GET .../argument/impact` answers when nothing outside the card names it. */
+const ZERO_IMPACT = { fingerprint: FP, gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } } };
 /** What the stubbed server answers. Tests replace the members they care about. */
 const srv = {
   read: (): Reply => ({ status: 200, body: readOf(sharedFile()) }),
   legacy: (): Reply => ({ status: 200, body: { work_id: WORK_ID, legacy: null } }),
   check: (): Reply => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } }),
+  impact: (_query: string): Reply => ({ status: 200, body: ZERO_IMPACT }),
+  del: (): Reply => ({ status: 200, body: { fingerprint: null, changed: true } }),
+  dels: [] as string[],
   put: (_body: { argument: { arguments: { id: string; title: string }[] }; expected_fingerprint: string | null }): Reply => ({ status: 200, body: { fingerprint: FP2, changed: true } }),
   puts: [] as { argument: ReturnType<typeof sharedFile>; expected_fingerprint: string | null }[],
   requests: [] as string[],
@@ -44,6 +49,9 @@ const reset = () => {
   srv.read = () => ({ status: 200, body: readOf(sharedFile()) });
   srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: null } });
   srv.check = () => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } });
+  srv.impact = () => ({ status: 200, body: ZERO_IMPACT });
+  srv.del = () => ({ status: 200, body: { fingerprint: null, changed: true } });
+  srv.dels = [];
   srv.put = () => ({ status: 200, body: { fingerprint: FP2, changed: true } });
   srv.puts = [];
   srv.requests = [];
@@ -72,7 +80,11 @@ beforeEach(() => {
         const body = JSON.parse(String(init.body));
         srv.puts.push(body);
         reply = srv.put(body);
-      } else if (url === `${base}/legacy`) reply = srv.legacy();
+      } else if (url.startsWith(`${base}?expected_fingerprint=`) && init?.method === "DELETE") {
+        srv.dels.push(decodeURIComponent(url.split("=")[1] ?? ""));
+        reply = srv.del();
+      } else if (url.startsWith(`${base}/impact?`)) reply = srv.impact(url.split("?")[1] ?? "");
+      else if (url === `${base}/legacy`) reply = srv.legacy();
       else if (url === `${base}/check`) reply = srv.check();
       else if (url === `/api/paper/${DOC}/ir`) reply = { status: 200, body: IR };
       return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } });

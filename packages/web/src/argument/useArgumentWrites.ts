@@ -4,10 +4,10 @@
  * adopted at once), so two quick edits never race on a stale fingerprint, and a 409 is reported, never overwritten: the
  * page reads the latest file again and tells the person the change was not written.
  */
-import type { ArgumentFolderRead, CardEditResult } from "@argelanderspace/contracts";
+import { type ArgumentFolderRead, type CardEditResult, renameInReading } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchArgumentFile } from "../api/argument";
+import { type ArgumentFileClear, clearArgumentFile, fetchArgumentFile } from "../api/argument";
 import { type CommitOutcome, type StaleEdit, commitArgumentEdit } from "./commit";
 import { rejectionMessages, serverInvalidText } from "./editText";
 
@@ -68,9 +68,13 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
       const run = queue.current.then(async (): Promise<CommitOutcome<T>> => {
         const from = base ?? latest.current;
         if (!from) return { kind: "error", unreachable: false };
-        const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint }, edit);
+        const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint, readingFingerprint: from.reading_fingerprint ?? null }, edit);
         if (outcome.kind === "ok") {
-          const next: ArgumentFolderRead = { ...from, argument: outcome.file, fingerprint: outcome.fingerprint };
+          let next: ArgumentFolderRead = { ...from, argument: outcome.file, fingerprint: outcome.fingerprint };
+          // the Work's own reading.json followed the renamed cards in the same write: the page's copy follows too (the broadcast reads it again)
+          const renames = (outcome as { renames?: { from: string; to: string }[] }).renames ?? [];
+          if (outcome.reading === "rewritten" && from.reading.state === "ok")
+            next = { ...next, reading: { state: "ok", reading: renameInReading(from.reading.reading, new Map(renames.map((r) => [r.from, r.to]))) }, reading_fingerprint: outcome.readingFingerprint ?? null };
           latest.current = next;
           adopt(next);
         } else if (outcome.kind === "conflict") refresh();
@@ -144,5 +148,51 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
     return run;
   }, [workId, adopt, notify, t]);
 
-  return { commit, perform, reload, failureText, notices, notify, dismiss, writing: pending > 0, latest };
+  /**
+   * Clears the Work's graph (removes `argument.json`) on the fingerprint the page read, in its turn in the write queue. A
+   * mismatch or any failure removes nothing and says so; on success the page holds a file-less read (reading.json and figures
+   * stay as they are).
+   */
+  const clear = useCallback(
+    (fingerprint: string): Promise<ArgumentFileClear> => {
+      setPending((n) => n + 1);
+      const run = queue.current.then(async (): Promise<ArgumentFileClear> => {
+        const from = latest.current;
+        if (!from) return { kind: "error", unreachable: false };
+        const outcome = await clearArgumentFile(workId, fingerprint);
+        if (outcome.kind === "ok") {
+          const next: ArgumentFolderRead = { ...from, argument: null, fingerprint: null };
+          latest.current = next;
+          adopt(next);
+        } else {
+          if (outcome.kind === "conflict") refresh();
+          notify(
+            "danger",
+            outcome.kind === "conflict"
+              ? t("argument.edit.clear.conflict")
+              : outcome.kind === "refused"
+                ? t("argument.edit.clear.refused")
+                : outcome.kind === "not-found"
+                  ? t("argument.edit.writeNotFound")
+                  : outcome.kind === "unusable"
+                    ? t("argument.edit.writeUnusable")
+                    : outcome.kind === "corrupt"
+                      ? t("argument.edit.writeCorrupt")
+                      : outcome.unreachable
+                        ? t("argument.edit.writeUnreachable")
+                        : t("argument.edit.writeError")
+          );
+        }
+        return outcome;
+      });
+      queue.current = run.then(
+        () => undefined,
+        () => undefined
+      );
+      return run.finally(() => setPending((n) => n - 1));
+    },
+    [workId, adopt, refresh, notify, t]
+  );
+
+  return { commit, perform, reload, clear, failureText, notices, notify, dismiss, writing: pending > 0, latest };
 }

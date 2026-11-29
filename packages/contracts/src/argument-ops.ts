@@ -351,6 +351,22 @@ const PHASE_NOTES: Record<
     "the argument graph could not be read (a server or network failure); this page carries no graph",
 };
 
+/**
+ * Why a page is an `error` page when the cause is not "the argument file could not be read": said in its note, so the model
+ * never takes it for an empty Work. The Work has no argument file of its own in all three; `legacy_*` means its old-format
+ * graph could not be read (the page then cannot say whether there is anything in it), `no_cite_key` that the Work cannot
+ * have an argument folder yet.
+ */
+export type ArgumentPageDetail = "legacy_corrupt" | "legacy_unreachable" | "no_cite_key";
+const DETAIL_NOTES: Record<ArgumentPageDetail, string> = {
+  legacy_corrupt:
+    "this Work has no argument file, but its old-format graph file is damaged or unreadable, so whether it holds a graph is not known; this is an error, not an empty Work (a new graph can still be started, it is a new file)",
+  legacy_unreachable:
+    "this Work has no argument file, but its old-format graph could not be read (a server or network failure), so whether it holds a graph is not known; this is an error, not an empty Work",
+  no_cite_key:
+    "this Work has no cite key (or one that cannot name a folder), so it cannot have an argument graph yet; this is not an empty graph and not a server failure",
+};
+
 type Reducing = { text: { field: number; source: number } | null; edges: number | null };
 const SHAPES: Record<1 | 2 | 3 | 4, Reducing> = {
   1: { text: null, edges: null },
@@ -573,6 +589,8 @@ export function buildArgumentPage(input: {
   selectedId: string | null;
   /** The last refresh failed and `graph` is the one the view had before. */
   stale?: boolean;
+  /** An `error` page whose cause is one of these (the note says so instead of "a server or network failure"). */
+  detail?: ArgumentPageDetail;
 }): ArgumentPage {
   const { graph } = input;
   const base = { work: { id: input.workId, title: input.title } };
@@ -593,7 +611,7 @@ export function buildArgumentPage(input: {
       figures: null,
       selected: null,
       reduction: null,
-      note: `${PHASE_NOTES[phase]}.${stale} ${ARGUMENT_ACTIONS_NOTE}.`,
+      note: `${phase === "error" && input.detail ? DETAIL_NOTES[input.detail] : PHASE_NOTES[phase]}.${stale} ${ARGUMENT_ACTIONS_NOTE}.`,
     };
   }
   const selectedId = graph.arguments.some((a) => a.id === input.selectedId)

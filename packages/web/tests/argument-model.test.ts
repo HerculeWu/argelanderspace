@@ -6,7 +6,7 @@ import { createArgumentCard, isSharedArgumentFile, updateCard } from "@argelande
 import { describe, expect, it } from "vitest";
 import { cycleEdgeKeys } from "../src/argument/canvasModel";
 import { problemLines } from "../src/argument/editText";
-import { rebaseForm, blankForm, canSave, cardLayers, cardOfForm, draftFile, figuresOf, fileProblems, formOf, kindMismatches, locateProblem, problemKind, sameForm } from "../src/argument/model";
+import { dedupeMismatches, startForm, rebaseForm, blankForm, canSave, cardLayers, cardOfForm, draftFile, figuresOf, fileProblems, formOf, kindMismatches, locateProblem, problemKind, sameForm } from "../src/argument/model";
 import i18n from "../src/i18n";
 import { KEY, sharedFile, withKindMismatches } from "./fixtures/argument-files";
 
@@ -202,9 +202,60 @@ describe("re-applying a draft after the card moved on", () => {
     const before = sharedFile().arguments.find((a) => a.id === "m-sim")!;
     const now = { ...before, title: "Their title", claim: "Their claim" };
     const mine = { ...formOf(before), claim: "My claim" };
-    const out = rebaseForm(mine, before, now);
+    const out = rebaseForm(mine, before, now).form;
     expect(out.claim).toBe("My claim");
     expect(out.title).toBe("Their title");
-    expect(rebaseForm(mine, before, null)).toBe(mine);
+    expect(rebaseForm(mine, before, null).form).toBe(mine);
+  });
+  it("a field both sides changed keeps the person's text and is marked with what the other side wrote", () => {
+    const before = sharedFile().arguments.find((a) => a.id === "m-sim")!;
+    const now = { ...before, claim: "Their claim", warrant: "Their warrant" };
+    const mine = { ...formOf(before), claim: "My claim" };
+    const out = rebaseForm(mine, before, now);
+    expect(out.form.claim).toBe("My claim");
+    expect(out.clashes).toEqual({ claim: "Their claim" });
+    // the field only they changed is taken, not marked
+    expect(out.form.warrant).toBe("Their warrant");
+    // both wrote the same: nothing to show
+    expect(rebaseForm({ ...mine, claim: "Their claim" }, before, now).clashes).toEqual({});
+  });
+});
+
+describe("the id a draft announces is the id it saves", () => {
+  it("uses the reserved id for a kind change and for a new card, as long as it is free", () => {
+    const file = sharedFile();
+    const base = file.arguments.find((a) => a.id === "m-sim")!;
+    const form = { ...formOf(base), kind: "result" as const };
+    const made = draftFile(file, file.paper.id, "T", form, base.id, undefined, "r-reserved");
+    expect(made.id).toBe("r-reserved");
+    expect(made.renames).toEqual([{ from: "m-sim", to: "r-reserved" }]);
+    // a taken id is not reused
+    const taken = draftFile(file, file.paper.id, "T", form, base.id, undefined, "e-main");
+    expect(taken.id).not.toBe("e-main");
+    // a new card
+    expect(draftFile(file, file.paper.id, "T", blankForm("result"), null, undefined, "r-new").id).toBe("r-new");
+  });
+});
+
+describe("a hint the check already says is counted once", () => {
+  it("drops the local hint when the check names the card with the same line", () => {
+    const mismatches = [
+      { id: "r-a", code: "unused_not_end" as const },
+      { id: "n-b", code: "native_fed" as const },
+      { id: "r-c", code: "unused_not_end" as const },
+    ];
+    const findings = [
+      { message: "argument.json: nothing uses r-a", cards: ["r-a"] },
+      { message: "n-b is a native card, but other cards of the paper feed it: its Grounds ...", cards: ["n-b"] },
+    ];
+    expect(dedupeMismatches(mismatches, findings)).toEqual([{ id: "r-c", code: "unused_not_end" }]);
+    expect(dedupeMismatches(mismatches, [])).toEqual(mismatches);
+  });
+});
+
+describe("a Work's first card", () => {
+  it("starts as the main End, and that form is the unchanged one (nothing typed yet)", () => {
+    expect(startForm(true)).toMatchObject({ kind: "end", rank: "main" });
+    expect(startForm(false).kind).toBe("result");
   });
 });

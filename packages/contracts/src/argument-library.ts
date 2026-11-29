@@ -31,6 +31,16 @@ export const SHARED_ARGUMENT_UPSTREAM = {
 /** The schema document itself, exactly as upstream publishes it. */
 export const SHARED_ARGUMENT_SCHEMA: unknown = sharedArgumentSchemaJson;
 
+/** The longest card title the schema accepts (read from the vendored schema, never restated); the page's counter shows it. */
+export const SHARED_ARGUMENT_TITLE_MAX: number = (() => {
+  const limit = (
+    sharedArgumentSchemaJson as {
+      $defs?: { argument?: { properties?: { title?: { maxLength?: unknown } } } };
+    }
+  ).$defs?.argument?.properties?.title?.maxLength;
+  return typeof limit === "number" ? limit : 80;
+})();
+
 /** The `version` the schema accepts (`"version": { "const": 1 }`). A larger number is a file this build cannot read. */
 export const SHARED_ARGUMENT_VERSION = 1;
 

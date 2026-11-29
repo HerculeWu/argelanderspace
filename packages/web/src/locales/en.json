@@ -1447,11 +1447,16 @@
       "not-found": "Argument graph (work not found)",
       "corrupt": "Argument graph (file unreadable)",
       "error": "Argument graph (could not be read)",
-      "counts": "{{arguments}} cards · {{edges}} edges",
-      "findings": "{{count}} audit findings",
+      "counts": "{{cards}} · {{edges}}",
       "open": "Open card: {{title}}",
       "partial": "Partial: not every card's field text was sent",
-      "legacy": "Argument graph (old format, read only)"
+      "legacy": "Argument graph (old format, read only)",
+      "cardsN_one": "{{count}} card",
+      "cardsN_other": "{{count}} cards",
+      "edgesN_one": "{{count}} edge",
+      "edgesN_other": "{{count}} edges",
+      "findings_one": "{{count}} audit finding",
+      "findings_other": "{{count}} audit findings"
     },
     "operations": {
       "count": "{{count}} Plan actions",
@@ -2432,8 +2437,6 @@
       "breadcrumb": "Argument graph",
       "back": "Back to the work",
       "backTooltip": "Back to the work",
-      "argCount": "{{n}} arguments",
-      "edgeCount": "{{n}} edges",
       "newArg": "New argument",
       "panel": {
         "label": "Argument detail",
@@ -2441,7 +2444,7 @@
         "implicit": "(implicit)",
         "implicitLabel": "Not stated in the paper; inferred while reading",
         "notFilled": "Not filled in",
-        "findings": "Audit findings",
+        "findings": "Check findings",
         "usedBy": "Used by",
         "usedByNone": "No argument uses this Claim yet.",
         "asRole": "as {{role}}",
@@ -2454,9 +2457,10 @@
         "noSource": "no source",
         "figureMissing": "The image file is not in this Work’s figures folder.",
         "figureNoImage": "No image file for this one (only a label).",
-        "figuresIn": "{{n}} figure(s) shown inside this card",
         "citesNone": "No cites.",
-        "references": "Reference entries (reading.json)"
+        "references": "Reference entries (reading.json)",
+        "figuresIn_one": "{{count}} figure shown inside this card",
+        "figuresIn_other": "{{count}} figures shown inside this card"
       },
       "state": {
         "loading": "Reading the argument graph…",
@@ -2485,6 +2489,15 @@
         "result": "Result",
         "discussion": "Discussion",
         "end": "End"
+      },
+      "argCount_one": "{{count}} argument",
+      "argCount_other": "{{count}} arguments",
+      "edgeCount_one": "{{count}} edge",
+      "edgeCount_other": "{{count}} edges",
+      "rank": {
+        "main": "main",
+        "secondary": "secondary",
+        "side": "side"
       }
     },
     "edit": {
@@ -2535,15 +2548,15 @@
         "title": "Discard unsaved changes?",
         "stay": "Keep editing",
         "discard": "Discard changes",
-        "body": "{{count}} card(s) have unsaved drafts. Leaving now discards them."
+        "body_one": "{{count}} card has an unsaved draft. Leaving now discards it.",
+        "body_other": "{{count}} cards have unsaved drafts. Leaving now discards them."
       },
       "closeKeepDraft": "Close (the draft stays)",
       "draftBanner": "Draft, not saved. It stays here when you close the panel or select another card.",
-      "draftCount": "{{count}} unsaved draft(s)",
       "discardDraft": "Discard draft",
       "kindRename": "Changing the kind gives this card a new id ({{from}} → {{to}}); its edges follow.",
       "demoteNote": "Saving makes “{{title}}” secondary: exactly one End is main.",
-      "reader": "reader",
+      "reader": "Reader",
       "groundText": "Grounds item {{n}}: text",
       "groundSource": "Grounds item {{n}}: source",
       "groundSourceHint": "source: Sect. 3.2, or a figure id such as f-width",
@@ -2553,19 +2566,58 @@
       "citesHint": "ADS bibcodes, 19 characters, separated by spaces",
       "rule": "Content that does not fit the schema cannot be saved; what is unfinished stays here as a draft. Graph-rule problems (a cycle, a card with no path to an End) can be saved and show as check findings.",
       "fitsSchema": "Fits the schema, can be saved.",
-      "problemsCount": "{{count}} thing(s) do not fit the schema, so Save is off:",
       "reapply": "Reload and keep my text",
       "reapplyTooltip": "Read the file again and put your text on the card as it is now",
       "conflictBody": "The file changed elsewhere while you were editing (an agent or a hand edit). Your text is kept below; reload, then save again.",
       "conflictStale": "This card was changed elsewhere. Your text is kept below; reload, then save again.",
-      "conflictGone": "This card was deleted elsewhere. Your text is kept below; after reloading, saving adds it again.",
+      "conflictGone": "This card was deleted elsewhere. Your text is kept below; after reloading, saving adds it again with the same id. The links it had are not restored.",
       "duplicateId": "The id {{id}} is already used.",
       "unavailableCorrupt": "The argument file is unreadable right now, so nothing can be saved. Your draft is kept.",
       "unavailableNotFound": "This work no longer exists, so nothing can be saved. Your draft is kept.",
       "unavailableUnusable": "This work cannot have an argument file right now, so nothing can be saved. Your draft is kept.",
       "unavailableOther": "The argument file cannot be read right now, so nothing can be saved. Your draft is kept; retry from the page behind.",
       "writeUnusable": "This work cannot have an argument file right now; the change was not written.",
-      "clearConfirm": "Clear"
+      "clearConfirm": "Clear",
+      "draftCount_one": "{{count}} unsaved draft",
+      "draftCount_other": "{{count}} unsaved drafts",
+      "problemsCount_one": "{{count}} thing does not fit the schema, so Save is off:",
+      "problemsCount_other": "{{count}} things do not fit the schema, so Save is off:",
+      "rank": "Rank",
+      "sources": "Sources",
+      "cites": "Cites",
+      "clash": "Changed elsewhere to:",
+      "takeTheirs": "Use that",
+      "more": "More actions",
+      "impact": {
+        "unknown": "What depends on this could not be found out (the library or its files could not be read), so it is not known what would stop resolving.",
+        "titleKind": "Change the kind of this card? Its id becomes {{to}} (was {{from}})",
+        "titleDelete": "Delete “{{title}}”?",
+        "confirmSave": "Save",
+        "cancel": "Cancel",
+        "cardsRenamed": "this card (under its old id)",
+        "cardsDeleted": "this card",
+        "cardsAll": "the cards of this graph",
+        "reading": "{{notes}} and {{references}} in this paper's reading.json name {{cards}} and will point at nothing.",
+        "readingFollows": "{{notes}} and {{references}} in this paper's reading.json follow the new id with this save.",
+        "referenceEntries_one": "{{count}} reference entry",
+        "referenceEntries_other": "{{count}} reference entries",
+        "readingUnusable": "This paper's reading.json cannot be read or does not fit its shape, so it was left as it is; whatever it names is not updated.",
+        "readingLeft": "Saved. This paper's reading.json cannot be read, so it was not updated: its notes may name the old id."
+      },
+      "clear": {
+        "menu": "Clear the graph…",
+        "title": "Clear the argument graph?",
+        "scope": "All {{cards}}, {{figures}} and {{edges}} of this graph will be deleted. reading.json and figures/ stay. This cannot be undone.",
+        "cards_one": "{{count}} argument card",
+        "cards_other": "{{count}} argument cards",
+        "figures_one": "{{count}} figure card",
+        "figures_other": "{{count}} figure cards",
+        "edges_one": "{{count}} edge",
+        "edges_other": "{{count}} edges",
+        "done": "The graph was cleared.",
+        "conflict": "The graph was changed elsewhere, so it was not cleared; the latest version has been loaded.",
+        "refused": "The stored file names another paper than this work (paper.id), so it was not cleared. Fix paper.id by hand first."
+      }
     },
     "check": {
       "title": "Check",
@@ -2574,7 +2626,7 @@
       "failedBody": "The check could not be run. Try again; nothing was changed.",
       "passed": "Check passed",
       "incompleteChip": "Check: graph rules not run",
-      "summary": "Check: {{errors}} problems, {{notices}} notes",
+      "summary": "Check: {{errors}}, {{notices}}",
       "none": "No findings",
       "rerun": "Run the check again",
       "rerunTooltip": "Run the check again (the bundled script)",
@@ -2588,7 +2640,14 @@
         "native_fed": "“{{title}}” is Native, but other cards of this paper feed it."
       },
       "notesGroup": "Audit Notes (saved by the author, not the check’s)",
-      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json."
+      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
+      "problemsN_one": "{{count}} problem",
+      "problemsN_other": "{{count}} problems",
+      "notesN_one": "{{count}} note",
+      "notesN_other": "{{count}} notes",
+      "summaryIncomplete": "{{summary}} · not fully checked",
+      "incompleteTooltip": "The graph rules (cycles, Ends, paths) did not run: this is not a complete check.",
+      "failedUnreachable": "The check could not be asked for: the workbench service did not answer. Try again; nothing was changed."
     },
     "problem": {
       "file": "The file",
@@ -2602,8 +2661,8 @@
         "title": "Title",
         "kind": "Kind",
         "id": "id",
-        "rank": "rank",
-        "reader": "reader"
+        "rank": "Rank",
+        "reader": "Reader"
       },
       "empty": "{{field}}: cannot be empty.",
       "needsSource": "{{field}}: states a number, so it needs a source.",
@@ -2627,7 +2686,13 @@
         "native": "Native",
         "end": "End",
         "normal": "Regular"
-      }
+      },
+      "unreadableTitle": "The old-format graph cannot be read",
+      "unreadableCorrupt": "This work has no graph in the new format, and its old-format graph file is damaged or of a version this build does not know, so what it holds is not known. It is left as it is. A new graph can still be started: it is written as a new file.",
+      "unreadableUnreachable": "This work has no graph in the new format, and the old-format graph could not be asked for (the workbench service did not answer), so whether it holds anything is not known. Try again. A new graph can be started meanwhile: it is written as a new file.",
+      "unreadableError": "This work has no graph in the new format, and reading the old-format graph failed on the server, so whether it holds anything is not known. Try again. A new graph can be started meanwhile: it is written as a new file.",
+      "emptyFile": "An empty old-format file exists beside it; it is left as it is.",
+      "withDraft": "The graph file is gone, and an old-format graph exists. Your unsaved draft is still here; the old graph is shown again once the drafts are saved or discarded."
     }
   },
   "settings": {

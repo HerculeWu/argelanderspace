@@ -8,7 +8,7 @@ import type { CardEditRejection, CardEditResult, SharedArgumentFile, SharedArgum
 import { putArgumentFile } from "../api/argument";
 
 export type CommitOutcome<T extends object = Record<never, never>> =
-  | ({ kind: "ok"; file: SharedArgumentFile; fingerprint: string } & T)
+  | ({ kind: "ok"; file: SharedArgumentFile; fingerprint: string; reading?: "rewritten" | "untouched" | "unusable"; readingFingerprint?: string | null } & T)
   /** The edit itself refused (nothing was sent). */
   | { kind: "rejected"; rejection: CardEditRejection }
   /** The file moved on since `base` was read; nothing was written. */
@@ -32,6 +32,14 @@ export type StaleEdit = typeof STALE;
 export interface CommitBase {
   file: SharedArgumentFile | null;
   fingerprint: string | null;
+  /** The fingerprint of the Work's `reading.json` as read (`null`: none); named when the edit renames cards. */
+  readingFingerprint?: string | null;
+}
+
+/** A card an edit gives a new id (a kind change): the Work's own reading.json follows it in the same write. */
+export interface CardRename {
+  from: string;
+  to: string;
 }
 
 /** Applies `edit` to `base` and writes the result naming `base.fingerprint`. */
@@ -44,7 +52,8 @@ export async function commitArgumentEdit<T extends object = Record<never, never>
   if ("stale" in result) return { kind: "conflict", fingerprint: base.fingerprint };
   if (!result.ok) return { kind: "rejected", rejection: result.rejection };
   const { ok: _ok, file: next, ...extra } = result;
-  const written = await putArgumentFile(workId, next, base.fingerprint);
-  if (written.kind === "ok") return { kind: "ok", file: next, fingerprint: written.fingerprint, ...(extra as unknown as T) };
+  const renames = (extra as { renames?: CardRename[] }).renames ?? [];
+  const written = await putArgumentFile(workId, next, base.fingerprint, renames.length > 0 ? { renames, expectedReadingFingerprint: base.readingFingerprint ?? null } : undefined);
+  if (written.kind === "ok") return { kind: "ok", file: next, fingerprint: written.fingerprint, ...(written.reading ? { reading: written.reading } : {}), ...(written.readingFingerprint !== undefined ? { readingFingerprint: written.readingFingerprint } : {}), ...(extra as unknown as T) };
   return written;
 }

@@ -1,0 +1,394 @@
+/**
+ * The fix round of sci-skills-alignment ticket 06 at the component seam: an unreadable old-format graph is its own state (never
+ * "no graph"), a save that renames a card, a delete and a clear ask first when something outside the card names it (the
+ * server's impact answer, in the replace/clear card's words), the clear is a button-menu entry that deletes `argument.json`
+ * on its fingerprint, the check chip never shows an earlier run's result, a hint the check already says is counted once,
+ * a conflict marks the fields both sides changed, and a first End that was only opened is not a draft.
+ */
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/i18n";
+import i18n from "../src/i18n";
+import { ArgumentGraphMode } from "../src/argument/ArgumentGraphMode";
+import type { ArgumentPage } from "../src/argument/page";
+import type { LibraryRef } from "../src/library/types";
+import { argumentChanged } from "./fake-ws";
+import { FP, legacyGraph, readOf, sharedFile } from "./fixtures/argument-files";
+
+vi.mock("../src/api/ws", async () => (await import("./fake-ws")).wsModule());
+class RO {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+const WORK_ID = "arxiv:0000.00001";
+const WORK = { id: WORK_ID, title: "合成星团论文", authors: "Zhang, Li & Wang", year: 2024, venue: "ApJ", type: "article", cite: "zhang2024", tags: [], pdf: false, read: false, star: false, doc_ids: [] } as unknown as LibraryRef;
+const FP2 = "b".repeat(64);
+
+type Reply = { status: number; body: unknown };
+const dangling = { notes: 0, references: 0 };
+const impactOf = (over: Record<string, unknown> = {}) => ({ fingerprint: FP, gone: [], renamed: [], citations: { state: "member", broken: 0 }, reading: { state: "absent", dangling, rewritten: dangling }, ...over });
+const srv = {
+  read: (): Reply => ({ status: 200, body: readOf(sharedFile()) }),
+  legacy: (): Reply => ({ status: 200, body: { work_id: WORK_ID, legacy: null } }),
+  check: (): Reply => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } }),
+  impact: (): Reply => ({ status: 200, body: impactOf() }),
+  put: (): Reply => ({ status: 200, body: { fingerprint: FP2, changed: true } }),
+  puts: [] as { argument: ReturnType<typeof sharedFile>; expected_fingerprint: string | null; renames?: { from: string; to: string }[]; expected_reading_fingerprint?: string | null }[],
+  dels: [] as string[],
+  impacts: [] as string[],
+  checks: 0,
+};
+beforeEach(() => {
+  void i18n.changeLanguage("en");
+  vi.stubGlobal("ResizeObserver", RO);
+  srv.read = () => ({ status: 200, body: readOf(sharedFile()) });
+  srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: null } });
+  srv.check = () => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP } });
+  srv.impact = () => ({ status: 200, body: impactOf() });
+  srv.put = () => ({ status: 200, body: { fingerprint: FP2, changed: true } });
+  srv.puts = [];
+  srv.dels = [];
+  srv.impacts = [];
+  srv.checks = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const base = `/api/works/${encodeURIComponent(WORK_ID)}/argument`;
+      const method = init?.method ?? "GET";
+      let reply: Reply = { status: 404, body: {} };
+      if (url === base && method === "GET") reply = srv.read();
+      else if (url === base && method === "PUT") {
+        srv.puts.push(JSON.parse(String(init?.body)));
+        reply = srv.put();
+      } else if (url.startsWith(`${base}?expected_fingerprint=`) && method === "DELETE") {
+        srv.dels.push(url.split("=")[1] ?? "");
+        reply = { status: 200, body: { fingerprint: null, changed: true } };
+      } else if (url.startsWith(`${base}/impact?`)) {
+        srv.impacts.push(decodeURIComponent(url.split("?")[1] ?? ""));
+        reply = srv.impact();
+      } else if (url === `${base}/legacy`) reply = srv.legacy();
+      else if (url === `${base}/check`) {
+        srv.checks++;
+        reply = srv.check();
+      }
+      return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } });
+    })
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const q = (root: ParentNode, selector: string) => root.querySelector<HTMLElement>(selector);
+const ui = (root: ParentNode, id: string) => [...root.querySelectorAll<HTMLElement>(`[data-ui="${id}"]`)];
+const byKey = (root: ParentNode, id: string, key: string) => ui(root, id).find((e) => e.getAttribute("data-ui-key") === key);
+function mount() {
+  const pages: (ArgumentPage | null)[] = [];
+  const view = render(<ArgumentGraphMode workId={WORK_ID} work={WORK} onExit={() => {}} onOpenDoc={() => {}} onPage={(p) => pages.push(p)} />);
+  return { ...view, pages };
+}
+const ready = async (c: HTMLElement) => waitFor(() => expect(ui(c, "argument-node").length).toBeGreaterThan(0));
+const select = (c: HTMLElement, id: string) => fireEvent.keyDown(byKey(c, "argument-node", id)!, { key: "Enter" });
+const chip = (c: HTMLElement) => q(c, '[data-ui="argument-check-summary"]')!;
+
+describe("an old-format graph that cannot be read", () => {
+  it("is shown as unreadable (never as no graph), a new graph can still be started, and the Copilot's page is an error page that says so", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    srv.legacy = () => ({ status: 500, body: { detail: "argument graph file is unreadable (corrupt)" } });
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-unreadable"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-legacy-unreadable"]')!.getAttribute("data-kind")).toBe("corrupt");
+    expect(q(container, '[data-ui="argument-graph-empty"]')).toBeNull();
+    expect(q(container, '[data-ui="create-first-argument"]')).not.toBeNull();
+    const last = pages[pages.length - 1]!;
+    expect(last.phase).toBe("error");
+    expect(last.note).toContain("old-format graph file is damaged");
+    expect(last.note).not.toContain("an empty page, not an error");
+  });
+
+  it("a failure of the request is told apart from a damaged file", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    srv.legacy = () => ({ status: 503, body: {} });
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-unreadable"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-legacy-unreadable"]')!.getAttribute("data-kind")).toBe("error");
+    expect(pages[pages.length - 1]!.note).toContain("could not be read (a server or network failure)");
+  });
+
+  it("an old-format file with no card in it is no graph: the Work is empty and can start one, and the empty file is mentioned", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: { ...legacyGraph(), arguments: [], edges: [] } } });
+    const { container, pages } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-empty"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-legacy-empty-file"]')).not.toBeNull();
+    expect(q(container, '[data-ui="create-first-argument"]')).not.toBeNull();
+    expect(pages[pages.length - 1]!.phase).toBe("empty");
+  });
+
+  it("a Work without a cite key is an error page that does not say 'server or network failure'", async () => {
+    srv.read = () => ({ status: 409, body: { detail: "no cite key" } });
+    const { pages, container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-unusable"]')).not.toBeNull());
+    expect(pages[pages.length - 1]!.phase).toBe("error");
+    expect(pages[pages.length - 1]!.note).toContain("no cite key");
+  });
+});
+
+describe("the wording of the check", () => {
+  it("the panel and the popover never call a computed result an audit (Audit Note is the one term kept)", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "error", source: "library_check", message: "argument.json: nothing uses r-width", cards: ["r-width"] }], graphRules: "ran", fingerprint: FP } });
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("done"));
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="argument-findings"]')).not.toBeNull());
+    fireEvent.click(chip(container));
+    const text = `${q(container, '[data-ui="argument-detail"]')!.textContent} ${q(container, '[data-ui="argument-check-popover"]')!.textContent}`.replace(/Audit Notes?/g, "");
+    expect(text.toLowerCase()).not.toContain("audit");
+    expect(q(container, '[data-ui="argument-findings"]')!.textContent).toContain("Check findings");
+  });
+});
+
+describe("the check chip", () => {
+  it("is 'checking' (never 'passed') while the file changed and the new check is not back, and drops an answer about the old file", async () => {
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).textContent).toBe("Check passed"));
+    // the file changes on disk; the next check is held back
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { fingerprint: FP2 }) });
+    srv.check = () => ({ status: 200, body: { findings: [], graphRules: "ran", fingerprint: FP2 } });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("running"));
+    expect(chip(container).textContent).toBe("Checking…");
+    expect(chip(container).textContent).not.toBe("Check passed");
+    await waitFor(() => expect(chip(container).textContent).toBe("Check passed"));
+  });
+
+  it("a failed run says it failed and why, and does not show the last run's pass", async () => {
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).textContent).toBe("Check passed"));
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { fingerprint: FP2 }) });
+    srv.check = () => ({ status: 500, body: { ok: false, status: "unavailable", note: "the check script timed out" } });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("failed"));
+    expect(chip(container).textContent).toBe("Check failed");
+    expect(chip(container).getAttribute("title")).toContain("timed out");
+    fireEvent.click(chip(container));
+    expect(q(container, '[data-ui="argument-check-failed"]')!.textContent).toContain("timed out");
+  });
+
+  it("says in the chip itself when the graph rules did not run", async () => {
+    srv.check = () => ({ status: 200, body: { findings: [], graphRules: "partial", fingerprint: FP, note: "stopped" } });
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).getAttribute("data-rules")).toBe("partial"));
+    expect(chip(container).textContent).toBe("Check: graph rules not run");
+  });
+
+  it("counts a case once: the script's 'nothing uses' line and the local hint for the same card are one", async () => {
+    const file = sharedFile();
+    file.arguments.push({ ...file.arguments[2]!, id: "r-loose", title: "Nothing uses this" });
+    srv.read = () => ({ status: 200, body: readOf(file) });
+    srv.check = () => ({ status: 200, body: { findings: [{ severity: "error", source: "library_check", message: "argument.json: nothing uses r-loose", cards: ["r-loose"] }], graphRules: "ran", fingerprint: FP } });
+    const { container } = mount();
+    await ready(container);
+    await waitFor(() => expect(chip(container).getAttribute("data-state")).toBe("done"));
+    expect(chip(container).textContent).toBe("Check: 1 problem, 0 notes");
+    fireEvent.click(chip(container));
+    expect(ui(container, "argument-kind-mismatch")).toHaveLength(0);
+  });
+});
+
+/** The kind select is the app's Select (a combobox button and an option list). */
+const pickKind = (c: HTMLElement, label: string) => {
+  fireEvent.click(q(c, '[data-ui="argument-kind"] button')!);
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.trim() === label);
+  fireEvent.click(option!);
+};
+
+describe("a save, a delete or a clear that leaves something pointing at nothing asks first", () => {
+  const changeKind = async (c: HTMLElement) => {
+    select(c, "r-width");
+    await waitFor(() => expect(q(c, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(c, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(q(c, '[data-ui="argument-kind"]')).not.toBeNull());
+  };
+  it("changing a card's kind: nothing outside names it, so it saves at once, with the rename and the reading fingerprint", async () => {
+    srv.read = () => ({ status: 200, body: readOf(sharedFile(), { reading: { state: "ok", reading: { paper: { title: "T" } } }, reading_fingerprint: "r".repeat(64) }) });
+    const { container } = mount();
+    await ready(container);
+    await changeKind(container);
+    pickKind(container, "Discussion");
+    const announced = q(container, '[data-ui="argument-kind-rename"]')!.textContent!;
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    const put = srv.puts[0]!;
+    const renamed = put.renames![0]!;
+    expect(renamed.from).toBe("r-width");
+    expect(announced).toContain(renamed.to);
+    expect(put.argument.arguments.some((a) => a.id === renamed.to)).toBe(true);
+    expect(put.expected_reading_fingerprint).toBe("r".repeat(64));
+    expect(srv.impacts[0]).toBe("renamed=r-width");
+  });
+
+  it("with references, links or notes naming the card the person is asked, in the replace card's words; Cancel writes nothing", async () => {
+    srv.impact = () => ({ status: 200, body: impactOf({ renamed: ["r-width"], citations: { state: "member", broken: 3, links: 1 } }) });
+    const { container } = mount();
+    await ready(container);
+    await changeKind(container);
+    pickKind(container, "Discussion");
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    const body = q(document.body, '[data-ui="argument-impact-body"]')!.textContent!;
+    expect(body).toContain("3 references in proposals and Papers");
+    expect(body).toContain("1 link");
+    fireEvent.click(q(document.body, '[data-ui="cancel-argument-impact"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).toBeNull());
+    expect(srv.puts).toHaveLength(0);
+    // confirming writes
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+  });
+
+  it("an impact that could not be found out is asked about as 'not known', never taken for zero", async () => {
+    srv.impact = () => ({ status: 500, body: {} });
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="delete-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    expect(q(document.body, '[data-ui="argument-impact-body"]')!.textContent).toContain("could not be found out");
+    expect(srv.puts).toHaveLength(0);
+  });
+
+  it("deleting a card something names: the same dialog, then the delete (still undoable)", async () => {
+    srv.impact = () => ({ status: 200, body: impactOf({ gone: ["e-side"], reading: { state: "ok", dangling: { notes: 1, references: 2 }, rewritten: dangling } }) });
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="delete-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    expect(q(document.body, '[data-ui="argument-impact-body"]')!.textContent).toContain("reading.json");
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    await waitFor(() => expect(q(container, '[data-ui="argument-notice-action"]')).not.toBeNull());
+  });
+
+  it("the clear is in the button menu; its dialog names the counts; confirming deletes the file on its fingerprint", async () => {
+    const { container } = mount();
+    await ready(container);
+    fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
+    fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).not.toBeNull());
+    const body = q(document.body, '[data-ui="argument-impact-body"]')!.textContent!;
+    expect(body).toContain("6 argument cards");
+    expect(body).toContain("2 figure cards");
+    expect(body).toContain("7 edges");
+    expect(body).toContain("reading.json and figures/ stay");
+    expect(srv.dels).toHaveLength(0);
+    fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);
+    await waitFor(() => expect(srv.dels).toEqual([FP]));
+    // the page then holds a Work without a file
+    await waitFor(() => expect(q(container, '[data-ui="argument-graph-empty"]')).not.toBeNull());
+  });
+
+  it("Cancel in the clear dialog deletes nothing", async () => {
+    const { container } = mount();
+    await ready(container);
+    fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
+    fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);
+    await waitFor(() => expect(q(document.body, '[data-ui="cancel-argument-impact"]')).not.toBeNull());
+    fireEvent.click(q(document.body, '[data-ui="cancel-argument-impact"]')!);
+    expect(srv.dels).toHaveLength(0);
+    expect(ui(container, "argument-node").length).toBeGreaterThan(0);
+  });
+});
+
+describe("drafts", () => {
+  it("a Work's first main End, only opened, is not a draft: leaving asks nothing", async () => {
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="create-first-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="create-first-argument"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-detail"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-draft-count"]')).toBeNull();
+  });
+
+  it("after a conflict the person's text stays and the fields both sides changed are marked with the other value", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(container, "argument-field-input", "claim")).not.toBeUndefined());
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "My claim" } });
+    // somebody else wrote a different claim and a new warrant
+    const theirs = sharedFile();
+    const card = theirs.arguments.find((a) => a.id === "r-width")!;
+    card.claim = "Their claim";
+    card.warrant = "Their warrant";
+    srv.read = () => ({ status: 200, body: readOf(theirs, { fingerprint: FP2 }) });
+    srv.put = () => ({ status: 409, body: { detail: "fingerprint mismatch", fingerprint: FP2 } });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="reload-argument-graph"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-clash"][data-ui-key="claim"]')).not.toBeNull());
+    expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("My claim");
+    expect(q(container, '[data-ui="argument-clash-theirs"]')!.textContent).toBe("Their claim");
+    // the field only they changed is taken, not marked
+    expect((byKey(container, "argument-field-input", "warrant") as HTMLTextAreaElement).value).toBe("Their warrant");
+    expect(q(container, '[data-ui="argument-clash"][data-ui-key="warrant"]')).toBeNull();
+    // taking theirs puts their value in and the mark goes
+    fireEvent.click(q(container, '[data-ui="take-their-value"]')!);
+    expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("Their claim");
+    expect(q(container, '[data-ui="argument-clash"]')).toBeNull();
+  });
+
+  it("a card deleted elsewhere comes back with the id it had when saved after reloading (its links are not restored, and the text says so)", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "e-side");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(container, "argument-field-input", "claim")).not.toBeUndefined());
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "Still wanted." } });
+    const without = sharedFile();
+    without.arguments = without.arguments.filter((a) => a.id !== "e-side");
+    without.edges = without.edges.filter((e) => e.to !== "e-side");
+    srv.read = () => ({ status: 200, body: readOf(without, { fingerprint: FP2 }) });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-save-conflict"]')!.textContent).toContain("same id");
+    fireEvent.click(q(container, '[data-ui="reload-argument-graph"]')!);
+    await waitFor(() => expect(q(container, '[data-ui="argument-save-conflict"]')).toBeNull());
+    fireEvent.click(q(container, '[data-ui="save-argument"]')!);
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    expect(srv.puts[0]!.argument.arguments.some((a) => a.id === "e-side" && a.claim === "Still wanted.")).toBe(true);
+  });
+
+  it("the file going away under a draft while the Work has an old graph keeps the draft's panel and chip", async () => {
+    const { container } = mount();
+    await ready(container);
+    select(container, "r-width");
+    await waitFor(() => expect(q(container, '[data-ui="edit-argument"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
+    await waitFor(() => expect(byKey(container, "argument-field-input", "claim")).not.toBeUndefined());
+    fireEvent.change(byKey(container, "argument-field-input", "claim")!, { target: { value: "Typed, not saved." } });
+    expect(q(container, '[data-ui="argument-draft-count"]')).not.toBeNull();
+    srv.read = () => ({ status: 200, body: readOf(null) });
+    srv.legacy = () => ({ status: 200, body: { work_id: WORK_ID, legacy: legacyGraph() } });
+    argumentChanged(WORK_ID);
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-with-draft"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-draft-count"]')).not.toBeNull();
+    expect(q(container, '[data-ui="argument-detail"]')).not.toBeNull();
+    expect((byKey(container, "argument-field-input", "claim") as HTMLTextAreaElement).value).toBe("Typed, not saved.");
+  });
+});

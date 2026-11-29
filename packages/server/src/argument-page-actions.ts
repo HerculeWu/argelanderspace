@@ -15,6 +15,7 @@
  *    and `figures/` stay).
  */
 import {
+  type ArgumentImpact,
   type CitationImpact,
   isSharedArgumentFile,
   type ReadingFile,
@@ -39,24 +40,6 @@ import {
 import type { AsyncLock } from "./lock.js";
 
 // ---- impact ------------------------------------------------------------------------------------------------ //
-
-export interface ArgumentImpact {
-  fingerprint: string | null;
-  /** Cards of the file that the save removes, and those it gives a new id (a kind change): the ids asked about that exist. */
-  gone: string[];
-  renamed: string[];
-  /** What dangles outside the Work's own folder because of them (only what this save adds, never what already dangled). */
-  citations: CitationImpact;
-  /**
-   * The Work's own `reading.json`: Audit Notes and reference entries naming a removed card (they will dangle); those naming
-   * a renamed card are rewritten with the save (`rewritten`) when the file can be read, else left as they are (`state`).
-   */
-  reading: {
-    state: "absent" | "ok" | "unusable";
-    dangling: { notes: number; references: number };
-    rewritten: { notes: number; references: number };
-  };
-}
 
 export type ImpactAnswer =
   | { ok: true; impact: ArgumentImpact }

@@ -1,5 +1,8 @@
 import {
   ARGUMENT_FOLDER_UNREADABLE_PREFIX,
+  ARGUMENT_GRAPH_UNREADABLE_PREFIX,
+  type ArgumentImpact,
+  ArgumentImpactSchema,
   type ArgumentFolderRead,
   ArgumentFolderReadSchema,
   type ArgumentGraph,
@@ -46,7 +49,7 @@ export async function fetchArgumentFile(workId: string, signal?: AbortSignal): P
 
 /** What writing the Work's argument file can end as. The server never overwrites on anything but `ok`. */
 export type ArgumentFileWrite =
-  | { kind: "ok"; fingerprint: string; changed: boolean }
+  | { kind: "ok"; fingerprint: string; changed: boolean; reading?: "rewritten" | "untouched" | "unusable"; readingFingerprint?: string | null }
   /** 409 `fingerprint mismatch`: the file is not what the page read; `fingerprint` is what it is now (null: gone). */
   | { kind: "conflict"; fingerprint: string | null }
   /** 400: the schema refused the file (`problems`, the validator's own words) or `paper.id` is not the Work's cite key. */
@@ -60,13 +63,26 @@ export type ArgumentFileWrite =
  * `PUT /api/works/:workId/argument`: the whole file, naming the fingerprint of the file the page read (`null`: there was
  * none). The only way the page writes (see `argument/commit.ts`).
  */
-export async function putArgumentFile(workId: string, argument: SharedArgumentFile, expectedFingerprint: string | null): Promise<ArgumentFileWrite> {
+export async function putArgumentFile(
+  workId: string,
+  argument: SharedArgumentFile,
+  expectedFingerprint: string | null,
+  /** Cards this file gives a new id: the Work's own reading.json follows them in the same step, on its own fingerprint. */
+  rename?: { renames: { from: string; to: string }[]; expectedReadingFingerprint: string | null }
+): Promise<ArgumentFileWrite> {
   try {
-    const body = await apiRequest<{ fingerprint?: unknown; changed?: unknown }>(`/api/works/${encodeURIComponent(workId)}/argument`, {
+    const body = await apiRequest<{ fingerprint?: unknown; changed?: unknown; reading?: unknown; reading_fingerprint?: unknown }>(`/api/works/${encodeURIComponent(workId)}/argument`, {
       method: "PUT",
-      json: { argument, expected_fingerprint: expectedFingerprint },
+      json: { argument, expected_fingerprint: expectedFingerprint, ...(rename && rename.renames.length > 0 ? { renames: rename.renames, expected_reading_fingerprint: rename.expectedReadingFingerprint } : {}) },
     });
-    return typeof body?.fingerprint === "string" ? { kind: "ok", fingerprint: body.fingerprint, changed: body.changed !== false } : { kind: "error", unreachable: false };
+    if (typeof body?.fingerprint !== "string") return { kind: "error", unreachable: false };
+    return {
+      kind: "ok",
+      fingerprint: body.fingerprint,
+      changed: body.changed !== false,
+      ...(body.reading === "rewritten" || body.reading === "untouched" || body.reading === "unusable" ? { reading: body.reading } : {}),
+      ...(typeof body.reading_fingerprint === "string" || body.reading_fingerprint === null ? { readingFingerprint: body.reading_fingerprint } : {}),
+    };
   } catch (error) {
     if (error instanceof HttpError) {
       const b = (error.body ?? {}) as { detail?: unknown; fingerprint?: unknown; problems?: unknown; more?: unknown };
@@ -83,7 +99,13 @@ export async function putArgumentFile(workId: string, argument: SharedArgumentFi
 }
 
 /** The old-format graph of a Work, read only (`GET /api/works/:workId/argument/legacy`); `null`: the Work never had one. */
-export type LegacyGraphLoad = { kind: "ok"; graph: ArgumentGraph | null } | { kind: "not-found" } | { kind: "error"; unreachable: boolean };
+export type LegacyGraphLoad =
+  | { kind: "ok"; graph: ArgumentGraph | null }
+  | { kind: "not-found" }
+  /** The old file exists but cannot be read or is of a version this build does not know (500 with the fixed wording): not "no graph". */
+  | { kind: "corrupt" }
+  /** No answer, another server failure, an answer that does not have the shape. */
+  | { kind: "error"; unreachable: boolean };
 export async function fetchLegacyGraph(workId: string, signal?: AbortSignal): Promise<LegacyGraphLoad> {
   try {
     const body = await apiRequest<{ legacy?: unknown }>(`/api/works/${encodeURIComponent(workId)}/argument/legacy`, {}, { signal });
@@ -92,7 +114,12 @@ export async function fetchLegacyGraph(workId: string, signal?: AbortSignal): Pr
     return parsed.success ? { kind: "ok", graph: parsed.data } : { kind: "error", unreachable: false };
   } catch (error) {
     if ((error as { name?: string } | null)?.name === "AbortError") throw error;
-    if (error instanceof HttpError) return error.status === 404 ? { kind: "not-found" } : { kind: "error", unreachable: error.status === 0 };
+    if (error instanceof HttpError) {
+      if (error.status === 404) return { kind: "not-found" };
+      const detail = (error.body as { detail?: unknown } | null)?.detail;
+      if (error.status === 500 && typeof detail === "string" && detail.startsWith(ARGUMENT_GRAPH_UNREADABLE_PREFIX)) return { kind: "corrupt" };
+      return { kind: "error", unreachable: error.status === 0 };
+    }
     return { kind: "error", unreachable: false };
   }
 }
@@ -110,17 +137,20 @@ export type GraphRules = "ran" | "partial" | "not_run";
 export interface ArgumentCheck {
   findings: ArgumentFinding[];
   graphRules: GraphRules;
-  /** The fingerprint of the file the check ran on. */
+  /** The fingerprint of the file the check ran on (`"none"` for a Work without a file). */
   fingerprint: string | null;
+  /** The server's own words on what ran and what did not (a timeout, an interruption, no runner, a stop at an earlier finding). */
+  note: string | null;
   at: number;
 }
-export type ArgumentCheckLoad = { kind: "ok"; check: ArgumentCheck } | { kind: "error" };
+/** Why a check did not come back: no answer (`unreachable`), the server's refusal or failure (`server`, with its own `note`). */
+export type ArgumentCheckLoad = { kind: "ok"; check: ArgumentCheck } | { kind: "error"; reason: "unreachable" | "server"; note: string | null };
 
 /** `GET /api/works/:workId/argument/check`: computed now, never stored. */
 export async function fetchArgumentCheck(workId: string, signal?: AbortSignal): Promise<ArgumentCheckLoad> {
   try {
-    const body = await apiRequest<{ findings?: unknown; graphRules?: unknown; fingerprint?: unknown }>(`/api/works/${encodeURIComponent(workId)}/argument/check`, {}, { signal });
-    if (!Array.isArray(body?.findings) || (body.graphRules !== "ran" && body.graphRules !== "partial" && body.graphRules !== "not_run")) return { kind: "error" };
+    const body = await apiRequest<{ findings?: unknown; graphRules?: unknown; fingerprint?: unknown; note?: unknown }>(`/api/works/${encodeURIComponent(workId)}/argument/check`, {}, { signal });
+    if (!Array.isArray(body?.findings) || (body.graphRules !== "ran" && body.graphRules !== "partial" && body.graphRules !== "not_run")) return { kind: "error", reason: "server", note: null };
     const findings: ArgumentFinding[] = [];
     for (const f of body.findings as Record<string, unknown>[]) {
       if (typeof f?.message !== "string") continue;
@@ -131,10 +161,57 @@ export async function fetchArgumentCheck(workId: string, signal?: AbortSignal): 
         cards: Array.isArray(f.cards) ? f.cards.filter((c): c is string => typeof c === "string") : [],
       });
     }
-    return { kind: "ok", check: { findings, graphRules: body.graphRules, fingerprint: typeof body.fingerprint === "string" ? body.fingerprint : null, at: Date.now() } };
+    return { kind: "ok", check: { findings, graphRules: body.graphRules, fingerprint: typeof body.fingerprint === "string" ? body.fingerprint : null, note: typeof body.note === "string" ? body.note : null, at: Date.now() } };
   } catch (error) {
     if ((error as { name?: string } | null)?.name === "AbortError") throw error;
-    return { kind: "error" };
+    if (error instanceof HttpError) {
+      const b = (error.body ?? {}) as { note?: unknown; detail?: unknown };
+      const said = typeof b.note === "string" ? b.note : typeof b.detail === "string" ? b.detail : null;
+      return { kind: "error", reason: error.status === 0 ? "unreachable" : "server", note: said };
+    }
+    return { kind: "error", reason: "unreachable", note: null };
+  }
+}
+
+/** What saving a draft that removes or renames cards would leave dangling (`GET .../argument/impact`). */
+export type ArgumentImpactLoad = { kind: "ok"; impact: ArgumentImpact } | { kind: "error"; unreachable: boolean };
+export async function fetchArgumentImpact(workId: string, ask: { gone: readonly string[]; renamed: readonly string[] }, signal?: AbortSignal): Promise<ArgumentImpactLoad> {
+  const query = [...ask.gone.map((id) => `gone=${encodeURIComponent(id)}`), ...ask.renamed.map((id) => `renamed=${encodeURIComponent(id)}`)].join("&");
+  try {
+    const body = await apiRequest<unknown>(`/api/works/${encodeURIComponent(workId)}/argument/impact?${query}`, {}, { signal });
+    const parsed = ArgumentImpactSchema.safeParse(body);
+    return parsed.success ? { kind: "ok", impact: parsed.data } : { kind: "error", unreachable: false };
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === "AbortError") throw error;
+    return { kind: "error", unreachable: error instanceof HttpError && error.status === 0 };
+  }
+}
+
+/** What clearing the Work's graph (`DELETE .../argument`) can end as. Nothing is removed on anything but `ok`. */
+export type ArgumentFileClear =
+  | { kind: "ok" }
+  | { kind: "conflict"; fingerprint: string | null }
+  /** 400: the stored file names another paper than the Work's cite key; fix it by hand first. */
+  | { kind: "refused"; detail: string }
+  | { kind: "not-found" }
+  | { kind: "unusable" }
+  | { kind: "corrupt" }
+  | { kind: "error"; unreachable: boolean };
+export async function clearArgumentFile(workId: string, expectedFingerprint: string): Promise<ArgumentFileClear> {
+  try {
+    await apiRequest<unknown>(`/api/works/${encodeURIComponent(workId)}/argument?expected_fingerprint=${encodeURIComponent(expectedFingerprint)}`, { method: "DELETE" });
+    return { kind: "ok" };
+  } catch (error) {
+    if (error instanceof HttpError) {
+      const b = (error.body ?? {}) as { detail?: unknown; fingerprint?: unknown };
+      if (error.status === 404) return { kind: "not-found" };
+      if (error.status === 409 && b.detail === "fingerprint mismatch") return { kind: "conflict", fingerprint: typeof b.fingerprint === "string" ? b.fingerprint : null };
+      if (error.status === 409) return { kind: "unusable" };
+      if (error.status === 400) return { kind: "refused", detail: typeof b.detail === "string" ? b.detail : "" };
+      if (error.status === 500 && typeof b.detail === "string" && b.detail.startsWith(ARGUMENT_FOLDER_UNREADABLE_PREFIX)) return { kind: "corrupt" };
+      return { kind: "error", unreachable: error.status === 0 };
+    }
+    return { kind: "error", unreachable: false };
   }
 }
 

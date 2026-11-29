@@ -140,6 +140,32 @@ describe("buildArgumentPage", () => {
       expect(ArgumentPageSchema.safeParse(page).success).toBe(true);
     }
   });
+  it("an unreadable old-format graph is an error page that says so, never the empty page", () => {
+    for (const detail of ["legacy_corrupt", "legacy_unreachable", "no_cite_key"] as const) {
+      const page = buildArgumentPage({
+        workId: "doi:10.1/x",
+        title: "W",
+        phase: "error",
+        graph: null,
+        selectedId: null,
+        detail,
+      });
+      expect(page.phase).toBe("error");
+      expect(page.note).not.toContain("an empty page, not an error");
+      expect(page.note?.length ?? 0).toBeLessThan(ARGUMENT_NOTE_MAX - 100);
+      expect(ArgumentPageSchema.safeParse(page).success).toBe(true);
+    }
+    expect(
+      buildArgumentPage({
+        workId: "w",
+        title: "W",
+        phase: "error",
+        graph: null,
+        selectedId: null,
+        detail: "legacy_corrupt",
+      }).note
+    ).toContain("old-format graph file is damaged");
+  });
   it("a ready phase without a file or a fingerprint is only a loading page", () => {
     expect(build(null, null, "ready").phase).toBe("loading");
     expect(

@@ -11,7 +11,7 @@
  * the file the draft would make fits the schema, and says which item does not. Linking (a picker, a drag on the canvas),
  * removing a link and delete are their own writes, not part of the draft.
  */
-import type { SharedArgument, SharedArgumentFile, SharedArgumentKind, SharedEdge, SharedEdgeRole } from "@argelanderspace/contracts";
+import { SHARED_ARGUMENT_TITLE_MAX, type SharedArgument, type SharedArgumentFile, type SharedArgumentKind, type SharedEdge, type SharedEdgeRole } from "@argelanderspace/contracts";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { argumentFigureUrl } from "../api/argument";
@@ -21,12 +21,18 @@ import { ActionButton, InlineMessage, Select } from "../ui";
 import { ArgumentPicker } from "./ArgumentPicker";
 import { KIND_COLOR, KIND_GLYPH } from "./canvasModel";
 import { problemLines } from "./editText";
-import { KINDS, RANKS, ROLES, ROLE_NAME, type CardForm, canSave, cardLayers, draftFile, figuresOf, fileProblems, formOf, blankForm, sameForm } from "./model";
+import { KINDS, RANKS, ROLES, ROLE_NAME, type CardForm, type Clashes, canSave, cardLayers, draftFile, figuresOf, fileProblems, sameForm } from "./model";
 import type { SourceResolver } from "./useSourceResolver";
 
 /** The draft of one card, as the page holds it. */
 export interface DraftEntry {
   form: CardForm;
+  /** What the form held when the draft was opened: "nothing typed" is the form equal to it (a first End starts as `main`, not as a blank card). */
+  initial: CardForm;
+  /** The id a new card, or a card whose kind changed, is announced with and saved under (chosen once per kind). */
+  reserved: { kind: SharedArgumentKind; id: string } | null;
+  /** Fields the other writer changed too, to a different value than the person's: what they wrote, shown beside the person's kept text. */
+  clashes: Clashes;
   /** The stored card the draft started from (null: a new card). */
   base: SharedArgument | null;
   /** A write of this draft was refused because the file moved on (409). */
@@ -36,7 +42,7 @@ export interface DraftEntry {
 }
 
 /** What the panel's Save came back with (the page's commit, already in words the panel can show). */
-export type PanelSaveOutcome = { kind: "ok" } | { kind: "conflict" } | { kind: "refused"; messages: string[] };
+export type PanelSaveOutcome = { kind: "ok" } | { kind: "conflict" } | { kind: "refused"; messages: string[] } | { kind: "cancelled" };
 
 export const Md = ({ text }: { text: string }) => <div className="plan-md-body ag-md" dangerouslySetInnerHTML={{ __html: mdWithMath(text, { safe: true }) }} />;
 
@@ -144,13 +150,13 @@ export function ArgumentPanel({
   const outgoing = file && cardId ? file.edges.filter((e) => e.from === cardId && byId.has(e.to)) : [];
 
   // what saving would write, and what the schema says about it
-  const preview = useMemo(() => (form ? draftFile(file, cite, workTitle, form, entry?.base?.id ?? null) : null), [file, cite, workTitle, form, entry?.base?.id]);
+  const preview = useMemo(() => (form ? draftFile(file, cite, workTitle, form, entry?.base?.id ?? null, undefined, entry?.reserved?.kind === form.kind ? entry.reserved.id : null) : null), [file, cite, workTitle, form, entry?.base?.id, entry?.reserved]);
   const problems = useMemo(() => (preview ? fileProblems(preview.file) : []), [preview]);
   const lines = useMemo(() => problemLines(t, problems), [t, problems]);
-  const dirty = !!form && !sameForm(form, entry?.base ? formOf(entry.base) : blankForm(form.kind));
+  const dirty = !!form && !!entry && !sameForm(form, entry.initial);
   const conflicted = stale !== null || entry?.conflict === true;
   const saveable = canSave({ problems, dirty, busy: busy || saving, conflicted, unavailable: unavailable !== null });
-  const titleOverLimit = !!form && form.title.length > 80;
+  const titleOverLimit = !!form && form.title.length > SHARED_ARGUMENT_TITLE_MAX;
 
   const layerOf = useMemo(() => (file ? cardLayers(file) : {}), [file]);
   const here = cardId ? (layerOf[cardId] ?? 0) : 0;
@@ -177,6 +183,32 @@ export function ArgumentPanel({
     }
   };
   const set = <K extends keyof CardForm>(key: K, value: CardForm[K]) => form && onChange({ ...form, [key]: value });
+  /** A field the other writer changed too: the person's text stays, what the other wrote is shown here (and can be taken). */
+  const clash = (field: keyof CardForm) => {
+    const theirs = entry?.clashes[field];
+    if (!form || theirs === undefined || JSON.stringify(form[field]) === JSON.stringify(theirs)) return null;
+    const text = field === "grounds" ? (theirs as CardForm["grounds"]).map((g) => (g.source ? `${g.text} (${g.source})` : g.text)).join(" · ") : String(theirs);
+    return (
+      <div className="ag-clash" data-ui="argument-clash" data-ui-key={field} role="note">
+        <Icon name="triangle-alert" cls="ico-sm" />
+        <span>
+          {t("argument.edit.clash")} <q data-ui="argument-clash-theirs">{text}</q>
+        </span>
+        <ActionButton mode="text" label={t("argument.edit.takeTheirs")} tooltip={t("argument.edit.takeTheirs")} data-ui="take-their-value" data-ui-key={field} onClick={() => onChange({ ...form, [field]: theirs })}>
+          {t("argument.edit.takeTheirs")}
+        </ActionButton>
+      </div>
+    );
+  };
+  /** A radiogroup moves with the arrow keys: the checked option is the one tab stop, an arrow selects and focuses the next. */
+  const rankKeys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!form || !["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
+    e.preventDefault();
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+    const next = RANKS[(RANKS.indexOf(form.rank) + step + RANKS.length) % RANKS.length] as (typeof RANKS)[number];
+    onChange({ ...form, rank: next });
+    requestAnimationFrame(() => e.currentTarget.querySelector<HTMLElement>(`[data-ui-key="${next}"]`)?.focus());
+  };
   const setGround = (i: number, patch: Partial<CardForm["grounds"][number]>) => form && onChange({ ...form, grounds: form.grounds.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
 
   /** A source or a Ground's source: a place that resolves to a jump is a button, a card or figure id is its own text, the rest is text. */
@@ -223,7 +255,10 @@ export function ArgumentPanel({
           {linkToggle(role, t("argument.edit.addFrom", { role: name }), "add-argument-link", role)}
         </div>
         {editingText && form ? (
-          <textarea className="ag-input area" data-ui="argument-field-input" data-ui-key={field} aria-label={name} rows={2} value={form[field]} onChange={(e) => set(field, e.target.value)} />
+          <>
+            <textarea className="ag-input area" data-ui="argument-field-input" data-ui-key={field} aria-label={name} rows={2} value={form[field]} onChange={(e) => set(field, e.target.value)} />
+            {clash(field)}
+          </>
         ) : role !== "grounds" ? (
           text.trim() ? (
             <Md text={text} />
@@ -259,7 +294,7 @@ export function ArgumentPanel({
               {kindName(shownKind)}
             </span>
             {cardId && <span className="tag mono">{cardId}</span>}
-            {rank && <span className={`ag-rank rank-${rank}`} data-ui="argument-rank">{rank}</span>}
+            {rank && <span className={`ag-rank rank-${rank}`} data-ui="argument-rank">{t(`argument.view.rank.${rank}` as "argument.view.rank.main")}</span>}
           </span>
           <div className="ref-detail-actions">
             {!editing && card && <ActionButton unstyled mode="icon" iconSize="small" iconName="pencil" className="btn icon ghost" data-ui="edit-argument" label={t("argument.edit.edit")} tooltip={t("argument.edit.edit")} disabled={unavailable !== null} onClick={onStartEdit} />}
@@ -282,6 +317,7 @@ export function ArgumentPanel({
                 <div className="ag-field-label" id={`${titleId}-kind`}>
                   {t("argument.edit.kind")}
                 </div>
+                {clash("kind")}
                 <Select variant="field" data-ui="argument-kind" aria-label={t("argument.edit.kind")} value={form.kind} onChange={(v) => set("kind", v as SharedArgumentKind)} options={KINDS.map((k) => ({ value: k, label: kindName(k) }))} />
               </div>
             </div>
@@ -294,7 +330,8 @@ export function ArgumentPanel({
               {t("argument.edit.title")}
             </label>
             <input id={titleId} className="ag-input title" data-ui="argument-title-input" value={form.title} placeholder={t("argument.edit.titleHint")} onChange={(e) => set("title", e.target.value)} />
-            <span className={`ag-count mono${titleOverLimit ? " over" : ""}`}>{form.title.length}/80</span>
+            <span className={`ag-count mono${titleOverLimit ? " over" : ""}`}>{form.title.length}/{SHARED_ARGUMENT_TITLE_MAX}</span>
+            {clash("title")}
           </>
         ) : (
           <h1 className="ref-detail-title serif" data-ui="argument-detail-title">
@@ -329,14 +366,15 @@ export function ArgumentPanel({
           <div className="ag-end-box" data-ui="end-fields">
             {editing && form ? (
               <>
-                <div className="ag-field-label">rank</div>
-                <div className="ag-seg" role="radiogroup" aria-label="rank" data-ui="argument-rank-input">
+                <div className="ag-field-label">{t("argument.edit.rank")}</div>
+                <div className="ag-seg" role="radiogroup" aria-label={t("argument.edit.rank")} data-ui="argument-rank-input" onKeyDown={rankKeys}>
                   {RANKS.map((r) => (
-                    <button key={r} type="button" role="radio" aria-checked={form.rank === r} className={form.rank === r ? "on" : ""} data-ui="argument-rank-option" data-ui-key={r} onClick={() => set("rank", r)}>
-                      {r}
+                    <button key={r} type="button" role="radio" aria-checked={form.rank === r} tabIndex={form.rank === r ? 0 : -1} className={form.rank === r ? "on" : ""} data-ui="argument-rank-option" data-ui-key={r} onClick={() => set("rank", r)}>
+                      {t(`argument.view.rank.${r}` as "argument.view.rank.main")}
                     </button>
                   ))}
                 </div>
+                {clash("rank")}
                 {preview && preview.demoted.length > 0 && (
                   <div className="ag-hint warn" data-ui="argument-demote-note">
                     {t("argument.edit.demoteNote", { title: preview.demoted.map((id) => byId.get(id)?.title ?? id).join("”, “") })}
@@ -344,8 +382,10 @@ export function ArgumentPanel({
                 )}
                 <div className="ag-field-label">Sentence</div>
                 <textarea className="ag-input area" rows={2} data-ui="argument-sentence-input" aria-label="Sentence" value={form.sentence} onChange={(e) => set("sentence", e.target.value)} />
+                {clash("sentence")}
                 <div className="ag-field-label">{t("argument.edit.reader")}</div>
-                <input className="ag-input" data-ui="argument-reader-input" aria-label="reader" value={form.reader} onChange={(e) => set("reader", e.target.value)} />
+                <input className="ag-input" data-ui="argument-reader-input" aria-label={t("argument.edit.reader")} value={form.reader} onChange={(e) => set("reader", e.target.value)} />
+                {clash("reader")}
               </>
             ) : (
               shown && (
@@ -368,7 +408,7 @@ export function ArgumentPanel({
           <div className="ag-section-head">
             <h4>Claim</h4>
           </div>
-          {editing && form ? <textarea className="ag-input area" data-ui="argument-field-input" data-ui-key="claim" aria-label="Claim" rows={3} value={form.claim} onChange={(e) => set("claim", e.target.value)} /> : shown?.claim.trim() ? <Md text={shown.claim} /> : <div className="ag-hint">{t("argument.view.panel.notFilled")}</div>}
+          {editing && form ? <><textarea className="ag-input area" data-ui="argument-field-input" data-ui-key="claim" aria-label="Claim" rows={3} value={form.claim} onChange={(e) => set("claim", e.target.value)} />{clash("claim")}</> : shown?.claim.trim() ? <Md text={shown.claim} /> : <div className="ag-hint">{t("argument.view.panel.notFilled")}</div>}
         </section>
 
         <section className="ag-section" data-ui="argument-field" data-ui-key="grounds">
@@ -388,6 +428,7 @@ export function ArgumentPanel({
                   </div>
                 </div>
               ))}
+              {clash("grounds")}
               <button type="button" className="ag-add" data-ui="add-argument-ground" onClick={() => onChange({ ...form, grounds: [...form.grounds, { text: "", source: "" }] })}>
                 <Icon name="plus" cls="ico-sm" />
                 {t("argument.edit.groundAdd")}
@@ -409,7 +450,7 @@ export function ArgumentPanel({
               })}
             </ol>
           )}
-          {!editing && figures.length > 0 && <div className="ag-hint tiny">{t("argument.view.panel.figuresIn", { n: figures.length })}</div>}
+          {!editing && figures.length > 0 && <div className="ag-hint tiny">{t("argument.view.panel.figuresIn", { count: figures.length })}</div>}
           {incoming.filter((e) => e.role === "grounds").length > 0 && <div className="ag-links">{incoming.filter((e) => e.role === "grounds").map((e) => linkRow(e, e.from, null, "corner-down-right"))}</div>}
           {adding === "grounds" &&
             (() => {
@@ -423,7 +464,7 @@ export function ArgumentPanel({
             <div className="ag-section-head">
               <h4>Qualifier</h4>
             </div>
-            {editing && form ? <textarea className="ag-input area" data-ui="argument-field-input" data-ui-key="qualifier" aria-label="Qualifier" rows={2} value={form.qualifier} onChange={(e) => set("qualifier", e.target.value)} /> : <Md text={shown?.qualifier ?? ""} />}
+            {editing && form ? <><textarea className="ag-input area" data-ui="argument-field-input" data-ui-key="qualifier" aria-label="Qualifier" rows={2} value={form.qualifier} onChange={(e) => set("qualifier", e.target.value)} />{clash("qualifier")}</> : <Md text={shown?.qualifier ?? ""} />}
           </section>
         )}
 
@@ -463,10 +504,13 @@ export function ArgumentPanel({
 
         <section className="ag-section" data-ui="argument-sources">
           <div className="ag-section-head">
-            <h4>sources</h4>
+            <h4>{t("argument.edit.sources")}</h4>
           </div>
           {editing && form ? (
-            <textarea className="ag-input area" data-ui="argument-sources-input" aria-label="sources" rows={2} placeholder={t("argument.edit.sourcesHint")} value={form.sources} onChange={(e) => set("sources", e.target.value)} />
+            <>
+              <textarea className="ag-input area" data-ui="argument-sources-input" aria-label={t("argument.edit.sources")} rows={2} placeholder={t("argument.edit.sourcesHint")} value={form.sources} onChange={(e) => set("sources", e.target.value)} />
+              {clash("sources")}
+            </>
           ) : (shown?.sources.length ?? 0) === 0 ? (
             <div className="ag-hint">{t("argument.view.panel.sourcesNone")}</div>
           ) : (
@@ -476,10 +520,13 @@ export function ArgumentPanel({
 
         <section className="ag-section" data-ui="argument-cites">
           <div className="ag-section-head">
-            <h4>cites</h4>
+            <h4>{t("argument.edit.cites")}</h4>
           </div>
           {editing && form ? (
-            <input className="ag-input mono" data-ui="argument-cites-input" aria-label="cites" placeholder={t("argument.edit.citesHint")} value={form.cites} onChange={(e) => set("cites", e.target.value)} />
+            <>
+              <input className="ag-input mono" data-ui="argument-cites-input" aria-label={t("argument.edit.cites")} placeholder={t("argument.edit.citesHint")} value={form.cites} onChange={(e) => set("cites", e.target.value)} />
+              {clash("cites")}
+            </>
           ) : (shown?.cites.length ?? 0) === 0 ? (
             <div className="ag-hint">{t("argument.view.panel.citesNone")}</div>
           ) : (
