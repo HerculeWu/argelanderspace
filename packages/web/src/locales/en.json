@@ -3993,7 +3993,9 @@
       "missing_paper": "The paper is not in the library (dangling)",
       "unresolved_ok": "Not resolved",
       "unresolved_absent": "There is no library.json to check this card against",
-      "unresolved_problem": "library.json cannot be read, so this card is not checked"
+      "unresolved_problem": "library.json cannot be read, so this card is not checked",
+      "unresolved_problem_kind": "library.json cannot be read ({{kind}}), so this card cannot be checked",
+      "danglingMark": "dangling"
     },
     "right": {
       "label": "Details of this round"
@@ -4016,7 +4018,11 @@
         "go": "go",
         "judgement": "Judgement"
       },
-      "goText": "this costly Verification has no go yet"
+      "goText": "this costly Verification has no go yet",
+      "source": {
+        "for_user": "For the user to decide",
+        "need": "Need not met"
+      }
     },
     "refuting": {
       "met": "refuting condition: met",
@@ -4055,7 +4061,58 @@
       "bad_path": "That is not a path",
       "outside_project": "Not inside the Project, not opened",
       "binary": "Not a text file, not shown",
-      "problem": "The file cannot be opened"
-    }
+      "problem": "The file cannot be opened",
+      "not_allowed": "Only files in proposals/ and files this round points at are opened",
+      "too_large": "Larger than 1 MiB, not shown"
+    },
+    "field": {
+      "claim": "Claim",
+      "grounds": "Grounds",
+      "warrant": "Warrant",
+      "backing": "Backing",
+      "qualifier": "Qualifier",
+      "rebuttal": "Rebuttal",
+      "design": "Design",
+      "needs": "Needs",
+      "yields": "Yields",
+      "scale": "Scale",
+      "yardstick": "Yardstick",
+      "criterion": "Criterion",
+      "holds": "Holds",
+      "fails": "Fails",
+      "exception": "Exception",
+      "recordOn": "on",
+      "recordDesign": "design",
+      "decided": "Decided",
+      "results": "Results",
+      "deviations": "Deviations",
+      "fingerprint": "claim + criterion",
+      "result": "Result",
+      "user": "User",
+      "status": "Status",
+      "forUser": "For the user to decide",
+      "effectSize": "Effect size"
+    },
+    "record": {
+      "verifications": "Verifications",
+      "conjectures": "Conjectures",
+      "log": "Log"
+    },
+    "problemShort": {
+      "symbolic_link": "symbolic link",
+      "not_regular_file": "not a file",
+      "unreadable": "unreadable",
+      "too_large": "too large",
+      "not_utf8": "not UTF-8",
+      "not_json": "not JSON",
+      "unknown_version": "unknown version",
+      "schema_invalid": "schema invalid",
+      "unchecked": "unchecked",
+      "bad_format": "bad record",
+      "canvas_only": "canvas only",
+      "too_many_entries": "too many files"
+    },
+    "roundTooMany": "This proposal holds more round and record files than can be listed, so it is not known whether this round exists",
+    "roundTruncated": "The folder holds more round files than can be listed: the round list is partial."
   }
 }

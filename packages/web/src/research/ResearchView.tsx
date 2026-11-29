@@ -1,11 +1,12 @@
-import type {
-  ProposalEntry,
-  ProposalListResult,
-  ResearchFileResult,
-  ResearchPage,
-  ResearchFailure,
-  RoundChecksResult,
-  RoundResult,
+import {
+  type ProposalEntry,
+  type ProposalListResult,
+  ReadProblemKindSchema,
+  type ResearchFailure,
+  type ResearchFileResult,
+  type ResearchPage,
+  type RoundChecksResult,
+  type RoundResult,
 } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
@@ -16,7 +17,7 @@ import { Icon } from "../lib/icons";
 import { Badge, Button, Dialog, InlineMessage, Tabs } from "../ui";
 import { DEFAULT_GRAPH_MODE, type GraphMode, ProposalGraph } from "./ProposalGraph";
 import { CardDetail, ChecksPanel, ProblemText, RecordPanel, WaitingList } from "./RoundPanels";
-import { judgedCounts } from "./research-model";
+import { judgedCounts, plainQuestion } from "./research-model";
 import "./research.css";
 
 type RightTab = "card" | "waiting" | "checks" | "record";
@@ -208,14 +209,19 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                 </InlineMessage>
               </div>
             ) : !round.data.ok ? (
-              <div className="rs-pad">
-                <InlineMessage tone="warning" title={t("research.roundGone")}>
-                  {round.data.detail}
+              <div className="rs-pad" data-ui="research-problem" data-ui-key={round.data.status}>
+                <InlineMessage tone="warning" title={round.data.status === "too_many_entries" ? t("research.problem.too_many_entries") : t("research.roundGone")}>
+                  {round.data.status === "too_many_entries" ? t("research.roundTooMany") : round.data.detail}
                 </InlineMessage>
               </div>
             ) : (
               <div className="rs-round">
                 <div className="rs-center">
+                  {body?.truncated && (
+                    <p className="rs-muted rs-pad" data-ui="research-truncated">
+                      {t("research.roundTruncated")}
+                    </p>
+                  )}
                   {body && body.proposal.state !== "ok" && (
                     <div className="rs-pad" data-ui="research-problem" data-ui-key="proposal">
                       <InlineMessage tone="danger" title={t("research.proposalFile", { name: `round-${body.round}.json` })}>
@@ -280,7 +286,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
           </>
         )}
       </main>
-      {file !== null && <FileDialog path={file} onClose={() => setFile(null)} />}
+      {file !== null && <FileDialog path={file} round={selection} onClose={() => setFile(null)} />}
     </div>
   );
 }
@@ -296,8 +302,16 @@ function standingText(t: TFunction, entry: ProposalEntry): string {
       return t("research.standing.judged", { judged: s.judged, total: s.total });
     case "handed_over":
       return t("research.standing.handedOver");
-    case "unknown":
-      return t("research.standing.unknown");
+    case "unknown": {
+      // say which way it cannot be taken: the folder's own problem, else the highest round's proposal or record
+      const last = entry.rounds[entry.rounds.length - 1];
+      const kindOf = (v: string | undefined) => {
+        const parsed = ReadProblemKindSchema.safeParse(v);
+        return parsed.success ? parsed.data : null;
+      };
+      const kind = entry.problem?.kind ?? kindOf(last?.proposal) ?? kindOf(last?.record);
+      return kind ? t(`research.problemShort.${kind}`) : t("research.standing.unknown");
+    }
     default:
       return t("research.standing.noRound");
   }
@@ -415,23 +429,23 @@ function RoundHeader({
           ))}
         </div>
       </div>
-      {body && body.proposal.state === "ok" && <p className="rs-question">{String(body.proposal.value.goal.question ?? "").replace(/\s*—\s*\*[^*]+\*\s*$/, "")}</p>}
+      {body && body.proposal.state === "ok" && <p className="rs-question">{plainQuestion(body.proposal.value.goal.question)}</p>}
     </header>
   );
 }
 
 // ---- opening a file a pointer names --------------------------------------------------------------------------------- //
 
-function FileDialog({ path, onClose }: { path: string; onClose: () => void }) {
+function FileDialog({ path, round, onClose }: { path: string; round: Selection; onClose: () => void }) {
   const { t } = useTranslation();
   const [state, setState] = useState<ResearchRead<ResearchFileResult> | null>(null);
   useEffect(() => {
     let live = true;
-    void fetchProjectFile(path).then((read) => live && setState(read));
+    void fetchProjectFile(path, round).then((read) => live && setState(read));
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, round]);
   const result = state?.ok ? state.data : null;
   return (
     <Dialog title={path} uiId="research-file" closeLabel={t("research.close")} onClose={onClose} width={760}>

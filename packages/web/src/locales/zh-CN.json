@@ -3993,7 +3993,9 @@
       "missing_paper": "论证库里没有这篇文献（引用悬空）",
       "unresolved_ok": "没有解析",
       "unresolved_absent": "没有 library.json，无法核对这张卡",
-      "unresolved_problem": "library.json 读不了，无法核对这张卡"
+      "unresolved_problem": "library.json 读不了，无法核对这张卡",
+      "unresolved_problem_kind": "library.json 读不了（{{kind}}），无法核对这张卡",
+      "danglingMark": "引用悬空"
     },
     "right": {
       "label": "这一轮的详情"
@@ -4016,7 +4018,11 @@
         "go": "go",
         "judgement": "判定"
       },
-      "goText": "昂贵的 Verification 还没有 go"
+      "goText": "昂贵的 Verification 还没有 go",
+      "source": {
+        "for_user": "留给用户决定",
+        "need": "未满足的 Need"
+      }
     },
     "refuting": {
       "met": "refuting condition：met",
@@ -4055,7 +4061,58 @@
       "bad_path": "这不是一个路径",
       "outside_project": "不在 Project 里，不打开",
       "binary": "不是文本文件，不显示",
-      "problem": "这个文件打不开"
-    }
+      "problem": "这个文件打不开",
+      "not_allowed": "只打开 proposals/ 里的文件和这一轮点名的文件，这个路径都不是",
+      "too_large": "超过 1 MiB，不显示"
+    },
+    "field": {
+      "claim": "Claim",
+      "grounds": "Grounds",
+      "warrant": "Warrant",
+      "backing": "Backing",
+      "qualifier": "Qualifier",
+      "rebuttal": "Rebuttal",
+      "design": "Design",
+      "needs": "Needs",
+      "yields": "Yields",
+      "scale": "Scale",
+      "yardstick": "Yardstick",
+      "criterion": "Criterion",
+      "holds": "Holds",
+      "fails": "Fails",
+      "exception": "Exception",
+      "recordOn": "on",
+      "recordDesign": "design",
+      "decided": "Decided",
+      "results": "Results",
+      "deviations": "Deviations",
+      "fingerprint": "claim + criterion",
+      "result": "Result",
+      "user": "User",
+      "status": "状态",
+      "forUser": "留给用户决定",
+      "effectSize": "效应量"
+    },
+    "record": {
+      "verifications": "Verifications",
+      "conjectures": "Conjectures",
+      "log": "日志"
+    },
+    "problemShort": {
+      "symbolic_link": "符号链接",
+      "not_regular_file": "不是文件",
+      "unreadable": "读不了",
+      "too_large": "太大",
+      "not_utf8": "非 UTF-8",
+      "not_json": "不是 JSON",
+      "unknown_version": "版本不认识",
+      "schema_invalid": "不合 schema",
+      "unchecked": "未校验",
+      "bad_format": "记录格式不对",
+      "canvas_only": "仅画布",
+      "too_many_entries": "文件太多"
+    },
+    "roundTooMany": "这个提案的轮次与记录文件多于能列出的数量，所以不知道这一轮是否存在",
+    "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。"
   }
 }

@@ -76,3 +76,21 @@ export function pointerPaths(
   }
   return new Set(texts.flatMap(pathsIn).filter((p) => p !== ""));
 }
+
+// ---- library references in a text --------------------------------------------------------------------------------- //
+
+/** A backticked `<paper key>:<card id>` in a text: the upstream key rule, a colon, a card id; never a URL or a path. */
+const LIBRARY_REF = /^[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The library references (`Gieles2021:A_setup`) in the backticks of a text. */
+export function libraryRefsIn(text: string): string[] {
+  return [...text.matchAll(/`([^`]+)`/g)]
+    .map((m) => m[1] as string)
+    .filter((token) => LIBRARY_REF.test(token));
+}
+
+/** Every library reference a round's goal and cards write in backticks (a `library` card's own id is not one: it is the card). */
+export function libraryRefs(round: ProposalRound): string[] {
+  const texts = [...stringsOf(round.goal), ...round.cards.flatMap((card) => stringsOf(card))];
+  return [...new Set(texts.flatMap(libraryRefsIn))];
+}

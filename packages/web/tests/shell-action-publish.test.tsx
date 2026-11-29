@@ -21,8 +21,8 @@ vi.mock("../src/doc/DocPane", async () => (await import("./shell-stubs")).pageSt
 
 installShellHarness();
 
-/** The keys of a published PageContext, in order: the Shell's own, the nine page fields, the workspace. */
-const CONTEXT_KEYS = ["version", "viewId", "revision", "paneId", "view", "otherPanes", "status", "plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "workspace"];
+/** The keys of a published PageContext, in order: the Shell's own, the ten page fields, the workspace. */
+const CONTEXT_KEYS = ["version", "viewId", "revision", "paneId", "view", "otherPanes", "status", "plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research", "workspace"];
 
 async function boot() {
   const copilot = copilotRoutes();

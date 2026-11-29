@@ -64,5 +64,17 @@ export const fetchRoundChecks = (
 ): Promise<ResearchRead<RoundChecksResult>> =>
   read(`/api/research/proposals/${encodeURIComponent(name)}/rounds/${round}/checks`, RoundChecksResultSchema, signal);
 
-export const fetchProjectFile = (path: string, signal?: AbortSignal): Promise<ResearchRead<ResearchFileResult>> =>
-  read(`/api/research/file?path=${encodeURIComponent(path)}`, ResearchFileResultSchema, signal);
+/**
+ * One file of the Project. Outside `proposals/` the server opens only a file that the named round's proposal or record
+ * points at (it reads that round again to check), so a pointer is opened with the proposal and round it was read from.
+ */
+export const fetchProjectFile = (
+  path: string,
+  round: { name: string; round: number } | null,
+  signal?: AbortSignal
+): Promise<ResearchRead<ResearchFileResult>> =>
+  read(
+    `/api/research/file?path=${encodeURIComponent(path)}${round ? `&proposal=${encodeURIComponent(round.name)}&round=${round.round}` : ""}`,
+    ResearchFileResultSchema,
+    signal
+  );

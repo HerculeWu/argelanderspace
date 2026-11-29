@@ -285,6 +285,25 @@ describe("what waits on the user", () => {
     ]);
   });
 
+  it("a go the record already wrote as `go → open` is listed once, as that line", () => {
+    const record = parseProgressRecord(
+      [
+        "# Progress · p · round 1",
+        "## Verifications",
+        "### V1 · not started",
+        "**Decided**",
+        "- go → open",
+        "## Conjectures",
+        "### C1 · open",
+        "## Log",
+      ].join("\n")
+    );
+    if (!record.ok) throw new Error("bad");
+    expect(waitingItems(round([V("V1", "costly"), C("C1")]) as never, record.record)).toEqual([
+      { type: "decision", group: 1, verification: "V1", text: "go → open" },
+    ]);
+  });
+
   it("a decision that only begins with Go is not the go; a Conjecture whose outcome feeds an own argument is in group 3", () => {
     const record = parseProgressRecord(
       [

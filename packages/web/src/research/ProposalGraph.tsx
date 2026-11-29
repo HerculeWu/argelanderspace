@@ -7,7 +7,6 @@ import {
   cardsByLayer,
   GOAL_ID,
   type Layer,
-  LAYERS,
   NODE_H,
   NODE_W,
   neighbours,
@@ -83,8 +82,6 @@ function BandsGraph({ round, record, selected, onSelect, dangling }: GraphProps)
     </div>
   );
 }
-
-const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
 type Flag = "costly" | "dangling" | "not-shallow";
 function flagsOf(card: ProposalCard, dangling: ReadonlySet<string>): Flag[] {
@@ -311,10 +308,6 @@ function CanvasGraph({ round, record, selected, onSelect, dangling }: GraphProps
           touched.current = false;
           setView(fitView());
         }}
-        onRelayout={() => {
-          touched.current = false;
-          setView(fitView());
-        }}
       />
       <ul className="rs-legend" aria-label={t("research.legend")}>
         <li className="rs-edge-key rs-edge-rebuttal">{t("research.edge.rebuttal")}</li>
@@ -324,4 +317,3 @@ function CanvasGraph({ round, record, selected, onSelect, dangling }: GraphProps
   );
 }
 
-export { LAYERS };

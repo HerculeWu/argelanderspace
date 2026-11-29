@@ -3,16 +3,14 @@
  * how a card stands (its status in the record), which cards a selected one touches, the pointer paths a record names and the
  * canvas layout. Pure; the page holds no copy of the files (the files are the authority).
  */
+import { looksLikePath, type PointerPiece, pointerPieces } from "@argelanderspace/contracts";
 import type {
   ConjectureProgress,
   ProgressRecord,
   ProposalCard,
   ProposalRound,
-  RoundResult,
   VerificationProgress,
 } from "@argelanderspace/contracts";
-
-export type Outcome<T> = RoundResult["proposal"] & { value?: T };
 
 /**
  * The layers, bottom to top as upstream draws them (`proposal-output.md`, "Layout"): 0 library cards; 1 the proposal's own
@@ -124,32 +122,17 @@ export function conjecturesOf(round: ProposalRound, verification: string): strin
 
 // ---- pointers ---------------------------------------------------------------------------------------- //
 
-export type Piece = { text: string } | { path: string };
+export type Piece = PointerPiece;
+/** A pointer or result line split into text and the project paths inside its backticks (contracts `pointerPieces`). */
+export const pieces = pointerPieces;
+export { looksLikePath };
 
 /**
- * A pointer or result line split into text and the project paths inside its backticks. A backticked token is a path when it
- * has a `/` or a file extension and no space, is not a library card name (`Key:card`) and not a URL; the page offers to open
- * it, and the read says what it finds (a path that does not exist yet is the usual case for a run that has not started).
+ * A text with the `<key>:<card>` references in its backticks that no longer resolve marked as such: the reference stays,
+ * followed by the marker. Only the references in `dangling` are touched; everything else is text as written.
  */
-export function pieces(text: string): Piece[] {
-  const out: Piece[] = [];
-  let rest = text;
-  for (const match of text.matchAll(/`([^`]+)`/g)) {
-    const token = match[1] as string;
-    const at = rest.indexOf(match[0]);
-    if (!looksLikePath(token)) continue;
-    if (at > 0) out.push({ text: rest.slice(0, at) });
-    out.push({ path: token });
-    rest = rest.slice(at + match[0].length);
-  }
-  if (rest) out.push({ text: rest });
-  return out;
-}
-
-export function looksLikePath(token: string): boolean {
-  if (/\s/.test(token) || /^[a-z][a-z0-9+.-]*:\/\//i.test(token)) return false;
-  if (/^[^/\s]+:[^/\s]/.test(token)) return false;
-  return token.includes("/") || /\.[A-Za-z0-9]{1,8}$/.test(token);
+export function refMarked(text: string, dangling: ReadonlySet<string>, mark: string): string {
+  return text.replace(/`([^`]+)`/g, (whole, token: string) => (dangling.has(token) ? `${whole} (⚠ ${mark})` : whole));
 }
 
 // ---- the canvas ------------------------------------------------------------------------------------------ //

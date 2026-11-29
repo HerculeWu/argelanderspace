@@ -113,7 +113,9 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
       if (
         card.cost === "costly" &&
         ["not started", "in progress", "waiting"].includes(progress.status) &&
-        !progress.decided.some((d) => d.go)
+        !progress.decided.some((d) => d.go) &&
+        // an item the record already wrote as `go → open` is that very go, listed above as it was written
+        !progress.decided.some((d) => d.open && /^go\s*→/i.test(d.text))
       )
         decisions.push({ type: "go", group: 1, verification: card.id });
     } else if (card.kind === "conjecture") {

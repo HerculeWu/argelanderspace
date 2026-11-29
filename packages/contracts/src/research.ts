@@ -486,14 +486,25 @@ export type WsProposalsChanged = z.infer<typeof WsProposalsChangedSchema>;
 // ---- Validation ------------------------------------------------------------------------------------------------------ //
 
 /**
- * The problems of `value` against a JSON Schema, one line each, as upstream's `proposal.mjs check` words its schema step
- * (the same verbatim validator the argument files use). The SCHEMA is not carried here: the server takes it from the
+ * The problems of `value` against a JSON Schema, one line each, worded exactly as upstream's `proposal.mjs`
+ * `schemaProblems` words them (`card "V1": needs.0.met must be …`, `cards.2 …` for a card without an id, `the file …`), on
+ * the same verbatim validator the argument files use. The SCHEMA is not carried here: the server takes it from the
  * bundled, hash-checked `research-proposal/schema/proposal.schema.json`, so a later pinned commit cannot drift from what
  * this validates with.
  */
 export function schemaProblemLines(schema: unknown, value: unknown): string[] {
+  const cards = (value as { cards?: unknown } | null)?.cards;
   return validate(schema, value).map((e) => {
-    const where = e.path.length === 0 ? "the file" : `/${e.path.map(String).join("/")}`;
+    const [top, index, ...rest] = e.path;
+    const item =
+      top === "cards" && typeof index === "number" && Array.isArray(cards)
+        ? (cards[index] as { id?: unknown } | undefined)
+        : undefined;
+    const where = item?.id
+      ? `card ${JSON.stringify(item.id)}${rest.length ? `: ${rest.join(".")}` : ""}`
+      : e.path.length
+        ? e.path.join(".")
+        : "the file";
     return `${where} ${e.message}${e.rule ? ` (${e.rule})` : ""}`;
   });
 }

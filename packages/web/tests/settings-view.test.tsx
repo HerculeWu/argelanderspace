@@ -55,7 +55,7 @@ describe("the entry and the skeleton", () => {
     const entries = qa('[data-ui="navigate-view"]', rail).map((el) => el.getAttribute("data-ui-key"));
     expect(entries).toEqual(["plan", "library", "doc", "research", "write", "mail", "settings"]);
     const gear = q('[data-ui="navigate-view"][data-ui-key="settings"]', rail)!;
-    // After the five views comes the spacer that pushes the gear to the foot.
+    // After the six views comes the spacer that pushes the gear to the foot.
     const children = [...rail.children];
     const at = children.findIndex((child) => child === gear || child.contains(gear));
     expect(at).toBe(children.length - 1);

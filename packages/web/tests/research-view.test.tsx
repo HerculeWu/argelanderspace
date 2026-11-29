@@ -1,24 +1,25 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/i18n";
 
-const changed: { cb: ((names: readonly string[]) => void) | null } = { cb: null };
+// the real routing table of the WebSocket (a mock that kept one listener would hide that the page subscribes twice: the
+// list and the open round each ask again when `proposals.changed` arrives)
+const fake = vi.hoisted(() => ({ bus: null as unknown as import("../src/api/ws-bus").WsBus & { emit: (type: "proposals.changed", msg: { names: string[]; at: string }) => void } }));
+vi.mock("../src/api/ws-instance", async () => {
+  const { createFakeBus } = await import("../src/api/ws-bus");
+  fake.bus = createFakeBus() as never;
+  return { bus: fake.bus };
+});
+const changed = (names: string[]) => fake.bus.emit("proposals.changed", { names, at: "2026-11-29T00:00:00Z" });
 const fetchProposals = vi.fn();
 const fetchRound = vi.fn();
-vi.mock("../src/api/ws", () => ({
-  onProposalsChanged: (cb: (names: readonly string[]) => void) => {
-    changed.cb = cb;
-    return () => {
-      changed.cb = null;
-    };
-  },
-}));
+const fetchProjectFile = vi.fn(async (..._a: unknown[]) => ({ ok: false, kind: "refused", detail: "x", status: 500 }));
 vi.mock("../src/api/research", () => ({
   fetchProposals: (...a: unknown[]) => fetchProposals(...a),
   fetchRound: (...a: unknown[]) => fetchRound(...a),
   fetchRoundChecks: async () => ({ ok: false, kind: "refused", detail: "x", status: 500 }),
-  fetchProjectFile: async () => ({ ok: false, kind: "refused", detail: "x", status: 500 }),
+  fetchProjectFile: (...a: unknown[]) => fetchProjectFile(...a),
 }));
 
 const { ResearchView } = await import("../src/research/ResearchView");
@@ -64,6 +65,7 @@ const round = (status: string) => ({
 beforeEach(() => {
   fetchProposals.mockReset();
   fetchRound.mockReset();
+  fetchProjectFile.mockClear();
 });
 afterEach(cleanup);
 
@@ -81,7 +83,7 @@ describe("ResearchView", () => {
     await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')?.textContent).toContain("result in"));
     fetchProposals.mockResolvedValue(list(1));
     fetchRound.mockResolvedValue(round("held"));
-    await act(async () => changed.cb?.(["demo"]));
+    await act(async () => changed(["demo"]));
     await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')?.textContent).toContain("held"));
   });
 
@@ -91,7 +93,7 @@ describe("ResearchView", () => {
     render(<ResearchView paneId={1} />);
     await waitFor(() => expect(fetchRound).toHaveBeenCalled());
     const calls = fetchRound.mock.calls.length;
-    await act(async () => changed.cb?.(["other"]));
+    await act(async () => changed(["other"]));
     await new Promise((r) => setTimeout(r, 50));
     expect(fetchRound.mock.calls.length).toBe(calls);
   });
@@ -105,5 +107,102 @@ describe("ResearchView", () => {
     render(<ResearchView paneId={1} />);
     await waitFor(() => expect(screen.getByText(/版本不认识/)).toBeTruthy());
     expect(document.querySelector('[data-ui="research-card"]')).toBeNull();
+  });
+
+  it("a change in the proposal's files reads BOTH the list and the open round again", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    fetchRound.mockResolvedValue(round("open"));
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(fetchRound).toHaveBeenCalled());
+    const lists = fetchProposals.mock.calls.length;
+    const rounds = fetchRound.mock.calls.length;
+    await act(async () => changed(["demo"]));
+    await waitFor(() => expect(fetchProposals.mock.calls.length).toBeGreaterThan(lists));
+    await waitFor(() => expect(fetchRound.mock.calls.length).toBeGreaterThan(rounds));
+  });
+
+  it("tells the Copilot which proposal and round are open, the selected card and what waits, and no file text", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("result in");
+    (r.data as { waiting: unknown }).waiting = [{ type: "judgement", group: 3, conjecture: "C1" }];
+    fetchRound.mockResolvedValue(r);
+    const onContext = vi.fn();
+    render(<ResearchView paneId={7} onContext={onContext} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]') as Element);
+    await waitFor(() => expect(onContext.mock.calls[onContext.mock.calls.length - 1]?.[1]?.selected).toEqual({ id: "C1", kind: "conjecture" }));
+    const last = onContext.mock.calls[onContext.mock.calls.length - 1];
+    expect(last?.[0]).toBe(7);
+    expect(last?.[1]).toEqual({
+      phase: "ready",
+      proposals: 1,
+      open: { name: "demo", round: 1, latest: 1, proposalFile: "ok", recordFile: "ok", waiting: 1, judged: { judged: 0, total: 1 } },
+      selected: { id: "C1", kind: "conjecture" },
+    });
+    expect(JSON.stringify(last?.[1])).not.toContain("a claim");
+    cleanup();
+    expect(onContext.mock.calls[onContext.mock.calls.length - 1]).toEqual([7, null]);
+  });
+
+  it("opens a pointer's file with the proposal and round it was read from", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("result in");
+    (r.data.record as unknown as { value: { conjectures: { result: string }[] } }).value.conjectures[0]!.result = "1.2 · see `analysis/out/c1.csv`";
+    fetchRound.mockResolvedValue(r);
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]') as Element);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-open-file"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-open-file"]') as Element);
+    await waitFor(() => expect(fetchProjectFile).toHaveBeenCalled());
+    expect(fetchProjectFile.mock.calls[0]?.slice(0, 2)).toEqual(["analysis/out/c1.csv", { name: "demo", round: 1 }]);
+  });
+
+  it("says which way a proposal cannot be taken in the list, not just 'unreadable'", async () => {
+    const e = entry(0);
+    (e as { standing: unknown }).standing = { state: "unknown" };
+    (e as { rounds: unknown }).rounds = [{ round: 1, proposal: "schema_invalid", record: "absent" }];
+    fetchProposals.mockResolvedValue({ ok: true, data: { ok: true, folder: { state: "ok" }, proposals: [e], truncated: false } });
+    fetchRound.mockResolvedValue(round("open"));
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-proposal"]')?.textContent).toContain("不合 schema"));
+  });
+
+  it("reports a folder with too many files as that, never as a missing round", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    fetchRound.mockResolvedValue({ ok: true, data: { ok: false, status: "too_many_entries", detail: "x" } });
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-problem"][data-ui-key="too_many_entries"]')?.textContent).toContain("条目太多"));
+    expect(screen.queryByText("这一轮读不到")).toBeNull();
+  });
+
+  it("marks a `<key>:<card>` reference in a card's text that no longer resolves, and says so in Chinese", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("open");
+    (r.data.proposal.value.cards[0] as { claim: string }).claim = "close to `Gone2020:A_setup` and `Here2021:A_setup`";
+    (r.data as { library: unknown }).library = { state: "ok", cards: { "Gone2020:A_setup": "missing_paper", "Here2021:A_setup": "found" } };
+    fetchRound.mockResolvedValue(r);
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]') as Element);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card-detail"]')?.textContent).toContain("Gone2020:A_setup"));
+    const text = document.querySelector('[data-ui="research-card-detail"]')?.textContent ?? "";
+    expect(text).toContain("⚠ 引用悬空");
+    expect(text.match(/引用悬空/g)?.length).toBe(1);
+  });
+
+  it("shows the card's field labels in Chinese where they are not terms, and the Toulmin and upstream names as they are", async () => {
+    fetchProposals.mockResolvedValue(list(0));
+    const r = round("result in");
+    (r.data.proposal.value.cards[0] as Record<string, string>).effect_size = "small";
+    fetchRound.mockResolvedValue(r);
+    render(<ResearchView paneId={1} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-ui="research-card"][data-ui-key="C1"]') as Element);
+    await waitFor(() => expect(document.querySelector('[data-ui="research-card-detail"]')).toBeTruthy());
+    const labels = [...document.querySelectorAll(".rs-field-label")].map((el) => el.textContent);
+    expect(labels).toContain("效应量");
+    expect(labels).toContain("Claim");
+    expect(labels).toContain("状态");
   });
 });

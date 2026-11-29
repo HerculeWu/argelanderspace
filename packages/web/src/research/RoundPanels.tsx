@@ -10,6 +10,7 @@ import type {
   VerificationProgress,
   WaitingItem,
 } from "@argelanderspace/contracts";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { mdWithMath } from "../lib/mdWithMath";
 import { Badge, Button } from "../ui";
@@ -17,6 +18,7 @@ import {
   conjecturesOf,
   GOAL_ID,
   pieces,
+  refMarked,
   standingOf,
   str,
   strings,
@@ -25,8 +27,10 @@ import {
 } from "./research-model";
 
 /** Markdown with math, as upstream's text may hold `$math$` (the same sanitized renderer the argument panel uses). */
-export function Md({ text }: { text: string }) {
-  return <div className="plan-md-body rs-md" dangerouslySetInnerHTML={{ __html: mdWithMath(text, { safe: true }) }} />;
+export function Md({ text, dangling }: { text: string; dangling?: ReadonlySet<string> }) {
+  const { t } = useTranslation();
+  const shown = dangling && dangling.size > 0 ? refMarked(text, dangling, t("research.library.danglingMark")) : text;
+  return <div className="plan-md-body rs-md" dangerouslySetInnerHTML={{ __html: mdWithMath(shown, { safe: true }) }} />;
 }
 
 /** A pointer or a result line: the project paths inside backticks open a file, the rest is text as written. */
@@ -82,7 +86,7 @@ export function ProblemText({ problem }: { problem: ReadProblem }) {
 
 // ---- one card -------------------------------------------------------------------------------------------- //
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="rs-field">
       <div className="rs-field-label">{label}</div>
@@ -91,10 +95,10 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-const textField = (card: ProposalCard, key: string, label: string) =>
+const textField = (card: ProposalCard, key: string, label: string, dangling?: ReadonlySet<string>) =>
   str(card[key]).trim() ? (
     <Field key={key} label={label}>
-      <Md text={str(card[key])} />
+      <Md text={str(card[key])} dangling={dangling} />
     </Field>
   ) : null;
 
@@ -132,6 +136,8 @@ export function CardDetail({
   if (!card) return <p className="rs-muted">{t("research.noSuchCard", { id })}</p>;
   const standing = standingOf(card, record);
   const tags = strings(card.tags);
+  // `<key>:<card>` references written in the texts that no longer resolve (only when the library could be read at all)
+  const dangling = new Set(library.state === "ok" ? Object.entries(library.cards).filter(([, v]) => v !== "found").map(([k]) => k) : []);
   return (
     <div className="rs-card" data-ui="research-card-detail" data-ui-key={id}>
       <CardHead id={card.id} kind={card.kind} title={str(card.title)} status={standing.kind === "none" ? null : standing.progress.status} costly={card.cost === "costly"} />
@@ -145,10 +151,10 @@ export function CardDetail({
           {typeof card.from_round === "number" && <span className="tag">{t("research.fromRound", { n: card.from_round })}</span>}
         </div>
       )}
-      {card.kind === "library" && <LibraryBody card={card} resolution={library.state === "ok" ? (library.cards[card.id] ?? null) : null} state={library.state} />}
-      {["motivation", "discussion", "benchmark", "result"].includes(card.kind) && <ArgumentBody card={card} />}
-      {card.kind === "verification" && <VerificationBody round={round} card={card} record={record} onSelect={onSelect} />}
-      {card.kind === "conjecture" && <ConjectureBody round={round} card={card} record={record} onSelect={onSelect} />}
+      {card.kind === "library" && <LibraryBody card={card} resolution={library.state === "ok" ? (library.cards[card.id] ?? null) : null} library={library} />}
+      {["motivation", "discussion", "benchmark", "result"].includes(card.kind) && <ArgumentBody card={card} dangling={dangling} />}
+      {card.kind === "verification" && <VerificationBody round={round} card={card} record={record} onSelect={onSelect} dangling={dangling} />}
+      {card.kind === "conjecture" && <ConjectureBody round={round} card={card} record={record} onSelect={onSelect} dangling={dangling} />}
       {card.kind === "outlook" && (
         <>
           {textField(card, "text", t("research.fields.text"))}
@@ -181,7 +187,7 @@ function CardHead({ id, kind, title, status, costly }: { id: string; kind: strin
   );
 }
 
-function LibraryBody({ card, resolution, state }: { card: ProposalCard; resolution: "found" | "missing_card" | "missing_paper" | null; state: LibraryResolution["state"] }) {
+function LibraryBody({ card, resolution, library }: { card: ProposalCard; resolution: "found" | "missing_card" | "missing_paper" | null; library: LibraryResolution }) {
   const { t } = useTranslation();
   return (
     <>
@@ -198,68 +204,72 @@ function LibraryBody({ card, resolution, state }: { card: ProposalCard; resoluti
             {t(`research.library.${resolution}`)}
           </span>
         ) : (
-          <span className="rs-muted">{t(`research.library.unresolved_${state}`, { defaultValue: t("research.library.unresolved_ok") })}</span>
+          <span className="rs-muted">
+            {library.state === "problem" && library.problem
+              ? t("research.library.unresolved_problem_kind", { kind: t(`research.problemShort.${library.problem.kind}`) })
+              : t(`research.library.unresolved_${library.state}`, { defaultValue: t("research.library.unresolved_ok") })}
+          </span>
         )}
       </Field>
     </>
   );
 }
 
-function ArgumentBody({ card }: { card: ProposalCard }) {
+function ArgumentBody({ card, dangling }: { card: ProposalCard; dangling: ReadonlySet<string> }) {
   const { t } = useTranslation();
   const grounds = Array.isArray(card.grounds) ? (card.grounds as { text?: unknown; source?: unknown }[]) : [];
   return (
     <>
-      {textField(card, "claim", "Claim")}
+      {textField(card, "claim", t("research.field.claim"), dangling)}
       {grounds.length > 0 && (
-        <Field label="Grounds">
+        <Field label={t("research.field.grounds")}>
           <ul className="rs-list">
             {grounds.map((g) => (
               <li key={`${str(g.text)}|${str(g.source)}`}>
-                <Md text={str(g.text)} />
+                <Md text={str(g.text)} dangling={dangling} />
                 {str(g.source) && <span className="rs-source mono">{str(g.source)}</span>}
               </li>
             ))}
           </ul>
         </Field>
       )}
-      {textField(card, "warrant", "Warrant")}
+      {textField(card, "warrant", t("research.field.warrant"), dangling)}
       {card.warrant_implicit === true && <p className="rs-muted">{t("research.warrantImplicit")}</p>}
-      {textField(card, "backing", "Backing")}
-      {textField(card, "qualifier", "Qualifier")}
-      {textField(card, "rebuttal", "Rebuttal")}
+      {textField(card, "backing", t("research.field.backing"), dangling)}
+      {textField(card, "qualifier", t("research.field.qualifier"), dangling)}
+      {textField(card, "rebuttal", t("research.field.rebuttal"), dangling)}
     </>
   );
 }
 
-function VerificationBody({ round, card, record, onSelect }: { round: ProposalRound; card: ProposalCard; record: ProgressRecord | null; onSelect: (id: string) => void }) {
+function VerificationBody({ round, card, record, onSelect, dangling }: { round: ProposalRound; card: ProposalCard; record: ProgressRecord | null; onSelect: (id: string) => void; dangling: ReadonlySet<string> }) {
   const { t } = useTranslation();
   const needs = Array.isArray(card.needs) ? (card.needs as { met?: unknown; text?: unknown }[]) : [];
   const feeds = conjecturesOf(round, card.id);
   return (
     <>
-      {textField(card, "design", "Design")}
+      {textField(card, "design", t("research.field.design"), dangling)}
       {needs.length > 0 && (
-        <Field label="Needs">
+        <Field label={t("research.field.needs")}>
           <ul className="rs-list">
             {needs.map((n) => (
               <li key={str(n.text)} className={n.met === true ? "rs-met" : "rs-unmet"}>
-                <span aria-hidden="true">{n.met === true ? "✓" : "✗"}</span> <span className="rs-visually-hidden">{n.met === true ? t("research.needMet") : t("research.needUnmet")} </span>
-                <Md text={str(n.text)} />
+                <span aria-hidden="true">{n.met === true ? "✓" : "✗"}</span> <span className="visually-hidden">{n.met === true ? t("research.needMet") : t("research.needUnmet")} </span>
+                <Md text={str(n.text)} dangling={dangling} />
               </li>
             ))}
           </ul>
         </Field>
       )}
-      {textField(card, "yields", "Yields")}
-      {textField(card, "scale", "Scale")}
-      {textField(card, "yardstick", "Yardstick")}
+      {textField(card, "yields", t("research.field.yields"), dangling)}
+      {textField(card, "scale", t("research.field.scale"), dangling)}
+      {textField(card, "yardstick", t("research.field.yardstick"), dangling)}
       {strings(card.for_user).length > 0 && (
-        <Field label="For the user to decide">
+        <Field label={t("research.field.forUser")}>
           <ul className="rs-list">
             {strings(card.for_user).map((item) => (
               <li key={item}>
-                <Md text={item} />
+                <Md text={item} dangling={dangling} />
               </li>
             ))}
           </ul>
@@ -286,25 +296,25 @@ function VerificationBody({ round, card, record, onSelect }: { round: ProposalRo
   );
 }
 
-function ConjectureBody({ round, card, record, onSelect }: { round: ProposalRound; card: ProposalCard; record: ProgressRecord | null; onSelect: (id: string) => void }) {
+function ConjectureBody({ round, card, onSelect, record, dangling }: { round: ProposalRound; card: ProposalCard; record: ProgressRecord | null; onSelect: (id: string) => void; dangling: ReadonlySet<string> }) {
   const { t } = useTranslation();
   const hangs = verificationsOf(round, card.id);
   return (
     <>
-      {textField(card, "claim", "Claim")}
-      {textField(card, "warrant", "Warrant")}
-      {textField(card, "qualifier", "Qualifier")}
+      {textField(card, "claim", t("research.field.claim"), dangling)}
+      {textField(card, "warrant", t("research.field.warrant"), dangling)}
+      {textField(card, "qualifier", t("research.field.qualifier"), dangling)}
       {str(card.criterion).trim() && (
-        <Field label="Criterion">
+        <Field label={t("research.field.criterion")}>
           <div className="rs-criterion">
-            <Md text={str(card.criterion)} />
+            <Md text={str(card.criterion)} dangling={dangling} />
           </div>
         </Field>
       )}
-      {textField(card, "effect_size", "Effect size")}
-      {textField(card, "holds", "Holds")}
-      {textField(card, "fails", "Fails")}
-      {textField(card, "exception", "Exception")}
+      {textField(card, "effect_size", t("research.field.effectSize"), dangling)}
+      {textField(card, "holds", t("research.field.holds"), dangling)}
+      {textField(card, "fails", t("research.field.fails"), dangling)}
+      {textField(card, "exception", t("research.field.exception"), dangling)}
       {hangs.length > 0 && (
         <Field label={t("research.fields.hangsOn")}>
           <ul className="rs-links">
@@ -333,22 +343,22 @@ export function VerificationProgressBlock({ progress, onOpen }: { progress: Veri
   return (
     <section className="rs-progress" aria-label={t("research.progressOf", { id: progress.id })}>
       <h4 className="rs-progress-title">{t("research.progress")}</h4>
-      <Field label="Status">
+      <Field label={t("research.field.status")}>
         <StatusBadge status={progress.status} />
       </Field>
       {progress.on && (
-        <Field label="on">
+        <Field label={t("research.field.recordOn")}>
           <PointerText text={progress.on} onOpen={onOpen} />
         </Field>
       )}
       {progress.design && (
-        <Field label="design">
+        <Field label={t("research.field.recordDesign")}>
           <span className="mono">{progress.design}</span>
         </Field>
       )}
-      <ListField label="Decided" items={progress.decided.map((d) => d.text)} open={progress.decided.map((d) => d.open)} onOpen={onOpen} />
-      <ListField label="Results" items={progress.results} onOpen={onOpen} />
-      <ListField label="Deviations" items={progress.deviations} onOpen={onOpen} />
+      <ListField label={t("research.field.decided")} items={progress.decided.map((d) => d.text)} open={progress.decided.map((d) => d.open)} onOpen={onOpen} />
+      <ListField label={t("research.field.results")} items={progress.results} onOpen={onOpen} />
+      <ListField label={t("research.field.deviations")} items={progress.deviations} onOpen={onOpen} />
     </section>
   );
 }
@@ -359,7 +369,7 @@ function ListField({ label, items, open, onOpen }: { label: string; items: strin
     <Field label={label}>
       <ul className="rs-list">
         {items.map((item, i) => (
-          <li key={i} className={open?.[i] ? "rs-open-item" : ""}>
+          <li key={`${i}:${item}`} className={open?.[i] ? "rs-open-item" : ""}>
             <PointerText text={item} onOpen={onOpen} />
           </li>
         ))}
@@ -373,26 +383,26 @@ export function ConjectureProgressBlock({ progress, onOpen }: { progress: Conjec
   return (
     <section className="rs-progress" aria-label={t("research.progressOf", { id: progress.id })}>
       <h4 className="rs-progress-title">{t("research.progress")}</h4>
-      <Field label="Status">
+      <Field label={t("research.field.status")}>
         <StatusBadge status={progress.status} />
       </Field>
       {progress.fromRound && (
-        <Field label={`from round ${progress.fromRound.round}`}>
+        <Field label={t("research.fromRound", { n: progress.fromRound.round })}>
           <span>{progress.fromRound.text}</span>
         </Field>
       )}
       {progress.fingerprint && (
-        <Field label="claim + criterion">
+        <Field label={t("research.field.fingerprint")}>
           <span className="mono">{progress.fingerprint}</span>
         </Field>
       )}
       {progress.result && (
-        <Field label="Result">
+        <Field label={t("research.field.result")}>
           <PointerText text={progress.result} onOpen={onOpen} />
         </Field>
       )}
       {progress.user && (
-        <Field label="User">
+        <Field label={t("research.field.user")}>
           <span>{progress.user}</span>
         </Field>
       )}
@@ -426,6 +436,7 @@ export function WaitingList({ items, onSelect }: { items: WaitingItem[]; onSelec
                     <button type="button" className="rs-waiting-item" onClick={() => onSelect(target)} data-ui="research-waiting-item" data-ui-key={`${item.type}:${target}`}>
                       <span className="rs-waiting-kind">{t(`research.waiting.kind.${item.type}`)}</span>
                       <span className="mono rs-waiting-id">{target}</span>
+                      {item.type === "decision" && item.source && item.source !== "record" && <span className="rs-waiting-source">{t(`research.waiting.source.${item.source}`)}</span>}
                       {item.type === "decision" && <span className="rs-waiting-text">{item.text}</span>}
                       {item.type === "go" && <span className="rs-waiting-text">{t("research.waiting.goText")}</span>}
                     </button>
@@ -495,7 +506,7 @@ export function RecordPanel({ record, onOpen, onSelect }: { record: ProgressReco
     <div className="rs-record" data-ui="research-record">
       <p className="rs-record-title mono">{record.title}</p>
       {record.handedOver && <p className="rs-handed">{t("research.handedOver")}</p>}
-      <h4 className="rs-record-section">Verifications</h4>
+      <h4 className="rs-record-section">{t("research.record.verifications")}</h4>
       {record.verifications.map((v) => (
         <div key={v.id} className="rs-record-row">
           <button type="button" className="rs-link mono" onClick={() => onSelect(v.id)}>
@@ -509,7 +520,7 @@ export function RecordPanel({ record, onOpen, onSelect }: { record: ProgressReco
           )}
         </div>
       ))}
-      <h4 className="rs-record-section">Conjectures</h4>
+      <h4 className="rs-record-section">{t("research.record.conjectures")}</h4>
       {record.conjectures.map((c) => (
         <div key={c.id} className="rs-record-row">
           <button type="button" className="rs-link mono" onClick={() => onSelect(c.id)}>
@@ -519,10 +530,10 @@ export function RecordPanel({ record, onOpen, onSelect }: { record: ProgressReco
           {c.refuting && <span className="rs-muted">{c.refuting === "met" ? t("research.refuting.met") : c.refuting === "not met" ? t("research.refuting.not_met") : t("research.refuting.cannot_be_read")}</span>}
         </div>
       ))}
-      <h4 className="rs-record-section">Log</h4>
+      <h4 className="rs-record-section">{t("research.record.log")}</h4>
       <ul className="rs-log mono">
-        {record.log.map((line) => (
-          <li key={line}>{line.replace(/^- /, "")}</li>
+        {record.log.map((line, i) => (
+          <li key={`${i}:${line}`}>{line.replace(/^- /, "")}</li>
         ))}
       </ul>
     </div>
