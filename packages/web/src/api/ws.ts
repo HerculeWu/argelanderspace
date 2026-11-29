@@ -86,6 +86,18 @@ export function onLegacyArgumentGraphChanged(cb: (workId: string | null) => void
 }
 
 /**
+ * A file of the argument library beside the paper folders changed (`library.json`, `links.json`, `shorts/`, `writing/`;
+ * the server's own write, a research skill or a hand edit). A paper folder's own files are `onArgumentChanged`. `onResync`
+ * fires on every (re)connect, when a change may have been missed.
+ */
+export function onArgumentLibraryChanged(cb: (parts: readonly string[]) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("argument-library.changed", (msg) => cb(msg.parts)), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
  * A file under the Project's `proposals/` changed (an external agent wrote a round, a progress record or `table.md`); the
  * message names the proposal folders. `onResync` fires on every (re)connect, when a change may have been missed.
  */

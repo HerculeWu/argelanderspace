@@ -103,6 +103,18 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - **WS**：`argument-library.changed {parts: ("library"|"links"|"shorts"|"writing")[], at}`。服务器自己的清单写入、重建立即广播（`parts` 单项），磁盘监视看到变化再广播一次（含外部 agent 或手改；页面的重读是幂等的）。web 的 `ws-bus.ts` 表与 `ws-bus.test.ts` 的穷尽表已登记。
 - **HTTP**（供票 09 的页面）：`GET /api/argument-library`（= `read` 的答案，`no-store`，不写、不重建）、`GET /api/argument-library/references?id=<键或键:卡片>`（`id` 不合格式 400）。写操作经 `POST /api/operations/run`（CLI 用）与 Copilot 工具，页面自己的写路由属于票 09。
 
+## 页面：Library 页的论证库模式（票 09，2026-11-29）
+
+入口是 Library 页左栏的「论证库」按钮，深链接 `#argument-library`（概览）与 `#argument-library/<成员键>`（展开一篇）；进入时 push 一条历史记录，在模式内换文献只 replace，Back 直接离开模式。与探索、单篇论证图一次只开一个（`lib/argument-library-route.ts`，由 Shell 的 `onNav`、启动与 `switchView` 接入）。web：`argument-library/`（`ArgumentLibraryMode`、`CardPanel`、`MemberDialogs`、纯函数 `model.ts`、读取 `useArgumentLibrary`）。
+
+- **先文献概览、全景作切换**（原型第 7 项）：概览每篇文献一个节点，边写两篇之间的连接数；点一篇展开它的卡片与连到它的别篇的卡片（别篇的卡片标出所属文献）；「全景」是全部卡片。常量 `DEFAULT_LIBRARY_VIEW` 管默认。跨文献连接粗线加专用色，文献内的边仍按角色着色；被 Audit Note 点名的卡/文献有 `!` 角标；左栏列出全部 Audit Note（跨文献/文献内），点其中的卡跳到全景。
+- **如实显示**：`links.json` 读不了/不合格式只报类别，不当空库；`library.json` 过期（点名哪些成员、连接变了）、`unknown`（读不了的输入数，或版本不认识）、不存在、读不了各有自己的提示，且过期/未知时明说看到的可能不是最新；`shorts/`、`writing/` 读不了的文件夹说「读不了」而不是「没有文件」；`library.json` 里缺 id/键的条目计数告知；成员的「没进来」五种原因与 `not_rebuilt`、`no_library`（不知道）、Work 的 `none`/`unreadable` 分别写明。刷新失败时保留上一次读到的内容并说明。
+- **写入走页面自己的路由**（操作路由要 CLI 的运行令牌，浏览器没有）：`server/src/argument-library-page-routes.ts`——`GET /api/argument-library/graph`（`library.json` 的卡片与边，类别化，不重建）、`GET .../removal?key&fingerprint`（移出对话框的数目）、`POST .../members`、`DELETE .../members/:key`、`PUT .../links`、`PUT .../notes`、`POST .../rebuild`、`GET .../file?name=shorts|writing/…`（只读文本，不跟随链接、不开管道、1 MB 上限）。写入都是 `argument_library` 操作用的同一批函数、同一把锁，且带刚读到的 `links.json` 指纹，不符 `409 conflict` 零写入。页面本身只用 add、remove、rebuild；`links`/`notes` 两个路由已有但页面没有编辑入口（票据范围只要求查看）。
+- **移出成员**：页面自己的确认对话框，打开时读 `removal`，写明连接数、Audit Note 数与引用计数（措辞复用 Copilot 确认卡的 `copilot.confirmation.libraryMember*`）；点确认时把所示数目的 `digest` 随 DELETE 送上，服务端重新计数，不符返回 `409 expired`、什么都不移除，对话框更新数目并保留「之前显示的是…」，由用户按新数目再决定。读不了的数目是「至少 N」或「不知道」。
+- **Copilot 页面上下文**：`PageContext.argumentLibrary`（模式、成员数、`links.json`/`library.json` 的状态、被排除成员数、Audit Note 数、打开的成员与选中的卡片 id；长 id 截断并标记；无卡片文字），模式开着时取代 Library 页的上下文，`phase: ready` 才算完整。系统提示的 Library 一句加了这个字段与 `argument_library` 工具的指引。
+- **不画的**：启动 `build-argument-library` 的按钮（票 11 的公共入口，未落地前不画假按钮；`ArgumentLibraryMode` 头部留了位置与注释）；连接与 Audit Note 的页面编辑（路由已有，入口未做，待用户裁决）；`card`/`uses` 两个文本操作的页面入口（页面直接用 `library.json` 的边给出上一层与下一层）。
+- 研究页提案里的论证库卡片引用若解析得到，显示「在论证库中打开」，经 `openArgumentLibrary(key, card)` 跳到论证库里的原卡；解析不出的仍只显示文字。
+
 ## 文件
 
 contracts：`argument-library-ops.ts`（链接清单与操作的参数、答案、WS）、`argument-library-catalog.ts`、`copilot.ts`（卡与记录）、`plan-ops.ts`（操作记录的 `library_member` 对象）。core：`argument-library/{link-list,references,library-state}.ts`。server：`argument-library-operations.ts`（读、写、重建、查询、引用计数的服务）、`argument-library-catalog-handlers.ts`（目录处理器与确认序列）、`copilot-argument-library-tool.ts`、`copilot-confirmations/argument-library-remove.ts`、`app.ts`（HTTP、运行时）、`local-operations.ts`（CLI 本进程）、`watch.ts`、`server.ts`。web：`copilot/confirmations/argument-library-remove.tsx`、`api/ws-bus.ts`、locales。测试与端到端：见各包 `argument-library-*` 测试与 `packages/app/scripts/cli-e2e-lib.mjs` 的 `argument_library` 一节。

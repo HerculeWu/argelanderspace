@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ArgumentViewAction, type DiscoveryPage, type DiscoverySavedViewAction, type DiscoveryViewAction, isArgumentViewAction, isDiscoveryViewAction, type LibraryDetailTab, type LibraryPage, type LibraryViewAction, libraryRefMatches } from "@argelanderspace/contracts";
+import { type ArgumentLibraryPage, type ArgumentViewAction, type DiscoveryPage, type DiscoverySavedViewAction, type DiscoveryViewAction, isArgumentViewAction, isDiscoveryViewAction, type LibraryDetailTab, type LibraryPage, type LibraryViewAction, libraryRefMatches } from "@argelanderspace/contracts";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../lib/icons";
 import { ActionButton, Button } from "../ui";
@@ -20,6 +20,8 @@ import { type ExploreControl, ExploreMode } from "./ExploreMode";
 import { exploreReport, useExploreStack } from "./explore-state";
 import { exploreBus } from "../lib/explore-route";
 import { argumentBus, clearArgumentUrl, pushArgumentUrl } from "../lib/argument-route";
+import { argumentLibraryBus, clearArgumentLibraryUrl, pushArgumentLibraryUrl } from "../lib/argument-library-route";
+import { ArgumentLibraryMode, type ArgumentLibraryControl } from "../argument-library/ArgumentLibraryMode";
 import { useResetOnChange } from "../lib/use-reset-on-change";
 import { ArgumentGraphMode, type ArgumentModeControl } from "../argument/ArgumentGraphMode";
 import type { ArgumentPage } from "../argument/page";
@@ -81,6 +83,7 @@ export function LibraryView({
   onContext,
   onDiscovery,
   onArgument,
+  onArgumentLibrary,
   onController,
 }: {
   paneId?: number;
@@ -89,6 +92,8 @@ export function LibraryView({
   onDiscovery?: (paneId: number, page: DiscoveryPage | null) => void;
   /** The argument graph page while this tab shows one (null otherwise). */
   onArgument?: (paneId: number, page: ArgumentPage | null) => void;
+  /** The argument library mode's page while this tab shows it (null otherwise). */
+  onArgumentLibrary?: (paneId: number, page: ArgumentLibraryPage | null) => void;
   onController?: (paneId: number, controller: LibraryViewController | null) => void;
 } = {}) {
   const ws = useWorkspace();
@@ -138,6 +143,7 @@ export function LibraryView({
       onContext={onContext}
       onDiscovery={onDiscovery}
       onArgument={onArgument}
+      onArgumentLibrary={onArgumentLibrary}
       onController={onController}
       onDocDeleted={ws.docDeleted}
       onBeforeDocDelete={(docId) => docId !== ws.currentDoc || askWorkspaceLeave()}
@@ -157,6 +163,7 @@ function LibraryBody({
   onContext,
   onDiscovery,
   onArgument,
+  onArgumentLibrary,
   onController,
   onDocDeleted,
   onBeforeDocDelete,
@@ -173,6 +180,7 @@ function LibraryBody({
   onContext?: (paneId: number, page: LibraryPage | null) => void;
   onDiscovery?: (paneId: number, page: DiscoveryPage | null) => void;
   onArgument?: (paneId: number, page: ArgumentPage | null) => void;
+  onArgumentLibrary?: (paneId: number, page: ArgumentLibraryPage | null) => void;
   onController?: (paneId: number, controller: LibraryViewController | null) => void;
   /** Stage 8 §8: forwarded to RefDetail — the workspace three-state transition
    *  after a document is physically deleted. */
@@ -277,6 +285,48 @@ function LibraryBody({
   }, [paneId, onArgument, argumentWorkId]);
   const onArgumentPage = useCallback((page: ArgumentPage | null) => { if (paneId !== undefined) onArgument?.(paneId, page); }, [paneId, onArgument]);
 
+  // ---- Argument library mode (sci-skills-alignment ticket 09): `#argument-library[/<paper key>]`, one mode at a time ---- //
+  const [libraryMode, setLibraryMode] = useState<{ key: string | null; card?: string } | null>(null);
+  const libraryModeOpenRef = useRef(false);
+  libraryModeOpenRef.current = libraryMode !== null;
+  const openLibraryMode = useCallback(
+    (key: string | null, opts: { push: boolean; card?: string }) => {
+      if (exploreRef.current.active) exploreRef.current.yieldExplore();
+      // the argument graph of a Work gives way to the library (the Shell asked about its draft when the request came from the browser)
+      setArgumentWorkId(null);
+      setLibraryMode({ key, ...(opts.card === undefined ? {} : { card: opts.card }) });
+      if (opts.push) pushArgumentLibraryUrl(key);
+    },
+    []
+  );
+  const exitLibraryMode = useCallback(() => setLibraryMode(null), []);
+  const leaveLibraryMode = useCallback(() => {
+    setLibraryMode(null);
+    clearArgumentLibraryUrl();
+  }, []);
+  useEffect(
+    () =>
+      argumentLibraryBus.register({
+        paneId,
+        isOpen: () => libraryModeOpenRef.current,
+        open: openLibraryMode,
+        exit: exitLibraryMode,
+      }),
+    [openLibraryMode, exitLibraryMode, paneId]
+  );
+  // an exploration, or a Work's graph, that starts takes over the page
+  useEffect(() => {
+    if (explore.active) setLibraryMode(null);
+  }, [explore.active]);
+  useEffect(() => {
+    if (argumentWorkId !== null) setLibraryMode(null);
+  }, [argumentWorkId]);
+  const libraryControl = useRef<ArgumentLibraryControl | null>(null);
+  const registerLibraryControl = useCallback((control: ArgumentLibraryControl | null) => {
+    libraryControl.current = control;
+  }, []);
+  const onLibraryModePage = useCallback((page: ArgumentLibraryPage | null) => { if (paneId !== undefined) onArgumentLibrary?.(paneId, page); }, [paneId, onArgumentLibrary]);
+
   // color labels: session-local overlay (right-click menu) on top of the
   // persisted `label` field; unset refs keep the star→amber seeding
   const [labels, setLabels] = useState<Record<string, string | null>>({});
@@ -373,8 +423,9 @@ function LibraryBody({
   useEffect(
     () => () => {
       if (paneId !== undefined) onArgument?.(paneId, null);
+      if (paneId !== undefined) onArgumentLibrary?.(paneId, null);
     },
-    [paneId, onArgument]
+    [paneId, onArgument, onArgumentLibrary]
   );
   const latest = useRef({ refs, graph, live, exploring: explore.active, argumentOpen: argumentWorkId !== null, explore, onRefetch });
   latest.current = { refs, graph, live, exploring: explore.active, argumentOpen: argumentWorkId !== null, explore, onRefetch };
@@ -555,6 +606,21 @@ function LibraryBody({
     );
   }
 
+  if (libraryMode !== null && !explore.active) {
+    return (
+      <ArgumentLibraryMode
+        key="argument-library"
+        initialKey={libraryMode.key}
+        initialCard={libraryMode.card ?? null}
+        works={refs}
+        onExit={leaveLibraryMode}
+        onOpenWorkGraph={(workId) => openArgument(workId, { push: true })}
+        onPage={onLibraryModePage}
+        onControl={registerLibraryControl}
+      />
+    );
+  }
+
   if (explore.active) {
     return (
       <>
@@ -658,6 +724,21 @@ function LibraryBody({
                 )}
               </div>
             )}
+          </div>
+          <div className="lib-import lib-import-library" data-ui="argument-library-entry">
+            <ActionButton
+              mode="text"
+              unstyled
+              label={t("argumentLibrary.entry")}
+              tooltip={t("argumentLibrary.entryTooltip")}
+              className="btn"
+              data-ui="open-argument-library"
+              style={{ width: "100%", justifyContent: "center" }}
+              onClick={() => openLibraryMode(null, { push: true })}
+            >
+              <Icon name="workflow" cls="ico-sm" />
+              {t("argumentLibrary.entry")}
+            </ActionButton>
           </div>
           <div className="lib-side-head">
             <span className="lib-side-title">{t("library.side.title")}</span>

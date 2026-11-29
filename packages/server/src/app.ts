@@ -142,6 +142,7 @@ import {
   countReferences,
   readArgumentLibrary,
 } from "./argument-library-operations.js";
+import { mountArgumentLibraryPageRoutes } from "./argument-library-page-routes.js";
 import {
   argumentImpact,
   clearArgumentForPage,
@@ -2094,6 +2095,9 @@ export function createApp(deps: AppDeps): Hono {
     const counted = countReferences(argumentLibraryOps, id);
     return c.json(counted, counted.ok ? 200 : 400);
   });
+
+  // The Library page's argument-library mode (ticket 09): the cards of library.json and the page's own writes.
+  mountArgumentLibraryPageRoutes(app, argumentLibraryOps);
 
   // ---- /api/research/... (proposals and their progress records, read-only; sci-skills-alignment ticket 12) ------- //
   mountResearchRoutes(app, {

@@ -4,7 +4,7 @@ import {
   ArgumentViewActionSchema,
   CitationImpactSchema,
 } from "./argument-copilot.js";
-import { ReferenceCountSchema } from "./argument-library-ops.js";
+import { ArgumentLibraryPageSchema, ReferenceCountSchema } from "./argument-library-ops.js";
 import {
   type ArgumentContextSummary,
   ArgumentContextSummarySchema,
@@ -133,6 +133,8 @@ const pageContext = (reader: typeof ReaderPageSchema | typeof ReaderObservationP
       discovery: DiscoveryPageSchema.nullable().optional(),
       /** The Library tab's argument graph view while it is open (argument graph ticket 04); replaces `library` then. */
       argument: ArgumentPageRecordSchema.nullable().optional(),
+      /** The Library tab's argument library mode while it is open (sci-skills-alignment ticket 09); replaces `library` then. */
+      argumentLibrary: ArgumentLibraryPageSchema.nullable().optional(),
       /** The LaTeX Reader of the active pane (copilot ticket 18); optional so older views and headless callers stay valid. */
       reader: reader.nullable().optional(),
       /** The PDF Reader of the active pane (copilot ticket 20); identity, position and control state, not the pages. */
@@ -155,6 +157,8 @@ const pageContext = (reader: typeof ReaderPageSchema | typeof ReaderObservationP
         (value.view === "plan" && value.plan !== null) ||
         (value.view === "library" && value.library?.source === "live") ||
         (value.view === "library" && !!value.discovery?.graph) ||
+        // An argument library page is complete once its read really answered (ready).
+        (value.view === "library" && value.argumentLibrary?.phase === "ready") ||
         // An argument graph page is complete once its graph really loaded (ready; or empty or legacy: no file yet is an answer).
         (value.view === "library" &&
           (value.argument?.phase === "ready" ||
@@ -962,6 +966,8 @@ export const CopilotContextReferenceSchema = z
         mail: MailContextSummarySchema.optional(),
         /** What the Research page carried (sci-skills-alignment ticket 12): the open round, the selection, the waiting count. */
         research: ResearchPageSchema.optional(),
+        /** What the argument library mode carried (sci-skills-alignment ticket 09): the mode, the open member and card, counts. */
+        argumentLibrary: ArgumentLibraryPageSchema.optional(),
         /** What of the Reader reading / PDF material this message delivered (copilot ticket 24). */
         coverage: ContextCoverageSchema.optional(),
         objects: z.array(

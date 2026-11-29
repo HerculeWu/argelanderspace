@@ -812,7 +812,7 @@ test("a reading larger than the model's window is sent in parts as a message, wi
   if (!model) throw new Error("fixture model");
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   // 56 000 held through the first two rounds of ticket 12; the third round's +645 B of footprint (x 4/7 = +369) left it no room for one whole part: 56000 -> 56369
-  model.contextWindow = 56_388; // + 19: ticket 06 merged (see the first window in this file)
+  model.contextWindow = 56_487; // + 99: ticket 09 (footprint 91269 B, +174 B over 91095, x 4/7); 56_388 before it (+19: ticket 06 merged)
   model.maxTokens = 1024;
   try {
     const context = page(readerPage());

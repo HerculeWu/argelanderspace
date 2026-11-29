@@ -412,3 +412,142 @@ export const WsArgumentLibraryChangedSchema = z.object({
   at: z.string(),
 });
 export type WsArgumentLibraryChanged = z.infer<typeof WsArgumentLibraryChangedSchema>;
+
+// ---- the Library page's own HTTP shapes (ticket 09) ---------------------------------------------------- //
+
+/** A card of `library.json` as the page draws it (ids are `<key>:<card id>`); fields of the wrong type are left out, not coerced. */
+export const LibraryGraphCardSchema = z.object({
+  id: z.string(),
+  paper: z.string(),
+  kind: z.string(),
+  title: z.string(),
+  claim: z.string(),
+  grounds: z.array(z.object({ text: z.string(), source: z.string().optional() }).strict()),
+  warrant: z.string(),
+  backing: z.string(),
+  qualifier: z.string(),
+  rebuttal: z.string(),
+  rank: z.string().optional(),
+  sentence: z.string().optional(),
+  references: z.array(z.string()),
+  /** The Audit Notes that name this card (the paper's own, then the link list's, then a cycle note), as `library.json` has them. */
+  audit: z.array(z.string()),
+});
+export type LibraryGraphCard = z.infer<typeof LibraryGraphCardSchema>;
+
+export const ArgumentLibraryGraphResultSchema = z.discriminatedUnion("state", [
+  z.object({ ok: z.literal(true), status: z.literal("ok"), state: z.literal("absent") }).strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      state: z.literal("unreadable"),
+      reason: z.enum(["unreadable", "not_json", "shape"]),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      state: z.literal("ok"),
+      fingerprint: z.string(),
+      /** `library.json`'s `version`, `null` when it is absent or not a number. */
+      version: z.number().nullable(),
+      papers: z.array(
+        z
+          .object({
+            key: z.string(),
+            label: z.string(),
+            year: z.number().int().nullable(),
+            title: z.string().nullable(),
+          })
+          .strict()
+      ),
+      cards: z.array(LibraryGraphCardSchema),
+      edges: z.array(
+        z
+          .object({ from: z.string(), to: z.string(), role: z.string(), cross: z.boolean() })
+          .strict()
+      ),
+      /** Entries of `library.json` that lacked what the page needs (an id, a key) and were not shown. */
+      skipped: z.number().int().nonnegative(),
+    })
+    .strict(),
+]);
+export type ArgumentLibraryGraphResult = z.infer<typeof ArgumentLibraryGraphResultSchema>;
+
+const FingerprintOrNull = z.string().nullable();
+export const ArgumentLibraryAddRequestSchema = z
+  .object({
+    workId: z.string().min(1),
+    label: z.string().min(1).max(200).optional(),
+    year: z.number().int().min(0).max(3000).optional(),
+    expectedFingerprint: FingerprintOrNull,
+  })
+  .strict();
+export const ArgumentLibraryRemoveRequestSchema = z
+  .object({
+    expectedFingerprint: z.string(),
+    /** The digest of the numbers the page's dialog showed (the removal impact's digest). */
+    digest: z.string().min(1),
+    workUnreadable: z.boolean(),
+  })
+  .strict();
+export const ArgumentLibraryLinksRequestSchema = z
+  .object({ links: z.array(LinkSchema).max(5000), expectedFingerprint: FingerprintOrNull })
+  .strict();
+export const ArgumentLibraryNotesRequestSchema = z
+  .object({ notes: z.array(NoteSchema).max(5000), expectedFingerprint: FingerprintOrNull })
+  .strict();
+
+/** What `GET /api/argument-library/removal` answers: the numbers the page's removal dialog shows. */
+export const ArgumentLibraryRemovalSchema = z.union([
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      impact: z.object({
+        key: z.string(),
+        label: z.string(),
+        work: z.object({ id: z.string(), title: z.string() }).nullable(),
+        workUnreadable: z.boolean(),
+        links: z.number().int().nonnegative(),
+        notes: z.number().int().nonnegative(),
+        references: ReferenceCountSchema,
+        fingerprint: z.string(),
+        digest: z.string(),
+      }),
+    })
+    .strict(),
+  ArgumentLibraryFailureSchema,
+]);
+export type ArgumentLibraryRemoval = z.infer<typeof ArgumentLibraryRemovalSchema>;
+
+/**
+ * What the Library page tells the Copilot while it shows the argument library (ticket 09): the mode, the member and card
+ * the user has open, and how the library stands. No card text: the `argument_library` tool reads the cards. Ids and keys are
+ * cut at a length (marked), so one long name from a file cannot grow the page context.
+ */
+export const ArgumentLibraryPageSchema = z
+  .object({
+    phase: z.enum(["loading", "ready", "failed"]),
+    /** `overview`: papers and the links between them; `panorama`: every card. */
+    mode: z.enum(["overview", "panorama"]),
+    members: z.number().int().nonnegative(),
+    /** How `links.json` reads: `ok`, `absent`, an invalid reason, or `failed` / `loading`. */
+    linkListState: z.string().max(40),
+    /** How `library.json` reads: `current`, `stale`, `unknown`, `absent`, `unreadable`, or `failed` / `loading`. */
+    libraryState: z.string().max(40),
+    leftOut: z.number().int().nonnegative(),
+    auditNotes: z.number().int().nonnegative(),
+    openMember: z
+      .object({ key: z.string().max(200), cut: z.boolean().optional() })
+      .strict()
+      .nullable(),
+    selectedCard: z
+      .object({ id: z.string().max(600), cut: z.boolean().optional() })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type ArgumentLibraryPage = z.infer<typeof ArgumentLibraryPageSchema>;
