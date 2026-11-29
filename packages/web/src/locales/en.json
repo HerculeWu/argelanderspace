@@ -3416,20 +3416,20 @@
         },
         "audit": {
           "title": "The check",
-          "body": "Click “Check” at the top. It lists 1 note: one Native card is used by no other card, so its kind and the graph disagree. It was left on purpose; you fix it next."
+          "body": "Click “Check” at the top. It lists 1 problem: one Native card is used by no other card, so by the graph it is an End, but its kind says Native. It was left on purpose; you fix it next."
         },
         "create": {
           "title": "Create a card",
-          "body": "Click “New argument”, paste the short title and the fields below, and save. The check becomes 2 notes: the new card is used by no other card either.",
+          "body": "Click “New argument”, paste the short title and the fields below, and save. The check becomes 2 problems: the new card is used by no other card either.",
           "waiting": "Moves on once the new argument is saved",
           "prepared": {
             "label": "Short title and three fields",
-            "text": "Short title: The tails reach hundreds of pc out\nClaim: Members of the Hyades tidal tails can be found hundreds of pc away from the cluster.\nGrounds: Röser and Meingast found the tails near the cluster with Gaia DR2; with a wider search the tails keep going.\nWarrant: The members still agree with the cluster in velocity space; being far away in position is no reason to exclude them."
+            "text": "Short title: The tails reach hundreds of pc out\nClaim: Members of the Hyades tidal tails can be found hundreds of pc away from the cluster.\nGrounds: Röser and Meingast found the tails near the cluster in Gaia data; with a wider search the tails keep going.\nWarrant: The members still agree with the cluster in velocity space; being far away in position is no reason to exclude them."
           }
         },
         "link-end": {
           "title": "Link it to the End argument",
-          "body": "In the new card's details, click “Let another argument use it…”, tick “Show all arguments” to find the End card, choose it, and set “As” to Grounds. The check goes back to 1 note.",
+          "body": "In the new card's details, click “Let another argument use it…”, tick “Show all arguments” to find the End card, choose it, and set “As” to Grounds. The check goes back to 1 problem.",
           "waiting": "Moves on once a new edge is added"
         },
         "link-native": {

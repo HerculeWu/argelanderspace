@@ -335,3 +335,22 @@ describe("chapter 6 gates against fake snapshots (L1: the plan page)", () => {
     expect(r.takeMeThere).toEqual({ action: "switch_view", view: "plan" });
   });
 });
+
+// ---- 5.5's prepared text, as the page would save it (sci-skills-alignment ticket 06 fix round) ------------------------- //
+
+describe("5.5's prepared text can be saved as it is pasted", () => {
+  it.each(["en", "zh-CN"])("(%s) the title and three fields, put through the page's own draft and the shared schema, leave no problem", async (lang) => {
+    const { blankForm, draftFile, fileProblems } = await import("../src/argument/model");
+    const locale = JSON.parse(readFileSync(join(fileURLToPath(new NodeURL("../src/locales", import.meta.url)), `${lang}.json`), "utf8"));
+    const text: string = locale.tutorial.steps.argument.create.prepared.text;
+    const fields = Object.fromEntries(text.split("\n").map((line) => {
+      const at = line.search(/[:：]/);
+      return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+    }));
+    const [title, claim, grounds, warrant] = Object.values(fields);
+    expect(Object.keys(fields)).toHaveLength(4);
+    const form = { ...blankForm("result"), title: title!, claim: claim!, grounds: [{ text: grounds!, source: "" }], warrant: warrant! };
+    const made = draftFile(sampleGraph(), SAMPLE_CITE_KEYS.jerabkova2021, "Jerabkova 2021", form, null);
+    expect(fileProblems(made.file)).toEqual([]);
+  });
+});
