@@ -60,11 +60,41 @@ describe("every outcome says what happened and where the folder is", () => {
   });
 
   it("a fixed cause for each error, never the raw kind", () => {
-    for (const error of ["absorbed_unreadable", "survivor_name_unusable", "write_failed", "name_collision", "survivor_folder_exists"] as const) {
+    for (const error of ["absorbed_unreadable", "survivor_name_unusable", "write_failed", "name_collision", "survivor_folder_exists", "schema_invalid", "processing_failed"] as const) {
       const text = show({ ...base, outcome: "left_in_place", error }).textContent ?? "";
       expect(text).not.toContain(error);
       cleanup();
     }
+  });
+
+  it("only a failure is shown in the error colour; every other outcome uses the neutral note style, and `failed` does not use the page-wide .error class", () => {
+    const failed = show({ ...base, outcome: "transfer_failed", error: "write_failed", impact: { state: "not_member", broken: 1 } });
+    expect(failed.className).not.toMatch(/\berror\b/);
+    expect(failed.querySelector(".import-result-err")).not.toBeNull();
+    cleanup();
+    for (const outcome of ["adopted", "kept_survivor", "left_in_place", "inherited"] as const) {
+      const row = show({ ...base, outcome, error: outcome === "left_in_place" ? "survivor_folder_exists" : undefined, skipped_files: outcome === "adopted" ? 1 : undefined, impact: { state: "not_member", broken: 1 } });
+      expect(row.querySelector(".import-result-err"), outcome).toBeNull();
+      expect(row.querySelector(".merge-note-impact")?.className, outcome).toContain("import-result-note");
+      cleanup();
+    }
+  });
+
+  it("an adopted note says which path is the original and which the copy; the errno category is shown", () => {
+    const row = show({ ...base, outcome: "adopted", absorbed_file: "argument-library/c2001", survivor_file: "argument-library/a2001" });
+    expect(row.textContent).toContain("Original (not shown): argument-library/c2001");
+    expect(row.textContent).toContain("argument-library/a2001");
+    expect(row.textContent).toMatch(/Copy \(now .*graph\): argument-library\/a2001/);
+    cleanup();
+    expect(show({ ...base, outcome: "transfer_failed", error: "write_failed", code: "EACCES" }).textContent).toContain("System error: EACCES");
+  });
+
+  it("the old-format survivor, the kept own graph of a failed transfer, and an unreadable inherited folder each get their own sentence", () => {
+    expect(show({ ...base, outcome: "kept_survivor", survivor_graph: "old" }).textContent).toContain("old format");
+    cleanup();
+    expect(show({ ...base, outcome: "transfer_failed", error: "absorbed_unreadable", survivor_graph: "new" }).textContent).toContain("keeps its own graph");
+    cleanup();
+    expect(show({ ...base, outcome: "inherited", error: "absorbed_unreadable" }).textContent).toContain("it cannot be read");
   });
 
   it("copied entries that were not plain files are counted, singular and plural", () => {
@@ -80,30 +110,30 @@ describe("the references that name the absorbed key", () => {
 
   it("counts places, links and Audit Notes with plural forms, and says they are not rewritten", () => {
     expect(impactText({ state: "member", broken: 2, links: 1, notes: 3 })).toBe(
-      "References are not rewritten. 2 places in proposals and Papers, 1 link, 3 Audit Notes name the cards of c2001, and no Work shows that folder now."
+      "References are not rewritten. These name c2001 or its cards, and no Work shows that folder now: 2 places in proposals and Papers, 1 link, 3 Audit Notes, its entry in the link list's papers (it is a member of the Argument Library)."
     );
     cleanup();
-    expect(impactText({ state: "not_member", broken: 1 })).toContain("1 place in proposals and Papers name");
+    expect(impactText({ state: "not_member", broken: 1 })).toContain("1 place in proposals and Papers");
   });
 
   it("a count that could not be made is 'not known' (state unknown) or 'at least' (unreadable files), never zero", () => {
     expect(impactText({ state: "unknown" })).toBe("How many references name the cards of c2001 could not be found out.");
     cleanup();
-    expect(impactText({ state: "not_member", broken: 2, unreadable: 1 })).toMatch(/2 places.*at least that many \(1 file could not be read\)/);
+    expect(impactText({ state: "not_member", broken: 2, unreadable: 1 })).toMatch(/2 places.*1 file could not be read, so there may be more/);
     cleanup();
-    expect(impactText({ state: "not_member", unreadable: 2 })).toMatch(/at least that many \(2 files could not be read\)/);
+    expect(impactText({ state: "not_member", unreadable: 2 })).toMatch(/2 files could not be read, so there may be more/);
   });
 
-  it("nothing is said when nothing cites it (no 'no references' line)", () => {
+  it("nothing is said when nothing cites it and it is not a member; a member always says it is one (its own entry in papers names the key)", () => {
     expect(impactText({ state: "not_member" })).toBeNull();
     cleanup();
-    expect(impactText({ state: "member", broken: 0 })).toBeNull();
+    expect(impactText({ state: "member", broken: 0 })).toContain("it is a member of the Argument Library");
   });
 
   it("in Chinese, with the same counts", async () => {
     await i18n.changeLanguage("zh-CN");
     expect(impactText({ state: "member", broken: 2, links: 1, notes: 3 })).toBe(
-      "引用不会被改写。提案与 Paper 里的 2 处、1 条连接、3 条 Audit Note写着 c2001 的卡片，而现在没有任何 Work 展示那个文件夹。"
+      "引用不会被改写。引用了 c2001 或它的卡片的有：提案与 Paper 里的 2 处、1 条连接、3 条 Audit Note、链接清单 papers 里它自己的成员项（它是论证库成员）；现在没有任何 Work 展示那个文件夹。"
     );
   });
 });

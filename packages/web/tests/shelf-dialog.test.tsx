@@ -282,6 +282,32 @@ describe("the Shelf dialog", () => {
     await waitFor(() => expect(must('[data-ui="take-keep-local-graph"]').textContent).toBe("本项目这篇已有论证图（4 条论证），保留本地的，不取入文献仓的。"));
   });
 
+  it("the plan page says honestly when the graph will not be taken: no cite key, an empty old-format file, kept local files", async () => {
+    const cases: [Partial<ShelfTakeResult>, string, string][] = [
+      [{ argumentGraph: "no_cite_key" }, "take-graph-no-cite-key", "还没有引用键，论证图无处安放，不会取入"],
+      [{ argumentGraph: "kept_local_empty_legacy" }, "take-keep-empty-legacy", "里面没有论证"],
+      [{ argumentGraph: "written", argumentGraphDetail: { folderExisted: true, keptLocal: ["reading.json", "figures/f1.png"] } }, "take-graph-kept-files", "reading.json, figures/f1.png"],
+    ];
+    for (const [over, ui, text] of cases) {
+      stubFetch(shelfRoutes(() => [OK_ROW], undefined, () => ({ ...PLAN, ...over })));
+      open({ entryId: ENTRY_A, take: true });
+      await waitFor(() => must('[data-ui="take-from-shelf"]'));
+      await waitFor(() => expect(must(`[data-ui="${ui}"]`).textContent).toContain(text));
+      const box = must('[data-ui="take-argument-graph"]').querySelector("input") as HTMLInputElement;
+      // a graph that will not be taken is not offered as ticked; one that is written with kept files still is
+      expect(box.checked).toBe(over.argumentGraph === "written");
+      cleanup();
+    }
+  });
+
+  it("reading_not_json has its own wording (not the raw problem code)", async () => {
+    const { shelfFailureLines } = await import("../src/shelf/format");
+    const t = i18n.t.bind(i18n);
+    const lines = shelfFailureLines({ code: "entry_invalid", status: 422, detail: "", body: { code: "entry_invalid", part: "argument_graph", problem: "reading_not_json" } } as never, t as never, "take");
+    expect(lines.join(" ")).toContain("reading.json");
+    expect(lines.join(" ")).not.toContain("reading_not_json");
+  });
+
   it("a graph whose count is unknown and a note whose opening could not be read say only that they are carried", async () => {
     const unknown = { ...OK_ROW, argumentCount: null };
     stubFetch(shelfRoutes(() => [unknown], (url) => (url === `/api/shelf/entries/${ENTRY_A}` ? json({ ...unknown, bibliography: { title: "Gaia", authors: [], year: 2018 }, notePreview: null }) : undefined)));

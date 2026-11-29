@@ -21,8 +21,10 @@ export function mergeImpactLine(t: TFunction, n: ArgumentGraphMergeNote): string
   const broken = impact.broken ?? 0;
   if (broken > 0) parts.push(t("library.graphMerge.impact.places", { count: broken }));
   if (impact.state === "member") {
+    // the member's own entry in the link list's `papers` names the key too, so a member is never "nothing to say"
     if ((impact.links ?? 0) > 0) parts.push(t("copilot.confirmation.libraryMemberLinks", { count: impact.links }));
     if ((impact.notes ?? 0) > 0) parts.push(t("copilot.confirmation.libraryMemberNotes", { count: impact.notes }));
+    parts.push(t("library.graphMerge.impact.member"));
   }
   if ((impact.unreadable ?? 0) > 0)
     parts.push(t("library.graphMerge.impact.atLeast", { files: t("copilot.confirmation.libraryMemberFiles", { count: impact.unreadable }) }));
@@ -34,6 +36,7 @@ export function MergeNoteRow({ n, index, uiId }: { n: ArgumentGraphMergeNote; in
   const { t } = useTranslation();
   const failed = n.outcome === "transfer_failed";
   const vars = { absorbed: n.absorbed_id, survivor: n.survivor_id };
+  const old = n.survivor_graph === "old";
   const sentence =
     n.outcome === "moved"
       ? n.absorbed_file_left === true
@@ -41,29 +44,51 @@ export function MergeNoteRow({ n, index, uiId }: { n: ArgumentGraphMergeNote; in
         : t("library.graphMerge.moved", vars)
       : n.outcome === "kept_survivor"
         ? n.survivor_unreadable === true
-          ? t("library.graphMerge.kept_survivor_unreadable", vars)
-          : t("library.graphMerge.kept_survivor", vars)
+          ? t(old ? "library.graphMerge.kept_survivor_old_unreadable" : "library.graphMerge.kept_survivor_unreadable", vars)
+          : t(old ? "library.graphMerge.kept_survivor_old" : "library.graphMerge.kept_survivor", vars)
         : n.outcome === "legacy_left"
           ? n.error !== undefined
             ? t("library.graphMerge.legacy_left_unreadable", vars)
             : t("library.graphMerge.legacy_left", vars)
-          : t(`library.graphMerge.${n.outcome}`, vars);
+          : n.outcome === "inherited" && n.error !== undefined
+            ? t("library.graphMerge.inherited_unreadable", vars)
+            : n.outcome === "transfer_failed" && n.survivor_graph !== undefined
+              ? t("library.graphMerge.transfer_failed_survivor_kept", vars)
+              : t(`library.graphMerge.${n.outcome}`, vars);
+  // A reason that comes with an outcome that is not a failure (a copy that was not made, a folder that cannot be read) is
+  // a note, not an error: only `transfer_failed` is shown as one.
+  const causeText =
+    n.error === undefined || n.outcome === "legacy_left" || n.outcome === "inherited"
+      ? null
+      : t(`library.graphMerge.error.${n.error}`);
   const cause =
-    n.error === undefined || n.outcome === "legacy_left" ? null : t(`library.graphMerge.error.${n.error}`);
+    causeText !== null && n.code !== undefined && n.code !== "UNKNOWN"
+      ? `${causeText} ${t("library.graphMerge.errno", { code: n.code })}`
+      : causeText;
+  const tone = failed ? "import-result-err" : "import-result-note";
   const skipped = n.skipped_files !== undefined ? t("library.graphMerge.adopted_skipped", { count: n.skipped_files }) : null;
   const impact = mergeImpactLine(t, n);
   // The folder (or old file) that stays; after `moved` it is gone, and after `inherited` it is now the survivor's own.
   const showsFile = n.outcome !== "moved" || n.absorbed_file_left === true;
   return (
-    <div className={`import-result merge-note ${failed ? "error" : "exists"}`} data-ui={uiId} data-ui-key={index}>
+    <div className={`import-result merge-note ${failed ? "failed" : "exists"}`} data-ui={uiId} data-ui-key={index}>
       <Icon name={failed ? "x-circle" : "info"} cls="ico-sm" />
       <span className="import-result-body">
         <span className="import-result-title">{sentence}</span>
-        {cause && <span className="import-result-err">{cause}</span>}
-        {showsFile && <span className="import-result-key mono merge-note-file">{n.absorbed_file}</span>}
-        {n.outcome === "adopted" && n.survivor_file !== "" && <span className="import-result-key mono merge-note-file">{n.survivor_file}</span>}
-        {skipped && <span className="import-result-err">{skipped}</span>}
-        {impact && <span className="import-result-err merge-note-impact" data-ui={`${uiId}-impact`} data-ui-key={index}>{impact}</span>}
+        {cause && <span className={tone}>{cause}</span>}
+        {showsFile && (
+          <span className="import-result-key mono merge-note-file">
+            {n.outcome === "adopted" ? `${t("library.graphMerge.original")} ` : ""}
+            {n.absorbed_file}
+          </span>
+        )}
+        {n.outcome === "adopted" && n.survivor_file !== "" && (
+          <span className="import-result-key mono merge-note-file">
+            {t("library.graphMerge.copy", { survivor: n.survivor_id })} {n.survivor_file}
+          </span>
+        )}
+        {skipped && <span className="import-result-note">{skipped}</span>}
+        {impact && <span className={`${tone} merge-note-impact`} data-ui={`${uiId}-impact`} data-ui-key={index}>{impact}</span>}
       </span>
     </div>
   );

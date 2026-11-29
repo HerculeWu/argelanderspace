@@ -147,6 +147,7 @@ function addedText(result: ShelfAddResponse, t: Translate): string {
   const annotations = result.carried.docs.reduce((n, d) => n + d.annotations, 0);
   const parts = [t(result.replaced.length > 0 ? "shelf.add.replacedOk" : "shelf.add.addedOk", counts(t, docs, annotations))];
   if (result.carried.argumentGraphLegacyLeftOut === true) parts.push(t("shelf.add.graphLegacyLeftOut"));
+  if (result.carried.argumentFiguresLeftOut !== undefined) parts.push(t("shelf.add.figuresLeftOut", { count: result.carried.argumentFiguresLeftOut }));
   const notCarried = result.notCarried.reduce((n, d) => n + d.annotationIds.length, 0);
   if (notCarried > 0) parts.push(t("shelf.add.notCarried", { count: notCarried }));
   if (result.archived.length > 0) parts.push(t("shelf.add.archivedOnTheWay", { docs: result.archived.map((a) => a.docId).join(", ") }));

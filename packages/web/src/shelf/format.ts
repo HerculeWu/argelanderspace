@@ -27,6 +27,7 @@ const PROBLEMS: readonly ShelfItemProblem[] = [
   "incomplete",
   "not_a_regular_file",
   "unreadable",
+  "bad_file_name",
   "invalid",
   "asset_mismatch",
   "asset_outside_carried",
@@ -39,7 +40,7 @@ const PROBLEMS: readonly ShelfItemProblem[] = [
 
 const DAMAGES = ["not_a_directory", "manifest_missing", "manifest_not_a_file", "manifest_unreadable", "manifest_invalid", "manifest_mismatch", "file_missing", "file_changed", "file_unexpected", "damaged"] as const;
 const PARTS = ["doc", "annotations", "argument_graph"] as const;
-const PART_PROBLEMS = ["annotations_file", "not_json", "pdf_annotations", "no_reading_text", "stale", "bad_text_doc_id", "ir_doc_id", "pdf_metadata", "pdf_original", "text_source", "future_version", "schema"] as const;
+const PART_PROBLEMS = ["annotations_file", "not_json", "pdf_annotations", "no_reading_text", "stale", "bad_text_doc_id", "ir_doc_id", "pdf_metadata", "pdf_original", "text_source", "future_version", "reading_not_json", "schema"] as const;
 const known = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === "string" && (list as readonly string[]).includes(v);
 
 /** A damaged entry's reason (infra `ShelfDamage`) in words; an unknown category is shown as it came. */
