@@ -154,15 +154,17 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     const card = proposal && cardId ? proposal.cards.find((c) => c.id === cardId) : undefined;
     const name = selection ? selection.name.slice(0, 200) : "";
     // a round that has not been read yet (just chosen, or being read again) says so; nothing of an earlier choice is carried over
-    const reading = (s: NonNullable<Selection>) => ({ name, ...(s.name.length > 200 ? { nameCut: true } : {}), round: s.round, latest: null, proposalFile: "loading", recordFile: "loading", waiting: 0, judged: null });
+    // a read that has not come back says "loading"; one that failed says how (the request failed, or the server's category), never "loading" for good
+    const readState = round === null ? "loading" : !round.ok ? "failed" : !round.data.ok ? round.data.status : "loading";
+    const reading = (s: NonNullable<Selection>) => ({ name, ...(s.name.length > 200 ? { nameCut: true } : {}), round: s.round, latest: null, proposalFile: readState, recordFile: readState, waiting: 0, judged: null });
     return {
       phase: "ready",
       listState,
-      proposals: list.data.proposals.length,
+      proposals: list.data.total ?? list.data.proposals.length,
       open: selection ? (body ? { ...reading(selection), latest: body.truncated ? null : body.latest, proposalFile: fileState(body.proposal), recordFile: fileState(body.record), waiting: body.waiting.length - maybeN, ...(maybeN > 0 ? { maybeDecided: maybeN } : {}), judged: counts } : reading(selection)) : null,
       selected: card ? { id: card.id.slice(0, 600), ...(card.id.length > 600 ? { idCut: true } : {}), kind: card.kind.slice(0, 40) } : null,
     };
-  }, [list, selection, body, proposal, cardId]);
+  }, [list, selection, round, body, proposal, cardId, maybeN]);
   const publishedText = JSON.stringify(published);
   const lastPublished = useRef<string | null>(null);
   useEffect(() => {
@@ -215,13 +217,13 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
             ) : !round.ok ? (
               <div className="rs-pad">
                 <InlineMessage tone="danger" title={t("research.readFailed")}>
-                  {round.detail}
+                  {t(`research.failure.${round.kind}`, { status: round.status })}
                 </InlineMessage>
               </div>
             ) : !round.data.ok ? (
               <div className="rs-pad" data-ui="research-problem" data-ui-key={round.data.status}>
                 <InlineMessage tone="warning" title={round.data.status === "too_many_entries" ? t("research.problem.too_many_entries") : t("research.roundGone")}>
-                  {round.data.status === "too_many_entries" ? t("research.roundTooMany") : round.data.detail}
+                  {round.data.status === "too_many_entries" ? t("research.roundTooMany") : t(`research.roundFailed.${round.data.status}`)}
                 </InlineMessage>
               </div>
             ) : (
@@ -339,7 +341,7 @@ function ProposalList({ list, selection, onChoose }: { list: ResearchRead<Propos
     return (
       <div className="rs-pad">
         <InlineMessage tone="danger" title={t("research.readFailed")}>
-          {list.detail}
+          {t(`research.failure.${list.kind}`, { status: list.status })}
         </InlineMessage>
       </div>
     );
@@ -492,7 +494,7 @@ function FileDialog({ path, round, onClose }: { path: string; round: Selection; 
         <p className="rs-muted">{t("research.loading")}</p>
       ) : !state.ok ? (
         <InlineMessage tone="danger" title={t("research.readFailed")}>
-          {state.detail}
+          {t(`research.failure.${state.kind}`, { status: state.status })}
         </InlineMessage>
       ) : result?.ok ? (
         <pre className="rs-file mono">
@@ -500,8 +502,8 @@ function FileDialog({ path, round, onClose }: { path: string; round: Selection; 
         </pre>
       ) : (
         <InlineMessage tone={result?.status === "not_found" ? "info" : "warning"} title={t(`research.file.${result?.status ?? "problem"}`)}>
-          {/* the server's English detail for "not found" says nothing the title does not; the title is the word list's */}
-          {result?.problem ? <ProblemText problem={result.problem} /> : result?.status === "not_found" ? null : result?.detail}
+          {/* the server's English detail says nothing the title does not; the title is the word list's, in the page's language */}
+          {result?.problem ? <ProblemText problem={result.problem} /> : null}
         </InlineMessage>
       )}
     </Dialog>

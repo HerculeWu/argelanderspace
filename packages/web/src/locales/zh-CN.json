@@ -3884,6 +3884,17 @@
     "title": "研究",
     "loading": "读取中…",
     "readFailed": "读取失败",
+    "failure": {
+      "unreachable": "连不上工作台服务",
+      "refused": "服务拒绝了这次请求（HTTP {{status}}）",
+      "unreadable": "服务的答复不是这个版本能读的形状"
+    },
+    "roundFailed": {
+      "not_found": "没有这个提案的这一轮",
+      "bad_name": "这不是一个提案名",
+      "error": "这一轮读不了（系统错误）",
+      "too_many_entries": "这个提案的轮次与记录文件多于能列出的数量"
+    },
     "roundGone": "这一轮读不到",
     "absent": "文件不存在",
     "close": "关闭",
@@ -4069,6 +4080,7 @@
       "binary": "不是文本文件，不显示",
       "problem": "这个文件打不开",
       "not_allowed": "只打开 proposals/ 里的文件和这一轮点名的文件，这个路径都不是",
+      "multiple_links": "这个文件有多个硬链接，不打开",
       "too_large": "超过 1 MiB，不显示"
     },
     "field": {

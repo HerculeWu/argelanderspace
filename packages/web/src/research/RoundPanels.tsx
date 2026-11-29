@@ -496,7 +496,7 @@ function CheckBlock({ title, run }: { title: string; run: CheckRun }) {
 export function ChecksPanel({ checks, loading, onReload }: { checks: RoundChecksResult | null; loading: boolean; onReload: () => void }) {
   const { t } = useTranslation();
   if (!checks) return <p className="rs-muted rs-pad">{loading ? t("research.checks.loading") : t("research.checks.none")}</p>;
-  if (!checks.ok) return <p className="rs-muted rs-pad">{checks.detail}</p>;
+  if (!checks.ok) return <p className="rs-muted rs-pad">{t(`research.roundFailed.${checks.status}`)}</p>;
   return (
     <div className="rs-checks" data-ui="research-checks">
       <p className="rs-muted rs-note">{t("research.checks.source")}</p>

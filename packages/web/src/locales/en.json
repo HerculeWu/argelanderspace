@@ -3884,6 +3884,17 @@
     "title": "Research",
     "loading": "Reading…",
     "readFailed": "Could not read",
+    "failure": {
+      "unreachable": "The workbench server cannot be reached",
+      "refused": "The server refused the request (HTTP {{status}})",
+      "unreadable": "The server's answer is not in the shape this build reads"
+    },
+    "roundFailed": {
+      "not_found": "There is no such proposal round",
+      "bad_name": "That is not a proposal name",
+      "error": "The round could not be read (a system error)",
+      "too_many_entries": "This proposal holds more round and record files than can be listed"
+    },
     "roundGone": "This round cannot be read",
     "absent": "The file is not there",
     "close": "Close",
@@ -4069,6 +4080,7 @@
       "binary": "Not a text file, not shown",
       "problem": "The file cannot be opened",
       "not_allowed": "Only files in proposals/ and files this round points at are opened",
+      "multiple_links": "This file has several hard links, so it is not opened",
       "too_large": "Larger than 1 MiB, not shown"
     },
     "field": {

@@ -461,6 +461,8 @@ export const ResearchFileResultSchema = z.union([
         "bad_path",
         "outside_project",
         "not_allowed",
+        /** The file has several hard links: another name of it may lie outside the Project, so it is not opened. */
+        "multiple_links",
         "not_found",
         "binary",
         "problem",

@@ -3,7 +3,7 @@
  * (sci-skills-alignment ticket 12, second review). The read is `O_NOFOLLOW`, asked of the handle, and the path is checked to
  * still name the file that was opened; a hard-linked file is not opened.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +25,7 @@ describe("a second name of a data-directory file", () => {
   it("a hard link inside proposals/ is not opened, and says why", () => {
     linkSync(join(root, "data/secret.json"), join(root, "proposals/p/notes.txt"));
     const answer = read("proposals/p/notes.txt");
-    expect(answer).toMatchObject({ ok: false, status: "not_allowed" });
+    expect(answer).toMatchObject({ ok: false, status: "multiple_links" });
     if (!answer.ok) expect(answer.detail).toContain("hard links");
     expect(JSON.stringify(answer)).not.toContain("SECRET");
   });
@@ -110,5 +110,57 @@ describe("a swap between the check and the read", () => {
     }
     await exited;
     expect(leaked).toBe(0);
+  });
+});
+
+// A middle folder EXCHANGED atomically (`renameat2(RENAME_EXCHANGE)`) with a link to the folder that holds the secret, as fast
+// as a second process can. With `/proc` the kernel names the opened file and the swap cannot lead out; without it (macOS,
+// Windows: `useProc: false` runs that path here) the walk's own checks stand, repeated before and after the open. Needs
+// Linux and a `python3` with `ctypes` for the exchange.
+const canExchange =
+  process.platform === "linux" &&
+  spawnSync("python3", ["-c", "import ctypes;ctypes.CDLL(None).renameat2"]).status === 0;
+
+describe.skipIf(!canExchange)("a folder in the middle exchanged with a link to the data folder", () => {
+  const run = async (useProc: boolean) => {
+    mkdirSync(join(root, "proposals/p/sub"));
+    writeFileSync(join(root, "proposals/p/sub/x.txt"), "DECOY\n");
+    mkdirSync(join(root, "data/sub"));
+    writeFileSync(join(root, "data/sub/x.txt"), "SECRET: mid\n");
+    symlinkSync(join(root, "data/sub"), join(root, "proposals/p/sublink"));
+    const py = `
+import ctypes, os, time
+libc = ctypes.CDLL(None, use_errno=True)
+os.chdir(${JSON.stringify(join(root, "proposals/p"))})
+end = time.time() + 1.6
+while time.time() < end:
+    if libc.renameat2(-100, b"sub", -100, b"sublink", 2) != 0: break
+`;
+    const child = spawn("python3", ["-c", py], { stdio: "ignore" });
+    const exited = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+    let reads = 0;
+    let leaked = 0;
+    const end = Date.now() + 1500;
+    while (Date.now() < end) {
+      const answer = readProjectText(root, "proposals/p/sub/x.txt", {
+        forbidden: [join(root, "data")],
+        useProc,
+      });
+      reads++;
+      if (answer.ok && answer.text.includes("SECRET")) leaked++;
+      if (reads % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    await exited;
+    return { reads, leaked };
+  };
+  it("with /proc: never the secret", async () => {
+    const { reads, leaked } = await run(true);
+    expect(reads).toBeGreaterThan(50);
+    expect(leaked).toBe(0);
+  });
+  it("without /proc (the macOS and Windows path): never the secret in a bounded run", async () => {
+    const { reads, leaked } = await run(false);
+    expect(reads).toBeGreaterThan(50);
+    expect(leaked, `${leaked} of ${reads} reads returned the secret`).toBe(0);
   });
 });

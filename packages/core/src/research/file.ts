@@ -34,6 +34,11 @@ export interface ProjectFileOptions {
   pointed?: ReadonlySet<string>;
   /** The path rules to fold names by (the running platform unless a test says otherwise). */
   platform?: NodeJS.Platform;
+  /**
+   * Ask the kernel where the opened file is (`/proc/self/fd`, Linux only). Default: where `/proc` exists. A test turns it
+   * off to run the path of the platforms that have no `/proc` (macOS, Windows) on Linux.
+   */
+  useProc?: boolean;
 }
 
 const refused = (
@@ -75,48 +80,86 @@ function sameFolderAs(real: string, forbidden: readonly string[]): boolean {
 }
 
 /**
- * The bytes of the file, read so that a swap between the checks above and the read cannot lead out of the Project: the open
- * is `O_NOFOLLOW`, everything is asked of the handle, and after the open the written path is walked again (no part a
- * symbolic link, the last one a regular file) and must name the very file that was opened (device and inode). A path that
- * was a link, or went through one, at any moment of the open is therefore refused, not read; a file with several hard links
- * is refused (a name of it may be inside the data directory). On Windows there is no `O_NOFOLLOW`: the walk and the
- * identity check are what stands (a swap there needs rights to the Project folder, and NTFS reports the file id as `ino`).
+ * The identity (`dev:ino`) of every part of `parts` under `root`, the way a walk with `lstat` sees them now: no part a
+ * symbolic link, every folder a directory, the last a regular file. Throws like a refusal when one is not.
  */
+function chainIdentities(root: string, parts: readonly string[]): string[] {
+  const out: string[] = [];
+  let here = root;
+  for (const [index, part] of parts.entries()) {
+    here = join(here, part);
+    const stat = lstatSync(here, { bigint: true });
+    if (stat.isSymbolicLink()) throw errno("ELOOP", `${part} is a symbolic link`);
+    const last = index === parts.length - 1;
+    if (last ? !stat.isFile() : !stat.isDirectory()) throw errno("ENOTREGULAR", "not a regular file");
+    out.push(`${stat.dev}:${stat.ino}`);
+  }
+  return out;
+}
+
+/**
+ * The bytes of the file, read so that a swap between the checks above and the read cannot lead out of the Project: the open
+ * is `O_NOFOLLOW`, everything is asked of the handle, and after the open the written path is walked again and must name
+ * the very file that was opened. A path that was a link, or went through one, at any moment of the open is therefore refused,
+ * not read; a file with several hard links is refused (a name of it may be inside the data directory).
+ *
+ * Where the kernel can say where the opened file is (Linux `/proc/self/fd`), that answer must be the written path under the
+ * real Project root: no link was followed anywhere, whatever was swapped meanwhile. Where it cannot (macOS, Windows), Node
+ * has no `openat`, so a folder in the MIDDLE of the path swapped for a link to another folder and back can slip between two
+ * of the walk's own `lstat`s. The residual is cut by repetition, not closed: the identities of every part are taken BEFORE
+ * the open (`before`) and again twice AFTER it with the real path asked in between, and the content is returned only when all
+ * three agree and the last part is the opened file. `docs/research.md` gives the measured number of hits of the swap test.
+ */
+/** Walks (and real-path questions) after the open where the kernel cannot say where the opened file is. */
+const WALKS_AFTER_OPEN = 4;
+
 function readFileNoFollow(
   root: string,
   parts: readonly string[],
-  absolute: string
+  absolute: string,
+  useProc: boolean
 ):
   | { state: "ok"; value: Buffer }
   | { state: "absent" }
   | { state: "refused"; detail: string }
   | { state: "problem"; problem: ReturnType<typeof problemOf> } {
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  let before: string[] | null = null;
+  try {
+    before = chainIdentities(root, parts);
+  } catch {
+    before = null; // the open below says why (absent, a link, ...)
+  }
   const after = (handle: Stats, fd: number) => {
-    // Linux: the kernel says where the opened file really is (`/proc/self/fd/<n>`), whatever was swapped meanwhile; it must be
-    // exactly the written path under the real Project root, so no link was followed anywhere on the way. (The walk below
-    // follows a link in a middle part at the moment of its own `lstat`, so it cannot be the only guard.) Where `/proc` is
-    // not there (macOS, Windows, a container without it) the walk and the identity check stand alone, which narrows the
-    // window but cannot close it; a swap needs write rights to the Project folder.
-    if (process.platform === "linux") {
+    let procOk = false;
+    if (useProc) {
       let where: string | null = null;
       try {
         where = readlinkSync(`/proc/self/fd/${fd}`);
       } catch {
         where = null;
       }
-      if (where !== null && where !== join(realpathSync(root), ...parts))
-        throw errno("ELOOP", "the opened file is not at the written path");
+      if (where !== null) {
+        procOk = true;
+        if (where !== join(realpathSync(root), ...parts))
+          throw errno("ELOOP", "the opened file is not at the written path");
+      }
     }
-    let here = root;
-    for (const [index, part] of parts.entries()) {
-      here = join(here, part);
-      const stat = lstatSync(here);
-      if (stat.isSymbolicLink()) throw errno("ELOOP", `${part} is a symbolic link`);
-      const last = index === parts.length - 1;
-      if (last ? !stat.isFile() : !stat.isDirectory())
-        throw errno("ENOTREGULAR", "not a regular file");
-      if (last && (stat.ino !== handle.ino || stat.dev !== handle.dev))
-        throw errno("ELOOP", "the path no longer names the file that was opened");
+    const first = chainIdentities(root, parts);
+    const last = first[first.length - 1];
+    if (last !== `${handle.dev}:${handle.ino}`)
+      throw errno("ELOOP", "the path no longer names the file that was opened");
+    if (!procOk) {
+      // no kernel answer: ask for the real path and walk again, several times; every walk must agree with the one before the
+      // open, so a swap has to be in place at the open and out of it, then in again, then out, ... across all of them
+      if (before === null || !same(before, first)) throw errno("ELOOP", "the path changed while it was opened");
+      for (let round = 0; round < WALKS_AFTER_OPEN; round++) {
+        if (realpathSync(absolute) !== join(realpathSync(root), ...parts))
+          throw errno("ELOOP", "the path leads through a link");
+        if (!same(first, chainIdentities(root, parts)))
+          throw errno("ELOOP", "the path changed while it was opened");
+      }
     }
   };
   try {
@@ -197,9 +240,15 @@ export function readProjectText(
       return { ok: false, status: "problem", detail: code(err), problem: problemOf(err) };
     }
   }
-  const bytes = readFileNoFollow(root, parts, absolute);
+  const bytes = readFileNoFollow(
+    root,
+    parts,
+    absolute,
+    (options.useProc ?? true) && process.platform === "linux"
+  );
   if (bytes.state === "absent") return { ok: false, status: "not_found", detail: "not found" };
-  if (bytes.state === "refused") return refused("not_allowed", bytes.detail);
+  if (bytes.state === "refused")
+    return { ok: false, status: "multiple_links", detail: bytes.detail };
   if (bytes.state === "problem")
     return { ok: false, status: "problem", detail: bytes.problem.kind, problem: bytes.problem };
   if (bytes.value.subarray(0, 8192).includes(0))
