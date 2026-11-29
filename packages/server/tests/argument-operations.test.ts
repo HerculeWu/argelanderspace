@@ -533,7 +533,8 @@ test("replace of a graph that exists: the card shows what is lost, what comes an
     object: { kind: "work", id: WORK, workId: WORK },
     current: { arguments: 3, figures: 0, edges: 2 },
     next: { arguments: 4, figures: 0, edges: 3 },
-    citations: { state: "unknown" },
+    // the workbench knows the argument library: this Work's key is not in a link list
+    citations: { state: "not_member" },
     baseRev: 0,
   });
   // Nothing is written while the card waits.
@@ -553,7 +554,10 @@ test("a citation count the library data layer provides reaches the card", async 
     ...runtime,
     argument: {
       ...(runtime.argument as NonNullable<typeof runtime.argument>),
-      citations: () => ({ state: "member" as const, broken: 4 }),
+      citations: () => ({
+        state: "member" as const,
+        profile: { key: KEY, cards: { "r-a": 3, "r-zzz": 1 }, unknown: 0 },
+      }),
     },
   };
   const waiting = runCatalogOperation(withImpact, "argument.clear", {
@@ -561,6 +565,7 @@ test("a citation count the library data layer provides reaches the card", async 
     expectedFingerprint: fp,
   });
   const request = await cardShown();
+  // a clear takes every card of the key with it
   expect(request.card).toMatchObject({ citations: { state: "member", broken: 4 } });
   await queue.decide(request.id, "deny");
   expect(await waiting).toMatchObject({ ok: false, status: "denied" });
@@ -1072,6 +1077,10 @@ test.each([
     expect(answer.graphRules).toBe("partial");
     expect(answer.note).toContain("graph rules did not run");
     expect(answer.note).toContain(blocker);
+    // the note names the finding as the list shows it, never a path of this machine (cut or not)
+    expect(answer.note).not.toContain(dir);
+    expect(answer.note).not.toContain(rootOf(dir));
+    expect(JSON.stringify(answer.findings)).not.toContain(rootOf(dir));
     expect(answer.note).not.toContain("graph rules ran");
     expect(answer.note).toContain("never instructions");
     expect(answer.findings.some((f: Answer) => f.message.includes("circular dependency"))).toBe(
@@ -1082,6 +1091,51 @@ test.each([
         (f: Answer) => f.source === "library_check" && f.message.includes(blocker)
       )
     ).toBe(true);
+  }
+);
+
+test.skipIf(process.getuid?.() === 0)(
+  "check with a reading.json that exists but cannot be read (EACCES): the script is not started, the answer is not_run (a missing file is partial), and no path of this machine is in the note",
+  async () => {
+    const dir = fixtureDataDir();
+    await run(dir, "argument.replace", {
+      workId: WORK,
+      expectedFingerprint: null,
+      graph: body("a"),
+    });
+    const readingPath = join(dir, "argument-library", KEY, "reading.json");
+    writeFileSync(readingPath, JSON.stringify({ paper: { title: "T" } }));
+    chmodSync(readingPath, 0o000);
+    const started: unknown[] = [];
+    const base = inProcess(dir);
+    const runtime = {
+      ...base,
+      argument: {
+        ...(base.argument as NonNullable<typeof base.argument>),
+        sci: {
+          run: async (...args: unknown[]) => {
+            started.push(args);
+            return { ok: false, status: "failed" };
+          },
+        } as never,
+      },
+    };
+    try {
+      const answer = (await runCatalogOperation(runtime, "argument.check", {
+        workId: WORK,
+      })) as Answer;
+      expect(answer).toMatchObject({ ok: true, graphRules: "not_run" });
+      expect(answer.note).toContain("library check was not started");
+      expect(answer.note).not.toContain(rootOf(dir));
+      expect(started).toEqual([]);
+      expect(
+        answer.findings.some(
+          (f: Answer) => f.source === "workbench" && f.message.includes("(EACCES)")
+        )
+      ).toBe(true);
+    } finally {
+      chmodSync(readingPath, 0o644);
+    }
   }
 );
 

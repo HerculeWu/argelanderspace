@@ -19,9 +19,10 @@
  * has an UNKNOWN count (`count: null` with the reason) and is never taken for zero; the total keeps `known` and `unknown`
  * apart so the real number is "at least `known`".
  */
-import { type Dirent, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ReferenceCount, ReferenceFile } from "@argelanderspace/contracts";
+import { readRegularFile } from "../regular-file.js";
 
 export interface ReferenceTarget {
   key: string;
@@ -59,15 +60,13 @@ export function namesTarget(name: string, target: ReferenceTarget): boolean {
 const CARD_REF = /`([^`\s:]+):([^`\s]+)(?=`)/g;
 const LIBRARY_REF = /`([^`\s:]+):([^`\s/][^`\s]*)(?=`)/g;
 
-/** The backticked names of a text that are the target. */
-function backticked(text: string, target: ReferenceTarget, pattern: RegExp): number {
-  let count = 0;
+/** Every backticked card name (`<key>:<card id>`) of a text. */
+function* backtickedNames(text: string, pattern: RegExp): Generator<string> {
   for (const match of text.matchAll(pattern)) {
     const [, key, id] = match as unknown as [string, string, string];
     if (id.startsWith("//")) continue;
-    if (namesTarget(`${key}:${id}`, target)) count += 1;
+    yield `${key}:${id}`;
   }
-  return count;
 }
 
 /** Every string of a JSON value, with the path-free walk the backtick scan needs. */
@@ -105,49 +104,75 @@ export function paperShape(value: unknown): CountProblem | null {
   return null;
 }
 
-/** Citations of the target in a parsed `round-N.json` (its shape already checked). */
-export function countInProposal(round: unknown, target: ReferenceTarget): number {
+/** Every card name a parsed `round-N.json` cites (its shape already checked), one entry per place. */
+export function* namesInProposal(round: unknown): Generator<string> {
   const root = round as { cards: unknown[] };
-  let count = 0;
   for (const card of root.cards) {
-    if (
-      isObject(card) &&
-      card.kind === "library" &&
-      typeof card.id === "string" &&
-      namesTarget(card.id, target)
-    )
-      count += 1;
+    if (isObject(card) && card.kind === "library" && typeof card.id === "string") yield card.id;
   }
-  // a library card's own `id` is counted above; everything else is text
+  // a library card's own `id` is yielded above; everything else is text
   const isLibraryId = (owner: Record<string, unknown>, key: string) =>
     key === "id" && owner.kind === "library";
-  for (const text of strings(round, isLibraryId)) count += backticked(text, target, CARD_REF);
-  return count;
+  for (const text of strings(round, isLibraryId)) yield* backtickedNames(text, CARD_REF);
 }
 
-/** Citations of the target in a parsed Paper `argument.json` (its shape already checked). */
-export function countInPaperArgument(argument: unknown, target: ReferenceTarget): number {
+/** Every card name a parsed Paper `argument.json` cites (its shape already checked), one entry per place. */
+export function* namesInPaperArgument(argument: unknown): Generator<string> {
   const root = argument as { arguments: unknown[] };
-  let count = 0;
   for (const card of root.arguments) {
     if (!isObject(card)) continue;
     if (Array.isArray(card.grounds))
       for (const ground of card.grounds) {
-        if (
-          isObject(ground) &&
-          typeof ground.source === "string" &&
-          namesTarget(ground.source.trim(), target)
-        )
-          count += 1;
+        if (isObject(ground) && typeof ground.source === "string") yield ground.source.trim();
       }
     if (Array.isArray(card.sources))
-      for (const source of card.sources) {
-        if (typeof source === "string" && namesTarget(source.trim(), target)) count += 1;
-      }
+      for (const source of card.sources) if (typeof source === "string") yield source.trim();
   }
-  // a Ground's bare `source` and the `sources` list are counted above: only the backticked forms are left in text
-  for (const text of strings(argument)) count += backticked(text, target, LIBRARY_REF);
+  // a Ground's bare `source` and the `sources` list are yielded above: only the backticked forms are left in text
+  for (const text of strings(argument)) yield* backtickedNames(text, LIBRARY_REF);
+}
+
+function countNames(names: Iterable<string>, target: ReferenceTarget): number {
+  let count = 0;
+  for (const name of names) if (namesTarget(name, target)) count += 1;
   return count;
+}
+
+/** Citations of the target in a parsed `round-N.json` (its shape already checked). */
+export function countInProposal(round: unknown, target: ReferenceTarget): number {
+  return countNames(namesInProposal(round), target);
+}
+
+/** Citations of the target in a parsed Paper `argument.json` (its shape already checked). */
+export function countInPaperArgument(argument: unknown, target: ReferenceTarget): number {
+  return countNames(namesInPaperArgument(argument), target);
+}
+
+/** One file read and checked, never throws: the parsed value, or why it cannot be counted. */
+function loadFile(
+  absolute: string,
+  kind: ReferenceFile["kind"]
+): { ok: true; parsed: unknown } | { ok: false; problem: CountProblem } {
+  let text: string;
+  try {
+    const stat = lstatSync(absolute);
+    if (stat.isSymbolicLink()) return { ok: false, problem: "symbolic_link" };
+    if (!stat.isFile()) return { ok: false, problem: "not_regular_file" };
+    // regular files only, also against a swap for a pipe after the check (a read would block the process)
+    const bytes = readRegularFile(absolute);
+    if (bytes === null) return { ok: false, problem: "unreadable" };
+    text = bytes.toString("utf8");
+  } catch {
+    return { ok: false, problem: "unreadable" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, problem: "not_json" };
+  }
+  const problem = kind === "proposal" ? proposalShape(parsed) : paperShape(parsed);
+  return problem === null ? { ok: true, parsed } : { ok: false, problem };
 }
 
 /** One file: read, check, count; never throws. */
@@ -157,29 +182,15 @@ function countFile(
   relative: string,
   target: ReferenceTarget
 ): ReferenceFile {
-  let text: string;
-  try {
-    const stat = lstatSync(absolute);
-    if (stat.isSymbolicLink())
-      return { kind, path: relative, count: null, problem: "symbolic_link" };
-    if (!stat.isFile()) return { kind, path: relative, count: null, problem: "not_regular_file" };
-    text = readFileSync(absolute, "utf8");
-  } catch {
-    return { kind, path: relative, count: null, problem: "unreadable" };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return { kind, path: relative, count: null, problem: "not_json" };
-  }
-  const problem = kind === "proposal" ? proposalShape(parsed) : paperShape(parsed);
-  if (problem !== null) return { kind, path: relative, count: null, problem };
+  const loaded = loadFile(absolute, kind);
+  if (!loaded.ok) return { kind, path: relative, count: null, problem: loaded.problem };
   return {
     kind,
     path: relative,
     count:
-      kind === "proposal" ? countInProposal(parsed, target) : countInPaperArgument(parsed, target),
+      kind === "proposal"
+        ? countInProposal(loaded.parsed, target)
+        : countInPaperArgument(loaded.parsed, target),
   };
 }
 
@@ -266,4 +277,58 @@ export function readReferenceCount(projectRoot: string, target: ReferenceTarget)
     unknown,
     files: files.filter((file) => file.count !== 0),
   };
+}
+
+/**
+ * What a key's cards are cited for, per card: the names `<key>:<card id>` the Project's files cite, with how many places
+ * each stands in, and how many files could not be read (their citations are not known, never zero). A replaced or cleared
+ * graph makes exactly the citations of cards it no longer has dangle, so this is what a confirmation card needs
+ * ({@link brokenBy}); it is also a complete description of the citations, so a digest of it expires the card when any of
+ * them changes. Only reads.
+ */
+export interface ReferenceProfile {
+  key: string;
+  /** Card id (without the key) -> places citing it. */
+  cards: Record<string, number>;
+  /** Files that could not be read or do not have the format. */
+  unknown: number;
+}
+
+export function readReferenceProfile(projectRoot: string, key: string): ReferenceProfile {
+  const cards = new Map<string, number>();
+  let unknown = 0;
+  const prefix = `${key}:`;
+  for (const entry of referenceFiles(projectRoot)) {
+    if (entry.problem) {
+      unknown += 1;
+      continue;
+    }
+    const loaded = loadFile(join(projectRoot, entry.relative), entry.kind);
+    if (!loaded.ok) {
+      unknown += 1;
+      continue;
+    }
+    const names =
+      entry.kind === "proposal"
+        ? namesInProposal(loaded.parsed)
+        : namesInPaperArgument(loaded.parsed);
+    for (const name of names)
+      if (name.startsWith(prefix) && name.length > prefix.length) {
+        const card = name.slice(prefix.length);
+        cards.set(card, (cards.get(card) ?? 0) + 1);
+      }
+  }
+  return {
+    key,
+    cards: Object.fromEntries([...cards].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    unknown,
+  };
+}
+
+/** The places of the profile that cite a card not in `surviving` (every place for a clear: an empty set). */
+export function brokenBy(profile: ReferenceProfile, surviving: ReadonlySet<string>): number {
+  let broken = 0;
+  for (const [card, count] of Object.entries(profile.cards))
+    if (!surviving.has(card)) broken += count;
+  return broken;
 }

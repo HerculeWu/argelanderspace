@@ -137,6 +137,7 @@ import {
 } from "./argument-library-actions.js";
 import {
   type ArgumentLibraryDeps,
+  citationStanding,
   countReferences,
   readArgumentLibrary,
 } from "./argument-library-operations.js";
@@ -887,7 +888,8 @@ export function createApp(deps: AppDeps): Hono {
   // The argument graph store that the Copilot tool, the page's PUT and the catalog operations (release-0.2 ticket 08)
   // share: one lock, one Work lookup, one change notice and one undo memory.
   // Ticket 05 moved it to the shared-schema store: the same lock, Work lookup and broadcast as `PUT /api/works/:id/argument`.
-  // `citations` (how many references of an argument library a replace would break) is the library data layer's, ticket 08.
+  // `citations` (the references of an argument library to the Work's cards, which a replace or clear would break) is the
+  // library data layer's: the link list's membership and the reference files, read when the card is drawn and checked.
   const argumentOps: ArgumentOpDeps = {
     dataDir: paths.dataDir,
     lock: argumentLibraryLock,
@@ -908,6 +910,7 @@ export function createApp(deps: AppDeps): Hono {
       }
     },
     undo: new ArgumentUndoRegistry(),
+    citations: (_workId, key) => citationStanding(argumentLibraryOps, key),
     get sci() {
       return sciRunner;
     },

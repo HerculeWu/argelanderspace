@@ -735,6 +735,10 @@ describe("check with a script runner", () => {
     expect(result).toMatchObject({ ok: true, graphRules: "partial" });
     expect(result.note).toContain("graph rules did not run");
     expect(result.note).toContain("no reading.json");
+    // the finding it names is the list's own line (`reading.json: cannot read (ENOENT)`), not the raw stderr line with this
+    // machine's path, which the 160-character cut used to leave as `/abs/.../reading.js`
+    expect(result.note).toContain("(reading.json: cannot read (ENOENT))");
+    expect(result.note).not.toContain(H.root);
     expect(existsSync(READING())).toBe(false);
   });
 
@@ -967,7 +971,7 @@ describe("replace and clear", () => {
       mode: "replace",
       current: { arguments: 3, figures: 0, edges: 2 },
       next: { arguments: 3, figures: 0, edges: 1 },
-      citations: { state: "unknown" },
+      citations: { state: "not_member" },
       baseRev: 0,
     });
     expect(await runStatus(id)).toBe("waiting-for-user");

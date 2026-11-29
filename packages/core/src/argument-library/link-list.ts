@@ -20,15 +20,8 @@
  * temporary file renamed over the target; a change that leaves the bytes as they are writes nothing. The caller holds the
  * argument-library lock; a write from another process at the same moment is unsupported (I013), as for `argument.json`.
  */
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -38,6 +31,7 @@ import {
   type MemberEntry,
   type Note,
 } from "@argelanderspace/contracts";
+import { readRegularFile } from "../regular-file.js";
 import { argumentFingerprint, argumentLibraryDir } from "./store.js";
 
 export const linkListPath = (dataDir: string): string =>
@@ -125,9 +119,11 @@ export function linkListProblems(value: unknown): string[] {
 export function readLinkList(dataDir: string): LinkListRead {
   let bytes: Buffer;
   try {
-    bytes = readFileSync(linkListPath(dataDir));
+    // only a regular file is opened: a pipe in its place would block the process (readRegularFile)
+    const read = readRegularFile(linkListPath(dataDir));
+    if (read === null) return { state: "absent" };
+    bytes = read;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" };
     const code = (err as NodeJS.ErrnoException).code;
     return {
       state: "invalid",
@@ -220,12 +216,13 @@ export function writeLinkList(
     return { unchanged: { fingerprint: current.fingerprint } };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   const file = linkListPath(dataDir);
-  if (current.state === "ok" && readFileSync(file, "utf8") === text)
+  if (current.state === "ok" && argumentFingerprint(text) === current.fingerprint)
     return { unchanged: { fingerprint: current.fingerprint } };
   const libraryDir = argumentLibraryDir(dataDir);
   mkdirSync(libraryDir, { recursive: true });
-  const tmp = join(libraryDir, `.${LINK_LIST_FILE}.${process.pid}.tmp`);
-  // exclusive creation: a file or link already there under that name is not followed or reused; the error is reported
+  // a random name taken exclusively (`wx`), as `argument.json`'s write does: an entry already there (a planted link, a
+  // leftover of a crashed process) is neither followed nor reused, and a fixed name never blocks later writes
+  const tmp = join(libraryDir, `.${LINK_LIST_FILE}.${randomBytes(8).toString("hex")}.tmp`);
   const fd = openSync(tmp, "wx");
   try {
     try {

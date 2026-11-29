@@ -6,7 +6,7 @@
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { OPERATION_CATALOG } from "@argelanderspace/contracts";
 import { libraryPaths, writeArgumentFile } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -33,6 +33,7 @@ import {
   viewing,
   WORK,
 } from "./argument-host-harness.js";
+import { REPO_SCI_SKILLS } from "./sci-fixture.js";
 
 let mirror: string;
 afterEach(async () => {
@@ -48,7 +49,13 @@ beforeEach(async () => {
   cpSync(H.paths.libraryJson, join(mirror, "library", "library.json"));
 });
 
-const inProcess = () => createLocalOperationRuntime(libraryPaths(mirror));
+// as a real command runs: with the scripts' seam, which is also what tells it the Project folder (the card's citations)
+const inProcess = () =>
+  createLocalOperationRuntime(
+    libraryPaths(mirror),
+    {},
+    { sciScripts: { researchSkillsDir: REPO_SCI_SKILLS, projectRoot: dirname(mirror) } }
+  );
 const stored = (dir: string) => {
   try {
     return readFileSync(join(dir, "argument-library", KEY, "argument.json"), "utf8");

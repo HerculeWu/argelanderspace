@@ -414,11 +414,12 @@ test("delete_plan: valid when rev and content digest match, changed otherwise, a
 });
 
 test("replace_argument_graph: valid on the same stored file (its fingerprint digest), changed otherwise, an error when the file cannot be read", async () => {
-  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "graph-digest" });
+  const told = { citations: { state: "unknown" } };
+  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "graph-digest", ...told });
   expect(await checkOf("replace_argument_graph")).toBe("valid");
   expect(reads.describeArgumentTarget).toHaveBeenCalledWith({}, "doi:10.1/x");
   // a change of the file's content (any writer, by hand too) ends the card
-  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "edited by hand" });
+  reads.describeArgumentTarget.mockReturnValue({ objectDigest: "edited by hand", ...told });
   expect(await checkOf("replace_argument_graph")).toBe("changed");
   // the Work left the library
   reads.describeArgumentTarget.mockReturnValue(null);
@@ -429,6 +430,40 @@ test("replace_argument_graph: valid on the same stored file (its fingerprint dig
   expect(await checkOf("replace_argument_graph")).toEqual({
     error: "the argument graph file could not be read",
   });
+});
+
+test("replace_argument_graph: the citations the card told bind it; a link list that cannot be read now is an error, never a change", async () => {
+  const shown = (citations: object) =>
+    kindOf("replace_argument_graph").check({
+      ...cardOf("replace_argument_graph"),
+      citations,
+    } as never);
+  // the card told a count and the references still give the same digest: valid
+  reads.describeArgumentTarget.mockReturnValue({
+    objectDigest: "graph-digest",
+    citations: { state: "member", broken: 3 },
+  });
+  expect(await shown({ state: "member", broken: 3 })).toBe("valid");
+  // the digest moved (a reference was added or removed, a reference file turned unreadable): a change
+  reads.describeArgumentTarget.mockReturnValue({
+    objectDigest: "other",
+    citations: { state: "member", broken: 4 },
+  });
+  expect(await shown({ state: "member", broken: 3 })).toBe("changed");
+  expect(await shown({ state: "not_member" })).toBe("changed");
+  // known when the card was drawn, not known now: the link list could not be read, which is not a change
+  reads.describeArgumentTarget.mockReturnValue({
+    objectDigest: "other",
+    citations: { state: "unknown" },
+  });
+  expect(await shown({ state: "member", broken: 3 })).toEqual({
+    error: "the argument library's link list could not be read",
+  });
+  expect(await shown({ state: "not_member" })).toEqual({
+    error: "the argument library's link list could not be read",
+  });
+  // the card itself said unknown: a different digest is a change
+  expect(await shown({ state: "unknown" })).toBe("changed");
 });
 
 test("delete_manuscript: valid on the same rev and bytes, changed otherwise, an error when reading throws", async () => {

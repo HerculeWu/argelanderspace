@@ -63,11 +63,6 @@ test("a waiting replacement shows the work, what the graph holds now and what it
 });
 
 test("the card says how many references of the argument library would stop resolving, or that this is not known; a Work outside the library says nothing", async () => {
-  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 3 } })] });
-  await open();
-  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
-  expect(ui("copilot-confirmation-citations")?.textContent).toBe("3 references from other papers of the argument library will stop resolving.");
-  cleanup();
   current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "unknown" } })] });
   await open();
   await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
@@ -77,6 +72,29 @@ test("the card says how many references of the argument library would stop resol
   await open();
   await waitFor(() => expect(ui("copilot-confirmation")).not.toBeNull());
   expect(ui("copilot-confirmation-citations")).toBeNull();
+});
+
+test.each([
+  ["replace", { state: "member", broken: 3 }, "3 references in proposals and Papers to cards the new graph no longer has will stop resolving."],
+  ["replace", { state: "member", broken: 1 }, "1 reference in proposals and Papers to cards the new graph no longer has will stop resolving."],
+  ["replace", { state: "member", broken: 0 }, "No reference in proposals and Papers to cards the new graph no longer has will stop resolving."],
+  ["clear", { state: "member", broken: 4 }, "4 references in proposals and Papers to the cards of this graph will stop resolving."],
+  ["clear", { state: "member", broken: 0 }, "No reference in proposals and Papers to the cards of this graph will stop resolving."],
+  ["replace", { state: "member", broken: 3, unreadable: 2 }, "At least 3 references in proposals and Papers to cards the new graph no longer has will stop resolving; 2 files could not be read, so the real number may be higher."],
+  ["clear", { state: "member", broken: 0, unreadable: 1 }, "1 file among the proposals and Papers could not be read, so how many references to the cards of this graph will stop resolving is not known."],
+] as const)("the card of a %s tells a member's references as %j: a file that cannot be read is said as at least, never as zero", async (mode, citations, text) => {
+  current = snap("waiting-for-user", { confirmations: [argCard({ mode, citations })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe(text);
+});
+
+test("the member's references line is worded in Chinese too", async () => {
+  await i18n.changeLanguage("zh-CN");
+  current = snap("waiting-for-user", { confirmations: [argCard({ citations: { state: "member", broken: 3, unreadable: 1 } })] });
+  await open();
+  await waitFor(() => expect(ui("copilot-confirmation-citations")).not.toBeNull());
+  expect(ui("copilot-confirmation-citations")?.textContent).toBe("提案和论文中至少有 3 处对新图里不再有的卡片的引用将不再能解析；另有 1 个文件读不了，实际数目可能更多。");
 });
 
 test("a clear says what is deleted and that it cannot be undone, and confirms with the page's own Clear label", async () => {

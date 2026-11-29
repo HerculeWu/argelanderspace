@@ -25,6 +25,7 @@ import {
 import { fetchArxivPdf } from "@argelanderspace/infra";
 import { type Acquisition, createAcquisition, createLockedRebuild } from "./acquisition.js";
 import { createAnnotationAccess } from "./annotations-access.js";
+import { type ArgumentLibraryDeps, citationStanding } from "./argument-library-operations.js";
 import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
 import {
   type AdapterWiring,
@@ -180,6 +181,15 @@ export function createLocalOperationRuntime(
         libraryLock: argumentLibraryLock,
       })
     : undefined;
+  // The argument library's own operations (the Project folder is known only with the scripts' seam).
+  const argumentLibrary: ArgumentLibraryDeps | undefined = seams.sciScripts
+    ? {
+        paths,
+        projectRoot: seams.sciScripts.projectRoot,
+        lock: argumentLibraryLock,
+        sci,
+      }
+    : undefined;
   const argument: ArgumentOpDeps = {
     dataDir: paths.dataDir,
     lock: argumentLibraryLock,
@@ -200,22 +210,17 @@ export function createLocalOperationRuntime(
       }
     },
     undo: new ArgumentUndoRegistry(),
+    // what a replace or clear would break in the argument library; without the Project folder it is not known
+    ...(argumentLibrary
+      ? { citations: (_workId: string, key: string) => citationStanding(argumentLibrary, key) }
+      : {}),
     sci,
   };
   return {
     library,
     argument,
     ...(sci ? { sci } : {}),
-    ...(seams.sciScripts
-      ? {
-          argumentLibrary: {
-            paths,
-            projectRoot: seams.sciScripts.projectRoot,
-            lock: argumentLibraryLock,
-            sci,
-          },
-        }
-      : {}),
+    ...(argumentLibrary ? { argumentLibrary } : {}),
     reader: createReaderOps({ paths, annotationAccess, pdfAccess, docMutations }),
     text: new TextDocService({
       paths,

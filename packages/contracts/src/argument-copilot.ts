@@ -262,11 +262,19 @@ export function isArgumentViewAction(action: { action: string }): action is Argu
 /**
  * How many references of an argument library would stop resolving if a Work's argument file is replaced or removed
  * (sci-skills alignment Q32: told before the action, never repaired). The source of membership and citation counts is the
- * argument-library data layer (ticket 08); until it answers, `unknown` is what the card says.
+ * argument-library data layer (ticket 08); until it answers, `unknown` is what the card says. `member.broken` counts the
+ * citations of cards the graph will no longer have (all of them for a clear; for a replace, the cards the new graph keeps
+ * stay resolvable), and a file that cannot be read is told as `unreadable`, never counted as zero.
  */
 export const CitationImpactSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not_member") }),
-  z.strictObject({ state: z.literal("member"), broken: z.number().int().nonnegative() }),
+  z.strictObject({
+    state: z.literal("member"),
+    /** The places of proposals and Papers known to cite a card that will no longer exist. */
+    broken: z.number().int().nonnegative(),
+    /** How many proposal and Paper files could not be read (absent: none): the real number is at least `broken`. */
+    unreadable: z.number().int().positive().optional(),
+  }),
   z.strictObject({ state: z.literal("unknown") }),
 ]);
 export type CitationImpact = z.infer<typeof CitationImpactSchema>;

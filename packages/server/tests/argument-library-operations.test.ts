@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -1387,15 +1388,21 @@ describe("a confirmation card is bound to the Work it showed", () => {
 });
 
 describe("the link list's own writes", () => {
-  test("the temporary file is created exclusively: a planted link of that name is not followed, the error is reported", async () => {
+  test("the temporary file has a random name taken exclusively: a leftover or planted entry of the old fixed name neither blocks nor is followed, and none is left behind", async () => {
     paper(A);
     await add(KNOWN_WORK_ID);
     const victim = join(root, "victim.txt");
     writeFileSync(victim, "keep");
-    symlinkSync(victim, join(libraryDir, `.links.json.${process.pid}.tmp`));
-    await expect(add(B_WORK)).rejects.toThrow(/EEXIST/);
+    // what a crashed process (or someone else) may have left under the name the write used to take
+    const leftover = join(libraryDir, `.links.json.${process.pid}.tmp`);
+    symlinkSync(victim, leftover);
+    expect(await add(B_WORK)).toMatchObject({ ok: true, status: "ok", members: 2 });
     expect(readFileSync(victim, "utf8")).toBe("keep");
-    expect(JSON.parse(readFileSync(join(libraryDir, "links.json"), "utf8")).papers).toHaveLength(1);
+    expect(lstatSync(leftover).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(join(libraryDir, "links.json"), "utf8")).papers).toHaveLength(2);
+    expect(readdirSync(libraryDir).filter((n) => /^\.links\.json\..*\.tmp$/.test(n))).toEqual([
+      `.links.json.${process.pid}.tmp`,
+    ]);
   });
 
   test("a key named __proto__ in a link or a note is never dropped silently: the replacing write is refused, the file stays", async () => {

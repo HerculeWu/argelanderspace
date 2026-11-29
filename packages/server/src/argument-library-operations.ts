@@ -12,7 +12,7 @@
  * whether `library.json` is out of date, by comparing its content with its inputs (core `library-state.ts` says how and why
  * not by modification time).
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
@@ -49,10 +49,12 @@ import {
   readLinkList,
   readMemberInputs,
   readReferenceCount,
+  readReferenceProfile,
   SHORTS_DIR,
   WRITING_DIR,
   writeLinkList,
 } from "@argelanderspace/core";
+import type { CitationStanding } from "./copilot-argument-tool.js";
 import type { AsyncLock } from "./lock.js";
 import type { SciScriptRunner } from "./sci-scripts.js";
 
@@ -134,6 +136,21 @@ function loadWorks(deps: ArgumentLibraryDeps): WorkRow[] | "error" {
   } catch {
     return "error";
   }
+}
+
+/**
+ * Where the references of proposals and Papers to a Work's cards stand, for the confirmation card of a replaced or
+ * cleared argument graph (contracts "与 sci-skills 对齐" first clause: told before the action, never repaired). A key that
+ * is not in the link list (or there is no list) is not a member: nothing of the library cites it. A link list that cannot
+ * be read or used leaves even that unknown, never "not a member". For a member the citations are read by card, with the
+ * files that could not be read counted apart (a file that cannot be read is never taken for no citations).
+ */
+export function citationStanding(deps: ArgumentLibraryDeps, key: string): CitationStanding {
+  const list = readLinkList(deps.paths.dataDir);
+  if (list.state === "invalid") return { state: "unknown" };
+  if (list.state === "absent" || !list.list.papers.some((p) => p.key === key))
+    return { state: "not_member" };
+  return { state: "member", profile: readReferenceProfile(deps.projectRoot, key) };
 }
 
 // ---- running the bundled scripts --------------------------------------------------------------------- //
@@ -705,7 +722,11 @@ export async function rebuildLibrary(
   let listPath = join(libraryDir, LINK_LIST_FILE);
   let temporary: string | null = null;
   if (excluded.length > 0 || droppedLinks > 0 || droppedNotes > 0) {
-    temporary = join(libraryDir, `.${LINK_LIST_FILE}.rebuild.${process.pid}.${Date.now()}.json`);
+    // a random name taken exclusively below (`wx`), like the link list's own temporary file
+    temporary = join(
+      libraryDir,
+      `.${LINK_LIST_FILE}.rebuild.${randomBytes(8).toString("hex")}.json`
+    );
     try {
       writeFileSync(
         temporary,

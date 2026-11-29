@@ -55,6 +55,8 @@ import {
   type ArgumentFolderState,
   ArgumentLibraryFileError,
   argumentFolderPath,
+  brokenBy,
+  type ReferenceProfile,
   readArgumentFolder,
   readLegacyArgumentGraph,
   removeArgumentFile,
@@ -135,12 +137,36 @@ export interface ArgumentOpDeps {
   work: (workId: string) => ArgumentWork | null | "error";
   undo: ArgumentUndoRegistry;
   /**
-   * How many references of an argument library stop resolving if this Work's graph is replaced or removed (Q32). The
-   * argument-library data layer (ticket 08) provides it; absent: the card says `unknown`.
+   * Where the references of the argument library to this Work's cards stand (Q32): not a member, a member with the
+   * citations of each card, or not known. The argument-library data layer provides it (`citationStanding`); absent: the
+   * card says `unknown`.
    */
-  citations?: (workId: string) => CitationImpact;
+  citations?: (workId: string, key: string) => CitationStanding;
   /** Runs the bundled `library check` for the `check` action; absent: only the workbench's own findings. */
   sci?: SciScriptRunner | undefined;
+}
+
+/**
+ * What a Work's cite key stands for in the argument library. `member` carries the citations by card (not a count), so
+ * the card can count what a replacement breaks (only the cards the new graph no longer has) and a digest of it binds
+ * every one of them. `unknown`: the link list could not be read or is not usable, so even membership is not known.
+ */
+export type CitationStanding =
+  | { state: "not_member" }
+  | { state: "member"; profile: ReferenceProfile }
+  | { state: "unknown" };
+
+/** The impact the card shows for a standing: a clear breaks every citation of the cards, a replace those of cards the new graph lacks. */
+export function citationImpactOf(
+  standing: CitationStanding,
+  surviving: ReadonlySet<string> = new Set()
+): CitationImpact {
+  if (standing.state !== "member") return standing;
+  return {
+    state: "member",
+    broken: brokenBy(standing.profile, surviving),
+    ...(standing.profile.unknown > 0 ? { unreadable: standing.profile.unknown } : {}),
+  };
 }
 
 export interface ArgumentToolContext extends ToolHostContext {
@@ -212,13 +238,15 @@ const countsOf = (file: SharedArgumentFile | null) =>
 
 /** Which object a confirmation could not be built (or re-checked) for: said apart by the entrances that word it. */
 export class TargetUnreadable extends Error {
-  constructor(readonly object: "library" | "cite_key" | "argument_file") {
+  constructor(readonly object: "library" | "cite_key" | "argument_file" | "argument_library") {
     super(
       object === "library"
         ? "the library could not be read"
         : object === "cite_key"
           ? "the Work has no cite key yet"
-          : "the argument file could not be read"
+          : object === "argument_library"
+            ? "the argument library's link list could not be read"
+            : "the argument file could not be read"
     );
   }
 }
@@ -229,7 +257,9 @@ export class TargetUnreadable extends Error {
  */
 export function describeArgumentTarget(
   deps: ArgumentOpDeps,
-  workId: string
+  workId: string,
+  /** The card ids the graph will have after a replace (absent: none, as for a clear); only the shown impact depends on it, never the digest. */
+  surviving?: ReadonlySet<string>
 ): {
   fingerprint: string | null;
   label: string;
@@ -242,12 +272,19 @@ export function describeArgumentTarget(
   if (loaded.kind === "library_error") throw new TargetUnreadable("library");
   if (loaded.kind === "no_key") throw new TargetUnreadable("cite_key");
   if (loaded.kind === "unreadable") throw new TargetUnreadable("argument_file");
+  // The citations are bound whole (every card's count and the files that could not be read), not only the number the
+  // card shows: a change to any of them, replaced graph or not, is a change of what the user was told.
+  const standing: CitationStanding = deps.citations?.(workId, loaded.key) ?? { state: "unknown" };
   return {
     fingerprint: loaded.fingerprint,
     label: loaded.work.title,
     size: sizeOf(loaded.file),
-    objectDigest: digest({ fingerprint: loaded.fingerprint, key: loaded.key }),
-    citations: deps.citations?.(workId) ?? { state: "unknown" },
+    objectDigest: digest({
+      fingerprint: loaded.fingerprint,
+      key: loaded.key,
+      citations: standing.state === "member" ? standing.profile : standing.state,
+    }),
+    citations: citationImpactOf(standing, surviving),
   };
 }
 
@@ -1413,7 +1450,11 @@ export function graphRulesVerdict(
   if (lines.length === 0 || lines.some((l) => !l.startsWith(prefix) && !fileFailure.test(l)))
     return { graphRules: "not_run", why: "crash" };
   const blocker = lines
-    .map((l) => (l.startsWith(prefix) ? l.slice(prefix.length) : l.slice("error: ".length)))
+    // the finding as the list shows it, without the folder's path (`reading.json: cannot read (ENOENT)`): the note never carries
+    // the data directory's absolute path
+    .map((l) =>
+      l.startsWith(prefix) ? l.slice(prefix.length) : l.slice(`error: ${folder}/`.length)
+    )
     .find((rest) => !GRAPH_RULE_LINE.some((re) => re.test(rest)));
   return blocker === undefined ? { graphRules: "ran" } : { graphRules: "partial", blocker };
 }
@@ -2097,6 +2138,8 @@ export interface ReplaceState {
   label: string;
   /** What the card bound itself to (absent when no card was needed). */
   objectDigest?: string;
+  /** What the card said of the citations (absent when no card was needed). */
+  citations?: CitationImpact["state"];
 }
 
 /** The answer of a replace or clear that was written. */
@@ -2110,6 +2153,10 @@ export const replacedAnswer = (
   fingerprint,
   counts: countsOf(file),
 });
+
+/** The ids of the cards a proposed file has (a clear has none); library citations name them as `<key>:<id>`. */
+const cardIdsOf = (file: SharedArgumentFile | null): ReadonlySet<string> =>
+  new Set(file ? [...file.arguments.map((a) => a.id), ...file.figures.map((f) => f.id)] : []);
 
 /**
  * `argument.replace` / `argument.clear` as the shared sequence sees it ({@link runConfirmed}): the proposed file is
@@ -2171,7 +2218,7 @@ export function argumentReplaceOperation(
         describe: async () => {
           let described: ReturnType<typeof describeArgumentTarget>;
           try {
-            described = describeArgumentTarget(deps, workId);
+            described = describeArgumentTarget(deps, workId, cardIdsOf(proposed));
           } catch (cause) {
             return { ok: false, answer: { kind: "unreadable", cause } };
           }
@@ -2184,6 +2231,7 @@ export function argumentReplaceOperation(
               file: proposed,
               label: described.label,
               objectDigest: described.objectDigest,
+              citations: described.citations.state,
             },
             card: {
               fields: {
@@ -2211,8 +2259,20 @@ export function argumentReplaceOperation(
       } catch (cause) {
         return { ok: false, answer: { kind: "recheck_failed", cause, label: state.label } };
       }
-      if (!again || again.objectDigest !== state.objectDigest)
+      if (!again || again.objectDigest !== state.objectDigest) {
+        // the link list or a reference file that could be read when the card was shown cannot be now: a system error,
+        // never a change (as for every other kind)
+        if (again?.citations.state === "unknown" && state.citations !== "unknown")
+          return {
+            ok: false,
+            answer: {
+              kind: "recheck_failed",
+              cause: new TargetUnreadable("argument_library"),
+              label: state.label,
+            },
+          };
         return { ok: false, answer: { kind: "changed", label: state.label } };
+      }
       return { ok: true, state };
     },
     apply: async (state, gate) => {

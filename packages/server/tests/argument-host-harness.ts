@@ -16,6 +16,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { expect, vi } from "vitest";
 import {
   type CopilotFixture,
+  type CopilotFixtureOptions,
   openCopilotFixture,
   type ScriptStep,
 } from "./copilot-host-fixture.js";
@@ -98,11 +99,12 @@ export const lastResult = (context: TranscriptContext) => {
     return { status: "RAW", detail: text.slice(0, 300) };
   }
 };
-export async function setup() {
+export async function setup(extra: Partial<CopilotFixtureOptions> = {}) {
   fx = await openCopilotFixture({
     tool: "argument",
     library: seedLibrary(),
     tolerateCloseErrors: true,
+    ...extra,
   });
 }
 export async function teardown() {

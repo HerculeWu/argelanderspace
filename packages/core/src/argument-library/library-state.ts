@@ -30,10 +30,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { LibraryJsonState, StaleReason } from "@argelanderspace/contracts";
+import { readRegularFile } from "../regular-file.js";
 import type { LinkListContent } from "./link-list.js";
 import { argumentLibraryDir, readArgumentFolderAt } from "./store.js";
 
@@ -54,11 +55,12 @@ export type LibraryJsonRead =
 export function readLibraryJson(dataDir: string): LibraryJsonRead {
   let bytes: Buffer;
   try {
-    bytes = readFileSync(join(argumentLibraryDir(dataDir), LIBRARY_FILE));
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT"
-      ? { state: "absent" }
-      : { state: "unreadable", reason: "unreadable" };
+    // only a regular file is opened: a pipe in its place would block the process (readRegularFile)
+    const read = readRegularFile(join(argumentLibraryDir(dataDir), LIBRARY_FILE));
+    if (read === null) return { state: "absent" };
+    bytes = read;
+  } catch {
+    return { state: "unreadable", reason: "unreadable" };
   }
   let parsed: unknown;
   try {

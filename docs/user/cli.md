@@ -56,6 +56,7 @@ protection:
 | `reader`, `text` | `reader read`, `read-image`, `read-svg-image`, `read-page-image`; `text read-source` |
 | `annotation` | `create`, `update`, `delete` (LaTeX / text Docs); `create-pdf`, `update-pdf`, `delete-pdf` (PDF Docs) |
 | `argument` | `read`, `read-reading`, `write-reading`, `check`, `read-legacy`, `create`, `update`, `delete`, `undo-delete`, `add-edge`, `remove-edge`, `replace`, `clear` (`get` and `put` are retired, above) |
+| `argument_library` | `read`, `add-member`, `remove-member`, `write-links`, `write-notes`, `rebuild`, `card`, `uses`, `references` — the project's argument library: members, links and Audit Notes, and how many places cite a member (`remove-member` shows a card) |
 | `open` | `doc`, `work`, `argument-graph` — ask the running workbench to show a place |
 
 Each prints one JSON object (the operation's result) and exits 0 on success, 1
@@ -65,7 +66,7 @@ waiting, 130 on Ctrl-C. When a workbench is running for the same data folder the
 command is handed to it (one writer); otherwise it runs in its own process.
 Something that needs a person's confirmation in the Copilot (deleting a Doc,
 replacing a Doc's arXiv text, replacing or clearing an argument graph that has
-arguments) shows the same card in the running workbench and the command waits
+arguments, removing a member from the argument library) shows the same card in the running workbench and the command waits
 for the answer; without a workbench it answers `workbench_required` and does
 nothing. `argelanderspace <group> --help` lists the options; the derivation
 rules and the exit codes are in [docs/operation-catalog.md](../operation-catalog.md)

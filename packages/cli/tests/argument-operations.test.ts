@@ -473,7 +473,7 @@ test("replace of a Work that has a graph: the card, then approved writes (0) or 
     mode: "replace",
     current: { arguments: 3, figures: 0, edges: 2 },
     next: { arguments: 2, figures: 0, edges: 1 },
-    citations: { state: "unknown" },
+    citations: { state: "not_member" },
   });
   await wb.decide(firstCard.id, "deny");
   const refused = await denied;
