@@ -22,6 +22,7 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { PDF_TRANSCRIPTION_INSTRUCTION } from "./copilot-transcription-instruction.js";
+import { isUserOnlySkill, RESEARCH_GLOSSARY_FILE } from "./research-launch.js";
 
 /**
  * The Copilot's skills from the folder that ships with the application: every bundled skill, nothing from any other
@@ -42,11 +43,20 @@ export function loadBundledSkills(dir: string | null | undefined): LoadSkillsRes
  */
 export function loadResearchSkills(root: string | null | undefined): LoadSkillsResult {
   if (!root) return { skills: [], diagnostics: [] };
-  return loadSkillsFromDir({ dir: join(root, "skills"), source: "research" });
+  const loaded = loadSkillsFromDir({ dir: join(root, "skills"), source: "research" });
+  // Who may start a skill is the workbench's table (research-launch.ts), not upstream's front matter alone: two skills the
+  // user means to mark upstream are not marked yet, and the copy is never edited.
+  return {
+    ...loaded,
+    skills: loaded.skills.map((skill) => ({
+      ...skill,
+      disableModelInvocation: skill.disableModelInvocation || isUserOnlySkill(skill.name),
+    })),
+  };
 }
 
-/** The file of the pinned copy that holds the method's vocabulary, beside its `skills/` folder. */
-export const RESEARCH_GLOSSARY_FILE = "GLOSSARY.md";
+export { RESEARCH_GLOSSARY_FILE };
+
 /** The most bytes of the vocabulary taken; the pinned file is a few kilobytes. */
 const GLOSSARY_MAX_BYTES = 200 * 1024;
 

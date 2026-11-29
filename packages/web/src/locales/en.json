@@ -2091,6 +2091,46 @@
         "resolution": "Metadata source"
       }
     },
+    "skill": {
+      "menu": "Research skills",
+      "menuShort": "Skills",
+      "menuTooltip": "Start a research skill",
+      "group": {
+        "userOnly": "Only you start these",
+        "both": "The Copilot may also call these"
+      },
+      "userOnlyMark": "Only you can start this skill",
+      "foot": "Sending opens a new conversation that carries the skill's text; other conversations never get it.",
+      "loading": "Reading the list…",
+      "listFailed": "The list of research skills could not be read.",
+      "fileToolsOff": "File and command permission is off. Research skills read files and run scripts, so none can start.",
+      "reason": {
+        "file_tools_off": "Needs the file and command permission",
+        "no_copy": "This program has no research skills",
+        "altered": "Its files differ from the pinned copy, so it is not used",
+        "unreadable": "Its files cannot be read",
+        "ads_pending": "Needs ADS search through its own script, which is not set up yet"
+      },
+      "desc": {
+        "find-papers": "Find papers through ADS and make a reading list",
+        "read-a-paper": "Read one paper into its argument graph",
+        "build-argument-library": "Join the papers' graphs into an argument library",
+        "calibrate-to-library": "Read the full texts for how the field writes",
+        "research-proposal": "Write a round of proposal from the library",
+        "implement-proposal": "Carry out a round and hand the results to you",
+        "build-paper-argument": "Build the paper's graph from judged rounds",
+        "write-paper": "Write one version of the paper"
+      },
+      "startMessage": "Start the research skill {{skill}}.",
+      "chipHint": "Sending opens a new conversation and starts it",
+      "chipRemove": "Remove {{skill}}",
+      "launchMark": "Research skill {{skill}}",
+      "unavailableTitle": "{{skill}} cannot start now",
+      "noModelBody": "No model that can run it is set up. Set one up in the model settings, then start it again.",
+      "failedBody": "It could not be started. Nothing was sent.",
+      "reread": "Re-read this paper",
+      "rereadTooltip": "Open a new Copilot conversation that starts the read-a-paper skill on this paper"
+    },
     "intake": {
       "startMessage": "Start the intake: import my existing project",
       "resumeMessage": "Continue the intake of my existing project",

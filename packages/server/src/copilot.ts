@@ -49,7 +49,10 @@ import {
   pngSizeOfBase64,
   type QueuedSteer,
   QueuedSteerSchema,
+  type ResearchSkillListing,
   readingKey,
+  type SkillLaunchEnvelope,
+  type SkillLaunchRequest,
   STEER_QUEUE_TYPE,
   type SubsessionStatus,
   type SubsessionSummary,
@@ -176,6 +179,7 @@ import { accountsOf, type MailOpDeps } from "./mail-copilot.js";
 import type { PlanOpDeps } from "./plans-actions.js";
 import { TaskUndoRegistry, type UndoResult } from "./plans-undo.js";
 import { ProviderSettings, ProviderSettingsError } from "./providers.js";
+import { buildLaunch, launchedSkillsOf, listResearchSkills } from "./research-launch.js";
 import type { ResearchOpDeps } from "./research-operations.js";
 import type { SciScriptRunner } from "./sci-scripts.js";
 import type { TextDocService } from "./text-docs.js";
@@ -200,7 +204,9 @@ export class CopilotError extends Error {
       /** A manual compaction of a conversation that has nothing to summarize yet. */
       | "too_short",
     /** With `capacity`: the request did not fit, and the compaction that was tried to make room did not finish. */
-    readonly compactionFailed = false
+    readonly compactionFailed = false,
+    /** With `capabilities` for a research skill that cannot start (the file tools are off, the copy is altered, ...): the entry's own reason word; nothing was written. */
+    readonly reason?: string
   ) {
     super(code);
   }
@@ -1064,6 +1070,15 @@ export class CopilotHost {
       role: "user",
       text: input.text,
       ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.launch
+        ? {
+            launch: {
+              skill: input.launch.skill,
+              commit: input.launch.commit,
+              ...(input.launch.objects ? { objects: input.launch.objects } : {}),
+            },
+          }
+        : {}),
       ...(input.attachments?.length
         ? {
             attachments: input.attachments.map((item) => ({
@@ -1515,14 +1530,38 @@ export class CopilotHost {
         const status = loaded.record.run?.status;
         // While the context is compacted by hand nothing is sent: the summary is made from the history as it is now.
         if (loaded.compaction && !loaded.run) throw new CopilotError("busy");
+        // A research skill starts a run of its own: it is not steering (a message that arrives while the run works is the
+        // user adding to the task, and carries no skill text).
+        if (request.launch && (isLive(status) || status === "stopping"))
+          throw new CopilotError("busy");
+
+        // A skill that cannot start is refused here, before anything is written, with the entry's own reason.
+        const launch = request.launch ? this.prepareLaunch(request.launch) : undefined;
         // A message sent while the run is working steers it; it carries its own context.
         if (isLive(status)) return this.steer(loaded, request);
         if (status === "stopping") throw new CopilotError("busy");
-        return this.start(loaded, request, request.text);
+        return this.start(loaded, request, request.text, undefined, launch);
       })
       .catch((error: unknown) => {
         throw this.failure(error);
       });
+  }
+  /**
+   * The research skills of the pinned copy as the skill entry lists them now (the file permission is read afresh): the
+   * names, whether only the user starts each, and why one cannot start (ticket 11).
+   */
+  researchSkills(): ResearchSkillListing {
+    const permission = this.workbench?.fileTools?.permission() ?? "off";
+    const listed = listResearchSkills(this.researchSkillsDir, permission);
+    return { version: 1, commit: listed.commit, fileTools: permission, skills: listed.skills };
+  }
+  /** The text a start puts in its message, or a refusal as the error the route answers (`skill_unavailable`: nothing was written). */
+  private prepareLaunch(request: SkillLaunchRequest): SkillLaunchEnvelope {
+    const permission = this.workbench?.fileTools?.permission() ?? "off";
+    const built = buildLaunch(this.researchSkillsDir, permission, request.skill, request.objects);
+    if ("launch" in built) return built.launch;
+    if (built.refused === "unknown_skill") throw new CopilotError("invalid_input");
+    throw new CopilotError("capabilities", false, built.reason);
   }
   /** Explicit continue after Stop, a failure or a restart. Never automatic, never replays a write. */
   async resume(
@@ -1884,7 +1923,7 @@ export class CopilotHost {
       : context;
   }
   private async buildEnvelope(
-    fields: { kind?: "resume"; messageId: string; text: string },
+    fields: { kind?: "resume"; launch?: SkillLaunchEnvelope; messageId: string; text: string },
     context: PageContext,
     model: { input: readonly string[] },
     loaded: Loaded,
@@ -1907,6 +1946,7 @@ export class CopilotHost {
     const prompt = (material: PdfMaterialEnvelope | undefined) => ({
       version: 1 as const,
       ...(fields.kind ? { kind: fields.kind } : {}),
+      ...(fields.launch ? { launch: fields.launch } : {}),
       messageId: fields.messageId,
       text: fields.text,
       context: sent,
@@ -2278,7 +2318,7 @@ export class CopilotHost {
    */
   private async admitMessage(
     loaded: Loaded,
-    fields: { kind?: "resume"; messageId: string; text: string },
+    fields: { kind?: "resume"; launch?: SkillLaunchEnvelope; messageId: string; text: string },
     context: PageContext,
     model: { input: readonly string[] },
     window: { maxTokens: number; contextWindow: number },
@@ -2598,6 +2638,10 @@ export class CopilotHost {
       sourceCoverage: (textDocId) =>
         workbench ? this.sourceCoverageOf(owner, workbench, textDocId) : Promise.resolve(null),
       fileAllow: (kind) => loaded.fileAllow[kind],
+      // The research skills this conversation's user started (a sub-session has its conversation's): read only when a
+      // `read` names the SKILL.md of a skill that only the user starts.
+      launchedSkills: () => launchedSkillsOf(loaded.manager.getEntries()),
+      researchSkillsDir: () => this.researchSkillsDir,
       fileLifecycle: {
         started: (id, at) => this.fileToolStarts.set(`${loaded.record.id}:${scoped(id)}`, at),
         ended: (id) => this.fileToolStarts.delete(`${loaded.record.id}:${scoped(id)}`),
@@ -3183,7 +3227,8 @@ export class CopilotHost {
     loaded: Loaded,
     request: CopilotMessageRequest | CopilotResumeRequest,
     taskText: string,
-    kind?: "resume"
+    kind?: "resume",
+    launch?: SkillLaunchEnvelope
   ): Promise<{ messageId: string; runId: string }> {
     const published = this.views.get(request.viewId);
     if (!published || published.revision !== request.contextRevision)
@@ -3214,6 +3259,7 @@ export class CopilotHost {
       loaded,
       {
         ...(kind ? { kind } : {}),
+        ...(launch ? { launch } : {}),
         messageId,
         text: taskText,
       },

@@ -7,7 +7,10 @@ import { FileToolCard } from "./FileToolCard";
 import { SubsessionBlock } from "./Subsession";
 import { MailSendUndo, MailSummary, sortByUndoStart } from "./MailConfirmation";
 import { type ConfirmationGuards, type ConfirmationProblemScope, kindOf } from "./confirmations";
-import { CopilotApiError, createConversation, decideConfirmation, fetchConversation, listConversations, postViewActionResult, publishPageContext, resumeConversation, selectConversationModel, sendCopilotMessage, compactConversation, stopConversation, undoOperation } from "../api/copilot";
+import { CopilotApiError, createConversation, decideConfirmation, fetchConversation, fetchResearchSkills, listConversations, postViewActionResult, publishPageContext, resumeConversation, selectConversationModel, sendCopilotMessage, compactConversation, stopConversation, undoOperation } from "../api/copilot";
+import type { ResearchSkillListing, SkillLaunchObject, SkillUnavailableReason } from "@argelanderspace/contracts";
+import { SKILL_REASON_KEYS, SkillMenu } from "./SkillMenu";
+import type { SkillRequest } from "./skill-launch";
 import { fmtDate } from "../plan/model";
 import { fetchProviders } from "../api/providers";
 import { onPlanChanged, subscribeCopilot } from "../api/ws";
@@ -197,7 +200,7 @@ const isApplied = (operation: CopilotOperation) => operation.status === "ok" || 
 
 export type CopilotViewActionHandler = (action: CopilotViewAction) => Promise<ViewActionOutcome>;
 
-export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, settingsAsked = 0, intakeAsked, conversationAsked, fileTools, onOpenFileToolsSettings, viewReady = true, onAttention, guards }: { open: boolean; /** A request from the Library to move in an existing project (project-intake ticket 06): each new `seq` reads the model catalog afresh; with a usable model and the file permission not off it opens a new conversation and sends one fixed message, otherwise a card in the panel says what is missing and the user starts it by hand. A request that arrives while another is in flight is dropped. */ intakeAsked?: IntakeRequest; /** A request to show one saved conversation (the tutorial replay's "take me there"): each new `seq` re-reads the list and, when it holds `id`, shows that conversation as picking it in the list does. Nothing is sent or created; an unknown id changes nothing. */ conversationAsked?: ConversationRequest; /** The Copilot file and command permission as the settings last gave it; `undefined` when not known (then nothing is held back). `off`: a move-in reads files, so it waits behind a card until the user turns the permission on. */ fileTools?: CopilotFileToolsSetting; /** Opens the settings page at the Copilot group, where that permission is. */ onOpenFileToolsSettings?: () => void; /** Counts the requests to open the provider settings dialog from elsewhere (the settings page's entry): each new count opens it, as the panel's own settings button does. */ settingsAsked?: number; /** The page's own guards before an approval takes something open away (unsaved draft protection); false keeps the card. A missing guard lets the approval through. */ guards?: Partial<ConfirmationGuards>; context: PageContext; onClose: () => void; onViewAction?: CopilotViewActionHandler; /** Shows the panel itself: an explicit request to open its settings must be visible. */ onOpenPanel?: () => void; /** False until this tab knows its view id is its own: nothing subscribes or publishes before. */ viewReady?: boolean; /** True while a confirmation waits for the user, so a collapsed panel can say so. */ onAttention?: (waiting: boolean) => void }) {
+export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, settingsAsked = 0, intakeAsked, skillAsked, conversationAsked, fileTools, onOpenFileToolsSettings, viewReady = true, onAttention, guards }: { open: boolean; /** A request from a page button to start a research skill (sci-skills-alignment ticket 11, see skill-launch.ts): each new `seq` opens a new conversation and sends one fixed message that starts the skill, or shows a card saying why it cannot start. */ skillAsked?: SkillRequest; /** A request from the Library to move in an existing project (project-intake ticket 06): each new `seq` reads the model catalog afresh; with a usable model and the file permission not off it opens a new conversation and sends one fixed message, otherwise a card in the panel says what is missing and the user starts it by hand. A request that arrives while another is in flight is dropped. */ intakeAsked?: IntakeRequest; /** A request to show one saved conversation (the tutorial replay's "take me there"): each new `seq` re-reads the list and, when it holds `id`, shows that conversation as picking it in the list does. Nothing is sent or created; an unknown id changes nothing. */ conversationAsked?: ConversationRequest; /** The Copilot file and command permission as the settings last gave it; `undefined` when not known (then nothing is held back). `off`: a move-in reads files, so it waits behind a card until the user turns the permission on. */ fileTools?: CopilotFileToolsSetting; /** Opens the settings page at the Copilot group, where that permission is. */ onOpenFileToolsSettings?: () => void; /** Counts the requests to open the provider settings dialog from elsewhere (the settings page's entry): each new count opens it, as the panel's own settings button does. */ settingsAsked?: number; /** The page's own guards before an approval takes something open away (unsaved draft protection); false keeps the card. A missing guard lets the approval through. */ guards?: Partial<ConfirmationGuards>; context: PageContext; onClose: () => void; onViewAction?: CopilotViewActionHandler; /** Shows the panel itself: an explicit request to open its settings must be visible. */ onOpenPanel?: () => void; /** False until this tab knows its view id is its own: nothing subscribes or publishes before. */ viewReady?: boolean; /** True while a confirmation waits for the user, so a collapsed panel can say so. */ onAttention?: (waiting: boolean) => void }) {
   const { t } = useTranslation();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [id, setId] = useState<string | null>(null);
@@ -222,6 +225,15 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   /** Key of the model this page picked for the user (the default rule); a model the user chose is never this one, and only this one gives way to a model that fits. */
   const autoModel = useRef<string | null>(null);
   const handledConversation = useRef(conversationAsked?.seq ?? 0);
+  const handledSkill = useRef(skillAsked?.seq ?? 0);
+  /** The research skills as the server last listed them (read when the menu opens, when the file permission changes and before a start). */
+  const [skills, setSkills] = useState<ResearchSkillListing | null>(null);
+  const [skillsFailed, setSkillsFailed] = useState(false);
+  /** The skill the user picked in the menu: sent with the next message, which then opens a new conversation. */
+  const [chip, setChip] = useState<string | null>(null);
+  /** Why a start did not happen (a card in the panel); nothing was sent. */
+  const [skillNotice, setSkillNotice] = useState<{ skill: string; why: SkillUnavailableReason | "no_model" | "failed" } | null>(null);
+  const refreshSkills = async () => { try { const list = await fetchResearchSkills(); if (alive.current) { setSkills(list); setSkillsFailed(false); } return list; } catch { if (alive.current) setSkillsFailed(true); return null; } };
   const fileToolsRef = useRef(fileTools); fileToolsRef.current = fileTools;
   // False once the panel is gone: an intake chain in flight stops at its next step.
   const alive = useRef(true);
@@ -495,6 +507,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     return creating.current;
   };
   const send = async () => {
+    if (chip && !running) { await sendChip(); return; }
     if (!text.trim() || stopping || (!!id && !connected) || !thinkingValid || !begin()) return;
     try {
       const conversationId = await ensureConversation();
@@ -533,6 +546,55 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       await refreshList();
     } catch (reason) { if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null; setError(reason instanceof CopilotApiError ? reason.code : "unavailable"); }
   };
+  /**
+   * Starts a research skill: a NEW conversation and one message in the user's name that carries the skill and the objects the page gave (ticket 11).
+   * The caller holds `begin()`. A skill that cannot start (the file permission is off, no model can run it, the copy is altered) is a card in the panel and nothing is sent; true when the start was sent.
+   */
+  const launchSkill = async (skill: string, objects: SkillLaunchObject[] | undefined, extra: string): Promise<boolean> => {
+    setSkillNotice(null);
+    try {
+      const list = await refreshSkills();
+      if (!alive.current) return false;
+      const entry = list?.skills.find((item) => item.name === skill);
+      if (!entry) { setSkillNotice({ skill, why: "failed" }); return false; }
+      if (entry.unavailable) { setSkillNotice({ skill, why: entry.unavailable }); return false; }
+      const read = await refreshCatalog();
+      if (!alive.current) return false;
+      const wanted = read && intakeModel(read);
+      if (!wanted) { setSkillNotice({ skill, why: "no_model" }); return false; }
+      const created = (await createConversation(wanted)).conversation.id;
+      if (!alive.current) return false;
+      const clientMessageId = crypto.randomUUID();
+      const message = t("copilot.skill.startMessage", { skill }) + (extra.trim() ? `\n\n${extra.trim()}` : "");
+      // Sent first, shown after: a refusal (the window, the copy) leaves the conversation on screen as it was, with the card or the message, and not a new empty one whose first reading would clear the message.
+      await enqueue(async () => { const sent = await publishLatest(); await sendCopilotMessage(created, { clientMessageId, text: message, viewId: sent.viewId, contextRevision: sent.revision, launch: { skill, ...(objects?.length ? { objects } : {}) } }); });
+      if (!alive.current) return true;
+      setId(created); setList(false); setText(""); setChip(null); retry.current = null; resumeAttempt.current = null; setIntake(null);
+      following.current = true;
+      await refreshList();
+      return true;
+    } catch (reason) {
+      if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null;
+      const why = reason instanceof CopilotApiError ? (reason.body as { reason?: unknown } | null)?.reason : undefined;
+      if (typeof why === "string" && why in SKILL_REASON_KEYS) setSkillNotice({ skill, why: why as SkillUnavailableReason });
+      else setError(reason instanceof CopilotApiError ? reason.code : "unavailable");
+      return false;
+    }
+  };
+  /** Send with a skill chip in the input: the typed text goes after the start message, in the user's own words. */
+  const sendChip = async () => {
+    if (!chip || stopping || !thinkingValid || !begin()) return;
+    try { await launchSkill(chip, undefined, text); } finally { end(); }
+  };
+  // A request from a page button: what the Library's intake entries do for a move-in, for one research skill.
+  useEffect(() => {
+    if (!skillAsked || skillAsked.seq === handledSkill.current) return;
+    handledSkill.current = skillAsked.seq;
+    if (!begin()) return;
+    void (async () => { try { await launchSkill(skillAsked.skill, skillAsked.objects, ""); } finally { end(); } })();
+  }, [skillAsked]);
+  // The file permission changed in the settings: the menu's list says so at once.
+  useEffect(() => { if (skills) void refreshSkills(); }, [fileTools]);
   // A request from the Library. One at a time: while a request (or any other send) is in flight, a further click is dropped, never queued. The catalog is read afresh; a usable model starts it at once, otherwise a card says why and nothing is sent until the user clicks it.
   useEffect(() => {
     if (!intakeAsked || intakeAsked.seq === handledIntake.current) return;
@@ -609,6 +671,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {!snapshot?.messages.length && <div className="copilot-empty"><Icon name="sparkles" /><h2>{t("copilot.emptyTitle")}</h2><p>{t("copilot.empty")}</p></div>}
       {snapshot?.messages.map((message, index) => { const continued = message.role === "assistant" && snapshot.messages[index - 1]?.role === "assistant" && !snapshot.compactions?.some((mark) => mark.beforeMessageId === message.id); return <Fragment key={message.id}>{snapshot.compactions?.filter((mark) => mark.beforeMessageId === message.id).map((mark) => <CompactionMarker key={mark.id} compaction={mark} open={openMarkers.has(mark.id)} onToggle={() => setOpenMarkers((previous) => { const next = new Set(previous); if (!next.delete(mark.id)) next.add(mark.id); return next; })} />)}<article className={`copilot-message copilot-message-${message.role}${continued ? " copilot-message-continued" : ""}`} data-ui="copilot-message" data-ui-key={message.id}>
         {message.role === "user" ? <><div className={message.kind === "resume" ? "copilot-user copilot-user-resume" : "copilot-user"} data-ui={message.kind === "resume" ? "copilot-resume-marker" : undefined}>{message.kind === "resume" ? t("copilot.resumed") : message.text}</div>{!!message.attachments?.length && <div className="copilot-attachments sent" data-ui="copilot-message-attachments">{message.attachments.map((item, at) => <span key={at} className="copilot-attachment" data-ui="copilot-message-attachment" title={item.filename}><Icon name="paperclip" /><span className="copilot-attachment-name">{item.filename}</span></span>)}</div>}{message.pending && <div className="copilot-queued" data-ui="copilot-queued" role="status">{t("copilot.queued")}</div>}</> : <>{!continued && <div className="copilot-assistant-label">{t("copilot.title")}</div>}{message.thinking && <ThinkingBlock text={message.thinking} />}{message.operations && message.operations.length > 0 && <MessageOperations operations={message.operations} confirmations={snapshot.confirmations ?? []} renderConfirmation={(confirmation) => <ConfirmationCard key={confirmation.id} confirmation={confirmation} viewId={context.viewId} connected={connected} guards={cardGuards} onProblem={setDecisionProblem} onSettled={() => void refreshCurrent.current?.()} />} subsessions={{ conversationId: snapshot.conversation.id, list: snapshot.subsessions ?? [], onGrow: contentGrew, errorCopy }} />}{message.text && <><div className="copilot-markdown" dangerouslySetInnerHTML={{ __html: copilotMarkdown(message.text) }} /><ActionButton unstyled mode="icon" iconName="copy" label={t("copilot.copy")} data-ui="copilot-copy" className="btn icon ghost" onClick={() => void failCopy(message.text)} /></>}</>}
+        {message.launch && <div className="copilot-launch-mark" data-ui="copilot-launch-mark"><Icon name="sparkles" cls="ico-sm" /><span>{t("copilot.skill.launchMark", { skill: message.launch.skill })}</span>{message.launch.objects?.map((object) => <span key={`${object.kind}:${object.id}`} className="copilot-launch-object" data-ui="copilot-launch-object" title={object.id}>{object.label ?? object.id}</span>)}</div>}
         {message.context && <details className="copilot-message-context" data-ui="copilot-message-context"><summary>{message.context.objects[0]?.name ?? viewName(message.context?.view ?? "")}</summary><p>{t(`copilot.${messageContextStatus(message.context)}`)}</p>{message.context.library && <LibrarySummary summary={message.context.library} />}{message.context.discovery && <DiscoverySummary summary={message.context.discovery} />}{message.context.argument && <ArgumentSummary summary={message.context.argument} />}{message.context.coverage && <CoverageSummary coverage={message.context.coverage} />}{message.context.reader && <ReaderSummary summary={message.context.reader} title={message.context.objects[0]?.name} sent={!message.context.coverage || message.context.coverage.status === "complete"} />}{message.context.pdf && <PdfSummary summary={message.context.pdf} title={message.context.objects[0]?.name} />}{message.context.writer && <WriterSummary summary={message.context.writer} title={message.context.objects[0]?.name} />}{message.context.mail && <MailSummary summary={message.context.mail} />}{message.context.view !== "mail" && message.context.objects.map((object) => <p key={object.id}>{message.context?.view === "library" || message.context?.view === "doc" ? (object.name ?? object.id) : t("copilot.objectVersion", { name: object.name ?? viewName(message.context?.view ?? ""), rev: object.rev })}</p>)}</details>}
       </article></Fragment>; })}
       {snapshot?.compactions?.filter((mark) => mark.beforeMessageId === null).map((mark) => <CompactionMarker key={mark.id} compaction={mark} open={openMarkers.has(mark.id)} onToggle={() => setOpenMarkers((previous) => { const next = new Set(previous); if (!next.delete(mark.id)) next.add(mark.id); return next; })} />)}
@@ -620,6 +683,12 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {undoables.map((undoable) => <div key={undoable.id} className="copilot-notice" data-ui="copilot-undo" role="status"><span>{t("plan.undo.deleted", { title: undoable.label ?? "" })}</span><Button data-ui="copilot-undo-delete" onClick={() => void undo(undoable)}>{t("plan.undo.action")}</Button><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-dismiss" className="btn icon ghost" onClick={() => setUndone((previous) => new Set(previous).add(undoable.id))} /></div>)}
       {undoResult && <div className={undoResult.kind === "failed" ? "copilot-notice error" : "copilot-notice"} data-ui="copilot-undo-result" data-status={undoResult.kind} role={undoResult.kind === "failed" ? "alert" : "status"}><span>{t(undoResult.kind === "restored" ? "copilot.undo.restored" : "copilot.undo.failed", { title: undoResult.label })}</span><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-result-dismiss" className="btn icon ghost" onClick={() => setUndoResult(null)} /></div>}
       {runStatus === "interrupted" && <div className="copilot-notice" data-ui="copilot-run-result" role="status" data-status="interrupted"><span data-ui="copilot-interrupted">{t("copilot.interrupted")}</span></div>}
+      {skillNotice && <div className="copilot-notice" data-ui="copilot-skill-unavailable" data-reason={skillNotice.why} role="alert">
+        <span><strong>{t("copilot.skill.unavailableTitle", { skill: skillNotice.skill })}</strong><br />{skillNotice.why === "no_model" ? t("copilot.skill.noModelBody") : skillNotice.why === "failed" ? t("copilot.skill.failedBody") : t(SKILL_REASON_KEYS[skillNotice.why])}</span>
+        {skillNotice.why === "file_tools_off" && <Button appearance="primary" data-ui="copilot-skill-open-settings-card" disabled={!onOpenFileToolsSettings} onClick={() => onOpenFileToolsSettings?.()}>{t("copilot.intake.openFileToolsSettings")}</Button>}
+        {skillNotice.why === "no_model" && <Button appearance="primary" data-ui="open-provider-settings" onClick={() => setSettings(true)}>{t("copilot.intake.openSettings")}</Button>}
+        <ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} data-ui="copilot-skill-notice-dismiss" className="btn icon ghost" onClick={() => setSkillNotice(null)} />
+      </div>}
       {intake?.setup && <div ref={intakeCard} className="copilot-notice" data-ui={{ "catalog-failed": "copilot-intake-catalog-failed", "no-provider": "copilot-no-provider", "window-small": "copilot-window-small-card", "chosen-small": "copilot-chosen-small-card", "file-tools-off": "copilot-file-tools-off", ready: "copilot-provider-ready" }[intakeCardKind]} role="status">
         {intakeCardKind === "catalog-failed"
           ? <><span><strong>{t("copilot.intake.catalogFailedTitle")}</strong><br />{t("copilot.intake.catalogFailedBody")}</span><Button appearance="primary" data-ui="retry-intake-catalog" disabled={busy} onClick={() => void refreshCatalog()}>{t("common.retry")}</Button></>
@@ -647,6 +716,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {id && !connected && <p role="status" data-ui="copilot-disconnected">{t("copilot.disconnected")}</p>}
       {error && !(autoFailed && error === "capacity") && <p role="alert" data-ui="copilot-error">{errorCopy(error)} <Button onClick={() => { void refreshCatalog(); void refreshList(); void refreshCurrent.current?.(); }}>{t("common.retry")}</Button></p>}
       <div className="copilot-composer-box">
+        {chip && <div className="copilot-skill-chip-line" data-ui="copilot-skill-chip"><span className="copilot-skill-chip"><Icon name="sparkles" cls="ico-sm" /><code>{chip}</code>{skills?.skills.find((item) => item.name === chip)?.userOnly && <Icon name="user" cls="ico-sm" />}<ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("copilot.skill.chipRemove", { skill: chip })} data-ui="copilot-skill-chip-remove" className="btn icon ghost" onClick={() => { setChip(null); textarea.current?.focus(); }} /></span><span className="copilot-skill-chip-hint">{t("copilot.skill.chipHint")}</span></div>}
         <textarea ref={textarea} data-ui="copilot-input" aria-label={t("copilot.input")} placeholder={t(compacting ? "copilot.compaction.lockedPlaceholder" : running ? "copilot.steerHint" : "copilot.input")} disabled={compacting} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
         }} />
@@ -655,7 +725,8 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
             onChange={(next) => { const [providerId, modelId] = next.split("\n"); void choose({ provider: providerId, model: modelId, thinking: null }); }}
             options={[{ value: "", label: t("copilot.model"), disabled: true }, ...providers.flatMap((item) => item.models.filter((model) => model.tools).map((model) => ({ value: `${item.id}\n${model.id}`, label: fitsWindow(model) ? model.name : t("copilot.windowSmallTag", { name: model.name }), group: item.name })))]} />
           <span className="copilot-spacer" />
-          <ComposerAction kind={stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : busy || !text.trim() || !thinkingValid || (!!id && !connected)} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
+          <SkillMenu listing={skills} failed={skillsFailed} disabled={busy || compacting || stopping} onOpen={() => void refreshSkills()} onChoose={(name) => { setChip(name); textarea.current?.focus(); }} {...(onOpenFileToolsSettings ? { onOpenFileToolsSettings } : {})} />
+          <ComposerAction kind={stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : busy || (!text.trim() && !(chip && !running)) || !thinkingValid || (!!id && !connected)} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
         </div>
       </div>
       <div className="copilot-composer-foot"><Select variant="inline" data-ui="copilot-thinking" aria-label={t("copilot.thinking")} value={choice?.thinking ?? "default"} disabled={busy || compacting || !model || (levels.length <= 1 && thinkingValid)}

@@ -55,11 +55,15 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
         ...(error instanceof CopilotError && error.compactionFailed
           ? { compaction: "failed" }
           : {}),
+        // A research skill that cannot start says why, with the entry's own word.
+        ...(error instanceof CopilotError && error.reason ? { reason: error.reason } : {}),
       },
       status
     );
   });
   app.get("/conversations", async (c) => c.json(await copilot.list()));
+  // The research skills of the pinned copy, for the skill entry (sci-skills-alignment ticket 11); read-only.
+  app.get("/research-skills", (c) => c.json(copilot.researchSkills()));
   app.post("/conversations", async (c) => {
     const raw = await c.req.json().catch(() => null);
     if (

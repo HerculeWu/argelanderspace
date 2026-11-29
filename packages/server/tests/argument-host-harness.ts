@@ -60,6 +60,8 @@ export const H = {
   set script(steps: ScriptStep[]) {
     fx.script = steps;
   },
+  /** A new host over the same data folder, as after a restart: what it knows is only what is on disk. */
+  restart: () => fx.restart(),
   get seen() {
     return fx.seen;
   },

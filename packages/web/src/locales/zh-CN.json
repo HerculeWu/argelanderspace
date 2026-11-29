@@ -2091,6 +2091,46 @@
         "resolution": "元数据来源"
       }
     },
+    "skill": {
+      "menu": "研究技能",
+      "menuShort": "技能",
+      "menuTooltip": "启动研究技能",
+      "group": {
+        "userOnly": "只由你启动",
+        "both": "Copilot 也可以自己调用"
+      },
+      "userOnlyMark": "只有你能启动这个技能",
+      "foot": "发送后新开一个会话并带上技能的说明；别的会话不会得到它。",
+      "loading": "正在读取列表…",
+      "listFailed": "读不到研究技能列表。",
+      "fileToolsOff": "文件与命令权限已关闭。研究技能要读文件、运行脚本，所以都不能启动。",
+      "reason": {
+        "file_tools_off": "需要文件与命令权限",
+        "no_copy": "本程序没有随包的研究技能",
+        "altered": "文件与钉住的版本不一致，不使用",
+        "unreadable": "读不了它的文件",
+        "ads_pending": "需要经它自己的脚本搜 ADS，目前还没接好"
+      },
+      "desc": {
+        "find-papers": "用 ADS 找文献，列出阅读清单",
+        "read-a-paper": "读一篇文献，写出它的论证图",
+        "build-argument-library": "把若干文献的论证图连成论证库",
+        "calibrate-to-library": "读全文，校准这个领域怎么写",
+        "research-proposal": "从论证库出发，写一轮提案",
+        "implement-proposal": "实施一轮：产出依据、交给你判定",
+        "build-paper-argument": "由判定过的轮建论文的论证图",
+        "write-paper": "写出论文的一个版本"
+      },
+      "startMessage": "启动研究技能 {{skill}}。",
+      "chipHint": "发送后新开一个会话并启动它",
+      "chipRemove": "移除 {{skill}}",
+      "launchMark": "研究技能 {{skill}}",
+      "unavailableTitle": "{{skill}} 现在不能启动",
+      "noModelBody": "没有能运行它的模型。请先在模型设置里配好一个，再重新启动。",
+      "failedBody": "没能启动，什么也没有发送。",
+      "reread": "重读这篇文献",
+      "rereadTooltip": "新开一个 Copilot 会话，对这篇文献启动 read-a-paper 技能"
+    },
     "intake": {
       "startMessage": "开始迁入已有项目",
       "resumeMessage": "继续迁入已有项目",

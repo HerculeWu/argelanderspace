@@ -110,6 +110,8 @@ function fakeDeps(): Deps {
     taskDeleted: vi.fn(() => "undo-1"),
     sourceCoverage: vi.fn(async () => null),
     fileAllow: vi.fn(() => false),
+    launchedSkills: vi.fn(() => new Set<string>()),
+    researchSkillsDir: vi.fn(() => null),
     fileLifecycle: { started: vi.fn(), ended: vi.fn() },
     subsession: vi.fn(async () => ({ kind: "refused" as const, reason: "nested" as const })),
   };

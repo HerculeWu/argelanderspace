@@ -549,6 +549,7 @@ function LibraryBody({
         paneId={paneId}
         onExit={leaveArgument}
         onOpenDoc={onOpenDoc}
+        {...(ws.startSkill ? { onStartSkill: ws.startSkill } : {})}
         onPage={onArgumentPage}
         onControl={registerArgumentControl}
       />

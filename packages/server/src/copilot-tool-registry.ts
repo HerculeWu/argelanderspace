@@ -48,6 +48,7 @@ import {
 } from "./copilot-workspace-tool.js";
 import { createWriterTool, WRITER_TOOL_NAME } from "./copilot-writer-tool.js";
 import type { TaskUndoRegistry } from "./plans-undo.js";
+import { userOnlySkillReadRefusal } from "./research-launch.js";
 
 /** What decides which tools a run has: the workbench, and whether Mail is mounted for this run (decided at its start). */
 export interface ToolGates {
@@ -94,6 +95,10 @@ export interface RunToolDeps {
   sourceCoverage: NonNullable<TextToolContext["sourceCoverage"]>;
   /** The conversation's standing "allow for this session", read-only: only a real click sets it (`decide`). */
   fileAllow(kind: FileToolAllowClass): boolean;
+  /** The research skills this conversation's user started (ticket 11): the exception to the `read` guard of user-only skills. */
+  launchedSkills(): ReadonlySet<string>;
+  /** The pinned research skills' folder, absent where the program has none. */
+  researchSkillsDir(): string | null;
   fileLifecycle: NonNullable<FileToolsContext["lifecycle"]>;
   /** Runs a sub-session (the host's; a sub-session's own deps refuse every call as nested). */
   subsession: SubsessionToolContext["start"];
@@ -371,6 +376,9 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
         // Read-only here: only a real view's click on a card sets the standing allowance (`decide`).
         allowed: deps.fileAllow,
         lifecycle: deps.fileLifecycle,
+        // `read` of the SKILL.md of a skill that only the user starts is refused unless this conversation started it.
+        readRefusal: (target: { absolute: string; real: string | null }) =>
+          userOnlySkillReadRefusal(deps.researchSkillsDir(), target, deps.launchedSkills),
       };
     },
     // The names come from the tools built for this run (the permission as read now, and the platform), never a list.

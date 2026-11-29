@@ -182,6 +182,33 @@ export const PageContextSchema = pageContext(ReaderPageSchema);
 /** A page as the service records it in a later observation. */
 export const ObservationPageContextSchema = pageContext(ReaderObservationPageSchema);
 export type PageContext = z.infer<typeof PageContextSchema>;
+/**
+ * A research skill the user starts from the Copilot's skill entry or a page button (sci-skills-alignment ticket 11).
+ * The skill is a name of the pinned copy; the objects are what the page gives it (a Work, a Proposal and its round):
+ * their `label` is page text (a title), shown to the user and handed to the model as data, never as an instruction.
+ */
+export const SKILL_LAUNCH_LABEL_MAX = 120;
+export const SKILL_LAUNCH_OBJECTS_MAX = 5;
+export const SkillLaunchObjectSchema = z
+  .object({
+    kind: z.string().regex(/^[a-z][a-z_]{0,31}$/),
+    id: z
+      .string()
+      .min(1)
+      .max(200)
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+      .regex(/^[^\u0000-\u001f\u007f]+$/),
+    label: z.string().max(SKILL_LAUNCH_LABEL_MAX).optional(),
+  })
+  .strict();
+export type SkillLaunchObject = z.infer<typeof SkillLaunchObjectSchema>;
+export const SkillLaunchRequestSchema = z
+  .object({
+    skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
+  })
+  .strict();
+export type SkillLaunchRequest = z.infer<typeof SkillLaunchRequestSchema>;
 export const CopilotMessageRequestSchema = z
   .object({
     clientMessageId: CopilotIdSchema,
@@ -192,12 +219,15 @@ export const CopilotMessageRequestSchema = z
       .refine((text) => !!text.trim()),
     viewId: CopilotIdSchema,
     contextRevision: z.number().int().nonnegative(),
+    /** Starts a research skill with this message (a new conversation's first message only; the host checks). */
+    launch: SkillLaunchRequestSchema.optional(),
   })
   .strict();
 export type CopilotMessageRequest = z.infer<typeof CopilotMessageRequestSchema>;
 /** Resume carries no text: the host writes the request from what the record proves. */
 export const CopilotResumeRequestSchema = CopilotMessageRequestSchema.omit({
   text: true,
+  launch: true,
 });
 export type CopilotResumeRequest = z.infer<typeof CopilotResumeRequestSchema>;
 
@@ -256,6 +286,8 @@ export interface CopilotMessage {
   attachments?: { filename: string }[];
   /** Operations this assistant message requested, with their committed outcomes. */
   operations?: CopilotOperation[];
+  /** The research skill this user message started (name, pinned commit and the objects the page gave it); the skill's text is not repeated here. */
+  launch?: { skill: string; commit: string; objects?: SkillLaunchObject[] };
   context?: {
     contextId: string;
     view: string;
@@ -910,9 +942,29 @@ export const WsCopilotSubscribedSchema = z
 export const LegacySentAttachmentSchema = z
   .object({ filename: z.string().max(255).optional() })
   .passthrough();
+/**
+ * What a started research skill puts into the message that starts it (ticket 11): the skill's text as the pinned copy ships
+ * it, the vocabulary, and the workbench's adaptation. It is kept with the message, so the model sees the same text again on
+ * every later turn of the conversation and a reloaded conversation shows the same history; `commit` names the pinned copy it
+ * came from (a later copy does not change an earlier conversation).
+ */
+export const SkillLaunchEnvelopeSchema = z
+  .object({
+    skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    commit: z.string().max(64),
+    objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
+    note: z.string().max(4000),
+    adaptation: z.string().max(20_000),
+    skillText: z.string().max(400_000),
+    glossary: z.string().max(400_000).nullable(),
+  })
+  .strict();
+export type SkillLaunchEnvelope = z.infer<typeof SkillLaunchEnvelopeSchema>;
 export const CopilotPromptSchema = z
   .object({
     version: z.literal(1),
+    /** The research skill this message starts, with its text (absent for every other message). */
+    launch: SkillLaunchEnvelopeSchema.optional(),
     kind: z.literal("resume").optional(),
     messageId: CopilotIdSchema,
     text: z.string().min(1),
@@ -1042,3 +1094,32 @@ export type QueuedSteer = z.infer<typeof QueuedSteerSchema>;
 
 /** Everything a bound browser view can be asked to do: Plan page navigation or Shell layout/appearance. */
 export type CopilotViewAction = WsCopilotViewAction["action"];
+
+/** Why a research skill cannot be started now (the entry shows it beside the skill; the host refuses a launch with the same word). */
+export const SKILL_UNAVAILABLE_REASONS = [
+  "file_tools_off",
+  "no_copy",
+  "altered",
+  "unreadable",
+  "ads_pending",
+] as const;
+export type SkillUnavailableReason = (typeof SKILL_UNAVAILABLE_REASONS)[number];
+/** One research skill of the pinned copy as the skill entry lists it. */
+export interface ResearchSkillEntry {
+  name: string;
+  /** The skill's own one-line description (upstream's front matter, English). */
+  description: string;
+  /** Only the user starts it: the model is not told it exists and cannot load it in another conversation. */
+  userOnly: boolean;
+  /** Bytes of the text a start puts into the conversation (the skill, the vocabulary and the adaptation); 0 when unavailable. */
+  bytes: number;
+  unavailable?: SkillUnavailableReason;
+}
+export interface ResearchSkillListing {
+  version: 1;
+  /** The commit of the pinned copy, or null when the program has none. */
+  commit: string | null;
+  /** The file and command permission now: `off` makes every skill unavailable. */
+  fileTools: "off" | "ask" | "auto";
+  skills: ResearchSkillEntry[];
+}

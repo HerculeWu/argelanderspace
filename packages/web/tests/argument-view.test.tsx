@@ -531,6 +531,19 @@ describe("a Work with only an old-format graph", () => {
     expect(q(container, '[data-ui="delete-argument"]')).toBeNull();
     expect(srv.requests.some((r) => r.startsWith("PUT"))).toBe(false);
   });
+  it("offers 're-read this paper' as the page button of ticket 11: it asks the Copilot to start read-a-paper on this Work, with its title as data", async () => {
+    const onStartSkill = vi.fn();
+    const { container } = mount({ onStartSkill });
+    await waitFor(() => expect(q(container, '[data-ui="argument-reread"]')).not.toBeNull());
+    fireEvent.click(q(container, '[data-ui="argument-reread"]')!);
+    expect(onStartSkill).toHaveBeenCalledTimes(1);
+    expect(onStartSkill).toHaveBeenCalledWith("read-a-paper", [{ kind: "work", id: WORK_ID, label: WORK.title }]);
+  });
+  it("shows no such button where the workbench gives no way to start a skill", async () => {
+    const { container } = mount();
+    await waitFor(() => expect(q(container, '[data-ui="argument-legacy-banner"]')).not.toBeNull());
+    expect(q(container, '[data-ui="argument-reread"]')).toBeNull();
+  });
   it("publishes a legacy page to the Copilot", async () => {
     const { container, pages } = mount();
     await waitFor(() => expect(q(container, '[data-ui="argument-legacy-banner"]')).not.toBeNull());
