@@ -2547,7 +2547,11 @@
       "roleRebuttal": "Rebuttal",
       "note": "Bottom-up: Native cards at the bottom, each End where its own chain closes. A → B means B uses A’s Claim.",
       "legendFinding": "Has check findings",
-      "legendDraft": "Unsaved draft"
+      "legendDraft": "Unsaved draft",
+      "outlineMark_one": "Listed by {{count}} outline entry of the shown Version: {{entries}}",
+      "outlineMark_other": "Listed by {{count}} outline entries of the shown Version: {{entries}}",
+      "legendOutline": "Listed by the shown Version’s outline",
+      "outlineMore": "and {{count}} more"
     },
     "view": {
       "entry": "Argument graph",
@@ -2581,7 +2585,11 @@
         "citesNone": "No cites.",
         "references": "Reference entries (reading.json)",
         "figuresIn_one": "{{count}} figure shown inside this card",
-        "figuresIn_other": "{{count}} figures shown inside this card"
+        "figuresIn_other": "{{count}} figures shown inside this card",
+        "outlineUses": "Outline entries of {{version}}",
+        "outlineNone": "No entry of {{version}}'s outline lists this card.",
+        "outlineOpen": "Show {{id}} in the outline",
+        "outlineMore": "{{count}} more"
       },
       "state": {
         "loading": "Reading the argument graph…",
@@ -4526,6 +4534,134 @@
       "notRepaired": "It is shown as it is and is never repaired or rewritten here: fix or remove it outside the workbench.",
       "crumb": "Argument graph",
       "tabMd": "paper.md",
+      "tabVersions": "Versions",
+      "version": {
+        "list": "Versions of this Paper",
+        "none": "This Paper has no Version folders yet (v1, v2, … are written by the write-paper skill).",
+        "unlisted": "The Paper's folder could not be listed ({{code}}), so it is not known what Versions it has.",
+        "unlistedShort": "folder not listed",
+        "truncated": "This Paper's folder holds more entries than are examined: there may be Versions that are not listed.",
+        "truncatedShort": "more files than examined",
+        "pdfProblem": "PDF problem",
+        "pdfProblemTitle": "{{file}} cannot be shown",
+        "short": {
+          "outline": "outline",
+          "outlineReport": "outline report",
+          "report": "report",
+          "calibration": "calibration",
+          "review": "review",
+          "referee": "referee"
+        },
+        "cannotRead": "This Version cannot be read",
+        "folderProblem": "{{version}} cannot be opened as a folder",
+        "multiLink": "has several hard links, not opened",
+        "fileAbsent": "This Version has no {{file}}.",
+        "fileProblem": "{{file}} cannot be shown",
+        "tabs": "{{version}}: PDF, outline and reports",
+        "tab": {
+          "pdf": "PDF",
+          "outline": "Outline",
+          "outlineReport": "Outline report",
+          "report": "Report",
+          "calibration": "Calibration",
+          "review": "Review",
+          "referee": "Referee",
+          "checks": "Checks"
+        },
+        "pdfFile": "PDF file",
+        "pdfFailed": "The PDF could not be read (HTTP {{status}}).",
+        "noPdf": "This Version has no PDF.",
+        "pdfUnknown": "It is not known whether this Version has a PDF: its folder could not be listed ({{code}}).",
+        "pdfMaybe": "No PDF was seen, but the folder holds more entries than are examined, so one may be there.",
+        "write": "Write another version",
+        "writeHint": "Start the write-paper skill in a new conversation: it writes the next Version from the argument graph",
+        "calibrate": "Calibrate to the library",
+        "calibrateHint": "Start the calibrate-to-library skill in a new conversation",
+        "check": "Check",
+        "finalOnlyCheck": "final/ exists: the text there is the author's, so only the check is offered.",
+        "finalUnknown": "Whether final/ exists is not known, so no new Version is offered.",
+        "outline": {
+          "none": "No `#### id` entries were found in this outline.",
+          "listed": "{{listed}} of the graph's {{total}} cards are listed by this outline.",
+          "cut": "Only the first {{n}} entries are shown.",
+          "noSection": "(before any section)",
+          "jump": "Show this card in the graph",
+          "notInGraph": "This id is not a card of this Paper's graph (lint-outline reports it).",
+          "notInGraphShort": "not in the graph",
+          "unlisted": "{{count}} argument cards no entry lists",
+          "figureCard": "This graph card is a figure: the canvas shows arguments only.",
+          "listedAtLeast": "At least {{listed}} of the graph's {{total}} cards are listed: the outline is cut, so entries after the cut may list more.",
+          "unlistedMaybe_one": "{{count}} argument card no entry read lists (entries after the cut may list it)",
+          "unlistedMaybe_other": "{{count}} argument cards no entry read lists (entries after the cut may list them)"
+        },
+        "referee": {
+          "group": {
+            "a": "The graph is wrong",
+            "b": "The text claims more than its card",
+            "c": "Needs a new analysis",
+            "d": "The referee is wrong"
+          },
+          "unparsed": "The classification could not be read as groups; the report is shown as written",
+          "none": "This report has no classification section yet; it is shown as written.",
+          "cut": "Only the first items are shown."
+        },
+        "checks": {
+          "running": "Running the checks…",
+          "again": "Check again",
+          "unavailable": "The checks cannot run",
+          "state": {
+            "ok": "no findings",
+            "findings": "findings",
+            "incomplete": "incomplete, not a pass",
+            "not_run": "did not run, not a pass",
+            "failed": "failed, not a pass"
+          },
+          "stale": "The files changed after this check ran, so it may no longer match them. Run it again to see their present state."
+        },
+        "noneSeen": "No Version was seen among the entries examined, but the Paper's folder holds more than are examined, so there may be some.",
+        "count_one": "{{count}} Version folder",
+        "count_other": "{{count}} Version folders",
+        "countOdd": "(and {{count}} more named like one but not a folder)",
+        "olderOmitted": "Only the newest {{shown}} Versions are shown; {{count}} older ones are not.",
+        "markNote_one": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} card).",
+        "markNote_other": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} cards).",
+        "metrics": {
+          "words_one": "{{count}} word",
+          "words_other": "{{count}} words",
+          "sources": "copied {{copy}} · imitated {{imitate}} · written {{written}}",
+          "withoutSource": "{{count}} without a source line",
+          "barLabel": "copied {{copy}}, imitated {{imitate}}, written {{written}}",
+          "noSections": "No sections/ text in this Version: no counts",
+          "notGiven": "Counts not given",
+          "cause": {
+            "sections_link": "sections/ is a symbolic link, which is not followed",
+            "sections_not_folder": "sections is a file, not a folder",
+            "unlisted": "sections/ cannot be listed",
+            "too_many_files": "more than {{n}} .tex files in sections/",
+            "too_many_entries": "more than {{entries}} entries in sections/, so it is not listed whole",
+            "file_problem": "{{file}} is a link or not a regular file",
+            "too_large": "{{file}} is too large to read",
+            "too_large_total": "the .tex files together are too large to read",
+            "not_utf8": "{{file}} is not UTF-8",
+            "unreadable": "{{file}} cannot be read",
+            "too_slow": "it took longer than {{ms}} ms to work out, so it was stopped (tried again after a minute)",
+            "not_computed": "the counts could not be worked out (not a problem with any file; asking again tries again)"
+          }
+        },
+        "budget": {
+          "words": "words",
+          "title": "{{words}} words in the paragraph; the entry's budget is {{lo}}–{{hi}}",
+          "under": "under",
+          "over": "over",
+          "unwritten": "not written",
+          "unwrittenTitle": "The paragraph is marked `% not written`: it is not held to the budget",
+          "many": "{{count}} paragraphs carry this entry (words: {{words}})",
+          "manyTitle": "More than one paragraph carries this id (the check says: exactly one does), so no words are set against the budget"
+        },
+        "pdfGone": "{{file}} is not there now; it is shown again where you left off when it is back.",
+        "countAtLeast_one": "at least {{count}} Version folder",
+        "countAtLeast_other": "at least {{count}} Version folders"
+      },
       "gone": {
         "bad_name": "Not a Paper name",
         "not_found": "There is no such Paper",

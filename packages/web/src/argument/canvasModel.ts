@@ -30,6 +30,7 @@ const CYCLE_COLOR = "var(--danger)";
 const MARK_COLOR = "var(--warn)";
 const MARK_TEXT_COLOR = "var(--ag-mark-fg)";
 const DRAFT_COLOR = "var(--accent)";
+const OUTLINE_COLOR = "var(--text-dim)";
 
 /** The edge keys inside a cycle: both ends in one strongly connected component of two or more cards. */
 export function cycleEdgeKeys(file: Pick<SharedArgumentFile, "arguments" | "edges">): Set<string> {
@@ -79,6 +80,8 @@ export interface ArgumentCanvasText {
   findingMark: string;
   /** Names the draft mark ("unsaved draft"). */
   draftMark: string;
+  /** Names the outline mark for a card listed by `n` entries of a Version's outline (ticket 15); absent: no outline marks. */
+  outlineMark?: (entries: readonly string[]) => string;
 }
 
 export interface ArgumentCanvasMarks {
@@ -86,6 +89,8 @@ export interface ArgumentCanvasMarks {
   findings: ReadonlyMap<string, number>;
   /** The cards that have an unsaved draft. */
   drafts: ReadonlySet<string>;
+  /** How many entries of the shown Version's outline list each card (a Paper only; absent: none shown). */
+  outline?: ReadonlyMap<string, readonly string[]>;
 }
 
 export function buildArgumentCanvas(
@@ -99,16 +104,19 @@ export function buildArgumentCanvas(
   const nodes = file.arguments.map((a: SharedArgument): LayeredNodeSpec => {
     const drafted = marks.drafts.has(a.id);
     const flagged = (marks.findings.get(a.id) ?? 0) > 0;
+    const listedBy = text.outlineMark ? (marks.outline?.get(a.id) ?? []) : [];
+    const listed = listedBy.length;
     return {
       id: a.id,
       label: a.title,
       // kind, rank and the marks are said in words too, not only by colour and badge
-      name: [a.title, text.kindName(a.kind), ...(a.rank ? [a.rank] : []), ...(drafted ? [text.draftMark] : []), ...(flagged ? [text.findingMark] : [])].join(", "),
+      name: [a.title, text.kindName(a.kind), ...(a.rank ? [a.rank] : []), ...(drafted ? [text.draftMark] : []), ...(flagged ? [text.findingMark] : []), ...(listed > 0 && text.outlineMark ? [text.outlineMark(listedBy)] : [])].join(", "),
       color: KIND_COLOR[a.kind],
       ringed: a.kind === "end",
       // Natives sit on the bottom row; an End is where its own chain closes, so it is not pinned to the top
       pin: a.kind === "native" ? "first" : undefined,
       mark: drafted ? { text: "✎", label: text.draftMark, color: DRAFT_COLOR, textColor: "var(--bg-deep)" } : flagged ? { text: "!", label: text.findingMark, color: MARK_COLOR, textColor: MARK_TEXT_COLOR } : undefined,
+      ...(listed > 0 && text.outlineMark ? { secondaryMark: { text: "¶", label: text.outlineMark(listedBy), color: OUTLINE_COLOR, textColor: "var(--bg-deep)" } } : {}),
     };
   });
   const edges = file.edges.map((e: SharedEdge): LayeredEdgeSpec => {

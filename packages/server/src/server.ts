@@ -28,7 +28,12 @@ import {
   type SettingsValues,
   type StartupLocations,
 } from "@argelanderspace/contracts";
-import { type LibraryPaths, LibraryStore, libraryPaths } from "@argelanderspace/core";
+import {
+  type LibraryPaths,
+  LibraryStore,
+  libraryPaths,
+  stopVersionTextWorkers,
+} from "@argelanderspace/core";
 import {
   type AppConfig,
   type CredentialStore,
@@ -528,6 +533,8 @@ export function createServer(opts: ServerOptions): RunningServer {
         releaseGlobalDirs();
         hub.close();
         providerSettings.close();
+        // A Version's counts under way end with the workbench (ticket 15): no worker outlives it.
+        stopVersionTextWorkers();
         // Connections and timers of the mail watcher end before the server is reported closed.
         void Promise.all([mailWatcher?.stop(), copilot.close()]).then(
           // Every graceful step above has run; what is left is the sockets (http-close.ts).

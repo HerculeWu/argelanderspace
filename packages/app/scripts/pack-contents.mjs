@@ -46,6 +46,7 @@ export const REQUIRED_FILES = [
   "dist/bin.js",
   "dist/argelander.sty",
   "dist/pdfium-worker.js",
+  "dist/version-text-worker.js",
   "dist/web/index.html",
   "dist/icons.provenance.json",
   "dist/THIRD_PARTY_LICENSES.md",

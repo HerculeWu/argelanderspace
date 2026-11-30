@@ -14,7 +14,7 @@
  * Answers are never cached. What a Paper holds is a file's content: the page shows it as text.
  */
 import { validPaperName } from "@argelanderspace/contracts";
-import { clearPaperArgument, readPaper } from "@argelanderspace/core";
+import { clearPaperArgument, readPaper, readVersionPdf } from "@argelanderspace/core";
 import {
   type PaperOpDeps,
   paperCheck,
@@ -23,6 +23,7 @@ import {
   paperShape,
   paperWrite,
 } from "./paper-operations.js";
+import { versionCheck, versionList, versionRead } from "./paper-version-operations.js";
 import type { ProtectedRoutes } from "./protected-app.js";
 
 const badName = {
@@ -70,6 +71,58 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     const result = await paperShape(deps, name, c.req.raw.signal);
     if (result.ok) return c.json(result);
     return c.json(result, statusOf(result.status));
+  });
+
+  // ---- Versions (ticket 15): read only; nothing under papers/ is written, no Doc or annotation is made from a PDF ----
+  const versionStatus = (status: string): 400 | 404 | 409 | 500 | 503 =>
+    status === "bad_version" || status === "bad_name" || status === "bad_request"
+      ? 400
+      : status === "not_found"
+        ? 404
+        : status === "unavailable"
+          ? 503
+          : status === "problem" || status === "error"
+            ? 500
+            : 409;
+
+  app.get("/api/research/papers/:name/versions", (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const result = versionList(deps, name);
+    return result.ok ? c.json(result) : c.json(result, versionStatus(result.status));
+  });
+
+  app.get("/api/research/papers/:name/versions/:version", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const result = await versionRead(deps, name, c.req.param("version"));
+    return result.ok ? c.json(result) : c.json(result, versionStatus(result.status));
+  });
+
+  app.get("/api/research/papers/:name/versions/:version/check", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const result = await versionCheck(deps, name, c.req.param("version"), c.req.raw.signal);
+    return result.ok ? c.json(result) : c.json(result, versionStatus(result.status));
+  });
+
+  // The PDF's bytes go to the page's viewer and nowhere else: nothing is stored, and no Doc, annotation or reading position
+  // is made (a Version's PDF is not a Doc).
+  app.get("/api/research/papers/:name/versions/:version/pdf", (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const path = c.req.query("file");
+    const result = readVersionPdf(deps.projectRoot, name, c.req.param("version"), path ?? "");
+    if (!result.ok) return c.json(result, versionStatus(result.status));
+    c.header("Content-Type", "application/pdf");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Content-Disposition", 'attachment; filename="version.pdf"');
+    c.header("Content-Length", String(result.bytes.length));
+    return c.body(new Uint8Array(result.bytes));
   });
 
   app.put("/api/research/papers/:name/argument", async (c) => {

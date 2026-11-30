@@ -5,6 +5,12 @@ import {
   PaperListResultSchema,
   type PaperReadResult,
   PaperReadResultSchema,
+  type PaperVersionCheck,
+  PaperVersionCheckSchema,
+  type PaperVersionRead,
+  PaperVersionReadSchema,
+  type PaperVersionsResult,
+  PaperVersionsResultSchema,
   type SharedArgumentFile,
   type SharedArgumentProblem,
 } from "@argelanderspace/contracts";
@@ -39,6 +45,25 @@ async function read<T>(path: string, schema: Parser<T>, signal?: AbortSignal): P
 export const fetchPapers = (signal?: AbortSignal): Promise<ResearchRead<PaperListResult>> => read("/api/research/papers", PaperListResultSchema, signal);
 export const fetchPaper = (name: string, signal?: AbortSignal): Promise<ResearchRead<PaperReadResult>> => read(`/api/research/papers/${encodeURIComponent(name)}`, PaperReadResultSchema, signal);
 export const fetchPaperCheck = (name: string, signal?: AbortSignal): Promise<ResearchRead<PaperCheckResult>> => read(`/api/research/papers/${encodeURIComponent(name)}/check`, PaperCheckResultSchema, signal);
+
+const versionBase = (name: string, version?: string): string => `/api/research/papers/${encodeURIComponent(name)}/versions${version === undefined ? "" : `/${encodeURIComponent(version)}`}`;
+/** The Versions of a Paper and what each holds (ticket 15; read only). */
+export const fetchPaperVersions = (name: string, signal?: AbortSignal): Promise<ResearchRead<PaperVersionsResult>> => read(versionBase(name), PaperVersionsResultSchema, signal);
+/** One Version: its files, outline and the referee's classification. */
+export const fetchPaperVersion = (name: string, version: string, signal?: AbortSignal): Promise<ResearchRead<PaperVersionRead>> => read(versionBase(name, version), PaperVersionReadSchema, signal);
+/** The bundled `paper.mjs` findings on one Version. */
+export const fetchPaperVersionCheck = (name: string, version: string, signal?: AbortSignal): Promise<ResearchRead<PaperVersionCheck>> => read(`${versionBase(name, version)}/check`, PaperVersionCheckSchema, signal);
+/** The bytes of one Version's PDF, for the read-only viewer (nothing is stored; no Doc is made). A refusal says its HTTP status and why. */
+export async function fetchPaperVersionPdf(name: string, version: string, file: string, signal?: AbortSignal): Promise<{ ok: true; bytes: ArrayBuffer } | { ok: false; status: number; detail: string }> {
+  try {
+    const response = await apiRequest<Response>(`${versionBase(name, version)}/pdf?file=${encodeURIComponent(file)}`, { cache: "no-store" }, { ...(signal ? { signal } : {}), parse: "none" });
+    return { ok: true, bytes: await response.arrayBuffer() };
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === "AbortError") throw error;
+    if (error instanceof HttpError) return { ok: false, status: error.status, detail: (error.body as { detail?: string } | null)?.detail ?? error.code };
+    return { ok: false, status: 0, detail: String(error) };
+  }
+}
 
 export type PaperWrite =
   | { kind: "ok"; fingerprint: string; unchanged: boolean }

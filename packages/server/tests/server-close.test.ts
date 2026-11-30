@@ -5,7 +5,7 @@
  */
 
 import { rmSync } from "node:fs";
-import { createServer as createHttpServer, request, type Server } from "node:http";
+import { Agent, createServer as createHttpServer, request, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -84,9 +84,9 @@ async function listen(
   return { server, port: typeof addr === "object" && addr !== null ? addr.port : 0 };
 }
 
-function get(port: number): Promise<string> {
+function get(port: number, agent: Agent | false = false): Promise<string> {
   return new Promise((resolve, reject) => {
-    request({ port, host: "127.0.0.1", path: "/", agent: false }, (res) => {
+    request({ port, host: "127.0.0.1", path: "/", agent }, (res) => {
       let body = "";
       res.on("data", (d) => {
         body += d;
@@ -108,6 +108,20 @@ describe("closeHttpServer", () => {
     await new Promise((r) => setTimeout(r, 50)); // the request is in flight
     await closeHttpServer(server, 3000);
     expect(await answer).toBe("done");
+  });
+
+  test("once the answer to a request in flight is out, its keep-alive connection goes too (the close does not wait out the grace)", async () => {
+    const { server, port } = await listen((_req, res) => {
+      setTimeout(() => res.end("done"), 200);
+    });
+    const keepAlive = new Agent({ keepAlive: true });
+    const answer = get(port, keepAlive);
+    await new Promise((r) => setTimeout(r, 50));
+    const t0 = performance.now();
+    await closeHttpServer(server, 3000);
+    expect(await answer).toBe("done");
+    expect(performance.now() - t0).toBeLessThan(1500);
+    keepAlive.destroy();
   });
 
   test("a request still running past the grace is cut off", async () => {

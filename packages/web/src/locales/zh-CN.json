@@ -2547,7 +2547,11 @@
       "roleRebuttal": "Rebuttal",
       "note": "自下而上：Native 卡片在底，每个 End 在它自己的推理链闭合处。A → B 表示 B 用到 A 的 Claim。",
       "legendFinding": "有检查发现",
-      "legendDraft": "未保存的草稿"
+      "legendDraft": "未保存的草稿",
+      "outlineMark_one": "被所示版本的 {{count}} 条大纲条目列出：{{entries}}",
+      "outlineMark_other": "被所示版本的 {{count}} 条大纲条目列出：{{entries}}",
+      "legendOutline": "被所示版本的大纲列出",
+      "outlineMore": "另有 {{count}} 条"
     },
     "view": {
       "entry": "论证图",
@@ -2581,7 +2585,11 @@
         "citesNone": "没有 cites。",
         "references": "参考文献条目（reading.json）",
         "figuresIn_one": "卡片内显示 {{count}} 张图",
-        "figuresIn_other": "卡片内显示 {{count}} 张图"
+        "figuresIn_other": "卡片内显示 {{count}} 张图",
+        "outlineUses": "{{version}} 的大纲条目",
+        "outlineNone": "{{version}} 的大纲没有任何条目列出这张卡。",
+        "outlineOpen": "在大纲里显示 {{id}}",
+        "outlineMore": "另有 {{count}} 条"
       },
       "state": {
         "loading": "正在读取论证图…",
@@ -4525,6 +4533,134 @@
       "notRepaired": "按原样显示，这里从不修复或改写：请在工作台之外修好或移除它。",
       "crumb": "论证图",
       "tabMd": "paper.md",
+      "tabVersions": "Version",
+      "version": {
+        "list": "这篇 Paper 的各个 Version",
+        "none": "这篇 Paper 还没有 Version 文件夹（v1、v2……由 write-paper 技能写出）。",
+        "unlisted": "这篇 Paper 的文件夹列不出来（{{code}}），所以不知道它有哪些 Version。",
+        "unlistedShort": "文件夹列不出",
+        "truncated": "这篇 Paper 的文件夹里的条目多于读取上限：可能还有没列出的 Version。",
+        "truncatedShort": "文件多于读取上限",
+        "pdfProblem": "PDF 异常",
+        "pdfProblemTitle": "{{file}} 无法显示",
+        "short": {
+          "outline": "大纲",
+          "outlineReport": "大纲报告",
+          "report": "报告",
+          "calibration": "校准",
+          "review": "审阅",
+          "referee": "审稿"
+        },
+        "cannotRead": "这个 Version 读不了",
+        "folderProblem": "{{version}} 不能当作文件夹打开",
+        "multiLink": "有多个硬链接，不打开",
+        "fileAbsent": "这个 Version 没有 {{file}}。",
+        "fileProblem": "{{file}} 无法显示",
+        "tabs": "{{version}}：PDF、大纲与各报告",
+        "tab": {
+          "pdf": "PDF",
+          "outline": "大纲",
+          "outlineReport": "大纲报告",
+          "report": "报告",
+          "calibration": "校准",
+          "review": "审阅",
+          "referee": "审稿",
+          "checks": "检查"
+        },
+        "pdfFile": "PDF 文件",
+        "pdfFailed": "PDF 读不了（HTTP {{status}}）。",
+        "noPdf": "这个 Version 没有 PDF。",
+        "pdfUnknown": "不知道这个 Version 有没有 PDF：它的文件夹列不出来（{{code}}）。",
+        "pdfMaybe": "没有看到 PDF，但文件夹里的条目多于读取上限，可能有一个没读到。",
+        "write": "再写一版",
+        "writeHint": "在新会话里启动 write-paper 技能：按论证图写出下一个 Version",
+        "calibrate": "对照文献库校准",
+        "calibrateHint": "在新会话里启动 calibrate-to-library 技能",
+        "check": "检查",
+        "finalOnlyCheck": "final/ 已存在：那里的文本归作者所有，所以只提供检查。",
+        "finalUnknown": "不知道 final/ 是否存在，所以不提供新的 Version。",
+        "outline": {
+          "none": "这份大纲里没有找到 `#### id` 条目。",
+          "listed": "图里 {{total}} 张卡片中有 {{listed}} 张被这份大纲列出。",
+          "cut": "只显示前 {{n}} 条。",
+          "noSection": "（在任何章节之前）",
+          "jump": "在图中显示这张卡片",
+          "notInGraph": "这个 id 不是这篇 Paper 的论证图里的卡片（lint-outline 会报告）。",
+          "notInGraphShort": "不在图中",
+          "unlisted": "没有任何条目列出的论证卡（{{count}} 张）",
+          "figureCard": "这是图卡：画布只显示论证卡。",
+          "listedAtLeast": "图里 {{total}} 张卡中至少 {{listed}} 张被列出：大纲被截断了，截断之后的条目可能还列出更多。",
+          "unlistedMaybe_other": "{{count}} 张论证卡在已读到的条目里没有被列出（截断之后的条目可能列出它们）",
+          "unlistedMaybe_one": "{{count}} 张论证卡在已读到的条目里没有被列出（截断之后的条目可能列出它们）"
+        },
+        "referee": {
+          "group": {
+            "a": "图错了",
+            "b": "文字说过头",
+            "c": "需要新分析",
+            "d": "审稿人错了"
+          },
+          "unparsed": "分类解析不成分组，报告按原样显示",
+          "none": "这份报告还没有分类一节，按原样显示。",
+          "cut": "只显示前面的条目。"
+        },
+        "checks": {
+          "running": "正在运行检查……",
+          "again": "再检查一次",
+          "unavailable": "检查跑不了",
+          "state": {
+            "ok": "没有发现",
+            "findings": "有发现",
+            "incomplete": "不完整，不算通过",
+            "not_run": "没有跑成，不算通过",
+            "failed": "失败，不算通过"
+          },
+          "stale": "这次检查之后文件变过，结果可能已与现在的文件不符。再运行一次可看到现状。"
+        },
+        "noneSeen": "检视过的条目里没有看到 Version，但这篇 Paper 的文件夹条目多于检视上限，可能还有。",
+        "countOdd": "（另有 {{count}} 个名字像 Version 但不是文件夹）",
+        "olderOmitted": "只显示最新的 {{shown}} 个 Version，较旧的 {{count}} 个没有显示。",
+        "count_one": "{{count}} 个 Version 文件夹",
+        "count_other": "{{count}} 个 Version 文件夹",
+        "markNote_one": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。",
+        "markNote_other": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。",
+        "metrics": {
+          "words_one": "{{count}} 词",
+          "words_other": "{{count}} 词",
+          "sources": "照搬 {{copy}} · 仿写 {{imitate}} · 新写 {{written}}",
+          "withoutSource": "{{count}} 段没有来源行",
+          "barLabel": "照搬 {{copy}}，仿写 {{imitate}}，新写 {{written}}",
+          "noSections": "这个版本没有 sections/ 文本，所以没有词数与来源统计",
+          "notGiven": "没有给出统计",
+          "cause": {
+            "sections_link": "sections/ 是符号链接，不跟随",
+            "sections_not_folder": "sections 是文件，不是文件夹",
+            "unlisted": "sections/ 无法列出",
+            "too_many_files": "sections/ 里的 .tex 超过 {{n}} 个",
+            "too_many_entries": "sections/ 里的条目超过 {{entries}} 个，没有列全",
+            "file_problem": "{{file}} 是链接或不是普通文件",
+            "too_large": "{{file}} 太大，没有读取",
+            "too_large_total": "所有 .tex 加起来太大，没有读取",
+            "not_utf8": "{{file}} 不是 UTF-8",
+            "unreadable": "{{file}} 读不了",
+            "too_slow": "算得太久（超过 {{ms}} 毫秒），已停止，没有给出（一分钟后会再试）",
+            "not_computed": "统计没能算出（与任何文件无关；再请求一次会重新计算）"
+          }
+        },
+        "budget": {
+          "words": "词",
+          "title": "该段 {{words}} 词；条目预算 {{lo}}–{{hi}}",
+          "under": "不足",
+          "over": "超出",
+          "unwritten": "未写",
+          "unwrittenTitle": "这一段标了 `% not written`：不按预算判断",
+          "many": "同一条目有 {{count}} 段（各段 {{words}} 词）",
+          "manyTitle": "不止一段带这个 id（检查要求恰好一段），所以不拿词数对预算"
+        },
+        "pdfGone": "{{file}} 现在不在；它回来后会回到您原来看的位置。",
+        "countAtLeast_other": "至少 {{count}} 个版本文件夹",
+        "countAtLeast_one": "至少 {{count}} 个版本文件夹"
+      },
       "gone": {
         "bad_name": "不是 Paper 的名字",
         "not_found": "没有这篇 Paper",
