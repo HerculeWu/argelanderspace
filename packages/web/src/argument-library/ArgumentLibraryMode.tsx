@@ -7,9 +7,12 @@
  * than its inputs, or is not there at all is never shown as an empty library, and a number that could not be read is "at
  * least" or "not known", never 0.
  *
- * What the page does not do: it does not start research skills (the button that does, `build-argument-library`, is ticket
- * 11's shared entry and is not drawn until that exists), and it does not edit links or Audit Notes (it shows them; the
- * `argument_library` tool and the files are where they are written).
+ * Research skills are started through the page's shared entry (`ws.startSkill`, ticket 11; wired here by ticket 16): the
+ * header's "Build the library" starts `build-argument-library`, and the two buttons over the `shorts/` and `writing/` files
+ * start `research-proposal` (which writes the missing Shorts before it drafts a proposal) and `calibrate-to-library`. Each is
+ * a plain text button that opens a new Copilot conversation with the library (and the open paper's Work) as its objects; none
+ * is drawn without a Copilot panel. The page does not edit links or Audit Notes (it shows them; the `argument_library` tool
+ * and the files are where they are written).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,6 +26,7 @@ import { pushArgumentLibraryPaper, replaceArgumentLibraryUrl, returnToArgumentLi
 import type { LibraryRef } from "../library/types";
 import { ActionButton, InlineMessage } from "../ui";
 import { PANEL_WIDTH, panelPlacement } from "../argument/layout";
+import { launchLabel, type SkillLaunchObject, type StartSkill } from "../copilot/skill-launch";
 import { CardPanel, MemberPanel } from "./CardPanel";
 import { AddMemberDialog, FileDialog, RemoveMemberDialog } from "./MemberDialogs";
 import {
@@ -68,6 +72,7 @@ export function ArgumentLibraryMode({
   onExit,
   onOpenWorkGraph,
   onPage,
+  onStartSkill,
 }: {
   request: ArgumentLibraryRequest;
   /** The literature library's Works (the members are chosen among them). */
@@ -76,6 +81,8 @@ export function ArgumentLibraryMode({
   /** Open a Work's own argument graph (the Library page's `#argument/<work id>` view). */
   onOpenWorkGraph: (workId: string, card?: string) => void;
   onPage?: (page: ArgumentLibraryPage | null) => void;
+  /** Starts a research skill in a new Copilot conversation; absent when the host has no Copilot panel (then no entry is drawn). */
+  onStartSkill?: StartSkill;
 }) {
   const { t } = useTranslation();
   const lib = useArgumentLibrary();
@@ -126,6 +133,14 @@ export function ArgumentLibraryMode({
   // and says so in the address. A key that IS a member but is not in library.json stays open: its panel says why.
   const members: readonly LibraryMember[] = read?.members ?? [];
   const listUsable = read !== null && read.linkList.state !== "invalid";
+  /** A research skill started from this page: the library is its subject, with the open paper's Work when one is open. */
+  const startSkill = (skill: string) => {
+    if (!onStartSkill) return;
+    const objects: SkillLaunchObject[] = [{ kind: "argument_library", id: "argument-library", label: launchLabel(t("argumentLibrary.breadcrumb")) }];
+    const open = openKey === null ? undefined : members.find((m) => m.key === openKey);
+    if (open?.workId) objects.push({ kind: "work", id: open.workId, label: launchLabel(open.title ?? open.label) });
+    onStartSkill(skill, objects);
+  };
   useEffect(() => {
     if (lib.loading || openKey === null || read === null) return;
     const known = members.some((m) => m.key === openKey) || (graph?.papers.some((p) => p.key === openKey) ?? false);
@@ -527,8 +542,11 @@ export function ArgumentLibraryMode({
               {t("argumentLibrary.rebuild.action")}
             </ActionButton>
           )}
-          {/* The button that starts `build-argument-library` belongs to ticket 11's shared entry (a fixed message to a new
-              Copilot conversation); until that exists nothing is drawn for it. */}
+          {onStartSkill && read && (
+            <ActionButton mode="text" appearance={read.members.length > 0 ? "secondary" : "primary"} label={t("argumentLibrary.start.build")} tooltip={t("argumentLibrary.start.buildTooltip")} data-ui="launch-build-argument-library" disabled={read.linkList.state === "invalid"} onClick={() => startSkill("build-argument-library")}>
+              {t("argumentLibrary.start.build")}
+            </ActionButton>
+          )}
         </div>
       </div>
 
@@ -610,6 +628,11 @@ export function ArgumentLibraryMode({
               return (
                 <div key={folder} className="al-file-group" data-ui="argument-library-file-group" data-ui-key={folder}>
                   <div className="al-file-folder mono">{folder}/</div>
+                  {onStartSkill && (
+                    <ActionButton mode="text" label={t(folder === "shorts" ? "argumentLibrary.start.shorts" : "argumentLibrary.start.calibrate")} tooltip={t(folder === "shorts" ? "argumentLibrary.start.shortsTooltip" : "argumentLibrary.start.calibrateTooltip")} data-ui={folder === "shorts" ? "launch-write-shorts" : "launch-calibrate-to-library"} disabled={read.linkList.state === "invalid"} onClick={() => startSkill(folder === "shorts" ? "research-proposal" : "calibrate-to-library")}>
+                      {t(folder === "shorts" ? "argumentLibrary.start.shorts" : "argumentLibrary.start.calibrate")}
+                    </ActionButton>
+                  )}
                   {unreadable ? <div className="ag-hint">{t("argumentLibrary.files.unreadable")}</div> : names.length === 0 ? <div className="ag-hint">{t("argumentLibrary.files.none")}</div> : names.slice(0, 200).map((name) => (
                     <button key={name} type="button" className="al-file" data-ui="open-argument-library-file" data-ui-key={`${folder}/${name}`} onClick={() => setDialog({ kind: "file", name: `${folder}/${name}` })}>
                       <Icon name="file-text" cls="ico-sm" />

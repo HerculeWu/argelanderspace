@@ -47,12 +47,14 @@ export interface ResearchSkillRule {
 /**
  * The eight skills of the pinned copy. `userOnly` is true for the four the copy itself marks (`disable-model-invocation:
  * true`) and for `research-proposal` and `implement-proposal`, which upstream still leaves false (see above).
- * `find-papers`: its method goes through upstream's `ads.mjs`, which the workbench does not run (the ADS token is read only
- * from the credential store, contracts "凭据存储的范围"), and the base instruction's "no free ADS search" meets its method
- * head-on; ticket 16 decides. Until then the entry says so and does not start it.
+ * `find-papers` starts like the others (ticket 16): its method goes through upstream's `ads.mjs`, which the workbench does not
+ * run (the ADS token is read only from the credential store, contracts "凭据存储的范围"), so the adaptation says which
+ * operation each of the script's commands is (`library search_ads`, whose query is the one `ads.mjs` takes: its `similar`
+ * and `useful` are the ADS operators of the same names), and `argelander-find-papers` carries the details. The base
+ * instruction's "no free ADS search" is about commands, not about this operation.
  */
 export const RESEARCH_SKILL_TABLE: Readonly<Record<string, ResearchSkillRule>> = Object.freeze({
-  "find-papers": { userOnly: false, unavailable: "ads_pending" },
+  "find-papers": { userOnly: false },
   "read-a-paper": { userOnly: false },
   "build-argument-library": { userOnly: true },
   "calibrate-to-library": { userOnly: true },
@@ -141,7 +143,8 @@ export const RESEARCH_ADAPTATION = [
   "- A paper's full text is never a markdown file: read it with the reader tool (reader read) on the Work's main Doc, in parts when it is large (continue from the next part until the result says complete). A Work that has only a PDF Doc is read as that PDF (the PDF material and page images); calibration counts such a Work as having no full text.",
   "- The argument library lives under the project's data folder (argument-library/, one folder per Work named by its cite key, with library.json and links beside them). edit and write refuse that folder, so never write its files by hand or with the shell.",
   "- A paper's argument graph is written with the argument tool (create, update, add_edge, replace; write_reading for reading.json), not with a file tool: it checks the shared schema and the fingerprint you read. argument check runs the skill's checks. The library's members, links and Audit Notes are changed with the argument_library tool.",
-  "- A skill's scripts are run with the sci tool (run_script; run_script_write for library merge, progress init and proposal convert), never with node and a path; ads.mjs is not run (search ADS with library search_ads).",
+  "- A skill's scripts are run with the sci tool (run_script; run_script_write for library merge, progress init and proposal convert), never with node and a path.",
+  "- find-papers' ads.mjs is not run: search ADS with library search_ads. Its query is the one ads.mjs search takes, limit is --rows (1-50), and ads.mjs similar/useful B... is the query similar(bibcode:\"A\" OR bibcode:\"B\") / useful(...); the token is the workbench's own, never ~/.ads/dev_key; records carry no rank or score. Save a paper with import_works (mode bibcode) only for papers the user names.",
   "- 'One subagent per paper' means the subsession tool: one sub-session at a time, each with a self-contained brief; read what it reports back before the next. It cannot start another.",
   "- Proposals and progress records are read with the proposal tool (list, read) and the files under proposals/ with the read tool.",
   "- A judgement (held, failed, not done), a decision about what is left to the user, and a go for a costly Verification are the user's; they can write them on the Research page. You submit one through the proposal tool only after the user said it in this conversation, in their own words; the user confirms the card showing the lines. You never write those three into a record file yourself (edit or exec), never judge or decide for them, and never treat a missing answer as one; ask, and wait. Everything else in the record (status, Results, Log, your own `→ open` items) you keep as the skill says.",
@@ -368,14 +371,46 @@ function pinnedCommitCached(root: string): string | null {
   return commit;
 }
 
+/** XML text escaping of the listing the system prompt carries (`formatResearchSkillsForPrompt` writes with it, `withCurrentLocations` rewrites it). */
+export const escapeXml = (text: string) =>
+  text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
 /**
- * An envelope an older version stored carries the skill's folder as a path. A path is not a durable fact, and the model is
- * given the folder every turn (`launchedSkillsBlock`): the stored one is taken out of what the model reads (the history
- * keeps it, and still parses), and the stored note, which named it, is replaced by the current one, so the model never sees
- * two places for one skill.
+ * A `<research_skills>` listing as a system message stored when the conversation began: each `<skill>` of the table gets the
+ * place the pinned copy has NOW (`<location>` of its SKILL.md), whatever place was stored. Text that holds no listing, a skill
+ * the table does not know, and any other text are left alone.
+ */
+export function withCurrentLocations(text: string, root: string): string {
+  if (!text.includes("<research_skills>")) return text;
+  return text.replace(
+    /(<skill>\s*<name>([^<]*)<\/name>(?:(?!<\/skill>)[\s\S])*?<location>)[^<]*(<\/location>)/g,
+    (whole, head: string, name: string, tail: string) =>
+      Object.hasOwn(RESEARCH_SKILL_TABLE, name)
+        ? `${head}${escapeXml(join(skillFolderOf(root, name), "SKILL.md"))}${tail}`
+        : whole
+  );
+}
+
+/**
+ * What the model reads of the history, with no place stored in it taken as current. Two kinds of stored place:
+ *
+ * - An envelope an older version stored carries the skill's folder as a path. A path is not a durable fact, and the model is
+ *   given the folder every turn (`launchedSkillsBlock`): the stored one is taken out of what the model reads (the history
+ *   keeps it, and still parses), and the stored note, which named it, is replaced by the current one, so the model never sees
+ *   two places for one skill.
+ * - The system message a conversation stored when it began (and the ones later sessions of it stored) lists the research
+ *   skills the model may call with the place of each SKILL.md. After the program moved, that place is old. With `root`
+ *   (the copy the program has now) each listed skill is given the current place instead, as for a started skill: the history
+ *   file is not rewritten, only what is sent. Without a copy nothing is changed (the model cannot read the old place either).
  */
 export function withoutStoredFolders<T extends { role: string; content?: unknown }>(
-  messages: readonly T[]
+  messages: readonly T[],
+  root?: string | null
 ): T[] {
   const strip = (text: string): string | null => {
     if (!text.startsWith("{") || !text.includes('"skillFolder"')) return null;
@@ -388,7 +423,32 @@ export function withoutStoredFolders<T extends { role: string; content?: unknown
       return null;
     }
   };
+  /** A system message's texts: its `content` when a string, and every string section. */
+  const current = (message: T): T => {
+    if (!root) return message;
+    const { content, sections } = message as { content?: unknown; sections?: unknown };
+    const fresh = typeof content === "string" ? withCurrentLocations(content, root) : content;
+    let freshSections = sections;
+    if (sections && typeof sections === "object" && !Array.isArray(sections))
+      freshSections = Object.fromEntries(
+        Object.entries(sections as Record<string, unknown>).map(([name, value]) => [
+          name,
+          typeof value === "string" ? withCurrentLocations(value, root) : value,
+        ])
+      );
+    const same =
+      fresh === content &&
+      (freshSections === sections || JSON.stringify(freshSections) === JSON.stringify(sections));
+    return same
+      ? message
+      : {
+          ...message,
+          content: fresh,
+          ...(sections === undefined ? {} : { sections: freshSections }),
+        };
+  };
   return messages.map((message) => {
+    if (message.role === "system") return current(message);
     if (message.role !== "user") return message;
     if (typeof message.content === "string") {
       const text = strip(message.content);

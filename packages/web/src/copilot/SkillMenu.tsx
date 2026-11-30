@@ -19,7 +19,6 @@ export const SKILL_REASON_KEYS = {
   no_copy: "copilot.skill.reason.no_copy",
   altered: "copilot.skill.reason.altered",
   unreadable: "copilot.skill.reason.unreadable",
-  ads_pending: "copilot.skill.reason.ads_pending",
 } as const satisfies Record<SkillUnavailableReason, string>;
 
 const DESC_KEYS = {

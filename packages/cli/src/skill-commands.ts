@@ -265,6 +265,8 @@ export function extractOperationIds(markdown: string): { line: number; id: strin
     if (fence) continue;
     for (const span of line.matchAll(/`([a-z]+\.[a-z_]+)`/g)) {
       const id = span[1] as string;
+      // `argument.json`, `library.json`: a file name that begins like a domain, not an operation
+      if (id.endsWith(".json")) continue;
       if (domains.has(id.split(".")[0] as string)) out.push({ line: i + 1, id });
     }
   }

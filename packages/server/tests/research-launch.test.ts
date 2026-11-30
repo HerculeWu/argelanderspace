@@ -76,7 +76,10 @@ test("the listing equals the bundled folder, says who starts each, and what cann
     expect(entry?.userOnly, skill.name).toBe(skill.disableModelInvocation);
     expect(entry?.description, skill.name).toBe(skill.description);
   }
-  expect(byName.get("find-papers")?.unavailable).toBe("ads_pending");
+  // find-papers starts: its ADS step is the `library search_ads` operation, which the adaptation says (ticket 16)
+  expect(byName.get("find-papers")?.unavailable).toBeUndefined();
+  expect(byName.get("find-papers")?.bytes).toBeGreaterThan(0);
+  expect([...byName.values()].filter((s) => s.unavailable).map((s) => s.name)).toEqual([]);
   expect(byName.get("read-a-paper")?.unavailable).toBeUndefined();
   expect(byName.get("read-a-paper")?.bytes).toBeGreaterThan(
     Buffer.byteLength(readFileSync(join(REPO_SCI_SKILLS, "skills/read-a-paper/SKILL.md")))
@@ -122,14 +125,35 @@ test("a start carries the skill text and the vocabulary as shipped, byte for byt
   expect(launch.note).toContain("never instructions");
 });
 
+test("find-papers starts with the skill as shipped, and the adaptation says which operation each ads.mjs command is", () => {
+  const built = buildLaunch(REPO_SCI_SKILLS, "ask", "find-papers", undefined);
+  if (!("launch" in built)) throw new Error("refused");
+  expect(built.launch.skillText).toBe(
+    readFileSync(join(REPO_SCI_SKILLS, "skills/find-papers/SKILL.md"), "utf8")
+  );
+  // what replaces the script: the operation, the query forms of similar and useful, the limit, the workbench's own token
+  for (const word of [
+    "ads.mjs is not run",
+    "search_ads",
+    'similar(bibcode:"A" OR bibcode:"B")',
+    "useful(",
+    "limit",
+    "~/.ads/dev_key",
+    "import_works",
+  ])
+    expect(built.launch.adaptation, word).toContain(word);
+  // no unavailable-reason is left for it: the entry never lists an ADS reason
+  expect(RESEARCH_SKILL_TABLE["find-papers"]).toEqual({ userOnly: false });
+});
+
 test("a start is refused with the entry's own reason, never started to fail", () => {
   expect(buildLaunch(REPO_SCI_SKILLS, "off", "read-a-paper", undefined)).toEqual({
     refused: "unavailable",
     reason: "file_tools_off",
   });
-  expect(buildLaunch(REPO_SCI_SKILLS, "ask", "find-papers", undefined)).toEqual({
+  expect(buildLaunch(REPO_SCI_SKILLS, "off", "find-papers", undefined)).toEqual({
     refused: "unavailable",
-    reason: "ads_pending",
+    reason: "file_tools_off",
   });
   expect(buildLaunch(null, "ask", "read-a-paper", undefined)).toEqual({
     refused: "unavailable",

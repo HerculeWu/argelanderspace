@@ -2179,8 +2179,7 @@
         "file_tools_off": "需要文件与命令权限",
         "no_copy": "本程序没有随包的研究技能",
         "altered": "文件与钉住的版本不一致，不使用",
-        "unreadable": "读不了它的文件",
-        "ads_pending": "需要经它自己的脚本搜 ADS，目前还没接好"
+        "unreadable": "读不了它的文件"
       },
       "desc": {
         "find-papers": "用 ADS 找文献，列出阅读清单",
@@ -4555,6 +4554,14 @@
     "title_one": "论证库 · {{count}} 篇成员",
     "title_other": "论证库 · {{count}} 篇成员",
     "loading": "正在读取论证库…",
+    "start": {
+      "build": "建论证库",
+      "buildTooltip": "新开一个 Copilot 会话，对这个论证库启动 build-argument-library",
+      "shorts": "写 Short",
+      "shortsTooltip": "新开一个 Copilot 会话，对这个论证库启动 research-proposal：它会先问你、说明开销，再写缺的 Short，然后起草提案",
+      "calibrate": "校准写法",
+      "calibrateTooltip": "新开一个 Copilot 会话，对这个论证库启动 calibrate-to-library，量一量这些论文是怎么写的"
+    },
     "dismiss": "知道了",
     "counts": {
       "known": "{{members}} 篇成员 · {{cards}} 张卡 · {{cross}} 处跨文献连接",

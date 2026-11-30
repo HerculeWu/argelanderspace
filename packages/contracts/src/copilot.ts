@@ -1273,7 +1273,6 @@ export const SKILL_UNAVAILABLE_REASONS = [
   "no_copy",
   "altered",
   "unreadable",
-  "ads_pending",
 ] as const;
 export type SkillUnavailableReason = (typeof SKILL_UNAVAILABLE_REASONS)[number];
 /** One research skill of the pinned copy as the skill entry lists it. */

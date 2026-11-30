@@ -86,6 +86,8 @@ export const REQUIRED_FILES = [
   "dist/agent-plugin/skills/argelander-query-paper-library/SKILL.md",
   "dist/agent-plugin/skills/argelander-read-paper/SKILL.md",
   "dist/agent-plugin/skills/argelander-run-research-scripts/SKILL.md",
+  // the one guide only the plugin carries (sci-skills-alignment ticket 16)
+  "dist/agent-plugin/skills/argelander-with-sci-skills/SKILL.md",
   ...VENDORED_LICENSE_FILES,
 ];
 

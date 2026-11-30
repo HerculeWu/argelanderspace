@@ -22,6 +22,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { PDF_TRANSCRIPTION_INSTRUCTION } from "./copilot-transcription-instruction.js";
 import {
+  escapeXml,
   isUserOnlySkill,
   RESEARCH_GLOSSARY_FILE,
   readResearchGlossary,
@@ -94,14 +95,6 @@ export function researchGlossaryState(
     block: `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${read.text}\n</research_glossary>`,
   };
 }
-
-const escapeXml = (text: string) =>
-  text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 
 /**
  * How the model is told to run a research skill's scripts. With the `sci` tool (offered where the program has the bundled

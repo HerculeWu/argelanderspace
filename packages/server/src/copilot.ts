@@ -2160,7 +2160,10 @@ export class CopilotHost {
     owner: HistoryOwner,
     messages: readonly T[]
   ): T[] {
-    return [...this.launchedMessages(owner), ...withoutStoredFolders(messages)] as unknown as T[];
+    return [
+      ...this.launchedMessages(owner),
+      ...withoutStoredFolders(messages, this.researchSkillsDir),
+    ] as unknown as T[];
   }
   /** `size` as the window budget counts it, `imageBytes` the decoded bytes of every image in the history. */
   private historyStats(loaded: HistoryOwner): { size: number; imageBytes: number } {

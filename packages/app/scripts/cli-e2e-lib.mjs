@@ -2153,7 +2153,8 @@ export async function runCliE2E(o) {
       });
       check(
         /\/plugin marketplace add .+\n/.test(ap.stdout) &&
-          /\/plugin install argelanderspace@argelanderspace-local/.test(ap.stdout),
+          /\/plugin install argelanderspace@argelanderspace-local/.test(ap.stdout) &&
+          ap.stdout.includes("/plugin install sci-skills@sci-skills"),
         "[legacy] agent-plugin names both commands"
       );
 
@@ -2407,6 +2408,7 @@ export async function runCliE2E(o) {
         const byFlag = {
           "--ref-id": WORK,
           "--work-id": WORK,
+          "--paper": "e2e-paper", // no such Paper folder: the answer is not_found, which is an answer
           "--doc-id": isPdf ? pdfDoc : DOC,
           "--expected-main-doc-id": DOC,
           "--library-id": "e2e-library",

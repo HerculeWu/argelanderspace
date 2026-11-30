@@ -111,9 +111,15 @@ if (researchCopyProblems.length > 0)
   throw new Error(`dist/sci-skills differs from sci-skills/: ${researchCopyProblems.join("; ")}`);
 
 // The Agent plugin (release-0.2 ticket 14): dist/agent-plugin, a single-plugin local marketplace for Claude Code whose
-// skills/ is copied from the dist/skills just made (one source), at the package version. See agent-plugin-lib.mjs.
+// skills/ is copied from the dist/skills just made (one source), at the package version, and carries one guide of its
+// own from the repository's agent-plugin/skills/ (how sci-skills meet a Project). See agent-plugin-lib.mjs.
 const appPkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8"));
-buildAgentPlugin(join(appRoot, "dist"), appPkg.version, appPkg.repository?.url);
+buildAgentPlugin(
+  join(appRoot, "dist"),
+  appPkg.version,
+  appPkg.repository?.url,
+  join(repoRoot, "agent-plugin", "skills")
+);
 
 for (const name of ["README.md", "LICENSE", "NOTICE.md"]) {
   copyFileSync(join(repoRoot, name), join(appRoot, name));

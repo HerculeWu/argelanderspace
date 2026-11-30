@@ -119,7 +119,8 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - **移出成员**：页面自己的确认对话框，打开时读 `removal`，写明连接数、Audit Note 数与引用计数；措辞与 Copilot 确认卡是**同一个函数**（`copilot/confirmations/library-removal-sentences.ts`，没有 Work 时也一致）；点确认时把所示数目的 `digest` 随 DELETE 送上，服务端重新计数，不符返回 `409 expired`、什么都不移除，对话框更新数目并保留「之前显示的是…」，由用户按新数目再决定。读不了的数目是「至少 N」或「不知道」。**这是两条入口，不要混为一谈**：页面的移出靠「所示数目的摘要复核」而不是确认卡；Copilot 与 CLI 的移出走确认卡（Copilot 没有发 HTTP 的业务工具，所以页面的路由 Copilot 用不到；bash 不在契约保护之内，见 contracts）。
 - **Copilot 页面上下文**：`PageContext.argumentLibrary`（模式、成员数、`links.json`/`library.json` 的状态〔`links.json` 不合格式写成 `invalid:<原因>`〕、被排除成员数、Audit Note 数、打开的成员与选中的卡片 id；长 id 截断并标记；无卡片文字），**读不了的数目是 `null`，不是 0**；模式开着时取代 Library 页的上下文，`phase: ready` 才算完整。系统提示的 Library 一句加了这个字段、`null` 与 `refreshFailed` 的含义与 `argument_library` 工具的指引。
 - **窄屏**：左栏沿用 `.lib-side` 的宽度与窗格的 `@container` 规则（250px，容器 ≤780 时 198px），不再写死；卡片面板与画布共用「窗格宽度减左栏」，放不下并排时面板是浮层且不盖住左栏；不做抽屉（那需要原型审阅）。
-- **不画的**：启动 `build-argument-library` 的按钮（票 11 的公共入口，未落地前不画假按钮；`ArgumentLibraryMode` 头部留了位置与注释）；连接与 Audit Note 的页面编辑（待用户裁决）；`card`/`uses` 两个文本操作的页面入口（页面直接用 `library.json` 的边给出上一层与下一层）。
+- **启动研究技能的三个按钮（票 16，接 `ws.startSkill`）**：头部「建论证库」启动 `build-argument-library`；文件区 `shorts/` 一组的「写 Short」启动 `research-proposal`（缺的 Short 由它在第 0 步问过用户后写）、`writing/` 一组的「校准写法」启动 `calibrate-to-library`；纯文字按钮，对象是论证库与打开的那篇成员的 Work，没有 Copilot 面板不画，链接清单读不了时不可点。
+- **不画的**：连接与 Audit Note 的页面编辑（待用户裁决）；`card`/`uses` 两个文本操作的页面入口（页面直接用 `library.json` 的边给出上一层与下一层）。
 - 研究页提案里的论证库卡片引用若解析得到，显示「在论证库中打开」，经 `openArgumentLibrary(key, card)` 跳到论证库里的原卡；已开着时再次跳转也会重新选中；解析不出的仍只显示文字。从研究页跳来时，窗格变成 Library 页的方式与 `switchView` 一致：问 Library 页的离开守卫，并在被离开的历史条目上记下原视图，所以浏览器 Back 回到研究页，不是文献列表（`workspace-state.ts` 的 `openArgumentLibrary`；已有 Library 窗格时只是选中它，不记录）。
 
 ## 文件

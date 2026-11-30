@@ -8,15 +8,20 @@ Two kinds of agent use ArgelanderSpace, and one set of **operation guides**
 how it is called by the **Copilot** (the assistant inside the workbench: a tool
 and an action) and by an **external agent** (Claude Code, pi or any agent with a
 shell: the `argelanderspace` command). No MCP server is involved. The Copilot
-loads all seven guides from the folder that ships with the application.
+loads all seven guides from the folder that ships with the application. The
+research method itself (how to read a paper into an argument graph, how to draft
+and carry out a proposal) is not in these guides: it is the **sci-skills**
+research skills, which the Copilot has as a pinned copy and an outside agent
+installs from their own repository; three of the guides (find-papers, read-paper,
+argument-graph) only say how those skills meet the workbench.
 
 | Guide | What it does |
 |---|---|
-| `argelander-find-papers` | Finds papers that are in no library yet: searches NASA ADS with `discovery.search_ads` (the token saved in the workbench; no key file is read), expands from seed papers with ADS `similar(…)` / `useful(…)` queries, returns a ranked list. Read-only |
+| `argelander-find-papers` | The workbench side of the `find-papers` research skill: its ADS steps (`ads.mjs search`, `similar`, `useful`) are the one operation `discovery.search_ads` (the token saved in the workbench; no key file is read), with the `similar(…)` / `useful(…)` queries written out. The method (seeds, expansion, ranking, the table) is the skill's. Read-only |
 | `argelander-paper-ingest` | Brings one paper in: `library.import_works` for the Work, then the body (arXiv LaTeX `library.attach_arxiv`, a PDF `library.attach_local_pdf` or `library.acquire_arxiv_pdf`, or a local LaTeX source with `ingest` + `library build`), then asks the user for a note and sets it |
-| `argelander-read-paper` | Deep-reads one ingested doc (`reader.read`, or the CLI's markdown `read`): resolves equations/figures/tables and citations, keeps paper claims vs cited work apart, cites evidence as deep links; also reads and writes the user's annotations (`annotation …`) |
+| `argelander-read-paper` | How to get one ingested paper's full text out of the workbench (`reader.read`, or the CLI's markdown `read`, with `show` and `ref` for floats and citations), what the tokens mean, deep links, and how the user's annotations are read and written (`annotation …`). Reading a paper into an argument graph is the `read-a-paper` research skill |
 | `argelander-query-paper-library` | Ranks the whole library against a research question (the note is the primary signal), shows a shortlist, hands picks to read-paper, synthesizes with work ids + deep links |
-| `argelander-argument-graph` | Reads one paper and writes its argument graph (Toulmin arguments, Native/End arguments, edges, sources) with `argument.replace`; a graph that already has arguments is replaced only after the user confirms on the card; reports End arguments, main chains and the check findings (the page shows what it writes, as soon as the file changes) |
+| `argelander-argument-graph` | The workbench side of `read-a-paper` and `build-paper-argument`: where a Work's or a Paper's graph lives, which operations read and write it (`argument.replace` and the card operations, with the fingerprint you read), the confirmation card when a graph already exists, how to run the check (`argument.check`) and how to read its answer. The cards, the kinds and the End rank are the research skill's |
 | `argelander-run-research-scripts` | Runs the checkers of the bundled research skills (`library`, `proposal`, `progress`, `paper-argument`, `paper`) with the Node that runs the workbench, through `sci.run_script` and `sci.run_script_write`, instead of `node <skill-dir>/scripts/…` (which cannot be run when the desktop app's own Node is not on `PATH`). Never ADS: that is `discovery.search_ads` |
 | `argelander-project-intake` | Moves a half-finished project in by interview: ADS libraries, Zotero/.bib, loose PDFs, servers, Overleaf or local manuscripts and a TODO file become Works and PDFs through the catalog operations (an external agent can do all of the library part); Plans and Tasks are created by the Copilot; progress lives in `argelanderspace-intake.md` |
 
@@ -81,8 +86,7 @@ ways to start one:
 A skill that cannot start stays in the menu, grey, with the reason: the **file and
 command permission** is *Off* (the skills read files and run scripts; the menu offers
 the way to the setting), the bundled copy was changed or cannot be read, or the skill
-is not ready yet (`find-papers` needs a search through its own script, which is not
-set up in this release). If the conversation does not fit the model's window the start
+is not ready yet (no skill is in that state in this release). If the conversation does not fit the model's window the start
 is refused as a whole; the skill text is never cut. Every confirmation card still comes
 to you as usual. A judgement, a decision and a go for a costly Verification stay yours.
 
@@ -105,13 +109,14 @@ and *Rebuild library.json* runs the bundled merge. A `links.json` that cannot be
 "no members". *All papers* (or Esc, or the *Papers* switch) leaves an opened paper; the browser's Back does too when the
 paper was opened from the overview. The Shorts and calibration files (also those in subfolders such as
 `writing/labels/`) are listed and open as text; a link, a hard-linked file, a file over 1 MB or one that is not UTF-8 is
-refused. A library with more than 1500 cards is shown as papers and the links between them only. Research skills are started from the Copilot (see above); this page has no button for one yet.
+refused. A library with more than 1500 cards is shown as papers and the links between them only. Three plain text buttons start research skills from this page, each in a new Copilot conversation with the library (and the open paper) attached: *Build the library* in the header (`build-argument-library`), *Write Shorts* over the `shorts/` files (`research-proposal`, which asks you first, says what it will cost and writes the missing Shorts before it drafts a proposal) and *Calibrate to the library* over the `writing/` files (`calibrate-to-library`). They are not drawn without a Copilot panel and are disabled while `links.json` cannot be read.
 
 ## Install the guides
 
 **Claude Code.** The npm package and the desktop app carry an Agent plugin that
-holds the seven guides (no MCP server, hooks or agents; the CLI itself must be on
-`PATH` at the same version). Run
+holds the seven guides and one more that only the plugin carries,
+`argelander-with-sci-skills` (no MCP server, hooks or agents; the CLI itself must be on
+`PATH` at the same version). The plugin does not contain sci-skills. Run
 
 ```bash
 argelanderspace agent-plugin
@@ -119,11 +124,51 @@ argelanderspace agent-plugin
 
 It prints the plugin's absolute path and the two commands to type inside Claude
 Code: `/plugin marketplace add <path>` and
-`/plugin install argelanderspace@argelanderspace-local`. It is read-only and
+`/plugin install argelanderspace@argelanderspace-local`, and, in one more line,
+where the research skills come from. It is read-only and
 changes no Claude Code configuration. The plugin's version is the package's
 version: run it again and update the plugin after upgrading ArgelanderSpace.
 Without the plugin you can copy the guides you want into Claude Code's skills
 folder (`~/.claude/skills/` for all projects, `.claude/skills/` for one).
+
+**The research skills (sci-skills).** They are installed from their own repository
+(<https://github.com/HerculeWu/sci-skills>), the way its README writes it. In Claude Code:
+
+```
+/plugin marketplace add HerculeWu/sci-skills
+/plugin install sci-skills@sci-skills
+```
+
+In Codex:
+
+```bash
+codex plugin marketplace add HerculeWu/sci-skills
+codex plugin add sci-skills@sci-skills
+```
+
+`argelander-with-sci-skills` is what tells such an agent where the Project's
+argument library, proposals and papers are, how to get a paper's full text
+(`argelanderspace read`), that a Work's argument graph may be written as a file or
+with `argelanderspace argument replace` (the second one is checked against the
+shared schema and the fingerprint you read, and shows you a confirmation card
+before it replaces a graph that exists; the first is like editing the file
+yourself: nothing checks it, and the workbench only shows what is on disk), that
+proposal and Paper files are written directly, and that a judgement, a decision
+or a go belongs to you: write it on the Research page, or let the agent submit
+it through an operation that shows you a confirmation card. An agent that edits
+`round-N.progress.md` directly to record one is outside what the workbench
+guarantees. With the workbench open, its pages refresh when these files change.
+
+**Codex.** Codex reads the same `.claude-plugin/` manifest, so the Agent plugin
+installs the same way as sci-skills does: `codex plugin marketplace add <path>`
+with the path `argelanderspace agent-plugin` prints, then
+`codex plugin add argelanderspace@argelanderspace-local`. What was checked (Codex
+CLI 0.149.0, in a throw-away Codex home so that no configuration of the person
+running the check was touched): the marketplace was added, `codex plugin list` showed the plugin as
+installed and enabled at the package's version, and the plugin's cache held the
+eight guides. What was not checked: a Codex session actually loading and
+following a guide, and the plugin's behaviour in any Codex version other than
+that one. There is no separate Codex package.
 
 **pi.** Symlink the guides into pi's skills directory (`~/.pi/agent/skills/`
 globally, or `.pi/skills/` in a project):

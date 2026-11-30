@@ -488,7 +488,8 @@ const pluginDir = join(realpathSync(pkgDir), "dist/agent-plugin");
 check(
   pluginCli.status === 0 &&
     pluginCli.stdout.includes(`/plugin marketplace add ${pluginDir}\n`) &&
-    /\/plugin install argelanderspace@argelanderspace-local\n?$/.test(pluginCli.stdout),
+    /\/plugin install argelanderspace@argelanderspace-local\n/.test(pluginCli.stdout) &&
+    pluginCli.stdout.includes("/plugin install sci-skills@sci-skills"),
   "installed `argelanderspace agent-plugin` prints the installed plugin path and the two commands",
   `exit ${pluginCli.status} ${pluginCli.stdout}${pluginCli.stderr}`
 );

@@ -84,6 +84,60 @@ describe("the argument library mode", () => {
     await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "ready", mode: "panorama", members: 2, libraryState: "current" })));
   });
 
+  describe("the entries that start a research skill (sci-skills-alignment ticket 16)", () => {
+    const entries = () => ({
+      build: document.querySelector('[data-ui="launch-build-argument-library"]'),
+      shorts: document.querySelector('[data-ui="launch-write-shorts"]'),
+      calibrate: document.querySelector('[data-ui="launch-calibrate-to-library"]'),
+    });
+
+    it("the header's build button, and the two beside the Shorts and the calibration files, start their skills with the library as the object", async () => {
+      const start = vi.fn();
+      mount({ onStartSkill: start });
+      await waitFor(() => expect(entries().build).not.toBeNull());
+      const { build, shorts, calibrate } = entries();
+      expect(shorts).not.toBeNull();
+      expect(calibrate).not.toBeNull();
+      // plain text buttons, no icon (the page's existing skill buttons are text), each named for what it starts
+      for (const button of [build, shorts, calibrate]) {
+        expect(button?.querySelector("svg")).toBeNull();
+        expect(button?.textContent?.trim().length).toBeGreaterThan(0);
+      }
+      fireEvent.click(build as Element);
+      expect(start).toHaveBeenLastCalledWith("build-argument-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
+      fireEvent.click(shorts as Element);
+      expect(start).toHaveBeenLastCalledWith("research-proposal", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
+      fireEvent.click(calibrate as Element);
+      expect(start).toHaveBeenLastCalledWith("calibrate-to-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
+      expect(start).toHaveBeenCalledTimes(3);
+    });
+
+    it("an open paper goes along as its Work, and every label is page text within the launch limit", async () => {
+      const start = vi.fn();
+      mount({ onStartSkill: start, works: [{ id: "w-a", title: "paper a" }] });
+      await waitFor(() => expect(entries().build).not.toBeNull());
+      fireEvent.click(document.querySelector('[data-ui="argument-library-member"][data-ui-key="a"] button.side-ref') as Element);
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view"]')?.getAttribute("data-phase")).toBe("ready"));
+      fireEvent.click(entries().build as Element);
+      const objects = start.mock.calls[start.mock.calls.length - 1]?.[1] as { kind: string; id: string; label?: string }[];
+      expect(objects[0]).toMatchObject({ kind: "argument_library", id: "argument-library" });
+      expect(objects[1]).toMatchObject({ kind: "work", id: "w-a" });
+      for (const object of objects) expect([...(object.label ?? "")].length).toBeLessThanOrEqual(120);
+    });
+
+    it("without a Copilot panel (no startSkill) no entry is drawn, and nothing is drawn while the link list cannot be used", async () => {
+      mount();
+      await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-member"]').length).toBe(2));
+      expect(entries()).toEqual({ build: null, shorts: null, calibrate: null });
+      cleanup();
+      read.mockResolvedValue(okRead({ linkList: { state: "invalid", reason: "not_json", problems: [] } }));
+      mount({ onStartSkill: vi.fn() });
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-banners"]')).not.toBeNull());
+      // the build entry stays out of reach too: a library that cannot be written cannot be built
+      expect((entries().build as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+    });
+  });
+
   it("a library.json that is stale or unknown says so; a missing or unreadable one is not an empty library", async () => {
     read.mockResolvedValue(okRead({ library: { state: "stale", fingerprint: "x", reasons: [{ kind: "links_changed" }] } }));
     mount();

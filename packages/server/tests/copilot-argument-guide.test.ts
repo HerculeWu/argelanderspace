@@ -1,7 +1,9 @@
 /**
- * The Copilot's argument-graph method (`argument guide`) and the external agents' skill state one method (argument graph
- * ticket 09): every key rule is an exact phrase that must occur in both texts, so neither can change alone. The guide stays
- * out of the tool description and the base prompt (they count against every model window); only its own bytes are bounded.
+ * The Copilot's argument-graph summary (`argument guide`): every key rule is an exact phrase that must stay in it. Since
+ * sci-skills-alignment ticket 16 the operation guide `argelander-argument-graph` is a thin adapter and carries none of them
+ * (the method is the research skill's), so the old test that held the guide and the skill to one wording is replaced by one
+ * that the skill no longer says them. The guide stays out of the tool description and the base prompt (they count against
+ * every model window); only its own bytes are bounded.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -16,13 +18,20 @@ const skill = readFileSync(
 /** Markdown emphasis and code marks do not change a rule. */
 const plain = (text: string) => text.replaceAll("**", "").replaceAll("`", "").replaceAll("*", "");
 
-test("every key rule is stated in the skill and in the guide with the same words", () => {
-  const missing = ARGUMENT_GUIDE_RULES.flatMap(({ rule, phrase }) => [
-    ...(plain(skill).includes(phrase) ? [] : [`skill: ${rule} (${phrase})`]),
-    ...(plain(ARGUMENT_GUIDE).includes(phrase) ? [] : [`guide: ${rule} (${phrase})`]),
-  ]);
+test("every key rule is in the guide, and none of them is in the operation guide, which is only the workbench side of the method", () => {
+  const missing = ARGUMENT_GUIDE_RULES.flatMap(({ rule, phrase }) =>
+    plain(ARGUMENT_GUIDE).includes(phrase) ? [] : [`guide: ${rule} (${phrase})`]
+  );
   expect(missing).toEqual([]);
   expect(ARGUMENT_GUIDE_RULES.length).toBeGreaterThanOrEqual(45);
+  // the thin guide points at the research skill instead
+  // (the main Doc is where the workbench keeps a paper's text, so the adapter says it too)
+  const workbenchSide = new Set(["the main Doc"]);
+  const stated = ARGUMENT_GUIDE_RULES.filter(
+    ({ rule, phrase }) => !workbenchSide.has(rule) && plain(skill).includes(phrase)
+  ).map(({ rule }) => rule);
+  expect(stated).toEqual([]);
+  expect(skill).toContain("`read-a-paper`");
 });
 
 test("the guide carries the Toulmin definitions and the six steps in order", () => {
