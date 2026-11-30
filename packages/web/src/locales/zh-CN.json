@@ -1779,6 +1779,8 @@
       "argumentCitationsMemberUnknownOnly": "提案和论文中有 {{files}}读不了，所以不知道有多少处对{{cards}}的引用将不再能解析。",
       "argumentCitationsCardsAll": "这张图的卡片",
       "argumentCitationsCardsGone": "新图里不再有的卡片",
+      "paperVersions_other": "这篇 Paper 有 {{count}} 个版本文件夹。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
+      "paperNoVersions": "这篇 Paper 还没有版本文件夹，没有大纲引用这些卡片。",
       "argumentCitationsUnknown": "论证库里有几处引用会因此失效，目前未知。",
       "argumentCitationsNotMember_one": "这篇文献不在论证库的链接清单里，但提案和论文中仍有 {{count}} 处对{{cards}}的引用将不再能解析。",
       "argumentCitationsNotMember_other": "这篇文献不在论证库的链接清单里，但提案和论文中仍有 {{count}} 处对{{cards}}的引用将不再能解析。",

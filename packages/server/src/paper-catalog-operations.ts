@@ -4,7 +4,7 @@
  * core's; this file shapes bounded answers and applies the argument domain's pure card edits (`argument-library-edit.ts`) to
  * a Paper's graph. A write names the `expectedFingerprint` it read; a changed file is a conflict and nothing is written; a
  * graph that cannot be taken is never overwritten and no fingerprint of it is offered; no write reaches `paper.md`, `vN/` or
- * `final/`. Replacing a graph that exists needs a confirmation card this release does not draw: it answers `unsupported`.
+ * `final/`. Replacing a graph that exists, and clearing it, wait for the user's card (`paper-replace.ts`).
  */
 import {
   type ArgumentToolWrite,
@@ -18,7 +18,6 @@ import {
   PAPER_OP_LIMITS,
   type PaperCheckResult,
   type PaperReadResult,
-  proposedFile,
   type RemovedCard,
   removeCardEdge,
   type SharedArgumentFile,
@@ -366,57 +365,6 @@ export function paperOpEdit(
         edges: deleted.edges.length,
       };
     return wrote(outcome, result.file, extra);
-  } catch {
-    return FAIL_UNKNOWN;
-  }
-}
-
-/** `paper.replace`: a Paper with no graph takes one at once; one that has a graph needs a card this release does not draw. */
-export function paperOpReplace(
-  deps: PaperOpDeps,
-  request: {
-    paper: string;
-    expectedFingerprint: string | null;
-    graph: Parameters<typeof proposedFile>[2];
-  }
-): unknown {
-  try {
-    const name = request.paper;
-    const expected = request.expectedFingerprint === NONE ? null : request.expectedFingerprint;
-    const read = readPaper(deps.projectRoot, name);
-    if (!read.ok) return failureOf(read);
-    if (read.argument.state === "problem")
-      return {
-        ok: false,
-        status: "error",
-        detail: `argument.json cannot be taken (${read.argument.problem.kind}); it is never overwritten: fix or remove it outside the workbench. Nothing was changed`,
-      };
-    if (read.argument.state === "ok")
-      return {
-        ok: false,
-        status: "unsupported",
-        detail:
-          "this Paper already has an argument.json, and replacing it needs the user's confirmation card, which this release does not draw: nothing was written. Edit it card by card (update, create, delete, add_edge, remove_edge) or let the user replace it on the Paper page",
-      };
-    if (expected !== null)
-      return {
-        ok: false,
-        status: "conflict",
-        detail: "this Paper has no argument.json (you named a fingerprint); nothing was written",
-        currentFingerprint: NONE,
-      };
-    const proposed = proposedFile(name, name, request.graph);
-    if (!proposed.ok) {
-      if ("paperIdMismatch" in proposed)
-        return {
-          ok: false,
-          status: "rejected",
-          detail: `paper.id must be the Paper's folder name "${proposed.paperIdMismatch.expected}", not "${proposed.paperIdMismatch.got}"`,
-        };
-      return refusedAnswer(proposed.rejection);
-    }
-    const outcome = paperWrite(deps, name, proposed.file, null);
-    return writeFailure(outcome, name, deps) ?? wrote(outcome, proposed.file);
   } catch {
     return FAIL_UNKNOWN;
   }

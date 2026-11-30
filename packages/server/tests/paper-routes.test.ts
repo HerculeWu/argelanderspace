@@ -451,3 +451,82 @@ describe("the watcher", () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe("one Paper written in turns through the workbench's routes", () => {
+  const TOKEN = "t".repeat(32);
+  test("read, write, read again, write: the page's PUT and the operations (the CLI's path into a running workbench) agree on the fingerprint every time", async () => {
+    const withOps = createApp({
+      paths: libraryPaths(dataDir),
+      statusDir: statusDirFor(dataDir),
+      makeSources: () => stubSources(),
+      pipelines: stubPipelines(),
+      runner: new JobRunner({ dir: join(dataDir, "jobs") }),
+      broadcast: () => {},
+      projectRoot: root,
+      researchSkillsDir: REPO_SCI_SKILLS,
+      operations: { token: TOKEN },
+    });
+    const run = async (id: string, params: unknown) => {
+      const res = await withOps.request("/api/operations/run", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ id, params }),
+      });
+      return (await res.json()) as Json;
+    };
+    const mdBefore = readFileSync(join(root, "papers", "tail-width", "paper.md"), "utf8");
+    // the file on disk is the author's formatting, not our serialisation: the first write must still be judged by its bytes
+    const read1 = await run("paper_graph.read", { paper: "tail-width" });
+    expect(read1.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    const up1 = await run("paper_graph.update", {
+      paper: "tail-width",
+      expectedFingerprint: read1.fingerprint,
+      id: "e-main",
+      patch: { sentence: "First." },
+    });
+    expect(up1).toMatchObject({ ok: true, status: "ok" });
+    const read2 = await run("paper_graph.read", { paper: "tail-width" });
+    expect(read2.fingerprint).toBe(up1.fingerprint);
+    const page = await withOps.request("/api/research/papers/tail-width");
+    expect(((await page.json()) as Json).argument.fingerprint).toBe(up1.fingerprint);
+    const up2 = await run("paper_graph.update", {
+      paper: "tail-width",
+      expectedFingerprint: read2.fingerprint,
+      id: "e-main",
+      patch: { sentence: "Second." },
+    });
+    expect(up2).toMatchObject({ ok: true, status: "ok" });
+    // the page's PUT on the fingerprint the operation returned, then an operation on the page's
+    const file = JSON.parse(
+      readFileSync(join(root, "papers", "tail-width", "argument.json"), "utf8")
+    );
+    file.paper.title = "Retitled";
+    const putRes = await withOps.request("/api/research/papers/tail-width/argument", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value: file, expectedFingerprint: up2.fingerprint }),
+    });
+    const saved = (await putRes.json()) as Json;
+    expect(saved).toMatchObject({ ok: true, status: "saved" });
+    const up3 = await run("paper_graph.update", {
+      paper: "tail-width",
+      expectedFingerprint: saved.fingerprint,
+      id: "e-main",
+      patch: { sentence: "Third." },
+    });
+    expect(up3).toMatchObject({ ok: true, status: "ok" });
+    // a stale fingerprint is still refused, with the current one named
+    const stale = await run("paper_graph.update", {
+      paper: "tail-width",
+      expectedFingerprint: read1.fingerprint,
+      id: "e-main",
+      patch: { sentence: "Stale." },
+    });
+    expect(stale).toMatchObject({
+      ok: false,
+      status: "conflict",
+      currentFingerprint: up3.fingerprint,
+    });
+    expect(readFileSync(join(root, "papers", "tail-width", "paper.md"), "utf8")).toBe(mdBefore);
+  });
+});

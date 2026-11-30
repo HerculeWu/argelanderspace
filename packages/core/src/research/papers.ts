@@ -596,3 +596,53 @@ export function writePaperArgument(
     throw err;
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------- //
+// clear
+
+export type ClearPaperOutcome =
+  | { cleared: { fingerprint: string } }
+  /** There was no `argument.json` and none was named: nothing to remove. */
+  | { absent: true }
+  | { conflict: { fingerprint: string | null } }
+  | Extract<WritePaperOutcome, { refused: unknown } | { folder_changed: true }>;
+
+/**
+ * Remove Paper `name`'s `argument.json` (a "clear": an empty graph is not a valid argument file, so no graph is the file's
+ * absence), on the condition that it is still what the caller read (`expectedFingerprint`; never `null` for a file that
+ * exists). `paper.md`, `vN/` and `final/` are never touched. The same guards as the write: the folder is a real folder, a
+ * file this build cannot use (a link, not a regular file, unreadable, off schema…) is not removed here, the fingerprint is
+ * compared on the bytes just read, and the folder is checked once more right before the removal. Throws only a system
+ * error of the removal itself.
+ */
+export function clearPaperArgument(
+  projectRoot: string,
+  name: string,
+  expectedFingerprint: string | null
+): ClearPaperOutcome {
+  const folder = resolvePaperFolder(projectRoot, name);
+  if (!folder.ok)
+    return {
+      refused: {
+        reason: "folder",
+        status: folder.status,
+        detail: folder.detail,
+        ...(folder.problem ? { problem: folder.problem } : {}),
+      },
+    };
+  const file = join(folder.dir, PAPER_ARGUMENT_FILE);
+  const current = readProjectFileBytes(file, PAPER_LIMITS.argumentMaxBytes);
+  if (current.state === "problem") return { refused: { reason: "file", problem: current.problem } };
+  if (current.state === "absent")
+    return expectedFingerprint === null ? { absent: true } : { conflict: { fingerprint: null } };
+  const parsed = parsePaperArgument(current.value);
+  if (parsed.state === "problem") return { refused: { reason: "file", problem: parsed.problem } };
+  if (parsed.state !== "ok") return { absent: true };
+  if (parsed.fingerprint !== expectedFingerprint)
+    return { conflict: { fingerprint: parsed.fingerprint } };
+  const now = lstatSync(folder.dir, { bigint: true });
+  if (now.isSymbolicLink() || !now.isDirectory() || identity(now) !== folder.id)
+    return { folder_changed: true };
+  rmSync(file);
+  return { cleared: { fingerprint: parsed.fingerprint } };
+}

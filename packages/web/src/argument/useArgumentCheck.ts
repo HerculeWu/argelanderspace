@@ -10,8 +10,9 @@
  * it never shows the previous run's result. `graphRules` says whether the graph rules (cycles, Ends, paths) really ran:
  * only `ran` is a complete answer, and the chip itself says so when it is not.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { type ArgumentCheck, fetchArgumentCheck } from "../api/argument";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ArgumentCheck } from "../api/argument";
+import { type ArgumentTarget, workTarget } from "./target";
 
 export type CheckState =
   | { phase: "idle" }
@@ -27,7 +28,8 @@ const RETRIES = 3;
  * `key` changes whenever what the check reads changes (the file's fingerprint and `reading.json`'s state); null: nothing to
  * check. `fingerprint` is the file's own (`null`: none), what an answer must name to be taken.
  */
-export function useArgumentCheck(workId: string, key: string | null, fingerprint: string | null) {
+export function useArgumentCheck(workId: string, key: string | null, fingerprint: string | null, given?: ArgumentTarget) {
+  const target = useMemo(() => given ?? workTarget(workId), [given, workId]);
   /** The result with the key it was made for: it is shown only while that is still the page's key. */
   const [held, setHeld] = useState<{ key: string; state: CheckState } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -42,7 +44,7 @@ export function useArgumentCheck(workId: string, key: string | null, fingerprint
       const controller = new AbortController();
       abort.current = controller;
       setHeld({ key: forKey, state: { phase: "running" } });
-      void fetchArgumentCheck(workId, controller.signal).then(
+      void target.check(controller.signal).then(
         (loaded) => {
           if (controller.signal.aborted || keyRef.current !== forKey) return;
           if (loaded.kind !== "ok") {
@@ -60,7 +62,7 @@ export function useArgumentCheck(workId: string, key: string | null, fingerprint
         () => undefined // aborted
       );
     },
-    [workId]
+    [target]
   );
   useEffect(() => {
     if (key === null) {

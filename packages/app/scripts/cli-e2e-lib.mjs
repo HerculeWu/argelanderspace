@@ -434,6 +434,7 @@ export async function runCliE2E(o) {
         return r;
       };
       const wbRequired = { code: 1, status: "workbench_required" };
+      const pp = `e2e-paper-${mode}`;
 
       // library: reads, writes without a card
       await c(["library", "read"], "library read lists the Library", { code: 0 });
@@ -855,12 +856,14 @@ export async function runCliE2E(o) {
             : {}),
           ...over,
         });
-        mkdirSync(join(root, "papers", "e2e-paper"), { recursive: true });
+        // one Paper per track: the stopped and the running track run at the same time on this one Project folder, and two
+        // processes writing the same argument.json is not supported (contracts 第四款) -- a shared name made them conflict
+        mkdirSync(join(root, "papers", pp), { recursive: true });
         writeFileSync(
-          join(root, "papers", "e2e-paper", "argument.json"),
+          join(root, "papers", pp, "argument.json"),
           JSON.stringify({
             version: 1,
-            paper: { id: "e2e-paper", title: "An e2e paper" },
+            paper: { id: pp, title: "An e2e paper" },
             arguments: [pcard("n-law"), pcard("e-main")],
             figures: [],
             edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
@@ -872,7 +875,7 @@ export async function runCliE2E(o) {
           return file;
         };
         await c(["paper_graph", "list"], "paper_graph list", { code: 0 });
-        const pr = await c(["paper_graph", "read", "--paper", "e2e-paper"], "paper_graph read", {
+        const pr = await c(["paper_graph", "read", "--paper", pp], "paper_graph read", {
           code: 0,
         });
         const pfp = pr.json?.fingerprint;
@@ -881,13 +884,11 @@ export async function runCliE2E(o) {
           tag("paper_graph read gives the fingerprint a write names"),
           String(pfp)
         );
-        await c(["paper_graph", "check", "--paper", "e2e-paper"], "paper_graph check", { code: 0 });
+        await c(["paper_graph", "check", "--paper", pp], "paper_graph check", { code: 0 });
         // the library may or may not hold a library.json here: both answers are honest, a number invented is not
-        const sh = await c(
-          ["paper_graph", "shape", "--paper", "e2e-paper"],
-          "paper_graph shape",
-          { code: [0, 1] }
-        );
+        const sh = await c(["paper_graph", "shape", "--paper", pp], "paper_graph shape", {
+          code: [0, 1],
+        });
         check(
           sh.json?.ok === true
             ? sh.json?.thisGraph?.cards === 2
@@ -898,7 +899,7 @@ export async function runCliE2E(o) {
         // judgements reads every proposal's rounds: the broken one the next block makes is not there yet
         rmSync(join(root, "proposals", "e2e-prop"), { recursive: true, force: true });
         mkdirSync(join(root, "proposals"), { recursive: true });
-        await c(["paper_graph", "judgements", "--paper", "e2e-paper"], "paper_graph judgements", {
+        await c(["paper_graph", "judgements", "--paper", pp], "paper_graph judgements", {
           code: 0,
         });
         const up = await c(
@@ -907,9 +908,9 @@ export async function runCliE2E(o) {
             "update",
             "--json",
             pj("u", {
-              paper: "e2e-paper",
+              paper: pp,
               expectedFingerprint: (
-                await c(["paper_graph", "read", "--paper", "e2e-paper"], "paper_graph read again", {
+                await c(["paper_graph", "read", "--paper", pp], "paper_graph read again", {
                   code: 0,
                 })
               ).json?.fingerprint,
@@ -926,7 +927,7 @@ export async function runCliE2E(o) {
             "create",
             "--json",
             pj("c", {
-              paper: "e2e-paper",
+              paper: pp,
               expectedFingerprint: up.json?.fingerprint,
               id: "r-x",
               argument: (({ id: _id, ...rest }) => rest)(pcard("r-x")),
@@ -940,7 +941,7 @@ export async function runCliE2E(o) {
             "paper_graph",
             "add-edge",
             "--paper",
-            "e2e-paper",
+            pp,
             "--expected-fingerprint",
             cr.json?.fingerprint ?? "",
             "--from",
@@ -958,7 +959,7 @@ export async function runCliE2E(o) {
             "paper_graph",
             "remove-edge",
             "--paper",
-            "e2e-paper",
+            pp,
             "--expected-fingerprint",
             ae.json?.fingerprint ?? "",
             "--from",
@@ -976,7 +977,7 @@ export async function runCliE2E(o) {
             "paper_graph",
             "delete",
             "--paper",
-            "e2e-paper",
+            pp,
             "--expected-fingerprint",
             re.json?.fingerprint ?? "",
             "--id",
@@ -1002,6 +1003,90 @@ export async function runCliE2E(o) {
           "paper_graph replace of a Paper that is not there is not created",
           { code: 1, status: "not_found" }
         );
+        // replace and clear of a graph that exists wait for the card (the Paper as its target): none without a workbench
+        {
+          const fpNow = async () =>
+            (await cli(["paper_graph", "read", "--paper", pp], { dataDir })).json?.fingerprint;
+          const REPLACE_P = (fp) => [
+            "paper_graph",
+            "replace",
+            "--json",
+            pj("rp", {
+              paper: pp,
+              expectedFingerprint: fp,
+              graph: {
+                arguments: [pcard("n-law"), pcard("e-main", { sentence: "Replaced." })],
+                edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+              },
+            }),
+          ];
+          const CLEAR_P = (fp) => [
+            "paper_graph",
+            "clear",
+            "--paper",
+            pp,
+            "--expected-fingerprint",
+            String(fp),
+          ];
+          const fp0 = await fpNow();
+          const bytesOf = () => readFileSync(join(root, "papers", pp, "argument.json"), "utf8");
+          const before = bytesOf();
+          if (!running) {
+            await c(
+              REPLACE_P(fp0),
+              "paper_graph replace of a graph that exists without a workbench: workbench_required",
+              wbRequired
+            );
+            await c(
+              CLEAR_P(fp0),
+              "paper_graph clear of a graph that exists without a workbench: workbench_required",
+              wbRequired
+            );
+            check(bytesOf() === before, tag("no Paper graph was written without a workbench"));
+          } else {
+            const ask = async (argv, decision, what, spec) => {
+              const pendingCall = start(argv, { dataDir });
+              const card = await wb.waitCard();
+              check(
+                JSON.stringify(card).includes(`"kind":"paper","id":"${pp}"`),
+                tag(`${what}: the card's target is the Paper`),
+                JSON.stringify(card).slice(0, 200)
+              );
+              await wb.decide(card.id, decision);
+              const done = await pendingCall.done;
+              done.json = parseJson(done.stdout);
+              mark(mode, argv, done);
+              expect(tag(what), done, spec);
+            };
+            await ask(REPLACE_P(fp0), "deny", "paper_graph replace denied: exit 3", {
+              code: 3,
+              status: "denied",
+            });
+            check(bytesOf() === before, tag("a denied Paper replace wrote nothing"));
+            await ask(REPLACE_P(fp0), "approve", "paper_graph replace approved: exit 0", {
+              code: 0,
+              status: "ok",
+            });
+            check(bytesOf() !== before, tag("the approved Paper replace wrote the new graph"));
+            const fp1 = await fpNow();
+            await ask(CLEAR_P(fp1), "deny", "paper_graph clear denied: exit 3", {
+              code: 3,
+              status: "denied",
+            });
+            await ask(CLEAR_P(fp1), "approve", "paper_graph clear approved: exit 0", {
+              code: 0,
+              status: "ok",
+            });
+            check(
+              !existsSync(join(root, "papers", pp, "argument.json")),
+              tag("the approved Paper clear removed argument.json")
+            );
+            await c(CLEAR_P("none"), "paper_graph clear of a Paper with no graph: noop", {
+              code: 0,
+              status: "noop",
+            });
+          }
+        }
       }
 
       // proposal: the Project's proposals/ folder, read only (sci-skills-alignment ticket 12): a synthetic proposal whose

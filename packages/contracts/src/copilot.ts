@@ -565,10 +565,18 @@ export const CopilotArgumentReplaceConfirmationSchema = z
   .object({
     ...ConfirmationBase,
     action: z.literal("replace_argument_graph"),
-    object: z
-      .object({ kind: z.literal("work"), id: z.string().min(1), workId: z.string().min(1) })
-      .strict(),
-    /** The Work's title. */
+    /**
+     * The Work whose graph it is, or (sci-skills-alignment ticket 14) a Paper of the Project: `{ kind: "paper", id }`, `id`
+     * being the Paper's folder name. A card of a Paper is the same card (same kind, same wording, same digest rule); it
+     * carries `versions` and no `citations` (an argument library does not cite a Paper's cards).
+     */
+    object: z.union([
+      z
+        .object({ kind: z.literal("work"), id: z.string().min(1), workId: z.string().min(1) })
+        .strict(),
+      z.object({ kind: z.literal("paper"), id: z.string().min(1) }).strict(),
+    ]),
+    /** The Work's title, or the Paper's name. */
     label: z.string(),
     /** `clear` empties the graph; `replace` writes the proposed one. */
     mode: z.enum(["replace", "clear"]),
@@ -577,7 +585,13 @@ export const CopilotArgumentReplaceConfirmationSchema = z
     /** What it holds after (0 and 0 for a clear). */
     next: ArgumentGraphSizeSchema,
     /** How many references of an argument library stop resolving (Q32); `unknown` until the library data layer says. */
-    citations: CitationImpactSchema,
+    citations: CitationImpactSchema.optional(),
+    /**
+     * A Paper's card only: how many Version folders (`vN/`) the Paper has. Their outlines name cards by id, and no Version is
+     * read here, so the card says "at least none are broken, N Versions are not looked into", never that nothing refers to the
+     * cards. Absent on a Work's card (and on every card written before Papers had one).
+     */
+    versions: z.number().int().min(0).optional(),
     objectDigest: z.string().min(1),
   })
   .strict();
@@ -807,7 +821,10 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
     .object({
       ...OperationConfirmationBase,
       action: z.literal("replace_argument_graph"),
-      workId: z.string().min(1),
+      /** A Work's id; absent on the record of a Paper's card (then `paper`). */
+      workId: z.string().min(1).optional(),
+      /** A Paper's folder name (ticket 14). Records written before it have `workId` only and still parse. */
+      paper: z.string().min(1).optional(),
     })
     .strict(),
   z

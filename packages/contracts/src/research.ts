@@ -554,6 +554,40 @@ export const ResearchPageSchema = z
       })
       .strict()
       .nullable(),
+    /**
+     * The Paper open in the page (sci-skills-alignment ticket 14), instead of a proposal round: its folder name, the card
+     * selected (id and kind), the graph's fingerprint and counts, and how each file reads. No card text. A count the page
+     * could not read is `null` (never 0); a name or id longer than its bound is cut and says so. `phase` is `ready` once the
+     * Paper's read answered, `failed` when the request failed (nothing is known), `loading` before. Absent when no Paper is
+     * open (and in a view of an older build).
+     */
+    paper: z
+      .object({
+        phase: z.enum(["loading", "ready", "failed"]),
+        name: z.string().max(200),
+        nameCut: z.boolean().optional(),
+        /** `ok`, `absent`, a problem category (`schema_invalid`, `unknown_version`, `not_json`, ...), `failed` or `loading`. */
+        argumentFile: z.string().max(40),
+        paperMdFile: z.string().max(40),
+        fingerprint: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .nullable(),
+        cards: z.number().int().nonnegative().nullable(),
+        edges: z.number().int().nonnegative().nullable(),
+        versions: z.number().int().nonnegative().nullable(),
+        selected: z
+          .object({
+            id: z.string().max(600),
+            idCut: z.boolean().optional(),
+            kind: z.string().max(40),
+          })
+          .strict()
+          .nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 export type ResearchPage = z.infer<typeof ResearchPageSchema>;

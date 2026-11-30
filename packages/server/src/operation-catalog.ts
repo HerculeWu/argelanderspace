@@ -46,10 +46,10 @@ import {
   paperOpJudgements,
   paperOpList,
   paperOpRead,
-  paperOpReplace,
   paperOpShape,
 } from "./paper-catalog-operations.js";
 import { NO_PAPERS } from "./paper-operations.js";
+import { runPaperReplace } from "./paper-replace.js";
 import {
   CATALOG_PDF_SCOPE,
   runPdfWrite,
@@ -240,8 +240,14 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     runtime.research ? paperOpEdit(papersOf(runtime), "add_edge", params) : NO_PAPERS,
   "paper_graph.remove_edge": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "remove_edge", params) : NO_PAPERS,
-  "paper_graph.replace": async (runtime, params) =>
-    runtime.research ? paperOpReplace(papersOf(runtime), params as never) : NO_PAPERS,
+  "paper_graph.replace": async (runtime, params, call) =>
+    runtime.research
+      ? runPaperReplace(runtime, { action: "replace", ...(params as object) } as never, call)
+      : NO_PAPERS,
+  "paper_graph.clear": async (runtime, params, call) =>
+    runtime.research
+      ? runPaperReplace(runtime, { action: "clear", ...(params as object) } as never, call)
+      : NO_PAPERS,
   "sci.run_script": (runtime, params, call) =>
     runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),
   "sci.run_script_write": (runtime, params, call) =>

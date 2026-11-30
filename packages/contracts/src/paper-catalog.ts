@@ -12,12 +12,14 @@
  * library's median), `judgements` (which held and failed Conjectures the graph cites). Writes: `create`, `update`, `delete`,
  * `add_edge`, `remove_edge` and `replace`. Every write names the `expectedFingerprint` it read (`"none"`/null: no file); a
  * changed file is a conflict and nothing is written; `vN/`, `final/` and `paper.md` are never written. `replace` of a graph
- * that exists needs the user's confirmation card, which this release does not draw: it answers `unsupported` and writes
- * nothing (a Paper without a graph takes one at once). There is no `clear`.
+ * that exists and `clear` (which removes `argument.json`) need the user's confirmation card (`replace_argument_graph`, the
+ * Paper as its target) in the running workbench: without one the answer is `workbench_required` and nothing is written; a Paper
+ * without a graph takes `replace` at once and answers `noop` to `clear`.
  */
 import { z } from "zod";
 import {
   ArgumentToolAddEdgeSchema,
+  ArgumentToolClearSchema,
   ArgumentToolCreateSchema,
   ArgumentToolDeleteSchema,
   ArgumentToolRemoveEdgeSchema,
@@ -38,6 +40,7 @@ export const PAPER_TOOL_ACTIONS = [
   "add_edge",
   "remove_edge",
   "replace",
+  "clear",
 ] as const;
 
 export const PAPER_OP_LIMITS = {
@@ -60,6 +63,7 @@ const { action: _d, workId: _dw, ...deleteRest } = ArgumentToolDeleteSchema.shap
 const { action: _a, workId: _aw, ...addEdgeRest } = ArgumentToolAddEdgeSchema.shape;
 const { action: _r, workId: _rw, ...removeEdgeRest } = ArgumentToolRemoveEdgeSchema.shape;
 const { action: _p, workId: _pw, ...replaceRest } = ArgumentToolReplaceSchema.shape;
+const { action: _k, workId: _kw, ...clearRest } = ArgumentToolClearSchema.shape;
 
 export const PaperListParamsSchema = z.strictObject({
   from: z.number().int().min(0).optional(),
@@ -200,15 +204,33 @@ export const PAPER_REMOVE_EDGE_OPERATION = defineOperation({
   result: PaperResultSchema,
 });
 
+/**
+ * `conditional`: a Paper without an argument.json takes its graph at once; one that has a graph is replaced only after the
+ * user's card (the `replace_argument_graph` card, target a Paper) in the running workbench, so with no workbench running the
+ * answer is `workbench_required` and nothing is written.
+ */
 export const PAPER_REPLACE_OPERATION = defineOperation({
   domain: DOMAIN,
   name: "replace",
   summary:
-    "Give a Paper that has no argument.json its whole graph ({paper, expectedFingerprint: null, graph: {paper?, arguments, figures?, edges}} with --json; paper.id, when given, must be the folder name). Replacing a graph that exists needs the user's confirmation card, which this release does not draw: it answers unsupported and writes nothing",
+    "Give a Paper its whole graph ({paper, expectedFingerprint, graph: {paper?, arguments, figures?, edges}} with --json; paper.id, when given, must be the folder name). A Paper that already has an argument.json is replaced only after the user confirms on a card in the running workbench; one without takes it at once",
   effect: "write",
-  confirm: "none",
+  confirm: "conditional",
   navigates: false,
   params: z.strictObject({ paper: Name, ...replaceRest }),
+  result: PaperResultSchema,
+});
+
+/** `clear` removes the Paper's `argument.json` (`paper.md`, `vN/` and `final/` stay); conditional like replace. */
+export const PAPER_CLEAR_OPERATION = defineOperation({
+  domain: DOMAIN,
+  name: "clear",
+  summary:
+    "Remove the Paper's argument.json (the graph is then 'none'; paper.md, the Versions and final/ stay). Only after the user confirms on a card in the running workbench; a Paper without a graph answers noop",
+  effect: "write",
+  confirm: "conditional",
+  navigates: false,
+  params: z.strictObject({ paper: Name, ...clearRest }),
   result: PaperResultSchema,
 });
 
@@ -224,4 +246,5 @@ export const PAPER_OPERATIONS = [
   PAPER_ADD_EDGE_OPERATION,
   PAPER_REMOVE_EDGE_OPERATION,
   PAPER_REPLACE_OPERATION,
+  PAPER_CLEAR_OPERATION,
 ] as const;

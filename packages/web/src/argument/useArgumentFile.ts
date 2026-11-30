@@ -13,9 +13,9 @@
  * the adopt follows and is the server's current word.
  */
 import type { ArgumentFolderRead } from "@argelanderspace/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { type ArgumentFileLoad, fetchArgumentFile } from "../api/argument";
-import { onArgumentChanged } from "../api/ws";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ArgumentFileLoad } from "../api/argument";
+import { type ArgumentTarget, workTarget } from "./target";
 
 export type ArgumentFileState =
   | { phase: "loading" }
@@ -31,7 +31,8 @@ const fromLoad = (load: ArgumentFileLoad): ArgumentFileState => (load.kind === "
 /** The same file and fingerprint (a read that found nothing new must not re-render the page). */
 const sameRead = (a: ArgumentFolderRead, b: ArgumentFolderRead): boolean => a.fingerprint === b.fingerprint && a.key === b.key && JSON.stringify(a.reading) === JSON.stringify(b.reading) && a.figures.join("\n") === b.figures.join("\n");
 
-export function useArgumentFile(workId: string, enabled = true) {
+export function useArgumentFile(workId: string, enabled = true, given?: ArgumentTarget) {
+  const target = useMemo(() => given ?? workTarget(workId), [given, workId]);
   const [state, setState] = useState<ArgumentFileState>({ phase: "loading" });
   const [refreshFailed, setRefreshFailed] = useState(false);
   /** A read that keeps the file on screen is under way (the notice's Retry shows it). */
@@ -55,7 +56,7 @@ export function useArgumentFile(workId: string, enabled = true) {
         setRefreshFailed(false);
       }
       setRefreshing(!initial);
-      void fetchArgumentFile(workId, controller.signal).then(
+      void target.readFile(controller.signal).then(
         (load) => {
           // a later read (or another Work) owns the state now
           if (mine !== generation.current) return;
@@ -76,7 +77,7 @@ export function useArgumentFile(workId: string, enabled = true) {
         () => undefined // aborted
       );
     },
-    [workId]
+    [target]
   );
 
   /** Takes the file the page itself just wrote (the answer to its PUT) or just read again as the current one. */
@@ -89,10 +90,8 @@ export function useArgumentFile(workId: string, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     read(true);
-    const off = onArgumentChanged(
-      (msg) => {
-        if (msg.work_id === workId || msg.work_id === null) read(false);
-      },
+    const off = target.onChanged(
+      () => read(false),
       () => read(false)
     );
     return () => {
@@ -100,7 +99,7 @@ export function useArgumentFile(workId: string, enabled = true) {
       generation.current++;
       abort.current?.abort();
     };
-  }, [enabled, workId, read]);
+  }, [enabled, target, read]);
 
   return { state, reload: () => read(true), refresh: () => read(false), refreshFailed, refreshing, adopt };
 }

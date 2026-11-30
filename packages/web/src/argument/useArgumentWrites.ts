@@ -5,9 +5,10 @@
  * page reads the latest file again and tells the person the change was not written.
  */
 import { type ArgumentFolderRead, type CardEditResult, renameInReading } from "@argelanderspace/contracts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type ArgumentFileClear, clearArgumentFile, fetchArgumentFile } from "../api/argument";
+import type { ArgumentFileClear } from "../api/argument";
+import { type ArgumentTarget, workTarget } from "./target";
 import { type CommitOutcome, type StaleEdit, commitArgumentEdit } from "./commit";
 import { rejectionMessages, serverInvalidText } from "./editText";
 
@@ -21,8 +22,9 @@ export interface ArgumentNotice {
   ttl: number;
 }
 
-export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: string; read: ArgumentFolderRead | null; adopt: (read: ArgumentFolderRead) => void; refresh: () => void }) {
+export function useArgumentWrites({ workId, read, adopt, refresh, target: given }: { workId: string; read: ArgumentFolderRead | null; adopt: (read: ArgumentFolderRead) => void; refresh: () => void; target?: ArgumentTarget }) {
   const { t } = useTranslation();
+  const target = useMemo(() => given ?? workTarget(workId), [given, workId]);
   // The newest read the page holds. It follows the `read` prop only when the prop changes (a layout effect, not the render
   // body): a render that still carries the previous read must not write it back over the answer to a write already taken.
   const latest = useRef<ArgumentFolderRead | null>(read);
@@ -76,7 +78,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
         }
         const from = base ?? latest.current;
         if (!from) return { kind: "error", unreachable: false };
-        const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint, readingFingerprint: from.reading_fingerprint ?? null }, edit);
+        const outcome = await commitArgumentEdit(workId, { file: from.argument, fingerprint: from.fingerprint, readingFingerprint: from.reading_fingerprint ?? null }, edit, target);
         if (outcome.kind === "ok") {
           let next: ArgumentFolderRead = { ...from, argument: outcome.file, fingerprint: outcome.fingerprint };
           // the Work's own reading.json followed the renamed cards in the same write: the page's copy follows too (the broadcast reads it again)
@@ -88,7 +90,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
         } else if (outcome.kind === "conflict" && outcome.uncertain) {
           // what argument.json holds is not known: the page takes the server's fresh read before anything queued runs
           epoch.current++;
-          const load = await fetchArgumentFile(workId);
+          const load = await target.readFile();
           if (load.kind === "ok") {
             latest.current = load.read;
             adopt(load.read);
@@ -109,7 +111,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
       );
       return run.finally(() => setPending((n) => n - 1));
     },
-    [workId, adopt, refresh]
+    [workId, target, adopt, refresh]
   );
 
   /** What a person is told when a write other than a form save did not go through (null: it did). */
@@ -159,7 +161,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
    */
   const reload = useCallback((): Promise<ArgumentFolderRead | null> => {
     const run = queue.current.then(async (): Promise<ArgumentFolderRead | null> => {
-      const load = await fetchArgumentFile(workId);
+      const load = await target.readFile();
       if (load.kind !== "ok") {
         notify("danger", load.kind === "error" && load.unreachable ? t("argument.edit.writeUnreachable") : t("argument.edit.writeError"));
         return null;
@@ -173,7 +175,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
       () => undefined
     );
     return run;
-  }, [workId, adopt, notify, t]);
+  }, [target, adopt, notify, t]);
 
   /**
    * Clears the Work's graph (removes `argument.json`) on the fingerprint the page read, in its turn in the write queue. A
@@ -186,7 +188,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
       const run = queue.current.then(async (): Promise<ArgumentFileClear> => {
         const from = latest.current;
         if (!from) return { kind: "error", unreachable: false };
-        const outcome = await clearArgumentFile(workId, fingerprint);
+        const outcome = await target.clearFile(fingerprint);
         if (outcome.kind === "ok") {
           const next: ArgumentFolderRead = { ...from, argument: null, fingerprint: null };
           latest.current = next;
@@ -218,7 +220,7 @@ export function useArgumentWrites({ workId, read, adopt, refresh }: { workId: st
       );
       return run.finally(() => setPending((n) => n - 1));
     },
-    [workId, adopt, refresh, notify, t]
+    [target, adopt, refresh, notify, t]
   );
 
   return { commit, perform, reload, clear, failureText, notices, notify, dismiss, writing: pending > 0, latest };
