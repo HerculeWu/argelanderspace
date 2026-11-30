@@ -823,6 +823,27 @@ test("without an argument library folder, shorts/ and writing/ are not made: the
   expect(existsSync(join(dataDir, "argument-library"))).toBe(false);
 });
 
+test("shorts and writing themselves are not targets: while absent, writing one would make a file of that name", async () => {
+  setPermission("auto");
+  mkdirSync(join(dataDir, "argument-library"), { recursive: true });
+  script = [
+    () => ({
+      calls: [
+        { name: "write", args: { path: "literatures/argument-library/shorts", content: "x" } },
+        { name: "write", args: { path: "literatures/argument-library/writing", content: "x" } },
+      ],
+    }),
+    () => ({ text: "x" }),
+  ];
+  const id = await start();
+  await until(id, ["completed"]);
+  const done = await operations(id);
+  expect(done[0]).toMatchObject({ status: "rejected" });
+  expect(done[1]).toMatchObject({ status: "rejected" });
+  expect(existsSync(join(dataDir, "argument-library", "shorts"))).toBe(false);
+  expect(existsSync(join(dataDir, "argument-library", "writing"))).toBe(false);
+});
+
 test("the argument library folder itself a link: nothing under it is open", async () => {
   setPermission("auto");
   const elsewhere = join(root, "elsewhere");

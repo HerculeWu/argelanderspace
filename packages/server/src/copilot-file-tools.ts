@@ -405,6 +405,8 @@ export async function openedForWrite(
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") continue;
     }
     if (!isInside(target.real, real, platform)) continue;
+    // strictly inside: the folder itself is not a target (writing it while it is absent would make a file of that name)
+    if (isInside(real, target.real, platform)) continue;
     if (!isInside(target.absolute, named, platform) && !isInside(target.absolute, real, platform))
       continue;
     try {
@@ -929,12 +931,16 @@ export function createFileTools(context: FileToolsContext): {
       cache_dir: "the global cache folder",
       tools_dir: "the folder of the helper programs grep and find run",
     }[hit.inside];
+    const business =
+      "Library, annotations, argument graphs, plans, manuscripts and mail are only changed through the business tools (library, reader, argument, plan, writer, mail); use those";
     const why =
-      hit.inside === "data_dir" || hit.inside === "global_dir"
-        ? "Library, annotations, argument graphs, plans, manuscripts and mail are only changed through the business tools (library, reader, argument, plan, writer, mail); use those. Only the files in argument-library/shorts/ and argument-library/writing/ may be written with edit and write"
-        : hit.inside === "tools_dir"
-          ? "Programs that grep and find run must not be written by the model"
-          : "The application's settings and caches are changed by the application and on its settings page, not through edit or write";
+      hit.inside === "data_dir"
+        ? `${business}. In the project's data folder only regular files inside argument-library/shorts/ and argument-library/writing/ may be written with edit and write (not through a link, not a file with a second name, and not while the argument library folder is missing)`
+        : hit.inside === "global_dir"
+          ? business
+          : hit.inside === "tools_dir"
+            ? "Programs that grep and find run must not be written by the model"
+            : "The application's settings and caches are changed by the application and on its settings page, not through edit or write";
     return {
       detail: `${raw} reaches into ${where} (${hit.folder}), which edit and write do not change. ${why}`,
       extra: { guard: hit },

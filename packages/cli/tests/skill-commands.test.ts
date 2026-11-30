@@ -277,7 +277,9 @@ test("the guides that ship together do not contradict each other about the argum
   // limits its ban to the literature library itself
   expect(graph).toContain("the Copilot writes the graph through the operations below");
   // ... except `shorts/` and `writing/`, which the Copilot's `write` and `edit` may write (2026-11-30)
-  expect(graph).toContain("except its `shorts/` and `writing/` subfolders");
+  expect(graph).toContain(
+    "except `<data dir>/argument-library/shorts/` and `<data dir>/argument-library/writing/`"
+  );
   // the shell is not guarded (ADR 0011): the guide must not say it refuses the folder
   expect(graph).toContain("the shell is not guarded");
   expect(graph).not.toMatch(/`write`, the shell\) refuse/);
