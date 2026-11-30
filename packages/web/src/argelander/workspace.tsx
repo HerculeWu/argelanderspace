@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { SettingsGroup } from "@argelanderspace/contracts";
 import type { IntakeKind } from "../copilot/intake";
+import type { StartSkill } from "../copilot/skill-launch";
 import type { Tweaks } from "./theme";
 
 // Shared workspace state, provided by the Shell so any pane (e.g. the Library's
@@ -34,6 +35,11 @@ export interface Workspace {
    * there — a new conversation and one fixed, visible message in the user's name (`resume` when a checklist exists).
    */
   startIntake?: (kind: IntakeKind) => void;
+  /**
+   * A page button's research skill (sci-skills-alignment ticket 11; the contract is in copilot/skill-launch.ts): open the
+   * Copilot panel and start the skill in a new conversation with one fixed message, carrying the objects the page gives.
+   */
+  startSkill?: StartSkill;
   /**
    * Show the settings page on one group (the intake card's "Open settings" for the Copilot's file permission). The page
    * takes the group once it is shown and clears the request.

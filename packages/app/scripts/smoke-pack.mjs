@@ -1119,12 +1119,8 @@ try {
       researchProblems.join("; ")
     );
     const researchWhere = realpathSync(researchDir).replaceAll("\\", "/");
-    const researchListed = [
-      "find-papers",
-      "implement-proposal",
-      "read-a-paper",
-      "research-proposal",
-    ];
+    // the workbench's own table (server research-launch.ts) decides who only the user starts: two listed, six not (ticket 11)
+    const researchListed = ["find-papers", "read-a-paper"];
     const researchNames = blockNames("research_skills");
     check(
       researchNames.size === researchListed.length &&
@@ -1134,11 +1130,14 @@ try {
             system.includes(`${researchWhere}/skills/${n}/SKILL.md`) &&
             existsSync(join(researchDir, "skills", n, "SKILL.md"))
         ),
-      "the Copilot (ask) lists the four model-invocable research skills in a block of their own, read from the installed dist/sci-skills",
+      "the Copilot (ask) lists the two model-invocable research skills in a block of their own, read from the installed dist/sci-skills",
       [...researchNames].join(",")
     );
     check(
-      !system.includes("Toulmin model of argumentation") && !system.includes("write-paper</name>"),
+      !system.includes("Toulmin model of argumentation") &&
+        !system.includes("write-paper</name>") &&
+        !system.includes("research-proposal</name>") &&
+        !system.includes("implement-proposal</name>"),
       "the glossary is not in the prompt, and a skill only the user starts is not listed"
     );
     check(

@@ -343,16 +343,11 @@ const RESEARCH_ALL = [
   "write-paper",
 ];
 /**
- * The ones the model is told about: Pi leaves out a skill whose front matter says `disable-model-invocation: true`.
- * Upstream writes `false` for `research-proposal` and `implement-proposal` at the pinned commit (an upstream item to
- * change, not ours to patch in the copy), so they are listed until the pin moves.
+ * The ones the model is told about. Pi leaves out a skill whose front matter says `disable-model-invocation: true`, and the
+ * workbench's own table (research-launch.ts) adds `research-proposal` and `implement-proposal`, which upstream still leaves
+ * false at the pinned commit (an upstream item to change, not ours to patch in the copy; ticket 11).
  */
-const MODEL_INVOCABLE_RESEARCH = [
-  "find-papers",
-  "implement-proposal",
-  "read-a-paper",
-  "research-proposal",
-];
+const MODEL_INVOCABLE_RESEARCH = ["find-papers", "read-a-paper"];
 
 test("the pinned sci-skills copy is found beside the guides, not inside them, and loads all eight skills", () => {
   expect(RESEARCH).not.toBeNull();
@@ -377,6 +372,8 @@ test("the research listing leaves out what only the user starts, and every locat
     "build-argument-library",
     "build-paper-argument",
     "calibrate-to-library",
+    "implement-proposal",
+    "research-proposal",
     "write-paper",
   ]);
   const listing = formatResearchSkillsForPrompt(skills);

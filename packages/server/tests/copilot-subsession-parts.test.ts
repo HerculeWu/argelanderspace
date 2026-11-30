@@ -3,7 +3,8 @@
  * the window left, the record on disk, and the vocabulary block that a sub-session starts with (and a conversation that
  * starts a research skill is given through the same function).
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,7 +14,7 @@ import {
   subsessionOfCall,
 } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { researchGlossaryBlock } from "../src/copilot-resources.js";
+import { researchGlossaryBlock, researchGlossaryState } from "../src/copilot-resources.js";
 import {
   BRIEF_MAX_CHARS,
   briefText,
@@ -109,17 +110,57 @@ test("the record round-trips, lists oldest first by conversation, and a damaged 
   expect(new SubsessionStore(join(dir, "nowhere")).list(CONVERSATION)).toEqual([]);
 });
 
-test("the vocabulary block is the shipped file, named; nothing when the copy, the file or a regular file is missing", () => {
+/** A copy's PINNED.json for the files it has: the record the vocabulary is checked against (sci-skills-alignment ticket 11). */
+const pin = (folder: string, files: Record<string, string>) =>
+  writeFileSync(
+    join(folder, "PINNED.json"),
+    JSON.stringify({
+      commit: "test",
+      files: Object.entries(files).map(([path, text]) => ({
+        path,
+        bytes: Buffer.byteLength(text),
+        sha256: createHash("sha256").update(text).digest("hex"),
+      })),
+    })
+  );
+
+test("the vocabulary block is the shipped file, byte for byte, named; nothing when the copy, the file, its record or a regular file is missing or the bytes differ", () => {
   expect(researchGlossaryBlock(null)).toBeNull();
   expect(researchGlossaryBlock(join(dir, "none"))).toBeNull();
   mkdirSync(join(dir, "copy"), { recursive: true });
   expect(researchGlossaryBlock(join(dir, "copy"))).toBeNull();
-  writeFileSync(join(dir, "copy", "GLOSSARY.md"), "# Words\n\n- **Claim**: the conclusion.\n");
+  const text = "# Words\n\n- **Claim**: the conclusion.\n";
+  writeFileSync(join(dir, "copy", "GLOSSARY.md"), text);
+  // a file without a record is not what the copy ships: refused, as a skill start refuses it
+  expect(researchGlossaryBlock(join(dir, "copy"))).toBeNull();
+  pin(join(dir, "copy"), { "GLOSSARY.md": text });
+  // the text is not trimmed: its own final newline stays, the block adds its own
   expect(researchGlossaryBlock(join(dir, "copy"))).toBe(
-    '<research_glossary source="sci-skills/GLOSSARY.md">\n# Words\n\n- **Claim**: the conclusion.\n</research_glossary>'
+    `<research_glossary source="sci-skills/GLOSSARY.md">\n${text}\n</research_glossary>`
   );
-  // a link is not followed
-  mkdirSync(join(dir, "linked"), { recursive: true });
-  symlinkSync(join(dir, "copy", "GLOSSARY.md"), join(dir, "linked", "GLOSSARY.md"));
-  expect(researchGlossaryBlock(join(dir, "linked"))).toBeNull();
+  // bytes that differ from the record
+  writeFileSync(join(dir, "copy", "GLOSSARY.md"), `${text}changed\n`);
+  expect(researchGlossaryBlock(join(dir, "copy"))).toBeNull();
+  // not a regular file (a folder in its place): not read, not waited on
+  mkdirSync(join(dir, "folder", "GLOSSARY.md"), { recursive: true });
+  pin(join(dir, "folder"), { "GLOSSARY.md": text });
+  expect(researchGlossaryBlock(join(dir, "folder"))).toBeNull();
+});
+
+test("the vocabulary state says why it is not usable: nothing to say without a copy, a sentence otherwise", () => {
+  expect(researchGlossaryState(null)).toEqual({ none: true });
+  const text = "# Words\n";
+  mkdirSync(join(dir, "state"), { recursive: true });
+  writeFileSync(join(dir, "state", "GLOSSARY.md"), text);
+  pin(join(dir, "state"), { "GLOSSARY.md": text });
+  expect(researchGlossaryState(join(dir, "state"))).toHaveProperty("block");
+  writeFileSync(join(dir, "state", "GLOSSARY.md"), `${text}changed\n`);
+  expect(researchGlossaryState(join(dir, "state"))).toEqual({
+    missing: "its file differs from the pinned copy",
+  });
+  mkdirSync(join(dir, "dirstate", "GLOSSARY.md"), { recursive: true });
+  pin(join(dir, "dirstate"), { "GLOSSARY.md": text });
+  expect(researchGlossaryState(join(dir, "dirstate"))).toEqual({
+    missing: "its file cannot be read (EISDIR)",
+  });
 });

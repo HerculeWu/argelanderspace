@@ -1232,3 +1232,4 @@ svg.ui-icon.ui-icon { width: var(--ui-icon-side) !important; height: var(--ui-ic
 .ag-side-check { padding: 2px 8px 10px; overflow: auto; max-height: 360px; flex: none; }
 .ag-side-check .ag-hint.tiny { margin: 6px 4px 0; }
 .ag-audit-chip.ok { color: var(--ok); }
+.ag-legacy-reread { margin-top: 8px; }

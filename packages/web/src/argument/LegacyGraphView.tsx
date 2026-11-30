@@ -17,7 +17,7 @@ import { edgeKey, ROLE_NAME } from "./model";
 
 const KIND_COLOR = { native: "var(--ag-native)", end: "var(--ag-end)", normal: "var(--ag-normal)" } as const;
 
-export function LegacyGraphView({ graph, workId, onOpenSource }: { graph: ArgumentGraph; workId: string; onOpenSource: (docId: string, anchor: string | null) => void }) {
+export function LegacyGraphView({ graph, workId, onOpenSource, onReread }: { graph: ArgumentGraph; workId: string; onOpenSource: (docId: string, anchor: string | null) => void; /** Starts the read-a-paper skill on this Work in a new Copilot conversation (the page button of ticket 11); absent where the workbench has no Copilot panel. */ onReread?: () => void }) {
   const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const stash = useRef<LayeredCanvasStash>({}).current;
@@ -51,6 +51,7 @@ export function LegacyGraphView({ graph, workId, onOpenSource }: { graph: Argume
       <div className="ag-legacy-banner" data-ui="argument-legacy-banner">
         <InlineMessage tone="warning" title={t("argument.legacy.title")}>
           {t("argument.legacy.body", { rev: graph.rev })}
+          {onReread && <div className="ag-legacy-reread"><ActionButton mode="text" label={t("copilot.skill.reread")} tooltip={t("copilot.skill.rereadTooltip")} data-ui="argument-reread" onClick={onReread}>{t("copilot.skill.reread")}</ActionButton></div>}
         </InlineMessage>
       </div>
       <div className="view-row ag-view-row" data-layout={a ? "side" : "none"}>

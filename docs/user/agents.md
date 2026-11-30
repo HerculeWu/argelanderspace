@@ -46,6 +46,37 @@ schema, a progress record in another layout) is reported by its kind and is neve
 parsed, repaired or rewritten. Limits: 200 proposal folders, 500 entries each, two levels
 deep, files up to 32 MiB; symbolic links are not followed and pipes are not opened.
 
+## Starting a research skill in the Copilot
+
+The bundled sci-skills research skills (reading a paper into its argument graph,
+the argument library, proposals, rounds, the paper's own graph, writing) are
+started by you from the workbench; which skills only you can start, and what that
+does and does not guarantee, is defined in `docs/research.md` ("研究技能的启动"). Two
+ways to start one:
+
+- **The skills button beside the input** ("Skills" / 「技能」). Its menu has two
+  groups, *Only you start these* and *The Copilot may also call these*, each skill
+  with one line about it. Choose one: it appears as a chip in the input, and
+  **Send** opens a new conversation and starts it; anything you typed goes after the
+  fixed start message. The skill's text (its `SKILL.md`, the vocabulary and a short
+  note on how to carry it out in the workbench) is added to that one conversation,
+  and it takes 13-21 KB of the model's window; what the Copilot may do with skills in
+  other conversations is defined in `docs/research.md` ("研究技能的启动"). With a
+  skill chip in the input, the button is **Send** and it starts a new conversation
+  (it never stops or interrupts a conversation that is running); while one runs, its
+  **Stop** button stays beside Send.
+- **A button on a page**, for example *Re-read this paper* on an old-format argument
+  graph: it opens a new conversation with the same fixed message and the page's
+  object (the paper) attached.
+
+A skill that cannot start stays in the menu, grey, with the reason: the **file and
+command permission** is *Off* (the skills read files and run scripts; the menu offers
+the way to the setting), the bundled copy was changed or cannot be read, or the skill
+is not ready yet (`find-papers` needs a search through its own script, which is not
+set up in this release). If the conversation does not fit the model's window the start
+is refused as a whole; the skill text is never cut. Every confirmation card still comes
+to you as usual. A judgement, a decision and a go for a costly Verification stay yours.
+
 ## Install the guides
 
 **Claude Code.** The npm package and the desktop app carry an Agent plugin that

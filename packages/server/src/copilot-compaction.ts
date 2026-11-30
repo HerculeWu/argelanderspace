@@ -130,6 +130,15 @@ function condense(message: SummaryMessage): SummaryMessage | undefined {
     const objects = copilotContextObjects(prompt.context).map((object) => object.id);
     const lines = [
       `${prompt.kind === "resume" ? "[resume request] " : ""}${prompt.text}`,
+      ...(prompt.launch
+        ? [
+            `[research skill started: ${prompt.launch.skill}${
+              prompt.launch.objects?.length
+                ? `; objects: ${prompt.launch.objects.map((object) => `${object.kind}:${object.id}`).join(", ")}`
+                : ""
+            }]`,
+          ]
+        : []),
       `[page: ${prompt.context.view}]`,
       ...(objects.length ? [`[objects: ${objects.join(", ")}]`] : []),
     ];

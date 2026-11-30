@@ -29,6 +29,7 @@ import { type ArgumentCanvasStash, ArgumentGraphCanvas } from "./ArgumentGraphCa
 import { type DraftEntry, ArgumentPanel, type PanelSaveOutcome } from "./ArgumentPanel";
 import { CheckPopover } from "./CheckPopover";
 import { LegacyGraphView } from "./LegacyGraphView";
+import { launchLabel, type StartSkill } from "../copilot/skill-launch";
 import { RoleChooser } from "./RoleChooser";
 import { decideArgumentSelect } from "./argument-view-actions";
 import { STALE, type StaleEdit } from "./commit";
@@ -87,6 +88,7 @@ export function ArgumentGraphMode({
   paneId,
   onExit,
   onOpenDoc,
+  onStartSkill,
   onPage,
   onControl,
 }: {
@@ -98,6 +100,8 @@ export function ArgumentGraphMode({
   onExit: () => void;
   /** The reading pane: a Doc at a structural anchor, or `page-<n>` for a PDF Doc. */
   onOpenDoc: (docId: string, anchor: string | null) => void;
+  /** A page button's research skill (copilot/skill-launch.ts): the old-format graph's "re-read this paper" starts `read-a-paper` on this Work. */
+  onStartSkill?: StartSkill;
   /** The page as the Copilot should see it (null when this view goes away). */
   onPage?: (page: ArgumentPage | null) => void;
   /** The Copilot's way into the view's own selection (null when this view goes away). */
@@ -693,7 +697,7 @@ export function ArgumentGraphMode({
       )}
 
       {showLegacy && legacyGraph ? (
-        <LegacyGraphView graph={legacyGraph} workId={workId} onOpenSource={onOpenDoc} />
+        <LegacyGraphView graph={legacyGraph} workId={workId} onOpenSource={onOpenDoc} {...(onStartSkill ? { onReread: () => onStartSkill("read-a-paper", [{ kind: "work", id: workId, label: launchLabel(workTitle) }]) } : {})} />
       ) : (
         <div className="view-row ag-view-row" data-layout={placement}>
           <div className="lib-main" data-ui="argument-main">

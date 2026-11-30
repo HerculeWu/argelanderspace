@@ -39,9 +39,9 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
     const status =
       code === "not_found"
         ? 404
-        : ["busy", "stale", "too_short"].includes(code)
+        : ["busy", "stale", "too_short", "launch_not_first"].includes(code)
           ? 409
-          : ["capabilities", "capacity", "invalid_input"].includes(code)
+          : ["capabilities", "capacity", "invalid_input", "skill_unavailable"].includes(code)
             ? 400
             : code === "unreadable"
               ? 500
@@ -50,16 +50,27 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
       {
         code,
         detail: `copilot: ${code}`,
-        retryable: !["not_found", "capacity", "too_short"].includes(code),
+        retryable: ![
+          "not_found",
+          "capacity",
+          "too_short",
+          "skill_unavailable",
+          "launch_not_first",
+        ].includes(code),
         // A request refused as too big after the compaction that was tried to make room did not finish.
         ...(error instanceof CopilotError && error.compactionFailed
           ? { compaction: "failed" }
           : {}),
+        // A research skill that cannot start says why, with the entry's own word.
+        ...(error instanceof CopilotError && error.reason ? { reason: error.reason } : {}),
+        ...(error instanceof CopilotError && error.cause ? { cause: error.cause } : {}),
       },
       status
     );
   });
   app.get("/conversations", async (c) => c.json(await copilot.list()));
+  // The research skills of the pinned copy, for the skill entry (sci-skills-alignment ticket 11); read-only.
+  app.get("/research-skills", (c) => c.json(copilot.researchSkills()));
   app.post("/conversations", async (c) => {
     const raw = await c.req.json().catch(() => null);
     if (
@@ -72,6 +83,11 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
     const model = raw.model === null ? null : ConversationModelSchema.safeParse(raw.model);
     if (model !== null && !model.success) return c.json({ code: "invalid_input" }, 400);
     return c.json(await copilot.create(model === null ? null : model.data), 201);
+  });
+  // The empty conversation a refused research-skill start left: removed only when it has no message and never ran.
+  app.post("/conversations/:id/discard-empty", async (c) => {
+    await copilot.discardEmpty(c.req.param("id"));
+    return c.json({ discarded: true });
   });
   app.get("/conversations/:id", async (c) => c.json(await copilot.snapshot(c.req.param("id"))));
   // One sub-session in full (its replies and their operations): read when the user opens it, never part of the snapshot.

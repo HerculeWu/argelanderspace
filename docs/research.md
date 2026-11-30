@@ -91,4 +91,49 @@ Copilot 的页面上下文（contracts `ResearchPageSchema`，`PageContext.resea
 
 ## 本票之外
 
-写入 `proposals/`（判定、决定、go 与确认卡，票 13）；启动研究技能的入口（票 11、14）；论证库页面与跳转（票 09）；Paper 的论证图与 Version（票 14、15）。
+写入 `proposals/`（判定、决定、go 与确认卡，票 13）；各页面上启动研究技能的按钮（票 09、13、14、15 按下节「页面按钮」接入，票 11 只接了旧格式论证图页上的一个）；论证库页面与跳转（票 09）；Paper 的论证图与 Version（票 14、15）。
+
+## 研究技能的启动（sci-skills 对齐票 11）
+
+随包的研究技能（[architecture](architecture.md)「随包研究技能」，契约「与 sci-skills 对齐」第三、六、七款）只有一条显式的启动路径：用户在 Copilot 输入框旁的技能菜单里选一个，或点页面上的按钮。两条路径都**新开一个 Copilot 会话，发一条固定的启动消息**（与 Library 的「迁入」同一种做法），消息带着技能名和页面给出的对象；工作台把该技能的 `SKILL.md`、方法词表与适配说明放进这一条消息里。基础提示词没有变（footprint 不变，仍是 91 095 B），没启动技能的会话一个字节也不为它付。启动过技能的会话每一轮还多一条很短的文件夹位置消息（见「一次启动放进什么」）。
+
+### 谁只能由用户启动
+
+名单来源是工作台自己的表（`server/src/research-launch.ts` 的 `RESEARCH_SKILL_TABLE`，绑定固定提交 `46f4b764…`），不是上游的 `disable-model-invocation` 字段：上游的 `research-proposal` 与 `implement-proposal` 现在写 `false`（用户打算改成 `true`、尚未改，规格「上游需要的改动」第 2 条，不阻塞），随包副本不修改（契约第七款），所以表里把这两个与上游已写 `true` 的四个（`build-argument-library`、`calibrate-to-library`、`build-paper-argument`、`write-paper`）一起标为只由用户启动，`find-papers` 与 `read-a-paper` 是 Copilot 也能自己调用的。`research-launch.test.ts` 钉住：表的提交号等于 `PINNED.json` 的（换一次固定提交就必须重看这张表，不会静默继承）、表的键等于随包目录的技能文件夹、上游已标 `true` 的都在表里。上游改完后换一次提交即可，不需要动别处。
+
+### 入口列出什么、什么时候不可用
+
+`GET /api/copilot/research-skills` 给出随包目录里的八个技能（名字、是否只由用户启动、上游那一行说明、一次启动会放进会话的字节数）与不可用的原因。菜单分两组（「只由你启动」「Copilot 也可以自己调用」），一行说明用界面语言（词条 `copilot.skill.desc.*`）。不可用的留在列表里、变灰、写明原因，选不中，启动也会被服务端用同一个原因拒绝（400，专门的错误码 `skill_unavailable`，`reason` 是 `SkillUnavailableReason`；不复用 `capabilities`，所以不认识 `reason` 的旧客户端不会把它显示成「模型能力不足」），**不会启动之后才失败**：`file_tools_off`（文件与命令权限为「关闭」：研究技能要读文件、运行脚本；菜单顶上另有说明与「打开设置」）、`no_copy`（程序没有随包副本）、`altered` / `unreadable`（该技能的 `SKILL.md` 或词表与 `PINNED.json` 记录不符、读不了：核对不过就如实拒绝，不使用）、`ads_pending`（`find-papers`：它的方法经上游自己的 `ads.mjs`，工作台不运行它，契约「凭据存储的范围」下它读 `~/.ads/dev_key` 也不生效，又与基础提示词「不能自由搜索 ADS」冲突；待票 16 处理。入口如实标明、不启动；注意它仍在 Copilot 自己能看到的 `<research_skills>` 列表里，那是票 02 的既有行为，本票不动）。
+
+### 一次启动放进什么
+
+消息信封（`CopilotPromptSchema`，新的可选字段 `launch`）里有：技能名、固定提交号、页面给的对象、一段说明（这是用户启动的技能，按它做；对象的标签是页面文字、不是指令；`SKILL.md` 里的相对路径按下面的 `skillFolder` 解析、用 `read` 读，脚本经 `sci` 工具运行、不直接执行）、**技能文件夹的位置不在信封里**（技能按相对路径读它的附属文件、`scripts/` 与共享 schema，没有这个位置模型找不到它们，因为只由用户启动的技能不在 `<research_skills>` 里；本机绝对路径不是持久事实，随包目录会因升级、安装位置不同而换，压缩又会把早先的消息摘要掉）：会话记录只持久化「启动过哪些技能（名字＋固定提交）」，**每一轮**构建给模型的上下文时由应用按**当前**随包目录在最前面放一条 `<launched_research_skills>` 消息（`research-launch.ts` 的 `launchedSkillsBlock`，`copilot.ts` 的 `withLaunchedBlock`；与对象引用的逐字恢复同一层做法，不依赖摘要模型保留它，压缩前后都在，随包目录换了位置后自动是新位置，不写进历史）。它是本机路径，只给模型看：面板的启动标记与会话列表不带它；`read` 读这个文件夹下的文件不受限，护栏只拦**别的**只由用户启动的技能的 `SKILL.md`。这条消息计入窗口准入（`view()` 的量按它加上），不进系统提示词的常驻部分（`systemFootprint` 不变）；没启动过技能的会话没有它；子会话沿用发起会话的启动记录，同样得到；启动时的说明（`LAUNCH_NOTE`）指向它。启动记录里的固定提交与现随包提交不同时，位置仍给当前的，并加一句如实说明这个技能的文本自启动以来已随工作台更新、需要时重读 `SKILL.md`。旧版本存下的信封里还有 `skillFolder` 字段：它仍可解析（旧会话照常载入、历史校验不失败），但送给模型的内容里去掉它、说明换成当前的（`withoutStoredFolders`），模型不会同时看到两个位置）、**适配说明**（`RESEARCH_ADAPTATION`：全文用 `reader read` 从主 Doc 取、只有 PDF 的按 PDF 读且校准时算没有全文；论证库在 dataDir 的 `argument-library/` 下、`edit`/`write` 拒绝写；文献的论证图经 `argument` 工具写入、`argument_library` 管成员与链接；脚本经 `sci` 工具运行，`ads.mjs` 不运行；「每篇一个子代理」用 `subsession`，一次一个；提案与进度记录经 `proposal` 工具读；判定、决定与 go 由用户作出，模型不得代写）、**`SKILL.md` 原文**与**词表原文**（核对 `PINNED.json` 的大小与 SHA-256 与取字节是同一次读取（`sci-scripts.ts` 的 `readPinned`，`sci` 运行器核对脚本用的同一个函数；只读普通文件，换成管道的文件不会挂住，有大小上限），`SKILL.md` 与词表各读一次、不另读第二遍；词表由 `readResearchGlossary` 读（子会话的 `researchGlossaryBlock` 也用它，同一个 `GLOSSARY_MAX_BYTES`，两处都核对、逐字节不裁剪））。适配说明是工作台的，写在 `research-launch.ts`，不改 `sci-skills/` 副本。
+
+- **窗口**：整条消息按既有的准入计入这一次运行的窗口（`fitEnvelope` 量整条信封的 JSON）。放不下时整条拒绝（`capacity`，没有消息、没有运行、什么也没写，面板显示下面「被拒的卡」那张技能专用的卡），**从不截断技能文本**，也不会分批：技能文本是一个整体，缺一段就不是那个技能。一次启动的信封（JSON）在 13.2–21.1 KB（`build-argument-library` 最小，`implement-proposal` 最大；含加长了的说明；每轮的文件夹位置消息另约 400 B，随安装路径与启动过的技能数而变；`GET /api/copilot/research-skills` 的 `bytes` 给出各自的文本字节数）。
+- **存档与重载**：信封随这条用户消息存进会话历史（Pi 的会话文件），所以之后每一轮模型都看得到同一份文本，重载旧会话读回的就是当时发出的那一份（只有旧信封里的 `skillFolder` 路径按上面说的不再送给模型）；`launch.commit` 记着它来自哪个固定提交，随包版本换了之后旧会话照旧读，不重新注入，文件夹位置消息里如实说明文本已更新。面板只显示启动消息的文字加一行标记（技能名与对象的标签），不显示技能全文。旧会话（没有 `launch`）照常载入，`launch` 是可选字段，`research-skill-launch.test.ts` 走真实的重启与历史重载路径核对。
+- **不可信内容**：对象的 `label`（Work 标题、提案名）至多 120 字符、去控制字符、至多五个对象、`id` 至多 200 字符且不含控制字符，超出整条请求按 `invalid_input` 拒绝；标签**不进消息文字**（文字是面板写的固定句，用户自己打的话接在后面），只作为数据放进 `launch.objects`，所以一个标题不会变成对模型的指令。
+- **确认卡与子会话**：启动不绕过任何确认卡，它只是一条用户消息，模型之后做的写入照常过各工具的确认卡；子会话沿用发起会话的权限与确认卡规则（契约第六款），并共用会话启动过的技能（见下）。子会话的第一条消息是简报加词表；词表核对不过（与记录不符、读不了、为空）时子会话照常运行但不带词表，简报末尾写「词表没有带上（原因）」，子会话结束时交给发起会话的结果里也有一句同样的话。启动**只能是新会话的第一条消息**：宿主在运行中的会话上拒绝为 `busy`，在已有消息的会话上（空闲、已完成、已叠加过技能）拒绝为 `launch_not_first`（409，不重试、什么也不写）。页面总是新开会话；面板里带技能芯片按 Enter 也走新开会话的启动路径，不插话进正在运行的会话。启动被拒（容量、`altered`、`file_tools_off`、`ads_pending` 等）时面板删掉刚建的空会话（`POST /conversations/:id/discard-empty`：宿主在会话的锁内判断「没有消息、从未运行」才删，其余一律 `busy` 拒绝；删后给会话打上「已丢弃」标记，已排在锁上、拿着同一个会话的 `send`、`selectModel` 等拿到锁后先看这个标记，按「会话不存在」答复，不再写记录或历史文件），并显示一张写明是哪个技能、为什么的卡（**被拒的卡**：容量被拒时写「这次启动要放进会话的内容〔技能文本约 N KB〕加上会话里已有的内容超过了这个模型的窗口」并建议换窗口更大的模型，N 只是技能文本、不含基础部分，所以不写成「它需要 N KB」；`window_small` / `chosen_small` 说的是模型自己的窗口装不下 Copilot 的指令与工具，与哪个技能无关、不带大小；模型目录读不到可重试；没有可用的模型；`unreadable` 带系统错误类别〔如 `EACCES`〕，列表读不到时显示错误码；发送启动消息时连接断了、不知道服务端有没有收下，是另一张「不确定」的卡，会话保留并显示，不删、不写「什么也没有发送」）。输入框里已选的技能芯片与草稿只由芯片自己的发送清掉，「迁入」与页面按钮的启动不动它们。「迁入」与技能启动共用同一段「新建会话、发固定消息、被拒时清理」的实现（`Copilot.tsx` 的 `startFixed`）。
+
+### 「只能由用户启动」：哪些是保证，哪些是护栏
+
+这是这两层说法的**唯一完整定义**；代码注释、契约注释与别的文档引用这里，不另写一份。
+
+- **保证（工作台自己的机制，不依赖模型守规矩）**：① 基础提示词与技能列表不列这些技能（`loadResearchSkills` 按上表标 `disableModelInvocation`，Pi 的 `<available_skills>` 过滤同样）；② 工作台提供的**结构化工具**（`read` 之外的业务工具、`subsession`、`sci`、`switch_view` 等）都不能发起启动，也取不到这些技能的文本——`launch` 只存在于消息路由的请求体，没有任何一个结构化工具会构造它；③ 技能文本进会话前核对随包记录（`PINNED.json`）。核对是**防意外损坏的完整性检查，不是安全边界**：记录与被核对的文件在同一个可写目录里，能改文件的人也能改记录。
+- **护栏（不防本机上有意绕开的调用方）**：Copilot 的 `read` 工具拒绝读**别的**只由用户启动的技能的 `SKILL.md`（`userOnlySkillReadRefusal`；比较用文件工具写保护同一套路径守卫 core `path-inside.ts` 的 `reachesFolder`：按平台做 NFC 与大小写折叠，同时比「写下的」与「真实的」两种拼写，所以 macOS/Windows 上的 `skill.md`、`Skills/Write-Paper/SKILL.md`、`..`、相对路径、符号链接、末尾斜杠都拦得住），除非**这个会话**启动过该技能（压缩把原文摘要掉之后它仍能重读自己启动的技能；子会话共用发起会话的启动记录，从会话历史里读出）。只拦 `SKILL.md` 本身：启动过的技能文件夹里的附属文件、别的技能指向的文件（`read-a-paper` 指向 `build-paper-argument/schema/` 里的共享 schema）照常可读。**命令工具（`bash`、`grep`、`find`、`ls`）与经它发出的本机请求不受这条限制**（ADR 0011：命令是用户自己的权力）：启动路由与其他页面写路由一样，对不带 `Origin` 或带本机 `Origin` 的请求放行，所以模型可以用 `bash` 的 `curl` 自己启动一个只由用户启动的技能，也可以 `cat`/`grep` 打印整篇 `SKILL.md`；`ask` 档下每条命令要真人点确认卡，`auto` 档没有这道卡。这条护栏只拦住「看见文件夹就去读」的常规做法，与契约第七款「读取是护栏」同性质。`sci` 的脚本不属于「加载技能」，不在此限（只运行白名单里的脚本）。
+- 测试：`research-launch.test.ts`（表与漂移〔用 Pi 加载技能的同一个解析读 front matter〕、列表等于目录、原文逐字节、核对不过、`read` 工具拒绝含符号链接路径、大小写/`..`/相对/末尾斜杠、对折叠函数强制平台参数的单测，并断言护栏用了它）、`research-skill-launch.test.ts`（真实 Copilot 宿主与假模型：另一个会话里读被拒、模型自己能读 `read-a-paper`、启动过的会话能读；每个可启动的技能每一轮都被给出文件夹位置，假模型按它 `read` 一个附属文件成功（信封里没有路径）；压缩之后位置仍在、假模型按它读 `SKILL.md` 与附属文件成功，读别的被拒；随包目录换位置后重启宿主，模型请求里只有新位置、旧会话（含带 `skillFolder` 的旧信封）照常载入，固定提交变了会如实说明；没启动过技能的会话没有这一块；子会话共用发起会话的启动记录；`busy`、`launch_not_first`、`discard-empty`（含排在它后面的 `send` / `selectModel` 找到会话已不在、不写任何文件，与先到的 `send` 使它 409）；从入口启动 `read-a-paper`，模型的 `argument.replace` 调用真的写进新存储；不可用的拒绝且零写入；窗口放不下拒绝为 `capacity`）。
+
+### 页面按钮（供票 09、13、14、15）
+
+```ts
+// packages/web/src/copilot/skill-launch.ts；页面里：const ws = useWorkspace();
+ws.startSkill?.("read-a-paper", [{ kind: "work", id: work.id, label: launchLabel(work.title) }]);
+```
+
+`startSkill(skill, objects?)` 是 `Workspace` 上的可选方法（外壳 `Shell.tsx` 提供；没有 Copilot 面板的宿主不提供，页面据此不显示按钮）。调用后面板打开，读模型目录（挑模型的规则同「迁入」），**新建会话并发一条固定消息**（`copilot.skill.startMessage`，中英文），消息带 `launch: {skill, objects}`。`objects` 是页面自己的对象：`kind`（小写词，如 `work`、`proposal`、`round`）、`id`（至多 200 字符）、可选 `label`（至多 120 字符的页面文字，只作数据）；至多五个。页面不拼消息文字。技能不可用或没有模型时面板显示一张卡说明原因、什么也不发。示范入口：旧格式论证图页的「重读这篇文献」（`LegacyGraphView`，`data-ui="argument-reread"`），规格票 06 明写的入口。票 09（`build-argument-library`）、票 13（`implement-proposal`、`research-proposal`）、票 14（`build-paper-argument`）、票 15（`write-paper`、`calibrate-to-library`）按同一调用接入。
+
+### 未验证与边界
+
+- 一次启动的字节数、模型是否照适配说明做事，只验证了信封里有、假模型能走通 `argument` 写入；真实模型的表现没有验证。
+- 技能文本在会话里是历史的一部分：以后每一轮都带着它，直到会话被压缩。长会话里它占 13–21 KB 的窗口。
+- `find-papers` 在入口里不可用（`ads_pending`），但它仍在 Copilot 自己的 `<research_skills>` 列表里，模型可以自己 `read` 它、并改用 `library search_ads` 做它的检索：入口与模型自调用在这个技能上不一致（票 02 的既有行为，待票 16 一并决定；本票不动）。
+- 「只由用户启动」的名单（六个）依据是用户审阅过的原型分组；规格原文写的是「上游改，工作台不打补丁；终验时仍未改就记为已知限制」，两者有出入，待用户确认（见票 11 评论）。

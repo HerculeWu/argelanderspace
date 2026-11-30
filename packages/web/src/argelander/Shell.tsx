@@ -30,6 +30,7 @@ import { createWriterPane } from "../writer/writer-pane";
 import { Copilot } from "../copilot/Copilot";
 import { ExternalRequestsChip, ExternalRequestsDock, useExternalRequestsModel } from "../external-requests/ExternalRequests";
 import type { ConversationRequest, IntakeKind, IntakeRequest } from "../copilot/intake";
+import type { SkillRequest, StartSkill } from "../copilot/skill-launch";
 import type { ConfirmationGuards } from "../copilot/confirmations";
 import { MailNavItem } from "../mail/MailNavItem";
 import { MailView } from "../mail/MailView";
@@ -233,6 +234,12 @@ export function Shell() {
     setCopilotOpen(true);
     setIntakeAsked((previous) => ({ seq: previous.seq + 1, kind }));
   }, [setCopilotOpen]);
+  // A page button's research skill (sci-skills-alignment ticket 11, copilot/skill-launch.ts): the same way, counted per request.
+  const [skillAsked, setSkillAsked] = useState<SkillRequest>({ seq: 0, skill: "" });
+  const startSkill = useCallback<StartSkill>((skill, objects) => {
+    setCopilotOpen(true);
+    setSkillAsked((previous) => ({ seq: previous.seq + 1, skill, ...(objects ? { objects } : {}) }));
+  }, [setCopilotOpen]);
   // The settings page shown on a group, for a card in the Copilot panel that sends the user there.
   const [pendingSettingsGroup, setPendingSettingsGroup] = useState<SettingsGroup | null>(null);
   const openSettingsGroup = useCallback((group: SettingsGroup) => {
@@ -247,8 +254,8 @@ export function Shell() {
     ? (SETTINGS_COPILOT_FILE_TOOLS as readonly unknown[]).includes(fileToolsValue) ? (fileToolsValue as CopilotFileToolsSetting) : DEFAULT_COPILOT_FILE_TOOLS
     : undefined;
   const workspace: Workspace = useMemo(
-    () => ({ papers, currentDoc, setCurrentDoc: store.setCurrentDoc, openDoc: store.openDoc, pendingAnchor, clearPendingAnchor: store.clearPendingAnchor, docDeleted: store.docDeleted, openArgumentGraph: store.openArgumentGraph, librarySelection: store.librarySelection, openCopilotSettings, openMailAccounts, startIntake, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks }),
-    [papers, currentDoc, store, pendingAnchor, openCopilotSettings, openMailAccounts, startIntake, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks]
+    () => ({ papers, currentDoc, setCurrentDoc: store.setCurrentDoc, openDoc: store.openDoc, pendingAnchor, clearPendingAnchor: store.clearPendingAnchor, docDeleted: store.docDeleted, openArgumentGraph: store.openArgumentGraph, librarySelection: store.librarySelection, openCopilotSettings, openMailAccounts, startIntake, startSkill, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks }),
+    [papers, currentDoc, store, pendingAnchor, openCopilotSettings, openMailAccounts, startIntake, startSkill, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks]
   );
 
   // The page fields and status are the active pane's page adapter's (`pagesVersion` changes with what pages report).
@@ -388,7 +395,7 @@ export function Shell() {
               ))}
             </div>
           </div>
-          <Copilot open={copilotOpen} context={pageContext} onClose={() => setCopilotOpen(false)} onViewAction={runViewAction} guards={confirmationGuards} onOpenPanel={() => setCopilotOpen(true)} settingsAsked={providerSettingsAsked} intakeAsked={intakeAsked} conversationAsked={conversationAsked} fileTools={fileTools} onOpenFileToolsSettings={() => openSettingsGroup("copilot")} viewReady={viewClaimed} onAttention={setCopilotWaiting} />
+          <Copilot open={copilotOpen} context={pageContext} onClose={() => setCopilotOpen(false)} onViewAction={runViewAction} guards={confirmationGuards} onOpenPanel={() => setCopilotOpen(true)} settingsAsked={providerSettingsAsked} intakeAsked={intakeAsked} skillAsked={skillAsked} conversationAsked={conversationAsked} fileTools={fileTools} onOpenFileToolsSettings={() => openSettingsGroup("copilot")} viewReady={viewClaimed} onAttention={setCopilotWaiting} />
         </div>
 
         <CommandPalette

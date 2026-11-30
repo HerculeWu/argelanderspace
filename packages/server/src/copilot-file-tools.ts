@@ -101,6 +101,14 @@ export interface FileToolsContext extends Pick<ToolHostContext, "admitting" | "t
   protectedFolders: () => ProtectedFolder[];
   /** The standing "allow for this session" of this conversation: read-only here; only a real click sets it. */
   allowed: (kind: FileToolAllowClass) => boolean;
+  /**
+   * Whether a `read` of this target is refused, and in what words (sci-skills-alignment ticket 11: the SKILL.md of a research
+   * skill that only the user starts, in a conversation that did not start it). Absent: nothing is refused.
+   */
+  readRefusal?: (
+    target: { absolute: string; real: string | null },
+    platform: NodeJS.Platform
+  ) => string | null | Promise<string | null>;
   /** A call began to run / ended: the host shows a running call with its start time. */
   lifecycle?: {
     started(toolCallId: string, startedAt: string): void;
@@ -1023,6 +1031,14 @@ export function createFileTools(context: FileToolsContext): {
             baseRev: 0,
           }));
           return "approval" in g ? { approval: g.approval, params } : g;
+        }
+        if (kind === "read" && context.readRefusal && context.permission() !== "off") {
+          const raw = str(params.path);
+          const refusal = await context.readRefusal(
+            await resolveTarget(raw, context.cwd, platform),
+            platform
+          );
+          if (refusal) return refuse(toolName, toolCallId, "rejected", base, refusal);
         }
         const g = await gate(toolName, toolCallId, base, null, () => {
           throw new Error("no confirmation for a read");

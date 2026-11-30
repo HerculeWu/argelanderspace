@@ -5,7 +5,16 @@
  * requests come one after the other.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -229,6 +238,28 @@ test("two briefs one after the other: each sub-session starts fresh and reports,
   ).toEqual(["plan.read:ok"]);
   expect(record.messages.at(-1)?.text).toBe("REPORT-A: the claim of paper A");
   expect(record.status).toBe("completed");
+});
+
+test("a vocabulary that fails its check is said, not left out silently: the brief says it and so does the result the conversation reads", async () => {
+  const copy = join(fx.root, "research-copy");
+  cpSync(RESEARCH as string, copy, { recursive: true });
+  appendFileSync(join(copy, "GLOSSARY.md"), "\nextra words\n");
+  fx.host.useResearchSkillsDir(copy);
+  fx.script = [
+    () => runBrief("Read paper A and report its main claim."),
+    () => ({ text: "REPORT-A: the claim of paper A" }),
+    () => ({ text: "Done." }),
+  ];
+  const id = await fx.start(page(), "Please read paper A");
+  await fx.until(id, ["completed"]);
+  const sub = json(fx.seen[1]?.messages);
+  expect(sub).not.toContain("<research_glossary");
+  expect(sub).toContain(
+    "The research method's vocabulary was not added: its file differs from the pinned copy."
+  );
+  expect(json(fx.seen[2]?.messages)).toContain(
+    "The sub-session did not get the research method's vocabulary: its file differs from the pinned copy."
+  );
 });
 
 test("Stop reaches the sub-session at once: it ends stopped, the run ends stopped, and the model is asked nothing more", async () => {

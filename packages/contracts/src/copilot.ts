@@ -182,6 +182,64 @@ export const PageContextSchema = pageContext(ReaderPageSchema);
 /** A page as the service records it in a later observation. */
 export const ObservationPageContextSchema = pageContext(ReaderObservationPageSchema);
 export type PageContext = z.infer<typeof PageContextSchema>;
+/**
+ * A research skill the user starts from the Copilot's skill entry or a page button (sci-skills-alignment ticket 11).
+ * The skill is a name of the pinned copy; the objects are what the page gives it (a Work, a Proposal and its round):
+ * their `label` is page text (a title), shown to the user and handed to the model as data, never as an instruction.
+ */
+export const SKILL_LAUNCH_LABEL_MAX = 120;
+// Everything invisible or controlling goes: control characters (Cc), line and paragraph separators, and every format
+// character (Cf: bidirectional controls, U+061C, zero-width and word-joiner characters, the Unicode Tag characters
+// U+E0000-E007F that can hide a whole instruction behind a title), plus the variation selectors of the supplement. Two
+// format characters are real parts of text and stay: ZWJ (emoji sequences such as a family) and ZWNJ (Persian and others).
+const SKILL_LABEL_UNSAFE =
+  // biome-ignore lint/suspicious/noMisleadingCharacterClass: the variation selectors of the supplement (Mn) are removed on purpose, as characters of their own
+  /(?!\u200c|\u200d|\u00ad)[\p{Cc}\p{Zl}\p{Zp}\p{Cf}\u2065\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]+/gu;
+const SOFT_HYPHEN = /\u00ad/g;
+const JOINER_RUN = /(?:\u200c|\u200d){2,}/g;
+const JOINER_EDGE = /^(?:\u200c|\u200d)+|(?:\u200c|\u200d)+$/g;
+/**
+ * A page label as the host keeps it and the panel shows it: control characters, bidirectional controls, zero-width characters,
+ * tag characters, every other format character and line or paragraph separators become a space (the panel's mark and the
+ * model's data never carry them), the soft hyphen is dropped, trimmed. ZWJ and ZWNJ stay between characters (an emoji
+ * sequence, a Persian word is not taken apart); a run of two or more of them (a way to hide bits in a title), or one at an edge,
+ * does not stay. A label that comes out empty is no label (callers keep none, the panel shows the object's id).
+ */
+export const cleanSkillLabel = (text: string): string =>
+  text
+    .replace(SKILL_LABEL_UNSAFE, " ")
+    .replace(SOFT_HYPHEN, "")
+    .replace(JOINER_RUN, " ")
+    .replace(JOINER_EDGE, "")
+    .trim();
+/** `cleanSkillLabel`, cut to at most `SKILL_LAUNCH_LABEL_MAX` code points (the unit the schema counts in), never through a surrogate pair. */
+export const shortenSkillLabel = (text: string): string =>
+  [...cleanSkillLabel(text)].slice(0, SKILL_LAUNCH_LABEL_MAX).join("");
+export const SKILL_LAUNCH_OBJECTS_MAX = 5;
+export const SkillLaunchObjectSchema = z
+  .object({
+    kind: z.string().regex(/^[a-z][a-z_]{0,31}$/),
+    id: z
+      .string()
+      .min(1)
+      .max(200)
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+      .regex(/^[^\u0000-\u001f\u007f]+$/),
+    // counted in code points, the unit the page truncates in (a title with characters outside the BMP is not refused for its length)
+    label: z
+      .string()
+      .refine((label) => [...label].length <= SKILL_LAUNCH_LABEL_MAX)
+      .optional(),
+  })
+  .strict();
+export type SkillLaunchObject = z.infer<typeof SkillLaunchObjectSchema>;
+export const SkillLaunchRequestSchema = z
+  .object({
+    skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
+  })
+  .strict();
+export type SkillLaunchRequest = z.infer<typeof SkillLaunchRequestSchema>;
 export const CopilotMessageRequestSchema = z
   .object({
     clientMessageId: CopilotIdSchema,
@@ -192,12 +250,15 @@ export const CopilotMessageRequestSchema = z
       .refine((text) => !!text.trim()),
     viewId: CopilotIdSchema,
     contextRevision: z.number().int().nonnegative(),
+    /** Starts a research skill with this message: a new conversation's first message only (the host refuses it on a conversation that has messages, `launch_not_first`, and while it runs, `busy`). */
+    launch: SkillLaunchRequestSchema.optional(),
   })
   .strict();
 export type CopilotMessageRequest = z.infer<typeof CopilotMessageRequestSchema>;
 /** Resume carries no text: the host writes the request from what the record proves. */
 export const CopilotResumeRequestSchema = CopilotMessageRequestSchema.omit({
   text: true,
+  launch: true,
 });
 export type CopilotResumeRequest = z.infer<typeof CopilotResumeRequestSchema>;
 
@@ -256,6 +317,8 @@ export interface CopilotMessage {
   attachments?: { filename: string }[];
   /** Operations this assistant message requested, with their committed outcomes. */
   operations?: CopilotOperation[];
+  /** The research skill this user message started (name, pinned commit and the objects the page gave it); the skill's text is not repeated here. */
+  launch?: { skill: string; commit: string; objects?: SkillLaunchObject[] };
   context?: {
     contextId: string;
     view: string;
@@ -910,9 +973,31 @@ export const WsCopilotSubscribedSchema = z
 export const LegacySentAttachmentSchema = z
   .object({ filename: z.string().max(255).optional() })
   .passthrough();
+/**
+ * What a started research skill puts into the message that starts it (ticket 11): the skill's text as the pinned copy ships
+ * it, the vocabulary, and the workbench's adaptation. It is kept with the message, so the model sees the same text again on
+ * every later turn of the conversation and a reloaded conversation shows the same history; `commit` names the pinned copy it
+ * came from (a later copy does not change an earlier conversation).
+ */
+export const SkillLaunchEnvelopeSchema = z
+  .object({
+    skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    commit: z.string().max(64),
+    objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
+    note: z.string().max(4000),
+    adaptation: z.string().max(20_000),
+    /** Older versions stored the skill's folder here. No longer written (a path is not a durable fact; the application gives the model the folder every turn from the current copy), still accepted so an older conversation loads, and taken out of what the model reads. */
+    skillFolder: z.string().max(4096).optional(),
+    skillText: z.string().max(400_000),
+    glossary: z.string().max(400_000).nullable(),
+  })
+  .strict();
+export type SkillLaunchEnvelope = z.infer<typeof SkillLaunchEnvelopeSchema>;
 export const CopilotPromptSchema = z
   .object({
     version: z.literal(1),
+    /** The research skill this message starts, with its text (absent for every other message). */
+    launch: SkillLaunchEnvelopeSchema.optional(),
     kind: z.literal("resume").optional(),
     messageId: CopilotIdSchema,
     text: z.string().min(1),
@@ -1042,3 +1127,34 @@ export type QueuedSteer = z.infer<typeof QueuedSteerSchema>;
 
 /** Everything a bound browser view can be asked to do: Plan page navigation or Shell layout/appearance. */
 export type CopilotViewAction = WsCopilotViewAction["action"];
+
+/** Why a research skill cannot be started now (the entry shows it beside the skill; the host refuses a launch with the same word). */
+export const SKILL_UNAVAILABLE_REASONS = [
+  "file_tools_off",
+  "no_copy",
+  "altered",
+  "unreadable",
+  "ads_pending",
+] as const;
+export type SkillUnavailableReason = (typeof SKILL_UNAVAILABLE_REASONS)[number];
+/** One research skill of the pinned copy as the skill entry lists it. */
+export interface ResearchSkillEntry {
+  name: string;
+  /** The skill's own one-line description (upstream's front matter, English). */
+  description: string;
+  /** Only the user starts it: the base prompt and the skill list do not name it, and `read` refuses its SKILL.md in a conversation that did not start it (a guardrail, not a wall; docs/research.md). */
+  userOnly: boolean;
+  /** Bytes of the text a start puts into the conversation (the skill, the vocabulary and the adaptation); 0 when unavailable. */
+  bytes: number;
+  unavailable?: SkillUnavailableReason;
+  /** With `unavailable: "unreadable"`: the system error class that stopped the read (`EACCES`, `EISDIR`, `ETOOBIG`, ...), for the entry to show beside the word. */
+  cause?: string;
+}
+export interface ResearchSkillListing {
+  version: 1;
+  /** The commit of the pinned copy, or null when the program has none. */
+  commit: string | null;
+  /** The file and command permission now: `off` makes every skill unavailable. */
+  fileTools: "off" | "ask" | "auto";
+  skills: ResearchSkillEntry[];
+}
