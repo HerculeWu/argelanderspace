@@ -445,6 +445,12 @@ export const ProposalWriteFailureSchema = z
       .optional(),
     /** `read_only`: the highest round of the proposal. */
     latest: z.number().int().optional(),
+    /**
+     * Why the write was refused, as a code the page words itself (`not_a_decision`, `forbidden_character`, `line_break`,
+     * `user_note_continuation`, `open_tail`, `open_twice`, `open_continuation`, `open_go`, `read_only_file`); `detail`
+     * is the same in English.
+     */
+    reason: z.string().optional(),
   })
   .strict();
 export type ProposalWriteFailure = z.infer<typeof ProposalWriteFailureSchema>;

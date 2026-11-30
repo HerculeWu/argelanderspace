@@ -16,6 +16,7 @@
  */
 import { randomBytes } from "node:crypto";
 import {
+  accessSync,
   closeSync,
   constants,
   fchmodSync,
@@ -168,6 +169,15 @@ const nodeIo: RecordWriteIo = {
   rename: renameSync,
 };
 
+const writable = (path: string): boolean => {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** A queue per file: two writes of one file in this process never interleave. */
 const queues = new Map<string, Promise<unknown>>();
 export function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -227,8 +237,10 @@ export type RecordCommitResult =
   | { ok: true; written: boolean; fingerprint: string; existingFindings: string[] }
   | {
       ok: false;
-      status: "changed" | "no_record" | "unreadable" | "check_failed" | "error";
+      status: "changed" | "no_record" | "unreadable" | "not_allowed" | "check_failed" | "error";
       detail: string;
+      /** `not_allowed`: `read_only_file` (the record has no write permission). */
+      reason?: "read_only_file";
       /** The fingerprint the file has now (`changed`). */
       fingerprint?: string;
       kind?: string;
@@ -244,7 +256,7 @@ export interface RecordCommitOptions {
   /** The candidate text (without the BOM) for the file as it is now, or the reason not to write. */
   plan(
     read: Extract<RecordRead, { ok: true }>
-  ): { ok: true; text: string } | { ok: false; status: string; detail: string };
+  ): { ok: true; text: string } | { ok: false; status: string; detail: string; reason?: string };
   /** Check the candidate where it lies (the bundled `progress check` on that file); refused: nothing is renamed. */
   check(candidatePath: string, original: Extract<RecordRead, { ok: true }>): Promise<CommitVerdict>;
   /** `false`: do everything but the rename and remove the temporary file (the preview). */
@@ -253,7 +265,7 @@ export interface RecordCommitOptions {
 }
 
 /** The refusal of the plan, as the commit reports it. */
-export type PlanRefusal = { ok: false; status: string; detail: string };
+export type PlanRefusal = { ok: false; status: string; detail: string; reason?: string };
 
 export async function commitRecord(
   options: RecordCommitOptions
@@ -277,6 +289,16 @@ export async function commitRecord(
         status: "changed",
         detail: "the record changed since you read it: read it again; nothing was written",
         fingerprint: first.fingerprint,
+      };
+    // A record the user (or the system) made read-only is read-only: no permission is changed and no other file is renamed over
+    // it. Either no write bit at all, or the process cannot write it (a root process would pass the second test alone).
+    const readOnly = (first.mode & 0o222) === 0 || !writable(first.path);
+    if (readOnly)
+      return {
+        ok: false,
+        status: "not_allowed",
+        reason: "read_only_file",
+        detail: `${options.file} is read-only (no write permission): nothing is written, and its permissions are not changed`,
       };
     const planned = options.plan(first);
     if (!planned.ok) return { ...planned, planRefusal: true as const };

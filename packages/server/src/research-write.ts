@@ -363,6 +363,7 @@ function fromCommitFailure(
   result: Extract<Awaited<ReturnType<typeof commitRecord>>, { ok: false }>
 ): ProposalWriteFailure {
   const status = result.status as string;
+  const reason = "reason" in result && typeof result.reason === "string" ? result.reason : undefined;
   const known = new Set([
     "changed",
     "no_record",
@@ -381,6 +382,7 @@ function fromCommitFailure(
     ...("fingerprint" in result && result.fingerprint ? { fingerprint: result.fingerprint } : {}),
     ...("kind" in result && result.kind ? { kind: result.kind } : {}),
     ...("findings" in result && result.findings ? { findings: result.findings } : {}),
+    ...(reason ? { reason } : {}),
   });
 }
 

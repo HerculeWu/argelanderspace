@@ -36,7 +36,14 @@ import type {
   WaitingItem,
 } from "@argelanderspace/contracts";
 import { parseProgressRecord } from "./record.js";
-import { correspondsTo, exactText, goLooksRefused, validDate, waitingItems } from "./waiting.js";
+import {
+  correspondsTo,
+  exactText,
+  goLooksRefused,
+  isNonDecision,
+  validDate,
+  waitingItems,
+} from "./waiting.js";
 
 export const JUDGEMENTS = ["held", "failed", "not done"] as const;
 export type Judgement = (typeof JUDGEMENTS)[number];
@@ -66,13 +73,37 @@ export interface PlannedChange {
   after: string;
 }
 
-export type RecordWriteRefusal =
-  | { ok: false; status: "invalid"; detail: string }
-  | { ok: false; status: "not_allowed"; detail: string }
-  | { ok: false; status: "not_found"; detail: string }
-  | { ok: false; status: "item_changed"; detail: string }
-  | { ok: false; status: "already_given"; detail: string }
-  | { ok: false; status: "self_check_failed"; detail: string };
+/**
+ * Why a write was refused, as a code the page can put in its own words (the English `detail` stays for everything else):
+ * `not_a_decision` (the decision says nothing is decided), `forbidden_character` (a control, bidirectional or zero-width
+ * character), `line_break` (a record line is one line), `user_note_continuation` (the old judgement has more text under it),
+ * `open_tail` (the open line ends with something that is not a pointer, or one the reader would not take),
+ * `open_twice` / `open_continuation` (the open line of this item cannot be replaced as it stands), `open_go` (the line is
+ * the go) and `read_only_file` (the record has no write permission).
+ */
+export type WriteRefusalReason =
+  | "not_a_decision"
+  | "forbidden_character"
+  | "line_break"
+  | "user_note_continuation"
+  | "open_tail"
+  | "open_twice"
+  | "open_continuation"
+  | "open_go"
+  | "read_only_file";
+
+export type RecordWriteRefusal = {
+  ok: false;
+  status:
+    | "invalid"
+    | "not_allowed"
+    | "not_found"
+    | "item_changed"
+    | "already_given"
+    | "self_check_failed";
+  detail: string;
+  reason?: WriteRefusalReason;
+};
 
 export interface RecordWritePlan {
   ok: true;
@@ -163,19 +194,58 @@ function decidedBlock(lines: readonly string[], span: CardSpan): DecidedBlock | 
 // ---- cleaning the user's text ------------------------------------------------------------------------- //
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const C0 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const C1 = /[\u0080-\u009f]/;
+/** Bidirectional controls (U+202A-202E, U+2066-2069, and the marks U+200E, U+200F, U+061C): they make a line read other than it is. */
+const BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/;
+/** Zero-width characters (U+200B-200D, U+2060, U+FEFF): invisible, so a decision could hide in them. */
+const ZERO_WIDTH = /[\u200b-\u200d\u2060\ufeff]/;
+/** A record line is one line: a line break of any kind (LF, CR, U+2028, U+2029) is refused, never turned into a space. */
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
-/** One line: runs of whitespace (a line break among them) become one space; null when there is nothing left or it is not text. */
-export function cleanWriteText(text: string): string | null {
-  if (CONTROL.test(text)) return null;
+type Cleaned = { ok: true; text: string } | { ok: false; reason: WriteRefusalReason; why: string };
+
+/**
+ * The user's text for one record line. A line break, a control, bidirectional or zero-width character is REFUSED, never
+ * cleaned away (what the user typed is what is written, or nothing is); runs of ordinary whitespace (spaces, tabs) become one
+ * space; null/empty is `empty`.
+ */
+export function checkWriteText(text: string): Cleaned | { ok: false; reason: "empty"; why: string } {
+  if (LINE_BREAK.test(text))
+    return {
+      ok: false,
+      reason: "line_break",
+      why: "it has a line break: a record line is one line, so write it in one line",
+    };
+  if (C0.test(text) || C1.test(text))
+    return { ok: false, reason: "forbidden_character", why: "it has a control character" };
+  if (BIDI.test(text))
+    return {
+      ok: false,
+      reason: "forbidden_character",
+      why: "it has a bidirectional control character, which makes a line read other than it is",
+    };
+  if (ZERO_WIDTH.test(text))
+    return {
+      ok: false,
+      reason: "forbidden_character",
+      why: "it has a zero-width character, which cannot be seen",
+    };
   const one = text.normalize("NFC").replace(/\s+/g, " ").trim();
-  return one === "" ? null : one;
+  return one === "" ? { ok: false, reason: "empty", why: "it is empty" } : { ok: true, text: one };
+}
+
+/** One line: null when there is nothing left or it is not accepted text (kept for callers that only need the text). */
+export function cleanWriteText(text: string): string | null {
+  const c = checkWriteText(text);
+  return c.ok ? c.text : null;
 }
 
 const refuse = (
-  status: Exclude<RecordWriteRefusal["status"], never>,
-  detail: string
-): RecordWriteRefusal => ({ ok: false, status, detail }) as RecordWriteRefusal;
+  status: RecordWriteRefusal["status"],
+  detail: string,
+  reason?: WriteRefusalReason
+): RecordWriteRefusal => ({ ok: false, status, detail, ...(reason ? { reason } : {}) });
 
 /**
  * The user's words go between straight double quotes (`: "…"`, the shape of `progress-format.md`, which upstream's check
@@ -196,16 +266,21 @@ function wordsOf(
         )
       : { ok: true, words: null };
   }
-  const clean = cleanWriteText(words);
-  if (clean === null) return refuse("invalid", "the user's words contain a control character");
-  if (clean.length > WRITE_TEXT_MAX)
+  const clean = checkWriteText(words);
+  if (!clean.ok)
+    return refuse(
+      "invalid",
+      `the user's words are not written: ${clean.why}`,
+      clean.reason === "empty" ? undefined : clean.reason
+    );
+  if (clean.text.length > WRITE_TEXT_MAX)
     return refuse("invalid", `the user's words are longer than ${WRITE_TEXT_MAX} characters`);
-  if (clean.includes('"'))
+  if (clean.text.includes('"'))
     return refuse(
       "invalid",
       "the user's words contain a straight double quote (\"): the record line holds them between two, so one inside would end them early and the words are never rewritten; use ' or “ ” instead (same rule for a judgement, a decision and a go)"
     );
-  return { ok: true, words: clean };
+  return { ok: true, words: clean.text };
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -260,7 +335,13 @@ export function planRecordWrite(
   let refusedGo = false;
   if (request.kind !== "judge") {
     if (round === null) return refuse("not_allowed", "the round's proposal cannot be read");
-    const verdict = checkWaiting(round, record, after.record, request);
+    const verdict = checkWaiting(
+      round,
+      record,
+      after.record,
+      request,
+      outcome.replacedOpen ?? null
+    );
     if (!verdict.ok) return verdict;
     alsoDecided = verdict.alsoDecided;
     if (request.kind === "go")
@@ -282,6 +363,8 @@ export function planRecordWrite(
 interface Outcome {
   lines: string[];
   changes: PlannedChange[];
+  /** Decision: the index of the open record line the decision replaced in place (a card item whose own open line is there). */
+  replacedOpen?: number | null;
   /** The record the candidate must parse as, made from a copy of the old one. */
   expect(copy: ProgressRecord): ProgressRecord;
 }
@@ -308,7 +391,8 @@ function planJudge(
     request.judgement !== "not done" &&
     card.status !== "result in" &&
     card.status !== "held" &&
-    card.status !== "failed"
+    card.status !== "failed" &&
+    card.status !== "not done"
   )
     return refuse(
       "not_allowed",
@@ -317,7 +401,7 @@ function planJudge(
   if (request.judgement !== "not done" && (card.fingerprint === null || card.result === null))
     return refuse(
       "not_allowed",
-      `${request.conjecture} has no claim + criterion fingerprint and Result line in the record, which a judgement of held or failed keeps`
+      `${request.conjecture} has no claim + criterion fingerprint and Result line in the record, which a judgement of held or failed keeps${card.status === "not done" ? " (a Conjecture recorded as not done without a result cannot become held or failed: upstream lets the user change a judgement until the next round's proposal exists, and held / failed need the result)" : ""}`
     );
   const out = [...lines];
   const changes: PlannedChange[] = [];
@@ -343,6 +427,14 @@ function planJudge(
       if (t === "" || t.startsWith("**")) break;
       stop++;
     }
+    // the old judgement has more text under it (an indented continuation, a supplement of the same entry): replacing the line
+    // would lose it without a word, so the write is refused and says why
+    if (stop > userAt + 1)
+      return refuse(
+        "not_allowed",
+        `the existing judgement of ${request.conjecture} has more text under its **User** line (${stop - userAt - 1} more line${stop - userAt - 1 === 1 ? "" : "s"}): replacing the line would drop it, so nothing is written; edit the record by hand`,
+        "user_note_continuation"
+      );
     const first = out[userAt] as string;
     edits.push({
       at: userAt,
@@ -445,6 +537,43 @@ function applyEdit(
 const signature = (date: string, words: string | null): string =>
   ` — user, ${date}${words === null ? "" : `: "${words}"`}`;
 
+/** The line the agent writes to ask for the go (`go → open`): it is the go itself, not an item to decide. */
+export const OPEN_GO = /^go\s*(?:→|->|⇒|=>|=|:|：)/i;
+export const isOpenGoText = (text: string): boolean => OPEN_GO.test(text);
+
+/**
+ * What may follow `→ open` on an item the agent wrote, and be kept: a POINTER to somewhere else (`(see notes/x.md)`,
+ * `` `notes/x.md` ``, `see line 12`, `V2`, `#3`). `progress-format.md` shows an open item only as `→ open` and gives pointers (a
+ * project path) only after a decision, so nothing but a pointer is a tail the format knows; any other note (`— waiting for the
+ * PI`, `(ask first)`) is the agent's own words and is not carried over or dropped silently: the write is refused. Anything
+ * this cannot tell for sure is refused.
+ */
+const REF = "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+|[Ll]ines?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?|[A-Z]\\d+(?:\\.\\d+)?|#\\d+)";
+const REFS = new RegExp(`^${REF}(?:(?:\\s*[,;]\\s*|\\s+and\\s+|\\s+)${REF})*$`, "u");
+export function isPointerTail(tail: string): boolean {
+  let t = tail.trim().replace(/[.]$/, "").trim();
+  if (t.startsWith("(")) {
+    if (!t.endsWith(")")) return false;
+    t = t.slice(1, -1).trim();
+  } else if (/[()]/.test(t)) return false;
+  t = t.replace(/^(?:see|cf\.?)\s+/i, "");
+  return t !== "" && REFS.test(t);
+}
+
+/** An open item of the record: the text before its marker and what follows it (after a closing full stop is dropped). */
+function openParts(text: string): { prefix: string; tail: string } | null {
+  const m = OPEN_MARKER.exec(text);
+  if (!m) return null;
+  return {
+    prefix: text.slice(0, m.index).trim(),
+    tail: text
+      .slice(m.index + m[0].length)
+      .trim()
+      .replace(/^[.]\s*/, "")
+      .trim(),
+  };
+}
+
 function planDecide(
   lines: string[],
   record: ProgressRecord,
@@ -459,11 +588,24 @@ function planDecide(
       "not_allowed",
       `${request.verification} is ${verification.status}: nothing waits on the user there`
     );
-  const decision = cleanWriteText(request.decision);
-  if (decision === null)
-    return refuse("invalid", "the decision is empty (or has a control character)");
+  const checked = checkWriteText(request.decision);
+  if (!checked.ok)
+    return refuse(
+      "invalid",
+      checked.reason === "empty"
+        ? "the decision is empty"
+        : `the decision is not written: ${checked.why}`,
+      checked.reason === "empty" ? undefined : checked.reason
+    );
+  const decision = checked.text;
   if (decision.length > WRITE_TEXT_MAX)
     return refuse("invalid", `the decision is longer than ${WRITE_TEXT_MAX} characters`);
+  if (isNonDecision(decision))
+    return refuse(
+      "invalid",
+      `${JSON.stringify(decision)} is not a decision: it says nothing is decided (a question, "open", "TBD", "待定"...), so it would leave the item waiting; nothing is written`,
+      "not_a_decision"
+    );
   const words = wordsOf(request.words, false);
   if (!words.ok) return words;
   const span = spanOf(lines, request.verification);
@@ -500,14 +642,61 @@ function planDecide(
         "item_changed",
         "the item is not what you were shown: the proposal changed; read it again"
       );
-    const line = `${text.replace(/\s+/g, " ").trim()} → ${decision}${sign}`;
-    if (!correspondsTo(line, text))
+    const own = text.replace(/\s+/g, " ").trim();
+    // the same item already has an open line in the record (the agent's `<item> → open`): that line is where the decision
+    // goes, in place; a second line elsewhere would leave the open one standing
+    const twins = verification.decided.flatMap((d, i) => {
+      const parts = d.open && !isOpenGoText(d.text) ? openParts(d.text) : null;
+      return parts !== null && exactText(parts.prefix) === exactText(own) ? [i] : [];
+    });
+    if (twins.length > 1)
       return refuse(
-        "self_check_failed",
-        "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
+        "not_allowed",
+        `the record has this item's open line ${twins.length} times, so it is not clear which one the decision replaces: decide it from one of the record's lines, or edit the record by hand`,
+        "open_twice"
       );
-    expectedText = line;
-    edit = addDecided(out, span, block, line);
+    const twin = twins[0];
+    if (twin !== undefined) {
+      const item = verification.decided[twin] as ProgressRecord["verifications"][number]["decided"][number];
+      const at = block?.items[twin];
+      if (!at) return refuse("not_found", "the open line of this item cannot be located");
+      if (item.continuation && item.continuation.length > 0)
+        return refuse(
+          "not_allowed",
+          "this item's open line has continuation lines, which are not read: edit the record by hand",
+          "open_continuation"
+        );
+      const parts = openParts(item.text) as { prefix: string; tail: string };
+      const tail = parts.tail;
+      if (tail !== "" && !isPointerTail(tail))
+        return refuse(
+          "not_allowed",
+          `this item's open line ends with ${JSON.stringify(tail)}, which is not a pointer (a path, a line or a card) the write can keep after the signature, and it is not dropped silently: edit the record by hand`,
+          "open_tail"
+        );
+      const line = `${own} → ${decision}${sign}${tail === "" ? "" : ` ${tail}`}`;
+      if (!correspondsTo(line, text))
+        return refuse(
+          "not_allowed",
+          tail === ""
+            ? "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
+            : `the open line's ending ${JSON.stringify(tail)} would stop the new line from being read as a decision on this item: decide it from the record's own line, which keeps the ending as it is`,
+          "open_tail"
+        );
+      expectedText = line;
+      const old = out[at.index] as string;
+      edit = { at: at.index, remove: 1, insert: [`- ${line}${endingOf(old)}`], before: [old] };
+      replacing = twin;
+    } else {
+      const line = `${own} → ${decision}${sign}`;
+      if (!correspondsTo(line, text))
+        return refuse(
+          "self_check_failed",
+          "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
+        );
+      expectedText = line;
+      edit = addDecided(out, span, block, line);
+    }
   } else if (fromRecord) {
     const index = Number(fromRecord[1]);
     const item = verification.decided[index];
@@ -523,16 +712,30 @@ function planDecide(
     if (item.continuation && item.continuation.length > 0)
       return refuse(
         "not_allowed",
-        "that line has continuation lines, which are not read: edit the record by hand"
+        "that line has continuation lines, which are not read: edit the record by hand",
+        "open_continuation"
       );
-    const m = OPEN_MARKER.exec(item.text);
-    const prefix = m ? item.text.slice(0, m.index).trim() : "";
+    if (isOpenGoText(item.text))
+      return refuse(
+        "not_allowed",
+        "that line is the go the agent asked for (`go → open`), not an item to decide: give the go instead",
+        "open_go"
+      );
+    const parts = openParts(item.text);
+    const prefix = parts?.prefix ?? "";
     if (prefix === "")
       return refuse(
         "not_allowed",
         "that open line says nothing before its marker, so there is no item to decide"
       );
-    const line = `${prefix} → ${decision}${sign}`;
+    const tail = parts?.tail ?? "";
+    if (tail !== "" && !isPointerTail(tail))
+      return refuse(
+        "not_allowed",
+        `that open line ends with ${JSON.stringify(tail)}, which is not a pointer (a path, a line or a card) the write can keep after the signature, and it is not dropped silently: edit the record by hand`,
+        "open_tail"
+      );
+    const line = `${prefix} → ${decision}${sign}${tail === "" ? "" : ` ${tail}`}`;
     expectedText = line;
     const old = out[at.index] as string;
     edit = { at: at.index, remove: 1, insert: [`- ${line}${endingOf(old)}`], before: [old] };
@@ -547,6 +750,7 @@ function planDecide(
   return {
     lines: out,
     changes: stripEnds(changes),
+    replacedOpen: replacing,
     expect(copy) {
       const v = copy.verifications.find(
         (x) => x.id === request.verification
@@ -591,9 +795,10 @@ function planGo(
   const block = decidedBlock(lines, span);
   const out = [...lines];
   const line = `go${signature(request.date, words.words)}`;
+  let goLine = line;
   // `go → open` written by the agent is that very go: it becomes the go in place
   const openGo = verification.decided.findIndex(
-    (d) => d.open && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(d.text)
+    (d) => d.open && isOpenGoText(d.text)
   );
   let edit: { at: number; remove: number; insert: string[]; before: string[] };
   let replacing: number | null = null;
@@ -608,8 +813,16 @@ function planGo(
         "not_allowed",
         "the open go line has continuation lines, which are not read: edit the record by hand"
       );
+    const tail = openParts(item.text)?.tail ?? "";
+    if (tail !== "" && !isPointerTail(tail))
+      return refuse(
+        "not_allowed",
+        `the open go line ends with ${JSON.stringify(tail)}, which is not a pointer (a path, a line or a card) the write can keep after the signature, and it is not dropped silently: edit the record by hand`,
+        "open_tail"
+      );
+    goLine = tail === "" ? line : `${line} ${tail}`;
     const old = out[at.index] as string;
-    edit = { at: at.index, remove: 1, insert: [`- ${line}${endingOf(old)}`], before: [old] };
+    edit = { at: at.index, remove: 1, insert: [`- ${goLine}${endingOf(old)}`], before: [old] };
     replacing = openGo;
   } else {
     edit = addDecided(out, span, block, line);
@@ -622,7 +835,7 @@ function planGo(
       const v = copy.verifications.find(
         (x) => x.id === request.verification
       ) as ProgressRecord["verifications"][number];
-      const decided = { text: line, open: false, go: true };
+      const decided = { text: goLine, open: false, go: true };
       if (replacing !== null) v.decided[replacing] = decided;
       else v.decided.push(decided);
       return copy;
@@ -647,7 +860,8 @@ function checkWaiting(
   round: ProposalRound,
   before: ProgressRecord,
   after: ProgressRecord,
-  request: Extract<RecordWriteRequest, { kind: "decide" | "go" }>
+  request: Extract<RecordWriteRequest, { kind: "decide" | "go" }>,
+  replacedOpen: number | null
 ): { ok: true; alsoDecided: number } | RecordWriteRefusal {
   const was = waitingItems(round, before);
   const now = waitingItems(round, after);
@@ -660,7 +874,7 @@ function checkWaiting(
   if (request.kind === "go") {
     const isGo = (i: WaitingItem): boolean => i.type === "go" && mine(i);
     const isOpenGo = (i: WaitingItem): boolean =>
-      i.type === "decision" && mine(i) && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(i.text);
+      i.type === "decision" && mine(i) && isOpenGoText(i.text);
     if (
       now.some(isGo) ||
       gone.some((i) => !isGo(i) && !isOpenGo(i)) ||
@@ -685,9 +899,15 @@ function checkWaiting(
   // for_user item whose text the new line repeats letter for letter, because the agent writes `<the Need> → open` to track
   // that very Need (waiting.ts lists the line and the item separately, a duplicate being the safe direction). The plan SAYS so
   // (`alsoDecided`, shown on the page and on the card); it never takes out an item of another text, and never two cards' items.
+  const replacedField = replacedOpen === null ? null : `progress.decided.${replacedOpen}`;
   const sameItem = request.field.startsWith("progress.decided.")
     ? targets.some((i) => i.field === request.field)
-    : targets.length >= 1 && targets.every((i) => exactText(i.text) === exactText(request.item));
+    : targets.some((i) => i.field === request.field) &&
+      targets.every(
+        (i) =>
+          exactText(i.text) === exactText(request.item) ||
+          (replacedField !== null && i.field === replacedField)
+      );
   if (!sameItem || targets.length !== gone.length || appeared.length > 0)
     return refuse(
       "self_check_failed",
@@ -701,8 +921,9 @@ export function undecidedOf(
   items: readonly WaitingItem[],
   verification: string
 ): Extract<WaitingItem, { type: "decision" }>[] {
+  // the agent's `go → open` is a request for the go, which the dialog is about: it is not one of the undecided items
   return items.filter(
     (i): i is Extract<WaitingItem, { type: "decision" }> =>
-      i.type === "decision" && i.verification === verification
+      i.type === "decision" && i.verification === verification && !isOpenGoText(i.text)
   );
 }

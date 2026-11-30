@@ -240,7 +240,9 @@ describe("judgement", () => {
   it("the words are required, one line, and may hold other quotes", () => {
     expect(refused(RECORD, judge("C1", "held", "  ")).status).toBe("invalid");
     expect(refused(RECORD, judge("C1", "held", "bad \u0001 char")).status).toBe("invalid");
-    const plan = ok(RECORD, judge("C1", "held", "He said ‘fine’\nand left"));
+    // a line break is refused (one line of the record), never turned into a space; ordinary runs of spaces are one space
+    expect(refused(RECORD, judge("C1", "held", "He said ‘fine’\nand left")).reason).toBe("line_break");
+    const plan = ok(RECORD, judge("C1", "held", "He said   ‘fine’\tand left"));
     expect(plan.text).toContain('**User**: 2026-11-30: "He said ‘fine’ and left"');
     expect(upstreamProblems(plan.text)).toEqual([]);
   });
@@ -420,7 +422,7 @@ describe("decision", () => {
 
   it("a decision that says nothing, or that would not be read as a decision, is refused", () => {
     expect(refused(RECORD, decide("for_user.0", "the number of seeds k", "undecided")).status).toBe(
-      "self_check_failed"
+      "invalid"
     );
     expect(refused(RECORD, decide("for_user.0", "the number of seeds k", "  ")).status).toBe(
       "invalid"
@@ -431,7 +433,7 @@ describe("decision", () => {
     // a decision that itself carries the open marker would still read as open
     expect(
       refused(RECORD, decide("for_user.0", "the number of seeds k", "open (wait)")).status
-    ).toBe("self_check_failed");
+    ).toBe("invalid");
   });
 
   it("a Verification without Decided gets the header (before Results when there is one) and the item", () => {

@@ -156,7 +156,7 @@ export const UNDECIDED_WORDS: readonly string[] = [
   "还没定",
   "暂未",
 ];
-const undecidedDecision = (decision: string): boolean => {
+export const isNonDecision = (decision: string): boolean => {
   const bare = decision
     .normalize("NFC")
     .toLowerCase()
@@ -196,7 +196,7 @@ export function correspondsTo(line: string, item: string): boolean {
   const decision = body.slice(0, sig.index).trim();
   if (decision === "" || !balanced(body.slice(0, sig.index + sig[0].length))) return false;
   if (!validDate(Number(sig[1]), Number(sig[2]), Number(sig[3]))) return false;
-  if (undecidedDecision(decision)) return false;
+  if (isNonDecision(decision)) return false;
   return AFTER_SIGNATURE.test(body.slice(sig.index + sig[0].length).trim());
 }
 
