@@ -285,6 +285,9 @@ export function PaperView({
           {file && <span className="rs-muted">{file.paper.title}</span>}
           {versionsWord(t, data) !== null && <Badge tone="neutral">{versionsWord(t, data)}</Badge>}
           {data.final.state === "dir" && <Badge tone="neutral">{t("research.paper.final")}</Badge>}
+          {data.collisionCheck === "not_run" && (
+            <Badge tone="neutral">{t("research.paper.collisionNotRun")}</Badge>
+          )}
           <span className="rs-spacer" />
           <Button onClick={() => setShowMd((v) => !v)} data-ui="paper-md-toggle" aria-pressed={showMd}>
             {t("research.paper.tabMd")}

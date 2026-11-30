@@ -334,7 +334,7 @@ test("a start the model's window cannot hold is refused as capacity, nothing is 
   const model = found;
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   // a window that takes a plain message (the instruction, the tools and a few words) but not the skill's text beside it
-  model.contextWindow = 54_305; // ticket 14, cumulative over the c6003cf baseline: footprint 92042 B, +533 B over 91509, x 4/7 = +305; ticket 13 moves the same constants in parallel: add the deltas when merging
+  model.contextWindow = 54_341; // ticket 14, cumulative over the c6003cf baseline: footprint 92106 B, +597 B over 91509, x 4/7 = +341; ticket 13 moves the same constants in parallel: add the deltas when merging
   model.maxTokens = 1024;
   try {
     H.script = [() => ({ text: "plain" })];

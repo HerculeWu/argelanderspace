@@ -360,6 +360,14 @@ describe("reading papers/", () => {
     expect(readPaper(root, "ALPHA")).toMatchObject({ ok: false, status: "name_collision" });
   });
 
+  it("past the name listing's bound the lookalike check is not made, and the read says so", () => {
+    const root = project();
+    makePaper(root);
+    expect(readPaper(root, "alpha")).not.toHaveProperty("collisionCheck");
+    for (let i = 0; i < 5001; i++) mkdirSync(join(root, "papers", `bulk-${i}`));
+    expect(readPaper(root, "alpha")).toMatchObject({ ok: true, collisionCheck: "not_run" });
+  });
+
   it("the fingerprint notices a changed graph, a new Version and a vanished papers/", () => {
     const root = project();
     makePaper(root);
@@ -573,10 +581,13 @@ describe("writing a Paper's argument.json", () => {
     const stale = join(folder(root), ".argument.json.0123456789abcdef.tmp");
     const young = join(folder(root), ".argument.json.fedcba9876543210.tmp");
     const other = join(folder(root), ".argument.json.notours.tmp");
-    for (const f of [stale, young, other]) writeFileSync(f, "half");
+    // the argument library's other writer names its files alike; they are not this writer's to remove
+    const reading = join(folder(root), ".reading.json.0123456789abcdef.tmp");
+    for (const f of [stale, young, other, reading]) writeFileSync(f, "half");
     const old = new Date(Date.now() - 20 * 60 * 1000);
     utimesSync(stale, old, old);
     utimesSync(other, old, old);
+    utimesSync(reading, old, old);
     const fp = readPaper(root, "alpha");
     if (!fp.ok || fp.argument.state !== "ok") throw new Error("fixture");
     const next = { ...sample(), paper: { id: "alpha", title: "Changed" } };
@@ -586,6 +597,34 @@ describe("writing a Paper's argument.json", () => {
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(young)).toBe(true);
     expect(existsSync(other)).toBe(true);
+    expect(existsSync(reading)).toBe(true);
+  });
+
+  it("the folder swapped for a link before the temporary file is made: not a byte of the content is written outside, nothing is left there", () => {
+    const root = project();
+    makePaper(root);
+    const held = read(root);
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    let sizeWhenMade = -1;
+    const out = writePaperArgument(
+      root,
+      "alpha",
+      { ...(held.file as SharedArgumentFile), paper: { id: "alpha", title: "X" } },
+      held.fingerprint,
+      {
+        beforeCreate: () => {
+          renameFolderAway(root);
+          symlinkSync(outside, folder(root, "alpha"));
+        },
+        afterCreate: (tmp) => {
+          sizeWhenMade = statSync(tmp).size;
+        },
+      }
+    );
+    expect(out).toEqual({ folder_changed: true });
+    expect(sizeWhenMade).toBe(0);
+    expect(readdirSync(outside)).toEqual([]);
   });
 
   it("keeps the permission bits of the file it replaces", () => {

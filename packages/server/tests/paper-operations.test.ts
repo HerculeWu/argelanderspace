@@ -6,6 +6,7 @@
  */
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -248,6 +249,17 @@ describe("a script's output the runner cut, or this build does not recognise", (
 });
 
 describe("reads", () => {
+  test("a read says when the lookalike (case) check was not made, because papers/ is too long to list", async () => {
+    expect(await run("argument.read", { paper: "tail-width" })).not.toHaveProperty(
+      "collisionCheck"
+    );
+    for (let i = 0; i < 5001; i++) mkdirSync(join(root, "papers", `bulk-${i}`));
+    expect(await run("argument.read", { paper: "tail-width" })).toMatchObject({
+      ok: true,
+      collisionCheck: "not_run",
+    });
+  });
+
   test("list and read: counts, the fingerprint a write names, paper.md's state; text only on request", async () => {
     const list = await run("argument.papers", {});
     expect(list.papers.map((p: Json) => p.name)).toContain("tail-width");

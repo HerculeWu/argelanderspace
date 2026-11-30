@@ -403,11 +403,11 @@ export const ARGUMENT_PAPERS_OPERATION = defineOperation({
   domain: "argument",
   name: "papers",
   summary:
-    "List the Papers under the Project's papers/ folder: each one's argument.json and paper.md state (present, absent, or the category of why it cannot be taken), Versions and final/. --from goes on past the first page",
+    "List the Papers under the Project's papers/ folder: each one's argument.json and paper.md state (present, absent, or the category of why it cannot be taken), Versions and final/. --offset goes on past the first page (the answer's more says how many are left)",
   effect: "read",
   confirm: "none",
   navigates: false,
-  params: z.strictObject({ from: z.number().int().min(0).optional() }),
+  params: z.strictObject({ offset: z.number().int().min(0).optional() }),
   result: PaperResultSchema,
 });
 

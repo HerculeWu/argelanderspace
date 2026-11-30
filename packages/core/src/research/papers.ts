@@ -1,3 +1,33 @@
+/**
+ * Reading and writing `papers/` (sci-skills-alignment ticket 14; contracts「与 sci-skills 对齐」第四款): the Project
+ * folder's `papers/<paper>/argument.json`, `paper.md`, `vN/` and `final/`. The files are the authority; the workbench keeps no
+ * copy.
+ *
+ * READING is bounded and honest (the same rules as `proposals.ts`, whose file readers are reused):
+ * - depth two: `papers/<paper>/<file>`; a Version folder (`vN/`) and `final/` are only looked at for being there and are
+ *   never entered or read (reading a Version is ticket 15);
+ * - at most `PAPER_LIMITS.maxPapers` Paper folders read and `maxEntries` entries examined in one; past that the answer says
+ *   it was cut (`unread`, `truncated`, `totalIsLowerBound`) and never answers "absent" for what it did not look at;
+ * - a symbolic link is never followed (a link where a folder or a file belongs is `symbolic_link`), a thing that is not a
+ *   regular file is never opened (`lstat`, then an `O_NOFOLLOW` non-blocking open that asks the handle again), a file over
+ *   its limit is `too_large`, an unreadable one is `unreadable` with the system's code; ONLY ENOENT is "absent";
+ * - an `argument.json` that is not UTF-8, not JSON, has a `version` this build does not know, or does not fit the shared
+ *   schema is reported by category with the checker's messages, and its content is NOT returned;
+ * - a folder that differs from another only by case or Unicode form is not opened by the wrong name (`name_collision`); past
+ *   `maxPaperNames` entries that lookalike check is not made and the read says so (`collisionCheck: "not_run"`).
+ *
+ * WRITING is `writePaperArgument` (and `clearPaperArgument`, which removes the file): ONLY `argument.json`, never `paper.md`,
+ * `vN/` or `final/`. The folder must already exist (a new Paper is the skill's); the file is read again right before the
+ * write and must still be what the writer read (content fingerprint); a file this build cannot use (unreadable, not JSON,
+ * unknown version, off schema, not a regular file, a link) is never overwritten whatever fingerprint is presented. The write
+ * is a same-folder exclusive temporary file renamed over the target (`replaceFileAtomically`, keeping the target's permission
+ * bits). No link is written through: `papers/` and the Paper folder must be real folders, and the folder is checked against
+ * the identity it was pinned with after the temporary file is created (before a byte is written to it) and again before the
+ * rename. A failure removes the temporary file it made; a stale one (older than ten minutes, named exactly
+ * `.argument.json.<hex>.tmp`) left by a killed process is swept from the Paper folder after the next successful write. This is
+ * a guard, not a lock: a directory swapped between the last check and the rename is a window it does not close, and two
+ * processes writing the same file are not supported (contracts 第四款).
+ */
 import { type Dir, lstatSync, opendirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -155,7 +185,7 @@ function readArgumentAt(absolute: string): PaperArgumentRead {
 
 /** What `papers/<name>` is: a real folder, or why it is not usable (a name is never "absent" unless nothing is there). */
 export type PaperFolder =
-  | { ok: true; dir: string; id: string }
+  | { ok: true; dir: string; id: string; collisionCheck?: "not_run" }
   | {
       ok: false;
       status: "bad_name" | "not_found" | "name_collision" | "problem";
@@ -169,7 +199,7 @@ const identity = (stat: { dev: bigint; ino: bigint }): string => `${stat.dev}:${
  * The folder of Paper `name` for a read or a write. The name must be one segment; `papers/` and the folder must be real
  * directories (a link is `symbolic_link`, never followed); and the exact name must be among the folder's entries, so a file
  * system that folds case or Unicode form does not open another Paper's folder (`name_collision`) — checked on the listing
- * of at most `maxPaperNames` entries, and by the `lstat` alone past that.
+ * of at most `maxPaperNames` entries, and by the `lstat` alone past that (the folder then says `collisionCheck: "not_run"`).
  */
 export function resolvePaperFolder(projectRoot: string, name: string): PaperFolder {
   if (!validPaperName(name))
@@ -224,7 +254,13 @@ export function resolvePaperFolder(projectRoot: string, name: string): PaperFold
         detail: "the Paper is not a folder",
         problem: { kind: "not_regular_file" },
       };
-    return { ok: true, dir, id: identity(stat) };
+    // past the listing's bound the lookalike check was not made: the answer says so instead of passing silently
+    return {
+      ok: true,
+      dir,
+      id: identity(stat),
+      ...(listing.more ? { collisionCheck: "not_run" as const } : {}),
+    };
   } catch (err) {
     if (code(err) === "ENOENT") return { ok: false, status: "not_found", detail: "no such Paper" };
     return { ok: false, status: "problem", detail: code(err), problem: problemOf(err) };
@@ -399,6 +435,7 @@ export function readPaper(projectRoot: string, name: string): PaperReadResult {
     final: finalOf(folder.dir),
     ...(truncated ? { truncated: true } : {}),
     ...(unreadable !== undefined ? { versionsUnreadable: unreadable } : {}),
+    ...(folder.collisionCheck ? { collisionCheck: folder.collisionCheck } : {}),
   };
 }
 
@@ -502,7 +539,14 @@ export type WritePaperOutcome =
 export interface WritePaperHooks {
   /** Called after the temporary file is complete and before the rename (a test throws here to fail the write). */
   beforeRename?: (tmp: string) => void;
+  /** Called right before the temporary file is created (a test swaps the folder here). */
+  beforeCreate?: () => void;
+  /** Called once the temporary file exists, before anything is written. */
+  afterCreate?: (tmp: string) => void;
 }
+
+/** The only temp names the Paper writer makes; the sweep after a write removes nothing else. */
+const PAPER_TEMP = /^\.argument\.json\.[0-9a-f]{16}\.tmp$/;
 
 /**
  * Replace Paper `name`'s `argument.json` with `value`, on the condition that it is still what the writer read
@@ -555,11 +599,32 @@ export function writePaperArgument(
   const text = serializeArgumentFile(value);
   // the folder is still the folder that was checked (not swapped for a link meanwhile): a guard right before the rename, not a
   // lock — a directory replaced between this check and the rename by another process is not covered (contracts 第四款)
-  const renamed = replaceFileAtomically(folder.dir, file, text, (tmp) => {
-    hooks.beforeRename?.(tmp);
-    const now = lstatSync(folder.dir, { bigint: true });
-    return !(now.isSymbolicLink() || !now.isDirectory() || identity(now) !== folder.id);
-  });
+  const folderStill = (): boolean => {
+    try {
+      const now = lstatSync(folder.dir, { bigint: true });
+      return !(now.isSymbolicLink() || !now.isDirectory() || identity(now) !== folder.id);
+    } catch {
+      return false;
+    }
+  };
+  const renamed = replaceFileAtomically(
+    folder.dir,
+    file,
+    text,
+    (tmp) => {
+      hooks.beforeRename?.(tmp);
+      return folderStill();
+    },
+    {
+      sweepPattern: PAPER_TEMP,
+      ...(hooks.beforeCreate ? { beforeCreate: hooks.beforeCreate } : {}),
+      // the folder is the pinned one before a byte of the content is written, so a folder swapped for another path never receives it
+      afterCreate: (tmp) => {
+        hooks.afterCreate?.(tmp);
+        return folderStill();
+      },
+    }
+  );
   return renamed ? { saved: { fingerprint: argumentFingerprint(text) } } : { folder_changed: true };
 }
 

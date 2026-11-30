@@ -1030,7 +1030,7 @@ const parameters = Type.Object(
 );
 
 const description = [
-  "Argument graph (论证图) of one Work in the shared schema (argument.json), every call names workId and the page need not be open.",
+  "Argument graph (论证图) of one Work (workId) or one Paper (paper) in the shared schema (argument.json); the page need not be open.",
   "read: fingerprint, counts, cards, figures, edges; big files come in parts (partial = the rest is NOT read: do what the note says); ids: only those cards; ids [id] + field + offset: a cut text's rest.",
   "guide: the method for organizing a paper's graph; call it first for that, then read the body with the reader tool.",
   "Writes need expectedFingerprint (the one read returned, null or none: no file); on conflict the result carries the latest file: form a new edit from it, never resend the stale one.",
@@ -1038,7 +1038,7 @@ const description = [
   "Card fields: kind native|intro|method|result|discussion|end (id prefix n- i- m- r- d- e-), title, claim, grounds [{text, source}], warrant, warrant_implicit, backing, qualifier, rebuttal, sources [text], cites [bibcode]; end cards also rank main|secondary|side, sentence, reader. A write that does not fit the schema writes nothing.",
   "read_reading / write_reading {reading}: reading.json (Audit Notes, references). check: the bundled library check as findings. read_legacy: the old-format graph, read only.",
   "replace and clear of a Work that has a graph only REQUEST the change: the user confirms on a card, you cannot approve it; declined and expired mean nothing was written.",
-  "paper (a papers/ folder) in place of workId: the same on a Paper's graph, no undo; mdOffset reads paper.md; papers, shape, judgements read Papers.",
+  "paper (a papers/ folder) in place of workId, except on guide, open, select, exit, undo_delete, *_reading, read_legacy (no undo; paper.md stays); mdOffset reads paper.md; papers, shape, judgements read Papers.",
   "open / select {id} / exit change what the user sees. Only ok and noop are done; unknown: read to find out.",
 ].join(" ");
 
@@ -1208,7 +1208,11 @@ async function read(
       detail: unsupportedRead(
         rest,
         cataloged.match && !cataloged.success
-          ? cataloged.issues.map((issue) => ({ path: issue.path.split("."), code: "" }))
+          ? cataloged.issues.map((issue) => ({
+              path: issue.path === "" ? [] : issue.path.split("."),
+              code: "",
+              message: issue.message,
+            }))
           : []
       ),
     });
@@ -1282,12 +1286,14 @@ function gapResult(
 /** Why a read request was refused, in words that say what to change (the schema's own messages are for programs). */
 export function unsupportedRead(
   rest: Record<string, unknown>,
-  issues: readonly { path: PropertyKey[]; code: string }[]
+  issues: readonly { path: PropertyKey[]; code: string; message?: string }[]
 ): string {
   const reasons: string[] = [];
   for (const issue of issues) {
     const key = issue.path[0];
-    if (key === "ids" && Array.isArray(rest.ids) && rest.ids.length > ARGUMENT_READ_MAX_IDS)
+    // a rule of the entry (which target, what only one kind of target takes) words its own refusal
+    if (key === undefined) reasons.push(issue.message ?? "read needs workId or paper");
+    else if (key === "ids" && Array.isArray(rest.ids) && rest.ids.length > ARGUMENT_READ_MAX_IDS)
       reasons.push(
         `ids names ${rest.ids.length} cards but a read takes at most ${ARGUMENT_READ_MAX_IDS}: read them in calls of at most ${ARGUMENT_READ_MAX_IDS} (or read the file without ids, which comes in parts)`
       );
@@ -1647,7 +1653,8 @@ async function readOther(
     return done(record(toolCallId, action, { status: "unsupported" }), {
       ok: false,
       status: "unsupported",
-      detail: `${action} needs workId; nothing was read`,
+      // `check` also reads a Paper; the other two are the Work's own
+      detail: `${action} needs ${action === "check" ? "workId or paper" : "workId"}; nothing was read`,
     });
   const workId = cataloged.params.workId;
   const answered =

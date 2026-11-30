@@ -43,7 +43,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { extractSkillCommands, operationCliPath } from "../../cli/dist/index.js";
-import { OPERATION_CATALOG } from "../../contracts/dist/index.js";
+import { OPERATION_CATALOG, operationOptions } from "../../contracts/dist/index.js";
+import { SAMPLE } from "../../server/tests/research-fixture.ts";
 
 const WORK = "doi:10.1051/0004-6361/202039949"; // the sample's Work with a LaTeX Doc and an argument graph
 const DOC = "arxiv-2103.12080";
@@ -299,9 +300,39 @@ export async function runCliE2E(o) {
     const covered = new Map(); // "mode|command" -> count
     const table = []; // evidence lines
     const keyOf = (argv) => (CATALOG_GROUPS.has(argv[0]) ? argv.slice(0, 2).join(" ") : argv[0]);
+    // which kind of target a command line names: `--work-id` / `--paper`, or the `workId` / `paper` of a `--json` file
+    const targetsOf = (argv) => {
+      const found = new Set();
+      if (argv.includes("--work-id")) found.add("work");
+      if (argv.includes("--paper")) found.add("paper");
+      const j = argv.indexOf("--json");
+      if (j >= 0 && argv[j + 1]) {
+        try {
+          const body = JSON.parse(readFileSync(argv[j + 1], "utf8"));
+          if (body && typeof body === "object") {
+            if (body.workId !== undefined) found.add("work");
+            if (body.paper !== undefined) found.add("paper");
+          }
+        } catch {
+          /* inline JSON text, or a file already gone: the flags above are what counts then */
+          try {
+            const body = JSON.parse(argv[j + 1]);
+            if (body?.workId !== undefined) found.add("work");
+            if (body?.paper !== undefined) found.add("paper");
+          } catch {
+            /* neither */
+          }
+        }
+      }
+      return found;
+    };
     const mark = (mode, argv, r) => {
       const key = `${mode}|${keyOf(argv)}`;
       covered.set(key, (covered.get(key) ?? 0) + 1);
+      for (const target of targetsOf(argv)) {
+        const targeted = `${key}|${target}`;
+        covered.set(targeted, (covered.get(targeted) ?? 0) + 1);
+      }
       const status = r.json?.status ?? (r.json?.ok === true ? "ok" : "-");
       table.push(
         `${mode.padEnd(8)} ${String(r.code).padStart(3)} ${String(status).padEnd(20)} ${argv.join(" ").replace(/\s+/g, " ").slice(0, 110)}`
@@ -856,6 +887,18 @@ export async function runCliE2E(o) {
             : {}),
           ...over,
         });
+        // one proposal per track whose round is handed over with a held Conjecture (C1) that the Paper cites: judgements reads
+        // every proposal of the Project, so the other track's proposals are around, but this track's own is what it asserts on
+        const jp = `e2e-judge-${mode}`;
+        mkdirSync(join(root, "proposals", jp), { recursive: true });
+        writeFileSync(
+          join(root, "proposals", jp, "round-1.json"),
+          `${JSON.stringify({ ...SAMPLE.ROUND_1, name: jp }, null, 2)}\n`
+        );
+        writeFileSync(
+          join(root, "proposals", jp, "round-1.progress.md"),
+          SAMPLE.RECORD_1.replace("tail-widths", jp)
+        );
         // one Paper per track: the stopped and the running track run at the same time on this one Project folder, and two
         // processes writing the same argument.json is not supported (contracts 第四款) -- a shared name made them conflict
         mkdirSync(join(root, "papers", pp), { recursive: true });
@@ -864,7 +907,15 @@ export async function runCliE2E(o) {
           JSON.stringify({
             version: 1,
             paper: { id: pp, title: "An e2e paper" },
-            arguments: [pcard("n-law"), pcard("e-main")],
+            arguments: [
+              pcard("n-law"),
+              pcard("e-main", {
+                grounds: [
+                  { text: "a ground", source: "n-law" },
+                  { text: "the held Conjecture", source: `${jp}/round-1:C1` },
+                ],
+              }),
+            ],
             figures: [],
             edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
           })
@@ -896,12 +947,26 @@ export async function runCliE2E(o) {
           tag("argument --paper shape gives the graph's cards or says it is unavailable"),
           JSON.stringify(sh.json).slice(0, 120)
         );
-        // judgements reads every proposal's rounds in the Project, including a broken round file the other track's proposal
-        // block may be holding right now: both an answer and an honest error are right, and no fixture of the other track
-        // is touched here
-        await c(["argument", "judgements", "--paper", pp], "argument --paper judgements", {
-          code: [0, 1],
-        });
+        // judgements: this track's own handed-over round is in the answer, held, and the Paper's graph cites it already
+        const jd = await c(
+          ["argument", "judgements", "--paper", pp],
+          "argument --paper judgements",
+          {
+            code: 0,
+          }
+        );
+        const own = jd.json?.judgements?.find((x) => x.ref === `${jp}/round-1:C1`);
+        check(
+          jd.json?.ok === true &&
+            own?.status === "held" &&
+            own?.inGraph === true &&
+            typeof own?.claim === "string" &&
+            own.claim.length > 0,
+          tag(
+            "argument --paper judgements: the track's own Conjecture, held, already in the graph"
+          ),
+          JSON.stringify(jd.json?.judgements ?? jd.json).slice(0, 200)
+        );
         const up = await c(
           [
             "argument",
@@ -1779,13 +1844,25 @@ export async function runCliE2E(o) {
     );
     for (const lines of finished) flush(lines);
 
-    // every catalog command ran on both paths
-    for (const path of CATALOG_PATHS) {
-      for (const mode of ["stopped", "running"])
-        check(
-          covered.has(`${mode}|${path}`),
-          `coverage: \`${path}\` ran with the workbench ${mode === "running" ? "running" : "not running"}`
-        );
+    // every catalog command ran on both paths; one that takes a Work or a Paper (`--work-id` / `--paper`) ran for each of the two
+    for (const op of OPERATION_CATALOG) {
+      const path = operationCliPath(op).join(" ");
+      const params = new Set(operationOptions(op).map((option) => option.param));
+      // a Paper-only command (`shape`, `judgements`) has no Work to run on
+      const targets = params.has("paper")
+        ? params.has("workId")
+          ? ["work", "paper"]
+          : ["paper"]
+        : [];
+      for (const mode of ["stopped", "running"]) {
+        const how = `with the workbench ${mode === "running" ? "running" : "not running"}`;
+        check(covered.has(`${mode}|${path}`), `coverage: \`${path}\` ran ${how}`);
+        for (const target of targets)
+          check(
+            covered.has(`${mode}|${path}|${target}`),
+            `coverage: \`${path}\` ran on a ${target === "paper" ? "Paper (--paper)" : "Work (--work-id)"} ${how}`
+          );
+      }
     }
 
     // ---- evidence ----

@@ -4381,6 +4381,7 @@
       "versionsAtLeast_one": "at least {{count}} Version",
       "versionsAtLeast_other": "at least {{count}} Versions",
       "versionsUnknown": "Versions not known",
+      "collisionNotRun": "papers/ holds too many folders: whether another folder differs from this one only by case was not checked",
       "texts": {
         "clearScope": "All {{cards}}, {{figures}} and {{edges}} of this graph will be deleted. paper.md, the Versions and final/ stay. This cannot be undone.",
         "emptyTitle": "This Paper has no argument graph yet",

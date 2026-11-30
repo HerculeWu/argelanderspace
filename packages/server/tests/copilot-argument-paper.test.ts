@@ -4,7 +4,7 @@
  * Project; replace of a graph that exists and clear are the user's card (approved, declined, no way to ask) and
  * nothing the model sends can approve it; bad calls are `unsupported` and run nothing; `paper.md`, `vN/` and `final/` stay.
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ARGUMENT_TOOL_ACTIONS } from "@argelanderspace/contracts";
 import { validateToolArguments } from "@earendil-works/pi-ai";
@@ -131,6 +131,37 @@ describe("the tool's surface", () => {
   });
 });
 
+describe("what the tool says when the target or the action does not fit", () => {
+  test("a read without a target says it needs workId or paper; a rule's own words come through", async () => {
+    const t = tool();
+    const none = (await call(t, { action: "read" })).payload;
+    expect(none.detail).toContain("workId");
+    expect(none.detail).toContain("paper");
+    expect(none.detail).not.toContain("parameter  is");
+    expect(none.detail).toMatch(/nothing was read/);
+    // check reads either; read_reading is the Work's alone and still says workId
+    expect((await call(t, { action: "check" })).payload.detail).toContain("workId or paper");
+    expect((await call(t, { action: "read_reading" })).payload.detail).toBe(
+      "read_reading needs workId; nothing was read"
+    );
+    const md = (await call(t, { action: "read", workId: "w", mdOffset: 5 })).payload;
+    expect(md.detail).toContain("mdOffset reads a Paper's paper.md: it needs paper");
+  });
+
+  test("an action a Paper's graph does not have says so, not 'unknown action'", async () => {
+    const t = tool();
+    for (const action of ["guide", "select", "open", "exit", "read_reading", "undo_delete"]) {
+      const answer = (await call(t, { action, paper: "tail-width", id: "x" })).payload;
+      expect(answer, action).toMatchObject({ ok: false, status: "unsupported" });
+      expect(String(answer.detail), action).toMatch(/does not take paper/);
+      expect(String(answer.detail), action).not.toMatch(/unknown action/);
+    }
+    expect((await call(t, { action: "nope", paper: "tail-width" })).payload.detail).toMatch(
+      /unknown action/
+    );
+  });
+});
+
 describe("reads", () => {
   test("papers, read, check give the same answers the page and the CLI do", async () => {
     const t = tool();
@@ -145,6 +176,24 @@ describe("reads", () => {
     expect(await call(t, { action: "read", paper: "no-such" })).toMatchObject({
       status: "not_found",
     });
+  });
+});
+
+describe("the list of Papers", () => {
+  test("130 Papers: the first page says more, and the next page, asked through the tool, holds the rest", async () => {
+    const t = tool();
+    const make = (n: number) => `bulk-${String(n).padStart(3, "0")}`;
+    for (let i = 0; i < 130; i++) mkdirSync(join(root, "papers", make(i)), { recursive: true });
+    const first = (await call(t, { action: "papers" })).payload;
+    expect(first.more).toBe((first.total as number) - 100);
+    const second = await call(t, { action: "papers", offset: 100 });
+    expect(second).toMatchObject({ status: "ok", payload: { ok: true, offset: 100 } });
+    const seen = new Set([
+      ...(first.papers as { name: string }[]).map((p) => p.name),
+      ...(second.payload.papers as { name: string }[]).map((p) => p.name),
+    ]);
+    expect(seen.size).toBe(first.total);
+    expect(second.payload.more).toBe(0);
   });
 });
 

@@ -243,8 +243,14 @@ export function paperReplaceOperation(
             detail: `argument.json could not be read, or no longer fits what it must, when the card was approved (${now.detail}); nothing was written. Tell the user`,
           },
         };
-      if (!now.ok || now.objectDigest !== state.objectDigest)
-        return { ok: false, answer: GRAPH_CHANGED_ANSWER };
+      if (!now.ok) return { ok: false, answer: GRAPH_CHANGED_ANSWER };
+      if (now.objectDigest !== state.objectDigest)
+        // the digest binds the graph and the Version folders: when the graph is the same, it was the folders that moved
+        return {
+          ok: false,
+          answer:
+            now.fingerprint === state.fingerprint ? VERSIONS_CHANGED_ANSWER : GRAPH_CHANGED_ANSWER,
+        };
       return { ok: true, state };
     },
     apply: async (state, gate) => {
@@ -288,6 +294,14 @@ export function paperReplaceOperation(
     },
   };
 }
+
+/** The card was approved but the Paper's Version folders are not what the card said (the graph itself is the same). */
+const VERSIONS_CHANGED_ANSWER = {
+  ok: false as const,
+  status: "expired" as const,
+  detail:
+    "the Paper's Version folders changed after the card was shown (argument.json did not); nothing was written. Read the Paper again and ask only if it is still wanted",
+};
 
 /**
  * `argument.replace` / `argument.clear` with `paper` for the CLI and the workbench's operation route: the card goes in the external

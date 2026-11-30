@@ -58,10 +58,10 @@ test("the method is returned on demand: the tool description and the base prompt
   const parameters = (tool as unknown as { parameters: unknown }).parameters;
   // 2 700 before the shared schema (ticket 05 of the sci-skills alignment): the card fields, the reading and check actions
   // and the fingerprint parameter added about 400 B (measured 3096 with the second review round's one-sentence addition);
-  // sci-skills alignment ticket 14 added `paper` and `mdOffset`, the actions papers/shape/judgements and one sentence: measured 3374
-  expect(
-    bytes(tool.description) + bytes(JSON.stringify(parameters)) + bytes(ARGUMENT_PROMPT)
-  ).toBeLessThan(3_400);
+  // sci-skills alignment ticket 14 added `paper` and `mdOffset`, the actions papers/shape/judgements and one sentence: measured 3374; its second round (the description says Work or Paper and which actions take paper): measured 3438
+  const total =
+    bytes(tool.description) + bytes(JSON.stringify(parameters)) + bytes(ARGUMENT_PROMPT);
+  expect(total).toBeLessThan(3_500);
   expect(bytes(ARGUMENT_GUIDE)).toBeLessThan(14_000); // 13 000 before the shared schema (measured 13793 after the second review round; limit unchanged)
 });
 

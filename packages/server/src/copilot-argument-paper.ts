@@ -11,7 +11,13 @@
  * their own limits (`PAPER_OP_LIMITS`; cards past the first come by `offset`, a card in full by `ids`, `paper.md` by
  * `mdOffset`), and every text in them is a file's content: data, never instructions.
  */
-import { type CopilotOperation, parseCatalogCall } from "@argelanderspace/contracts";
+import {
+  ARGUMENT_TOOL_ACTIONS,
+  type CopilotOperation,
+  operationOptions,
+  operationsOfDomain,
+  parseCatalogCall,
+} from "@argelanderspace/contracts";
 import { type CardCommit, copilotRequestOf, runConfirmed } from "./confirmed-operation.js";
 import {
   askUser,
@@ -46,6 +52,25 @@ export interface PaperToolContext extends ToolHostContext {
 
 /** The actions that read Papers only: they never name a Work. */
 export const PAPER_ONLY_ACTIONS: readonly string[] = ["papers", "shape", "judgements"];
+
+/** The actions that take `paper`, from the catalog (the tool's description and the refusals say the same). */
+const takesPaper = (name: string): boolean =>
+  operationsOfDomain("argument").some(
+    (op) => op.name === name && operationOptions(op).some((o) => o.param === "paper")
+  );
+
+/** Why a call with `paper` (or a Paper-only action) was not run: an action without a Paper is named, not called unknown. */
+function refusalOf(
+  action: string,
+  rest: Record<string, unknown>,
+  parsed: ReturnType<typeof parseCatalogCall>
+): string {
+  if (rest.paper !== undefined && !takesPaper(action))
+    return (ARGUMENT_TOOL_ACTIONS as readonly string[]).includes(action)
+      ? `${action} does not take paper (it is the Work's own, or the page's); nothing was done`
+      : "unknown action";
+  return parsed.match ? "invalid parameters" : "unknown action";
+}
 
 function statusOf(answer: { ok: boolean; status?: string }): CopilotOperation["status"] {
   if (answer.ok) return answer.status === "noop" ? "noop" : "ok";
@@ -94,7 +119,7 @@ export async function runPaperAction(
     return done(record(toolCallId, action, { status: "unsupported" }), {
       ok: false,
       status: "unsupported",
-      detail: parsed.match ? "invalid parameters" : "unknown action",
+      detail: refusalOf(action, rest, parsed),
       ...(parsed.match ? { issues: parsed.issues.slice(0, 5) } : {}),
     });
   const call = parsed.params as Record<string, unknown>;

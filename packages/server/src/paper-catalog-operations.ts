@@ -50,21 +50,21 @@ const failureOf = (read: Extract<PaperReadResult, { ok: false }>) => ({
 const clip = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-/** `argument.papers`: the Papers, at most `PAPER_OP_LIMITS.papers` per answer (`from` goes on). */
-export function paperOpList(deps: PaperOpDeps, params: { from?: number | undefined } = {}) {
+/** `argument.papers`: the Papers, at most `PAPER_OP_LIMITS.papers` per answer (`offset` goes on). */
+export function paperOpList(deps: PaperOpDeps, params: { offset?: number | undefined } = {}) {
   const list = listPapers(deps.projectRoot);
-  const from = params.from ?? 0;
-  const shown = list.papers.slice(from, from + PAPER_OP_LIMITS.papers);
+  const offset = params.offset ?? 0;
+  const shown = list.papers.slice(offset, offset + PAPER_OP_LIMITS.papers);
   return {
     ok: true as const,
     status: "ok" as const,
     folder: list.folder,
     ...(list.folderProblem ? { folderProblem: list.folderProblem } : {}),
     papers: shown,
-    from,
+    offset,
     total: list.total,
     ...(list.totalIsLowerBound ? { totalIsLowerBound: true } : {}),
-    more: Math.max(0, list.papers.length - from - shown.length),
+    more: Math.max(0, list.papers.length - offset - shown.length),
     unread: list.unread,
     note: `argument is "present", "absent" or the category of why argument.json cannot be taken (never "absent" for anything but a missing file); versions is a count only while versionsUnreadable is absent (then it is not known) and truncated is absent (then it is at least); a Paper past the first ${PAPER_OP_LIMITS.papers} listed is read by its name. ${PAPER_UNTRUSTED}`,
   };
@@ -94,6 +94,8 @@ export function paperOpRead(
       ? { versionsUnreadable: read.versionsUnreadable }
       : {}),
     final: read.final.state,
+    // papers/ holds more folders than the name check lists: a lookalike differing by case was not looked for
+    ...(read.collisionCheck !== undefined ? { collisionCheck: read.collisionCheck } : {}),
   };
   const mdFrom = params.mdOffset;
   const paperMd =

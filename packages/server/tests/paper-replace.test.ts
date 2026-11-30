@@ -266,7 +266,11 @@ describe("a Paper that has a graph", () => {
     const request = await cardShown();
     mkdirSync(join(dirOf("tail-width"), "v2"));
     await queue.decide(request.id, "approve");
-    expect(await waiting).toMatchObject({ ok: false, status: "expired" });
+    const answer = await waiting;
+    expect(answer).toMatchObject({ ok: false, status: "expired" });
+    // the graph did not change: the answer says what did
+    expect(answer.detail).toMatch(/Version folders changed/);
+    expect(answer.detail).not.toMatch(/argument file changed/);
     expect(existsSync(argFile("tail-width"))).toBe(true);
   });
 

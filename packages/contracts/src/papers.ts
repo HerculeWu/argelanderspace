@@ -103,6 +103,8 @@ export const PaperReadResultSchema = z.discriminatedUnion("ok", [
       truncated: z.boolean().optional(),
       /** The folder could not be listed (the system's code): the Versions are NOT KNOWN, `versions` is empty. */
       versionsUnreadable: z.string().optional(),
+      /** `papers/` holds more entries than the name check lists: whether another folder differs from this name only by case was NOT checked. */
+      collisionCheck: z.literal("not_run").optional(),
     })
     .strict(),
   z

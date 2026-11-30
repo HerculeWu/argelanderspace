@@ -106,7 +106,7 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
         {
           ok: false,
           status: "error",
-          detail: `the file could not be written (${typeof code === "string" ? code : "UNKNOWN"}); the Paper's argument.json is as it was, and no temporary file is left`,
+          detail: `the file could not be written (${typeof code === "string" ? code : "UNKNOWN"}); the Paper's argument.json is as it was; a temporary file this write made is removed when it can be, and a stale one is swept by a later successful write`,
         },
         500
       );
