@@ -812,10 +812,14 @@ test("every card is the golden card by value, with exactly the keys of its card 
     const card = confirmationCard(kindOf(action), golden.confirmationId, golden.runId, request);
     expect(card, action).toEqual(golden.cards[action]);
     // exactly the schema's keys, except the optional ones, which the golden cards (not a sub-session's) do not carry
+    // (the three proposal-record cards also have `existingFindings`, optional: carried only when the record already had findings)
+    const optionalHere = action.startsWith("proposal_")
+      ? [...OPTIONAL_CARD_KEYS, "existingFindings"]
+      : OPTIONAL_CARD_KEYS;
     expect(Object.keys(card).sort(), action).toEqual(
-      schemaKeys(action).filter((key) => !OPTIONAL_CARD_KEYS.includes(key))
+      schemaKeys(action).filter((key) => !optionalHere.includes(key))
     );
-    for (const key of OPTIONAL_CARD_KEYS)
+    for (const key of optionalHere)
       expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
         true
       );
