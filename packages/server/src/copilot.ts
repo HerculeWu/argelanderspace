@@ -170,6 +170,7 @@ import {
   sourceCoverage,
   transcriptionLoaded,
 } from "./copilot-transcription.js";
+import { replyCeiling, windowBytes } from "./copilot-window.js";
 import type { ViewActionOutcome } from "./copilot-workspace-tool.js";
 import { WRITER_PROMPT } from "./copilot-writer-tool.js";
 import { jobView, type LibraryOpDeps } from "./library-actions.js";
@@ -376,7 +377,7 @@ function readingKeysOf(context: PageContext, coverage?: ContextCoverage): string
       : []),
   ];
 }
-const RESUMABLE = ["stopped", "failed", "interrupted"] as const;
+const RESUMABLE = ["stopped", "failed", "interrupted", "truncated"] as const;
 /** A run that is alive: working, or held at a human confirmation. Both accept steering and Stop. */
 const isLive = (status: string | undefined) =>
   status === "running" || status === "waiting-for-user";
@@ -1735,8 +1736,15 @@ export class CopilotHost {
           !entries.some((other) => other.toolCallId === entry.toolCallId)
       )
       .map((entry) => `- ${askedLine(this.kinds, entry)}`);
+    const run = loaded.record.run;
+    const head =
+      run?.status === "truncated"
+        ? run.thinkingOnly
+          ? "Resume request. Your previous reply hit the output token limit while you were still reasoning, before you wrote any answer or call. Continue the task now: think much less, then write the answer or make the call, and do the work in smaller steps."
+          : "Resume request. Your previous reply hit the output token limit and was cut off in the middle (what you wrote is in the conversation). Continue exactly where it stopped; do not start over or repeat what is written. If a tool call was cut off it was not executed: make it again, with a smaller argument if you can (write a long file in several steps). Nothing was retried automatically."
+        : `Resume request. The previous run ended as ${run?.status}. Nothing was retried automatically.`;
     return [
-      `Resume request. The previous run ended as ${loaded.record.run?.status}. Nothing was retried automatically.`,
+      head,
       `Deletes and replacements that were requested but never ran (declined, withdrawn or expired confirmations; nothing was deleted or replaced):\n${askedToDelete.join("\n") || "none"}\nA delete or replacement needs a new request and the user's new confirmation.`,
       `Jobs you submitted before the run ended keep running or finished by themselves; the Job table (library read_jobs) shows their state. Do not submit a job again before reading it.`,
       `Writes with a recorded result:\n${known.join("\n") || "none"}`,
@@ -2171,11 +2179,21 @@ export class CopilotHost {
   }
   /** Bytes the window can hold once the model's output and its framing are reserved (the budget `fits` applies). */
   private windowBytes(model: { maxTokens: number; contextWindow: number }): number {
-    return Math.max(0, model.contextWindow - this.outputLimit(model) - 2048) * 2;
+    return windowBytes(model);
   }
-  /** The most tokens one reply may be (the model's, and at most 4096 or a quarter of its window). */
-  private outputLimit(model: { maxTokens: number; contextWindow: number }): number {
-    return Math.min(model.maxTokens, 4096, Math.max(256, Math.floor(model.contextWindow / 4)));
+  /**
+   * The maximum output one request asks for: what is really left of the window after the messages it carries (and the
+   * instruction and tool schemas when they are not among them), see `replyCeiling`. Always at least the budget's reserve (`outputReserve`), which the window budget keeps free for a reply: it sizes what may enter the conversation, this is what a request may write.
+   */
+  private requestMaxTokens(
+    model: { maxTokens: number; contextWindow: number },
+    messages: Parameters<typeof measureForWindow>[0]
+  ): number {
+    const carried = (messages as { role?: string }[]).some((message) => message.role === "system");
+    const size =
+      measureForWindow(messages).size +
+      (carried ? 0 : this.systemFootprint() + this.fileToolsFootprint());
+    return replyCeiling(model, size);
   }
   /**
    * Whether a new conversation on this model has room to work: its window, after the output reservation, holds the
@@ -2957,7 +2975,6 @@ export class CopilotHost {
             auth: currentAuth,
             model,
             thinking,
-            maxTokens,
             windowLimit,
           } = await this.requestModel(
             loaded,
@@ -2998,7 +3015,7 @@ export class CopilotHost {
             model,
             transcript: next,
             options,
-            maxTokens,
+            maxTokens: this.requestMaxTokens(model, next.messages),
             thinking,
             retryAfter: (ms) => {
               retryAt = Date.now() + ms;
@@ -3105,13 +3122,16 @@ export class CopilotHost {
           : "";
       const providerFailed =
         !!last && "stopReason" in last && ["error", "aborted"].includes(last.stopReason);
+      const cut = !!last && "stopReason" in last && last.stopReason === "length";
       const status: SubsessionEnd = this.closed
         ? "interrupted"
         : state.stopRequested
           ? "stopped"
           : failure || providerFailed
             ? "failed"
-            : "completed";
+            : cut
+              ? "truncated"
+              : "completed";
       const code: CopilotRunErrorCode | undefined =
         status === "failed"
           ? (failure ??
@@ -3126,9 +3146,11 @@ export class CopilotHost {
             ? `The user stopped the sub-session before it finished.${partial}`
             : status === "interrupted"
               ? `The service ended while the sub-session ran, so it did not finish.${partial}`
-              : code === "capacity"
-                ? `The sub-session ended without finishing: its own context window was full (capacity), and nothing was compacted for it. Give it a smaller brief, or split the work.${partial}`
-                : `The sub-session ended without finishing: a model request failed (${code}).${partial}`;
+              : status === "truncated"
+                ? `The sub-session's last reply hit the model's output token limit and was cut off, so this is NOT a complete result${last && replyHeldOnlyReasoning(last) ? " (the limit was reached while it was still reasoning: it wrote no answer)" : ""}. Do not use it as the finished report: give the sub-session a smaller brief (one part of the work at a time, written to a file in small steps), or continue the work yourself.${partial}`
+                : code === "capacity"
+                  ? `The sub-session ended without finishing: its own context window was full (capacity), and nothing was compacted for it. Give it a smaller brief, or split the work.${partial}`
+                  : `The sub-session ended without finishing: a model request failed (${code}).${partial}`;
       const writes = status === "completed" ? undefined : this.subsessionWrites(loaded, sub);
       const vocabularyNote = glossaryMissing
         ? `\n\n(The sub-session did not get the research method's vocabulary: ${glossaryMissing}.)`
@@ -3211,7 +3233,6 @@ export class CopilotHost {
       auth,
       model,
       thinking: current.thinking ?? clampThinkingLevel(model, "medium"),
-      maxTokens: this.outputLimit(model),
       windowLimit: this.windowBytes(model),
     };
   }
@@ -3444,7 +3465,6 @@ export class CopilotHost {
           auth,
           model: frozenModel,
           thinking: actualThinking,
-          maxTokens,
           windowLimit,
         } = await this.requestModel(
           loaded,
@@ -3556,7 +3576,7 @@ export class CopilotHost {
           model: frozenModel,
           transcript: nextTranscript,
           options,
-          maxTokens,
+          maxTokens: this.requestMaxTokens(frozenModel, nextTranscript.messages),
           thinking: actualThinking,
           retryAfter: (ms) => {
             retryAt = Date.now() + ms;
@@ -3678,10 +3698,14 @@ export class CopilotHost {
       }
     });
     const settle = (
-      status: "completed" | "failed" | "stopped" | "interrupted",
-      error: CopilotRunErrorCode | null
+      status: "completed" | "failed" | "stopped" | "interrupted" | "truncated",
+      error: CopilotRunErrorCode | null,
+      thinkingOnly = false
     ) => {
-      loaded.record = { ...loaded.record, run: { id: runId, status, error } };
+      loaded.record = {
+        ...loaded.record,
+        run: { id: runId, status, error, ...(thinkingOnly ? { thinkingOnly: true } : {}) },
+      };
       this.save(loaded.record);
       logFinished(status, error);
     };
@@ -3712,7 +3736,14 @@ export class CopilotHost {
         else if (state.stopRequested) settle("stopped", null);
         else {
           if (failureCode === "provider_capacity") this.withdrawRejectedDelivery(loaded, runId);
-          settle(failed ? "failed" : "completed", failureCode);
+          // A last reply that ended at the output limit is not a finished run, whatever it holds (a truncated tool
+          // call was already answered "not executed" by the loop; the model's next turn, if any, is the last reply).
+          const cut = !failed && !!last && "stopReason" in last && last.stopReason === "length";
+          settle(
+            failed ? "failed" : cut ? "truncated" : "completed",
+            failureCode,
+            cut && !!last && replyHeldOnlyReasoning(last)
+          );
         }
       } catch (error) {
         const code: CopilotRunErrorCode =
@@ -3851,6 +3882,7 @@ const COPILOT_RUN_ENDS = allOf<CopilotRunEnd>()([
   "failed",
   "stopped",
   "interrupted",
+  "truncated",
   "refused",
 ]);
 /**
@@ -3897,7 +3929,19 @@ const COPILOT_SUBSESSION_ENDS = allOf<SubsessionEnd>()([
   "stopped",
   "failed",
   "interrupted",
+  "truncated",
 ]);
+/** A reply with reasoning but no answer text and no tool call: the limit was reached while the model was thinking. */
+function replyHeldOnlyReasoning(message: { content?: unknown }): boolean {
+  const parts = Array.isArray(message.content)
+    ? (message.content as { type?: string; text?: string }[])
+    : [];
+  return (
+    parts.some((part) => part.type === "thinking") &&
+    !parts.some((part) => part.type === "toolCall") &&
+    !parts.some((part) => part.type === "text" && !!part.text?.trim())
+  );
+}
 /** The exit code a file or command tool's operation row carries; nothing else of it is read. */
 function fileToolExitCode(result: unknown): number | undefined {
   const code = (result as { details?: { fileTool?: { exitCode?: unknown } } } | null | undefined)

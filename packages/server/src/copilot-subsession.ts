@@ -265,24 +265,32 @@ export function createSubsessionTool(context: SubsessionToolContext) {
                 ? "ok"
                 : outcome.status === "failed"
                   ? "error"
-                  : "interrupted",
+                  : outcome.status === "truncated"
+                    ? "truncated"
+                    : "interrupted",
             subsession: outcome.id,
             report: fitted.text,
             ...(fitted.cut ? { reportCut: true } : {}),
             ...(outcome.code ? { code: outcome.code } : {}),
+            ...(outcome.status === "truncated" ? { truncated: true } : {}),
             ...(outcome.status === "stopped"
               ? { detail: "the user stopped it; the report is what it had written, if anything" }
-              : outcome.status === "interrupted"
+              : outcome.status === "truncated"
                 ? {
                     detail:
-                      "the service ended while it ran; the report is what it had written, if anything",
+                      "its last reply hit the model's output token limit and was cut off: the report is what it had written and is NOT a complete result; do not treat it as finished, writes lists what it changed",
                   }
-                : outcome.status === "failed"
+                : outcome.status === "interrupted"
                   ? {
                       detail:
-                        "it ended with an error and did not finish its brief; the report is what it had written, if anything: it does not say how far the work got, writes lists what it changed",
+                        "the service ended while it ran; the report is what it had written, if anything",
                     }
-                  : {}),
+                  : outcome.status === "failed"
+                    ? {
+                        detail:
+                          "it ended with an error and did not finish its brief; the report is what it had written, if anything: it does not say how far the work got, writes lists what it changed",
+                      }
+                    : {}),
             ...(outcome.status !== "completed" && outcome.writes
               ? {
                   writes: writesText(

@@ -276,6 +276,9 @@ export const CopilotRunSchema = z
     id: CopilotIdSchema,
     // `stopping` is Stop accepted but the SDK not settled; `stopped` is the user's own Stop;
     // `interrupted` is a service exit/restart. Neither is an error.
+    // `truncated` is a run whose last reply hit the model's output limit (`stopReason: "length"`): it did not finish
+    // and is not an error; the user continues it with the resume request. A record written before this value existed
+    // never carries it and parses as before.
     // `waiting-for-user` is a run held at a human confirmation; Stop and steering still work there.
     status: z.enum([
       "running",
@@ -285,8 +288,11 @@ export const CopilotRunSchema = z
       "failed",
       "stopped",
       "interrupted",
+      "truncated",
     ]),
     error: z.string().nullable(),
+    /** With `truncated`: the cut reply held only reasoning, no answer text and no tool call (the limit was reached while thinking). */
+    thinkingOnly: z.boolean().optional(),
     /** With `error: "capacity"`: the run ended because the automatic compaction of its context did not finish. */
     compactionFailed: z.boolean().optional(),
   })
