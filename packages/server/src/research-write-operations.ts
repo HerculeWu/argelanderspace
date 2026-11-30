@@ -133,7 +133,8 @@ export function writeOperation(
         kind: "card",
         label: `${input.name} round ${input.round} ${first.prepared.target}`,
         describe: async () => {
-          // what the card shows is read again here, at the same date the first read took
+          // what the card shows is read again here, at the same date the first read took (the lines that are written carry the
+          // day of the approval, which is taken in `recheck`; the card says so)
           const again = await prepareWrite(deps, input, {
             expectedFingerprint,
             date: first.prepared.date,
@@ -145,10 +146,10 @@ export function writeOperation(
       };
     },
     recheck: async (state) => {
-      // after the click: the record is what the card named, and the lines are the ones it showed
+      // after the click: the record is what the card named, and the lines are the ones it showed, but for the date: the date
+      // is the day of THIS approval (the digest does not bind it), so a card approved after midnight writes the new day
       const again = await prepareWrite(deps, input, {
         expectedFingerprint: state.fingerprint,
-        date: state.date,
         signal,
       });
       if (!again.ok) return { ok: false, answer: again };

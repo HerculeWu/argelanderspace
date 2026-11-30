@@ -74,7 +74,11 @@ export interface UndecidedItem {
 /** What a write would do, as far as it was planned, checked and not written (the preview, the card's content, the commit's input). */
 export interface PreparedWrite {
   input: WriteInput;
-  /** The calendar date the lines carry, fixed when the lines were made (a midnight between the card and the click does not change them). */
+  /**
+   * The calendar date the lines carry. The date is the day of the user's approval (the click on the page, the click on the card),
+   * not the day the lines were first planned: the card or the preview shows today's date and the line written after a midnight
+   * carries the new day. {@link PreparedWrite.digest} does not bind it (it binds everything else).
+   */
   date: string;
   record: string;
   /** The card the lines are about (`C1`, `V2`). */
@@ -94,7 +98,10 @@ export interface PreparedWrite {
   result: string | null;
   /** The item (decision): its text. */
   item: string | null;
-  /** Binds the lines to the record they were made against and to what they are about. */
+  /**
+   * Binds the lines to the record they were made against and to what they are about: the target, the lines WITHOUT their date,
+   * the items the go dialog lists as undecided and the number of items a decision takes out with it. Not the date (see `date`).
+   */
   digest: string;
 }
 
@@ -140,6 +147,37 @@ const requestOf = (input: WriteInput, date: string): RecordWriteRequest =>
 
 const digestOf = (parts: unknown): string =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+
+/** A date no line carries: the digest is made from the lines planned under it, so the day of the write is not part of it. */
+const DATELESS = "0001-01-01";
+
+/**
+ * The digest of what a write would do, without its date: the lines planned under a fixed placeholder date, the card's items
+ * that still wait (the go dialog and the go card list them) and how many items a decision takes out with the chosen one.
+ */
+function digestFor(
+  input: WriteInput,
+  found: Found,
+  recordText: string,
+  fingerprint: string,
+  plan: RecordWritePlan
+): string {
+  const dateless = planRecordWrite(recordText, requestOf(input, DATELESS), found.proposal);
+  const parsed = parseProgressRecord(recordText);
+  const waiting =
+    found.proposal && parsed.ok && input.kind === "go"
+      ? undecidedFor(waitingItems(found.proposal, parsed.record), input.verification)
+      : [];
+  return digestOf({
+    name: input.name,
+    round: input.round,
+    fingerprint,
+    target: plan.target,
+    changes: dateless.ok ? dateless.changes : plan.changes,
+    undecided: waiting.map((u) => [u.field ?? null, u.text, u.maybeDecided ?? null]),
+    alsoDecided: plan.alsoDecided,
+  });
+}
 
 interface Found {
   record: string;
@@ -348,13 +386,7 @@ function finish(
     criterion: typeof card?.criterion === "string" ? card.criterion : null,
     result: conj?.result ?? null,
     item: request.kind === "decide" ? request.item : null,
-    digest: digestOf({
-      name: input.name,
-      round: input.round,
-      fingerprint: fingerprintNow,
-      target: plan.target,
-      changes: plan.changes,
-    }),
+    digest: digestFor(input, found, text, fingerprintNow, plan),
   };
   return { ok: true, prepared };
 }
@@ -413,13 +445,7 @@ export async function commitWrite(
       if (!plan.ok) return plan;
       again = plan;
       // the lines now are the lines that were shown
-      const digest = digestOf({
-        name: input.name,
-        round: input.round,
-        fingerprint: read.fingerprint,
-        target: plan.target,
-        changes: plan.changes,
-      });
+      const digest = digestFor(input, found, read.text, read.fingerprint, plan);
       if (digest !== prepared.digest)
         return {
           ok: false,

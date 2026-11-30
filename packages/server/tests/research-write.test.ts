@@ -628,7 +628,10 @@ describe("the card operations (the CLI): the real user decides, nothing is writt
     )) as Json;
     expect(d.ok).toBe(true);
     expect(decideCard.action).toBe("proposal_decide");
-    expect(decideCard.changes[0].before).toBeNull();
+    // the item has its own open line in the record (the agent's `<item> → open`): the decision replaces that line in place
+    expect(decideCard.changes[0].before).toBe(
+      "- whether to keep the shift after removal or drop it → open"
+    );
     let goCard: Json = null;
     const g = (await go(
       runtime("approved", (c) => (goCard = c)).runtime as never,
