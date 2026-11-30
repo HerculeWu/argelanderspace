@@ -85,8 +85,7 @@ ways to start one:
 
 A skill that cannot start stays in the menu, grey, with the reason: the **file and
 command permission** is *Off* (the skills read files and run scripts; the menu offers
-the way to the setting), the bundled copy was changed or cannot be read, or the skill
-is not ready yet (no skill is in that state in this release). If the conversation does not fit the model's window the start
+the way to the setting), the bundled copy was changed or cannot be read. If the conversation does not fit the model's window the start
 is refused as a whole; the skill text is never cut. Every confirmation card still comes
 to you as usual. A judgement, a decision and a go for a costly Verification stay yours.
 

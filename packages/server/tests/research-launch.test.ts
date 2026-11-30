@@ -19,6 +19,7 @@ import {
   RESEARCH_TABLE_COMMIT,
   readResearchGlossary,
   userOnlySkillReadRefusal,
+  withCurrentLocations,
 } from "../src/research-launch.js";
 import { copyOfSciSkills, editCopy, REPO_SCI_SKILLS } from "./sci-fixture.js";
 
@@ -454,4 +455,25 @@ test("an object label loses bidirectional controls, zero-width characters and li
   ]);
   if (!("launch" in built)) throw new Error("refused");
   expect(built.launch.objects?.[0]?.label).toBe("a b c d e f g h i");
+});
+
+test("a stored listing is given the current places of the skills the model may call, and no valid place for a skill only the user starts", () => {
+  const entry = (name: string) =>
+    `  <skill>\n    <name>${name}</name>\n    <description>d</description>\n    <location>/OLD/skills/${name}/SKILL.md</location>\n  </skill>`;
+  const stored = `prefix\n<research_skills>\n${["read-a-paper", "research-proposal", "write-paper", "not-in-table"].map(entry).join("\n")}\n</research_skills>`;
+  const out = withCurrentLocations(stored, "/NEW/sci-skills");
+  const places = (text: string) => Object.fromEntries([...text.matchAll(/<name>([^<]*)<\/name>[\s\S]*?<location>([^<]*)<\/location>/g)].map((m) => [m[1], m[2]]));
+  expect(places(out)).toEqual({
+    "read-a-paper": "/NEW/sci-skills/skills/read-a-paper/SKILL.md",
+    // only the user starts these: the stored (old, possibly still valid) place is emptied, never replaced by a current one
+    "research-proposal": "",
+    "write-paper": "",
+    // not in the table: left as stored
+    "not-in-table": "/OLD/skills/not-in-table/SKILL.md",
+  });
+  expect(out).not.toContain("/OLD/skills/research-proposal");
+});
+
+test("the adaptation's ADS line states similar/useful with the seed bibcodes A B (not a stray B)", () => {
+  expect(RESEARCH_ADAPTATION).toContain("ads.mjs similar/useful A B ... is the query");
 });

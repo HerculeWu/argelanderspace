@@ -132,7 +132,7 @@ export class AdsSearchClient implements AdsSearchSource {
   async search(request: AdsSearchRequest, signal?: AbortSignal): Promise<AdsSearchResult> {
     if (!this.token) return { ok: false, reason: "no_token" };
     const rows = Math.min(Math.max(1, Math.trunc(request.rows)), ADS_SEARCH_MAX_ROWS);
-    const url = withQuery(BASE, { q: request.query, fl: flOf(request.fields), rows });
+    const url = withQuery(BASE, { q: request.query, fl: flOf(request.fields), rows, sort: "score desc" });
     const signals = [AbortSignal.timeout(this.requestTimeoutMs)];
     if (signal) signals.push(signal);
     let res: Response;
