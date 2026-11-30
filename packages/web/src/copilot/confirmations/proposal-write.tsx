@@ -22,6 +22,7 @@ function Common({ card }: { card: Card }) {
         {t("copilot.confirmation.proposalMeta", { proposal: card.proposal, round: card.round, record: card.record })}
       </div>
       <RecordLines changes={card.changes} record={card.record} />
+      <p className="copilot-confirmation-scope" data-ui="copilot-confirmation-date-note">{t("copilot.confirmation.proposalDateNote")}</p>
       <ExistingFindings findings={card.existingFindings} text={t("copilot.confirmation.proposalExisting", { count: card.existingFindings?.length ?? 0 })} />
       {card.words !== null ? (
         <div className="copilot-confirmation-words" data-ui="copilot-confirmation-words">

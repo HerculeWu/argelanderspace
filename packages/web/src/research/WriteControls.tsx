@@ -99,7 +99,10 @@ export function WriteProblem({ failure }: { failure: ProposalWriteFailure | { ok
   return (
     <InlineMessage tone="warning" title={t(`research.write.problem.${failure.status}`, { defaultValue: failure.status })}>
       <span data-ui="research-write-problem" data-ui-key={failure.status}>
-        {failure.status === "check_failed" && "findings" in failure && failure.findings ? (
+        {"reason" in failure && failure.reason && failure.status !== "check_failed" ? (
+          // the refusal has a code: say it in the page's language (the server's English detail is the fallback)
+          t(`research.write.reason.${failure.reason}`, { defaultValue: failure.detail })
+        ) : failure.status === "check_failed" && "findings" in failure && failure.findings ? (
           <ul className="rs-problem-list mono">
             {failure.findings.map((line) => (
               <li key={line}>{line}</li>
@@ -108,7 +111,7 @@ export function WriteProblem({ failure }: { failure: ProposalWriteFailure | { ok
         ) : failure.status === "unreadable" && "kind" in failure && failure.kind ? (
           t(`research.problem.${failure.kind}`, { defaultValue: failure.detail })
         ) : failure.status === "read_only" && "latest" in failure && failure.latest !== undefined ? (
-          t("research.write.readOnlyNote", { n: failure.latest })
+          t("research.write.readOnlyProblem", { n: failure.latest })
         ) : failure.status === "no_record" || failure.status === "changed" || failure.status === "unreachable" ? null : (
           failure.detail
         )}
@@ -123,7 +126,7 @@ export function WriteBlocked({ ctx }: { ctx: WriteContext }) {
   if (ctx.whyNot === null) return null;
   return (
     <p className="rs-muted rs-write-blocked" data-ui="research-write-blocked" data-ui-key={ctx.whyNot}>
-      {ctx.whyNot === "read_only" ? t("research.write.readOnlyNote", { n: ctx.latest }) : t(`research.write.blocked.${ctx.whyNot}`)}
+      {ctx.whyNot === "read_only" ? t("research.write.readOnlyNote", { round: ctx.round, n: ctx.latest }) : t(`research.write.blocked.${ctx.whyNot}`)}
     </p>
   );
 }
@@ -149,6 +152,9 @@ function Preview({ preview, onWrite, onBack, writeLabel, busy, extra }: { previe
   return (
     <div className="rs-write-preview" data-ui="research-write-preview">
       <RecordLines changes={preview.changes} record={preview.record} />
+      <p className="rs-muted" data-ui="research-write-date-note">
+        {t("research.write.dateNote")}
+      </p>
       {preview.alsoDecided > 0 && (
         <p className="rs-muted" role="status" data-ui="research-write-also">
           {t("research.write.also", { count: preview.alsoDecided })}
@@ -322,9 +328,23 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
     if (readAgain.current) ctx.refresh();
   };
   const id = useId();
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const write: Write = { action: "go", name: ctx.name, round: ctx.round, verification, ...(words.trim() ? { words: words.trim() } : {}) };
   const preview = state.phase === "preview" ? state.preview : null;
-  const undecided = preview?.undecided ?? [];
+  // a preview that is being replaced stays on screen until the next answer (the dialog does not flicker while the user types);
+  // a refused one is not kept: the problem shows instead
+  const [lastPreview, setLastPreview] = useState<ProposalWritePreview | null>(null);
+  useEffect(() => {
+    if (preview) setLastPreview(preview);
+  }, [preview]);
+  const shown = preview ?? (state.phase === "busy" ? lastPreview : null);
+  const undecided = shown?.undecided ?? [];
   // the dialog opens on what the server says would be written and what still waits, and asks again when the words change
   const [previewedFor, setPreviewedFor] = useState<string | null>(null);
   useEffect(() => {
@@ -339,6 +359,17 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
   }, [words]);
   const inSync = preview !== null && previewedFor === words.trim();
   const written = state.phase === "done";
+  // only the write itself locks the dialog: a preview being refreshed must not (the dialog takes the focus when it is busy)
+  const [committing, setCommitting] = useState(false);
+  const writeGo = async () => {
+    if (!preview) return;
+    setCommitting(true);
+    try {
+      await commit(write, preview, ack);
+    } finally {
+      if (alive.current) setCommitting(false);
+    }
+  };
   return (
     <Dialog
       title={t("research.write.go.title", { id: verification })}
@@ -346,7 +377,7 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
       closeLabel={t("research.close")}
       onClose={close}
       width={560}
-      busy={state.phase === "busy"}
+      busy={committing}
       footer={
         written ? (
           <Button appearance="primary" data-ui="research-go-close" onClick={close}>
@@ -360,9 +391,9 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
             <Button
               appearance="primary"
               data-ui="research-go-commit"
-              busy={state.phase === "busy"}
+              busy={committing}
               disabled={!inSync || (undecided.length > 0 && !ack)}
-              onClick={() => preview && void commit(write, preview, ack)}
+              onClick={() => void writeGo()}
             >
               {t("research.write.go.commit")}
             </Button>
@@ -371,8 +402,8 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
       }
     >
       <div className="rs-go" data-ui="research-go-dialog">
-        {state.phase === "busy" && !preview && <p className="rs-muted">{t("research.loading")}</p>}
-        {preview && (
+        {state.phase === "busy" && !shown && <p className="rs-muted">{t("research.loading")}</p>}
+        {shown && (
           <>
             {undecided.length === 0 ? (
               <p data-ui="research-go-none">{t("research.write.go.none", { id: verification })}</p>
@@ -397,23 +428,30 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
                 </label>
               </div>
             )}
-            {preview.goLooksRefused && (
+            {shown.goLooksRefused && (
               <p className="rs-write-warn" role="alert" data-ui="research-go-refused">
                 {t("research.write.go.refused")}
               </p>
             )}
-            <label className="rs-write-label" htmlFor={`${id}-w`}>
-              {t("research.write.wordsOptional")}
-            </label>
-            <input
-              id={`${id}-w`}
-              className="rs-write-input"
-              value={words}
-              onChange={(event) => setWords(event.target.value)}
-              data-ui="research-go-words"
-            />
-            <RecordLines changes={preview.changes} record={preview.record} />
           </>
+        )}
+        {/* The words are NOT inside the preview's condition: a new preview (every few keystrokes) or a refused one must not unmount
+            the input, which would take the focus and the next keystroke away, nor leave the user without a field to correct. */}
+        <label className="rs-write-label" htmlFor={`${id}-w`}>
+          {t("research.write.wordsOptional")}
+        </label>
+        <input
+          id={`${id}-w`}
+          className="rs-write-input"
+          value={words}
+          onChange={(event) => setWords(event.target.value)}
+          data-ui="research-go-words"
+        />
+        {shown && <RecordLines changes={shown.changes} record={shown.record} />}
+        {shown && (
+          <p className="rs-muted" data-ui="research-write-date-note">
+            {t("research.write.dateNote")}
+          </p>
         )}
         {state.phase === "problem" && <WriteProblem failure={state.failure} />}
         {state.phase === "problem" && ["unreadable", "not_allowed", "unavailable", "unreachable"].includes(state.failure.status) && (

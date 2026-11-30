@@ -1838,7 +1838,8 @@
       "expiredProposal": "The progress record changed before your decision. Nothing was written.",
       "failedProposal": "Your decision could not be saved. Nothing was written; try again.",
       "unreadableProposal": "The check made when you confirmed could not read the progress record. This is not a change you made, and nothing was written. Try again.",
-      "proposalExisting": "The record already had {{count}} finding(s) of the check (listed below); this write adds none."
+      "proposalExisting": "The record already had {{count}} finding(s) of the check (listed below); this write adds none.",
+      "proposalDateNote": "The line is dated the day you confirm; the date shown above is today's."
     },
     "thinkingLevels": {
       "off": "Off",
@@ -4267,7 +4268,9 @@
       "wordsOptional": "Your words (optional)",
       "also_one": "This line also takes {{count}} other item with the same text out of the waiting list.",
       "also_other": "This line also takes {{count}} other items with the same text out of the waiting list.",
-      "readOnlyNote": "This round is read-only: round {{n}}'s proposal exists, and an earlier round's record is no longer changed.",
+      "readOnlyNote": "This is round {{round}}, and round {{n}}'s proposal exists: an earlier round's record is no longer changed, because the next round starts from it. Open round {{n}} to write.",
+      "readOnlyProblem": "This round is read-only: round {{n}}'s proposal exists, and an earlier round's record is no longer changed.",
+      "dateNote": "The date written is the day you click the write button.",
       "status": {
         "held": "held",
         "failed": "failed",
@@ -4318,6 +4321,17 @@
         "unavailable": "This build cannot write a record. Nothing was written.",
         "error": "The record could not be written. It is as it was.",
         "unreachable": "The workbench did not answer. Whether the record changed is not known: read it again."
+      },
+      "reason": {
+        "not_a_decision": "That is not a decision: it says nothing is decided (a question, “open”, “TBD”, “待定”…), so the item would go on waiting. Nothing was written. Write what you decided.",
+        "forbidden_character": "The text has a character that cannot be written to a record line (a control, bidirectional or zero-width character). Nothing was written and your text is kept: remove it and try again.",
+        "line_break": "A record line is one line, and the text has a line break. Nothing was written and your text is kept: write it in one line.",
+        "user_note_continuation": "The judgement already in the record has more text under it (a note under its User line). Replacing it would drop that text, so nothing was written; edit the record by hand.",
+        "open_tail": "The open line in the record ends with something that is not a pointer (a path, a line or a card). It cannot be kept after your decision and is not dropped silently, so nothing was written; edit the record by hand.",
+        "open_twice": "The record has this item's open line twice, so it is not clear which one the decision replaces. Nothing was written; edit the record by hand.",
+        "open_continuation": "That open line has more lines under it, which are not read. Nothing was written; edit the record by hand.",
+        "open_go": "That line is the go the agent asked for: give the go, not a decision. Nothing was written.",
+        "read_only_file": "The record file is read-only (it has no write permission). Nothing was written and its permissions were not changed; make it writable yourself if you want this write."
       },
       "existing": "The record already has {{count}} finding(s) of the check (listed below, the agent's to look at); this write adds none."
     },

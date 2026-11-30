@@ -21,6 +21,7 @@ import { DecideControls, GoButton, JudgeControls, WriteBlocked, type WriteContex
 import {
   conjecturesOf,
   GOAL_ID,
+  isOpenGo,
   pieces,
   refMarked,
   standingOf,
@@ -495,7 +496,16 @@ export function WaitingList({ items, state, onSelect, write }: { items: WaitingI
                         <span className="rs-waiting-maybe" data-ui="research-waiting-maybe">{t("research.waiting.maybeDecided", { line: item.maybeDecided })}{item.maybeDecidedContinued && <> {t("research.waiting.continued")}</>}</span>
                       )}
                     </button>
-                    {write && item.type === "decision" && item.field !== undefined && <DecideControls ctx={write} verification={item.verification} field={item.field} text={item.text} />}
+                    {write && item.type === "decision" && item.field !== undefined && (
+                      isOpenGo(item.text) ? (
+                        // the agent's `go → open` is the request for the go: the go is given, not "decided" as an item
+                        <div className="rs-decide-bar" data-ui="research-open-go">
+                          <GoButton ctx={write} verification={item.verification} />
+                        </div>
+                      ) : (
+                        <DecideControls ctx={write} verification={item.verification} field={item.field} text={item.text} />
+                      )
+                    )}
                     {write && item.type === "go" && (
                       <div className="rs-decide-bar">
                         <GoButton ctx={write} verification={item.verification} />
