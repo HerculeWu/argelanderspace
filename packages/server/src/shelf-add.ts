@@ -50,6 +50,7 @@ import { join } from "node:path";
 import {
   isShelfRelativePath,
   SHELF_EXCLUDED_WORK_FIELDS,
+  type SharedArgumentFile,
   type ShelfAddPreviewRequest,
   ShelfAddPreviewRequestSchema,
   type ShelfAddPreviewResponse,
@@ -411,7 +412,34 @@ const newTrace = (): ReadTrace => ({ reading: false, archived: [] });
 type CarriedGraph =
   | { kind: "none" }
   | { kind: "legacy" }
-  | { kind: "shared"; input: NonNullable<ShelfPutInput["argument"]>; leftOut: number };
+  | {
+      kind: "shared";
+      input: NonNullable<ShelfPutInput["argument"]>;
+      leftOut: number;
+      /** The names left out, and those of them the graph cites. */
+      leftOutNames: string[];
+      leftOutCited: string[];
+    };
+
+/** Which of `names` (files of `figures/`) the graph cites: a `figures` entry's file, or a Grounds source naming that figure or file. */
+function citedAmong(names: string[], file: SharedArgumentFile): string[] {
+  if (names.length === 0) return [];
+  const byId = new Map(file.figures.map((f) => [f.id, f.file]));
+  const cited = new Set<string>();
+  for (const f of file.figures) if (typeof f.file === "string") cited.add(f.file);
+  const sources: string[] = [];
+  for (const card of file.arguments)
+    for (const g of card.grounds) if (typeof g.source === "string") sources.push(g.source);
+  for (const src of sources) {
+    const viaId = byId.get(src);
+    if (typeof viaId === "string") cited.add(viaId);
+    cited.add(src);
+  }
+  return names.filter(
+    (n) =>
+      cited.has(`figures/${n}`) || cited.has(n) || sources.some((s) => s.includes(`figures/${n}`))
+  );
+}
 
 function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
   const item: ShelfItem = { kind: "argument_graph" };
@@ -485,10 +513,12 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
   // Entries that are not plain files (a link, a folder, a FIFO) and names starting with a dot (`.DS_Store`) are not carried and
   // are counted, as the Work merge's copy does; a name the Shelf cannot carry stops the add and is named.
   let leftOut = 0;
+  const leftOutNames: string[] = [];
   for (const name of names) {
     const path = join(figuresDir, name);
     if (name.startsWith(".")) {
       leftOut += 1;
+      leftOutNames.push(name);
       continue;
     }
     if (!isShelfRelativePath(name) || name.includes("/"))
@@ -501,13 +531,20 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
     }
     if (!plain) {
       leftOut += 1;
+      leftOutNames.push(name);
       continue;
     }
     const bytes = read(path);
     if (bytes === null) throw new ItemProblem(named(`figures/${name}`), "unreadable");
     figures.push({ name, bytes });
   }
-  return { kind: "shared", input: { key, argument, reading, figures }, leftOut };
+  return {
+    kind: "shared",
+    input: { key, argument, reading, figures },
+    leftOut,
+    leftOutNames,
+    leftOutCited: citedAmong(leftOutNames, folder.argument.file),
+  };
 }
 
 interface Collected {
@@ -803,7 +840,13 @@ export function createShelfWriter(deps: ShelfWriteDeps): ShelfWriter {
           argumentGraph: graph.kind === "shared",
           ...(graph.kind === "legacy" ? { argumentGraphLegacyLeftOut: true } : {}),
           ...(graph.kind === "shared" && graph.leftOut > 0
-            ? { argumentFiguresLeftOut: graph.leftOut }
+            ? {
+                argumentFiguresLeftOut: graph.leftOut,
+                argumentFiguresLeftOutNames: graph.leftOutNames,
+                ...(graph.leftOutCited.length > 0
+                  ? { argumentFiguresLeftOutCited: graph.leftOutCited }
+                  : {}),
+              }
             : {}),
           note: note !== null,
         },

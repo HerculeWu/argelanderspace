@@ -7,7 +7,7 @@ import { Icon } from "../lib/icons";
 import type { LibraryRef } from "../library/types";
 import { ActionButton, Badge, Dialog, InlineMessage } from "../ui";
 import { AnnotationText, DocKindIcon, formatTime } from "./AddToShelf";
-import { counts, damageText, formatBytes, shelfFailureLines, type Translate } from "./format";
+import { counts, damageText, formatBytes, keptLocalLabels, shelfFailureLines, type Translate } from "./format";
 import { projectWorksMatching } from "./already-on-shelf";
 import "./shelf.css";
 
@@ -452,7 +452,7 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
   const learn = (p: ShelfTakeResult) =>
     setBase((b) => ({
       argumentGraph: p.argumentGraph !== "not_chosen" ? p.argumentGraph : (b?.argumentGraph ?? null),
-      keptFiles: p.argumentGraph !== "not_chosen" ? (p.argumentGraphDetail?.keptLocal ?? []) : (b?.keptFiles ?? []),
+      keptFiles: p.argumentGraph !== "not_chosen" ? keptLocalLabels(t, p.argumentGraphDetail) : (b?.keptFiles ?? []),
       note: p.note !== "not_chosen" ? p.note : (b?.note ?? null),
       skipped: p.docs.skipped,
       work: p.work,
@@ -703,7 +703,7 @@ function resultLines(res: ShelfTakeResult, t: Translate): { text: string; warn?:
     ...(res.argumentGraph === "no_cite_key" || res.argumentGraph === "kept_local_empty_legacy" ? { warn: true } : {}),
   });
   if (res.argumentGraph === "written" && (res.argumentGraphDetail?.keptLocal.length ?? 0) > 0)
-    lines.push({ text: t("shelf.result.graphKeptFiles", { files: res.argumentGraphDetail?.keptLocal.join(", ") ?? "" }), warn: true });
+    lines.push({ text: t("shelf.result.graphKeptFiles", { files: keptLocalLabels(t, res.argumentGraphDetail).join(", ") }), warn: true });
   if (res.note === "written") lines.push({ text: t("shelf.result.noteWritten") });
   if (res.note === "kept_local") lines.push({ text: t("shelf.result.noteKept") });
   if (res.note === "existing_work") lines.push({ text: t("shelf.result.noteExisting") });

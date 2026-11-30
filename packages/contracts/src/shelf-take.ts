@@ -239,7 +239,12 @@ export interface ShelfTakeResult {
    * (`reading.json`, `figures/<name>`); they are the project's own and are never replaced. The kept `reading.json` may name
    * cards the written graph does not have, which `library.mjs check` reports. Absent when the folder was made by the take.
    */
-  argumentGraphDetail?: { folderExisted: true; keptLocal: string[] };
+  argumentGraphDetail?: {
+    folderExisted: true;
+    keptLocal: string[];
+    /** Present only when some kept name is not a plain file in the project: what that local entry is (a link, a directory, something else). */
+    keptLocalKinds?: Record<string, "link" | "directory" | "other">;
+  };
   /**
    * `written` (into the new Work); `kept_local` (merged into a Work whose note is not empty: it is not written);
    * `existing_work` (merged into a Work: the project's note is left alone); `not_carried`; `not_chosen`.
@@ -294,7 +299,11 @@ export const ShelfTakeResultSchema = z.strictObject({
     "not_chosen",
   ]),
   argumentGraphDetail: z
-    .strictObject({ folderExisted: z.literal(true), keptLocal: z.array(z.string()) })
+    .strictObject({
+      folderExisted: z.literal(true),
+      keptLocal: z.array(z.string()),
+      keptLocalKinds: z.record(z.string(), z.enum(["link", "directory", "other"])).optional(),
+    })
     .optional(),
   note: z.enum(["written", "kept_local", "existing_work", "not_carried", "not_chosen"]),
 });

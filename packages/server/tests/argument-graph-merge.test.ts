@@ -4,7 +4,7 @@
  * disk, unshown, and nothing deletes it. Without a graph the response body keeps its old shape. Tmp data dir only.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ArgumentGraphMergeNote, SharedArgumentFile } from "@argelanderspace/contracts";
 import {
@@ -102,6 +102,37 @@ const importBridge = async () => {
 };
 const getGraph = (workId: string) =>
   app.request(`/api/works/${encodeURIComponent(workId)}/argument`);
+
+describe("POST /api/library/works when argument-library/ cannot be listed", () => {
+  test("a new Work that needs a synthetic key: 500 with a plain, relative explanation (no raw null body, no absolute path); nothing is added", async () => {
+    if (process.getuid?.() === 0) return;
+    const lib = join(dataDir, "argument-library");
+    mkdirSync(lib, { recursive: true });
+    chmodSync(lib, 0o000);
+    try {
+      const res = await app.request("/api/library/works", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "identifier", value: "10.9999/fresh-one" }),
+      });
+      expect(res.status).toBe(500);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({
+        error: "argument_graph_unreadable",
+        errno: "EACCES",
+        path: "argument-library",
+      });
+      expect(JSON.stringify(body)).not.toContain(dataDir);
+      expect(String(body.detail)).toContain("argument-library/");
+    } finally {
+      chmodSync(lib, 0o755);
+    }
+    const stored = JSON.parse(readFileSync(libraryPaths(dataDir).libraryJson, "utf8")).works as {
+      id: string;
+    }[];
+    expect(stored.map((w) => w.id)).toEqual([A, C]);
+  });
+});
 
 describe("POST /api/library/works folds Works", () => {
   test("neither has a graph: the body is exactly the old shape", async () => {

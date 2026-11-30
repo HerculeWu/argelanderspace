@@ -14,6 +14,8 @@ export type LocalGraph =
 
 export async function localGraphOf(workId: string, signal?: AbortSignal): Promise<LocalGraph> {
   const file = await fetchArgumentFile(workId, signal);
+  // The dialog that asked is gone (its effect aborted this read): no second request is sent for nobody
+  if (signal?.aborted) throw new DOMException("aborted", "AbortError");
   if (file.kind === "ok" && file.read.argument !== null)
     return { state: "shared", count: file.read.argument.arguments.length };
   // No shared-schema graph (or the Work cannot have a folder: no cite key yet): look for an old-format one

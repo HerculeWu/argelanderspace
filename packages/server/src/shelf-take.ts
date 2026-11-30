@@ -78,6 +78,7 @@ import {
   CiteKeyPool,
   canonicalId,
   docContentFingerprintOfFiles,
+  existsStrict,
   FIGURES_DIR,
   fillWorkNarrow,
   healGraph,
@@ -120,6 +121,9 @@ import type { ProtectedRoutes } from "./protected-app.js";
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 /** The name prefix of what a take stages in `output/` and `annotations/`; leftovers of a crash are removed by the next take. */
 const STAGE_PREFIX = ".shelf-take-";
+/** The name this module gives its staging folders (prefix + uuid), and how old one must be before it counts as a crash residue. */
+const STAGE_NAME = /^\.shelf-take-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STALE_STAGE_MS = 60 * 60 * 1000;
 
 /** The steps a write goes through (test seam: `hooks.beforeStep` may throw to fail one). */
 export type ShelfTakeStep =
@@ -191,16 +195,6 @@ const blank = (v: unknown): boolean =>
   (typeof v === "object" && Object.keys(v as object).length === 0);
 
 const jsonOf = (bytes: Uint8Array): unknown => JSON.parse(Buffer.from(bytes).toString("utf8"));
-
-function lexists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch (e) {
-    if (errCode(e) === "ENOENT") return false;
-    throw e;
-  }
-}
 
 // ---- summaries ----------------------------------------------------------------------------------------------
 
@@ -568,8 +562,18 @@ function parseSharedEntry(content: ShelfArgumentContent): SharedArgumentFile {
 /** What the target Work's argument folder holds now (read without following a link). */
 type LocalFolder =
   | { kind: "absent" }
-  /** The folder is there; `names` are its entries, `figures` the plain files in its `figures/`. */
-  | { kind: "folder"; hasArgument: boolean; names: string[]; figures: string[] }
+  /**
+   * The folder is there; `names` are its entries, `figures` the entries of its `figures/` (of any kind: a link or a directory
+   * at a figure's name stops that figure from being written just as a plain file does), `kinds` what each of the folder's
+   * `reading.json` and the figures is when it is not a plain file.
+   */
+  | {
+      kind: "folder";
+      hasArgument: boolean;
+      names: string[];
+      figures: string[];
+      kinds: Map<string, "link" | "directory" | "other">;
+    }
   /** The folder, or its `figures/`, is a link or not a directory: nothing is written there. */
   | { kind: "blocked"; what: string };
 
@@ -595,11 +599,22 @@ function inspectLocalFolder(dataDir: string, key: string): LocalFolder {
       what: `figures/ is ${fst.isSymbolicLink() ? "a link" : "not a directory"}`,
     };
   const state = readArgumentFolder(dataDir, key);
+  const names = readdirSync(folder);
+  const figureNames = fst === null ? [] : readdirSync(figures);
+  const kinds = new Map<string, "link" | "directory" | "other">();
+  const note = (label: string, path: string) => {
+    const s = lstatOrNull(path);
+    if (s === null || s.isFile()) return;
+    kinds.set(label, s.isSymbolicLink() ? "link" : s.isDirectory() ? "directory" : "other");
+  };
+  note(READING_FILE, join(folder, READING_FILE));
+  for (const name of figureNames) note(`${FIGURES_DIR}/${name}`, join(figures, name));
   return {
     kind: "folder",
     hasArgument: state.argument !== null,
-    names: readdirSync(folder),
-    figures: state.figures,
+    names,
+    figures: figureNames,
+    kinds,
   };
 }
 
@@ -612,7 +627,7 @@ function localLegacyState(
     const file = argumentGraphPath(dataDir, workId);
     const graph = loadArgumentGraph(dataDir, workId);
     if (graph.arguments.length > 0 || graph.edges.length > 0) return "graph";
-    return lexists(file) ? "empty" : "none";
+    return existsStrict(file) ? "empty" : "none";
   } catch (err) {
     if (err instanceof Error && (err as { kind?: string }).kind === "unsafe_id") return "none";
     return "unreadable";
@@ -667,7 +682,7 @@ function planTake(input: PlanInput): Plan | Refusal {
   // ---- the library, raw --------------------------------------------------------------------------------------
   let data: Raw;
   try {
-    data = lexists(paths.libraryJson)
+    data = existsStrict(paths.libraryJson)
       ? (JSON.parse(readFileSync(paths.libraryJson, "utf8")) as Raw)
       : { works: [] };
     if (data === null || typeof data !== "object" || Array.isArray(data))
@@ -744,9 +759,9 @@ function planTake(input: PlanInput): Plan | Refusal {
   const skip = new Map<string, { reason: ShelfTakeSkipReason; wouldJoin?: string | null }>();
   try {
     for (const d of read.docs) {
-      if (lexists(join(paths.outputDir, d.docId))) skip.set(d.docId, { reason: "exists" });
+      if (existsStrict(join(paths.outputDir, d.docId))) skip.set(d.docId, { reason: "exists" });
       else if (linked.has(d.docId)) skip.set(d.docId, { reason: "linked" });
-      else if (lexists(annotationsDocDir(paths.dataDir, d.docId)))
+      else if (existsStrict(annotationsDocDir(paths.dataDir, d.docId)))
         skip.set(d.docId, { reason: "annotations_present" });
     }
   } catch (error) {
@@ -947,7 +962,17 @@ function planTake(input: PlanInput): Plan | Refusal {
           keptLocal.push(READING_FILE);
         for (const f of read.argument.figures)
           if (folderState.figures.includes(f.name)) keptLocal.push(`${FIGURES_DIR}/${f.name}`);
-        graphDetail = { folderExisted: true, keptLocal };
+        const keptKinds = Object.fromEntries(
+          keptLocal.flatMap((k) => {
+            const kind = folderState.kinds.get(k);
+            return kind === undefined ? [] : [[k, kind] as const];
+          })
+        );
+        graphDetail = {
+          folderExisted: true,
+          keptLocal,
+          ...(Object.keys(keptKinds).length > 0 ? { keptLocalKinds: keptKinds } : {}),
+        };
       }
     }
   }
@@ -1097,6 +1122,7 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
 
   /** Remove what a crashed take left staged (all of this server's takes run inside one synchronous section). */
   const clearLeftovers = () => {
+    const now = Date.now();
     for (const root of [
       paths.outputDir,
       annotationsRootDir(paths.dataDir),
@@ -1109,9 +1135,14 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
         continue;
       }
       for (const name of names)
-        if (name.startsWith(STAGE_PREFIX)) {
+        if (STAGE_NAME.test(name)) {
           try {
-            rmSync(join(root, name), { recursive: true, force: true });
+            const path = join(root, name);
+            const st = lstatSync(path);
+            // Only this module's own folders (the name it gives them) and only a residue of a crash: one that is still young
+            // may belong to a take that is running.
+            if (st.isDirectory() && now - st.mtimeMs > STALE_STAGE_MS)
+              rmSync(path, { recursive: true, force: true });
           } catch {
             /* best effort */
           }
@@ -1208,10 +1239,10 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
       }
       // The library, last: a new Work appended, or the blank fields of the target filled and the Docs appended.
       step("library");
-      const snapshot = (path: string) => (lexists(path) ? readFileSync(path) : null);
+      const snapshot = (path: string) => (existsStrict(path) ? readFileSync(path) : null);
       const jsonBefore = snapshot(paths.libraryJson);
       const bibBefore = snapshot(paths.libraryBib);
-      const libDirBefore = lexists(paths.libraryDir);
+      const libDirBefore = existsStrict(paths.libraryDir);
       undo.push(() => {
         for (const [path, bytes] of [
           [paths.libraryJson, jsonBefore],
@@ -1286,7 +1317,7 @@ export function createShelfTake(deps: ShelfTakeDeps): ShelfTake {
     const libraryMade = mkdirSync(libraryDir, { recursive: true });
     if (libraryMade !== undefined)
       undo.push(() => rmSync(libraryMade, { recursive: true, force: true }));
-    if (!lexists(folder)) {
+    if (!existsStrict(folder)) {
       const stage = join(libraryDir, `${STAGE_PREFIX}${randomUUID()}`);
       mkdirSync(stage);
       undo.push(() => rmSync(stage, { recursive: true, force: true }));

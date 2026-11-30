@@ -656,6 +656,12 @@
       "moved_left": "Merged {{absorbed}} into {{survivor}}: its argument graph now belongs to {{survivor}}, but the original file could not be removed. It is still on disk, unused:",
       "inherited": "Merged {{absorbed}} into {{survivor}}, which had no cite key and took over the one of {{absorbed}}. The argument graph folder of that key is now {{survivor}}'s own; nothing was moved:",
       "inherited_unreadable": "Merged {{absorbed}} into {{survivor}}, which had no cite key and took over the one of {{absorbed}}. The argument graph folder of that key is now {{survivor}}'s own, but it cannot be read; nothing was changed in it:",
+      "inherited_legacy_hidden": "{{survivor}} also has an argument graph of its own in the old format{{legacy}}. The page now shows the graph of {{absorbed}} instead, because the old format is shown only while there is no argument.json. The old file is still on disk and was not touched:",
+      "inherited_legacy_count_one": " ({{count}} argument)",
+      "inherited_legacy_count_other": " ({{count}} arguments)",
+      "inherited_legacy_unreadable": " (it could not be read)",
+      "processing_failed": "Merged {{absorbed}} into {{survivor}}, but following what became of the argument graph of {{absorbed}} failed unexpectedly. Nothing is claimed about whether it was copied:",
+      "noFolder": "(no folder: {{id}} has no cite key that names one)",
       "adopted": "Merged {{absorbed}} into {{survivor}}, which had no argument graph. A copy of the graph of {{absorbed}} was made for {{survivor}}. The original stays on disk, not shown and not deleted.",
       "original": "Original (not shown):",
       "copy": "Copy (now {{survivor}}'s graph):",
@@ -711,6 +717,7 @@
       "created": "Created",
       "exists": "Already in library",
       "failed": "Failed",
+      "graphLibraryUnreadable": "Nothing was added. The folder {{path}}/ in the data directory cannot be read ({{errno}}), and this paper needs a new cite key that must not collide with a graph folder there. Check the folder’s permissions or disk, then try again. (A paper that has an ADS bibcode needs no new key and is not affected.)",
       "unreachable": "Cannot reach the server — make sure serve is running"
     },
     "intake": {
@@ -3704,6 +3711,7 @@
     }
   },
   "shelf": {
+    "keptKind": { "link": "a link here", "directory": "a folder here", "other": "not a plain file here" },
     "title": "Shelf",
     "description": "Your paper stock across projects. Here you can only look, delete and take; reading, annotating and exploring happen in a project.",
     "yes": "yes",
@@ -3809,7 +3817,9 @@
       "graphUnreadable": "The argument graph could not be read, so it cannot be added",
       "graphLegacyLeftOut": "The argument graph is in the old format (read only, never converted) and was not added.",
       "figuresLeftOut_one": "{{count}} entry of figures/ (a name starting with a dot, or not a plain file) was left out.",
-      "figuresLeftOut_other": "{{count}} entries of figures/ (names starting with a dot, or not plain files) were left out."
+      "figuresLeftOut_other": "{{count}} entries of figures/ (names starting with a dot, or not plain files) were left out.",
+      "figuresLeftOutNamed": "Not taken into the entry: {{names}}.",
+      "figuresLeftOutCited": "The graph cites {{names}}: this picture is referred to by a card, and the entry will lack it."
     },
     "replace": {
       "title": "Replace this Shelf entry?",

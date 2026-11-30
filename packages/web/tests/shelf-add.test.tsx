@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../src/i18n";
 import type { LibraryRef } from "../src/library/types";
-import { AddToShelfDialog } from "../src/shelf/AddToShelf";
+import { AddToShelfDialog, addedText, addedWithGaps } from "../src/shelf/AddToShelf";
 import { bodiesOf, IMPACT, json, must, type Route, stubFetch } from "./shelf-fixtures";
 
 vi.mock("../src/api/ws-instance", async () => {
@@ -405,4 +405,26 @@ describe("add to Shelf dialog", () => {
     fireEvent.click(docBox("pdf-7c1e52d0"));
     await waitFor(() => expect(summary()).toContain("将加入：1 个 Doc · 0 条标注 · "));
   });
+
+describe("what the add says about files of figures/ it left out", () => {
+  const carried = { docs: [], argumentGraph: true, note: false };
+  const answer = (over: Record<string, unknown>) => ({ entry: { entryId: "e", rev: 1 }, replaced: [], carried: { ...carried, ...over }, notCarried: [], archived: [] }) as never;
+
+  it("names the files and says which ones a card cites; the page marks it as a notice, not the plain success", async () => {
+    const result = answer({ argumentFiguresLeftOut: 2, argumentFiguresLeftOutNames: [".DS_Store", "link.png"], argumentFiguresLeftOutCited: ["link.png"] });
+    expect(addedWithGaps(result)).toBe(true);
+    const zh = addedText(result, i18n.t.bind(i18n));
+    expect(zh).toContain(".DS_Store, link.png");
+    expect(zh).toContain("link.png：这张图被卡片引用，条目里会缺它");
+    await i18n.changeLanguage("en");
+    expect(addedText(result, i18n.t.bind(i18n))).toContain("referred to by a card");
+  });
+
+  it("nothing left out: the plain success line", () => {
+    const result = answer({});
+    expect(addedWithGaps(result)).toBe(false);
+    expect(addedText(result, i18n.t.bind(i18n))).not.toContain("条目里会缺它");
+  });
+});
+
 });

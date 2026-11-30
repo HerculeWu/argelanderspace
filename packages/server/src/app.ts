@@ -71,6 +71,7 @@ import {
   AnnotationsError,
   ArgumentGraphFileError,
   ArgumentLibraryFileError,
+  ArgumentLibraryUnreadableError,
   argumentFolderPath,
   buildWriterExport,
   DocumentAssetError,
@@ -2559,6 +2560,18 @@ export function createApp(deps: AppDeps): Hono {
       // The merge is saved but a later step failed: a fixed message and the notes (relative paths), no raw error.
       if (error instanceof ImportAfterMergeError)
         return c.json({ detail: error.message, argument_graph_merges: error.notes }, 500);
+      // A synthetic cite key was needed and argument-library/ could not be listed: said as it is, with the relative
+      // directory and the errno category only (never the data directory's absolute path); nothing was saved.
+      if (error instanceof ArgumentLibraryUnreadableError)
+        return c.json(
+          {
+            detail: `${error.relativeDir}/ cannot be listed (${error.errno}); no cite key was chosen and nothing was added`,
+            error: "argument_graph_unreadable",
+            errno: error.errno,
+            path: error.relativeDir,
+          },
+          500
+        );
       throw error;
     }
     const { results, argumentGraphMerges = [] } = imported;

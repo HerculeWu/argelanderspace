@@ -87,6 +87,8 @@ function useOnShelf(work: LibraryRef): boolean {
 export interface AddedNotice {
   workId: string;
   text: string;
+  /** Files of the graph did not go in: shown as a notice, not as the plain success line. */
+  warn?: boolean;
 }
 
 /**
@@ -118,15 +120,21 @@ export function useWorkShelf(work: LibraryRef): { button: ReactNode; dialog: Rea
         onAdded={(result) => {
           setOpen(false);
           if (fromPrompt) dismissIngestPrompt(work.id);
-          setNotice({ workId: work.id, text: addedText(result, t) });
+          setNotice({ workId: work.id, text: addedText(result, t), warn: addedWithGaps(result) });
         }}
       />
     ) : null,
     feedback:
       notice && notice.workId === work.id ? (
-        <p data-ui="add-to-shelf-feedback" className="ref-copy-status" role="status">
-          {notice.text}
-        </p>
+        notice.warn === true ? (
+          <InlineMessage tone="warning" uiId="add-to-shelf-feedback">
+            {notice.text}
+          </InlineMessage>
+        ) : (
+          <p data-ui="add-to-shelf-feedback" className="ref-copy-status" role="status">
+            {notice.text}
+          </p>
+        )
       ) : null,
     ingestPrompt: prompted ? (
       <InlineMessage uiId="ingest-add-to-shelf-prompt" title={t("shelf.ingest.title")}>
@@ -142,12 +150,23 @@ export function useWorkShelf(work: LibraryRef): { button: ReactNode; dialog: Rea
   };
 }
 
-function addedText(result: ShelfAddResponse, t: Translate): string {
+/** Whether files of the graph's figures/ did not go in: shown as a notice, not as the plain success line. */
+export function addedWithGaps(result: ShelfAddResponse): boolean {
+  return result.carried.argumentFiguresLeftOut !== undefined;
+}
+
+export function addedText(result: ShelfAddResponse, t: Translate): string {
   const docs = result.carried.docs.length;
   const annotations = result.carried.docs.reduce((n, d) => n + d.annotations, 0);
   const parts = [t(result.replaced.length > 0 ? "shelf.add.replacedOk" : "shelf.add.addedOk", counts(t, docs, annotations))];
   if (result.carried.argumentGraphLegacyLeftOut === true) parts.push(t("shelf.add.graphLegacyLeftOut"));
-  if (result.carried.argumentFiguresLeftOut !== undefined) parts.push(t("shelf.add.figuresLeftOut", { count: result.carried.argumentFiguresLeftOut }));
+  if (result.carried.argumentFiguresLeftOut !== undefined) {
+    parts.push(t("shelf.add.figuresLeftOut", { count: result.carried.argumentFiguresLeftOut }));
+    const names = result.carried.argumentFiguresLeftOutNames ?? [];
+    if (names.length > 0) parts.push(t("shelf.add.figuresLeftOutNamed", { names: names.join(", ") }));
+    const cited = result.carried.argumentFiguresLeftOutCited ?? [];
+    if (cited.length > 0) parts.push(t("shelf.add.figuresLeftOutCited", { names: cited.join(", ") }));
+  }
   const notCarried = result.notCarried.reduce((n, d) => n + d.annotationIds.length, 0);
   if (notCarried > 0) parts.push(t("shelf.add.notCarried", { count: notCarried }));
   if (result.archived.length > 0) parts.push(t("shelf.add.archivedOnTheWay", { docs: result.archived.map((a) => a.docId).join(", ") }));

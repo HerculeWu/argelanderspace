@@ -27,6 +27,7 @@ import {
   type LibraryRef,
 } from "@argelanderspace/contracts";
 import { pyOr } from "../documents/pyregex.js";
+import { CiteKeyPool } from "./cite-key-pool.js";
 import { docReferenceIds } from "./seed.js";
 import {
   displayAuthors,
@@ -63,7 +64,10 @@ export function citeKey(w: Work, used: Set<string>): string {
   const base = `${fam}${w.year || ""}`;
   let key = base;
   let n = 0;
-  while (used.has(key)) {
+  // A synthetic key also avoids a folder already standing in the argument library (only a pool can tell; see cite-key-pool.ts).
+  const taken = (k: string): boolean =>
+    used.has(k) || (used instanceof CiteKeyPool && used.folderTaken(k));
+  while (taken(key)) {
     n += 1;
     key = base + suffix(n);
   }

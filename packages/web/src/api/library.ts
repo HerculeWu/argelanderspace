@@ -191,6 +191,9 @@ export async function createWorks(req: ManualWorkRequest): Promise<ManualWorkRes
     const parsed = ArgumentGraphMergeNoteSchema.array().safeParse(body?.argument_graph_merges);
     if (parsed.success && parsed.data.length > 0)
       return { results: [], argument_graph_merges: parsed.data, failed_after_merge: true };
+    const b = error instanceof HttpError ? (error.body as { error?: unknown; errno?: unknown; path?: unknown } | null) : null;
+    if (b?.error === "argument_graph_unreadable" && typeof b.errno === "string" && typeof b.path === "string")
+      return { results: [], graph_library_unreadable: { errno: b.errno, path: b.path } };
     return null;
   }
 }

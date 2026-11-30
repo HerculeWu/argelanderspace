@@ -92,4 +92,6 @@ export interface ManualWorkResponse {
   argument_graph_merges?: import("@argelanderspace/contracts").ArgumentGraphMergeNote[];
   /** Client-side only: the server answered 500 after the Work merge was saved (the notes are still true). */
   failed_after_merge?: boolean;
+  /** Client-side only: the server could not list argument-library/ and so chose no cite key; nothing was added. */
+  graph_library_unreadable?: { errno: string; path: string };
 }

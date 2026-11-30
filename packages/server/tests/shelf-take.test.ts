@@ -18,6 +18,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,6 +59,14 @@ import { DocMutationRegistry } from "../src/doc-mutations.js";
 import { JobRunner } from "../src/jobs.js";
 import { AsyncLock } from "../src/lock.js";
 import { createShelfTake } from "../src/shelf-take.js";
+
+const OLD_ID = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+/** Make a path look `ms` old (its modification time). */
+const ageBy = (path: string, ms: number): void => {
+  const when = new Date(Date.now() - ms);
+  utimesSync(path, when, when);
+};
+
 import { collectBroadcasts, stubPipelines, stubSources } from "./helpers.js";
 import { syntheticPdf } from "./pdf-fixture.js";
 
@@ -990,24 +999,78 @@ describe("taking into a project that has the same paper", () => {
   });
 
   describe("a folder left behind by a Work merge is not taken for the graph of a Work this take creates", () => {
-    test("the new Work gets another key; the standing folder is untouched and the plan says `written`", async () => {
+    test("a bibcode key is the paper's own: a folder of that name is its graph (kept_local, untouched), not somebody else's", async () => {
       const entry = await standardEntry();
       const target = newProject([{ id: "doi:10.9/other", title: "Other", cite_key: "x1" }]);
-      // BIB has a bibcode, which would be its key: a folder of that name stands (a merge's leftover)
       const orphan = argumentFolderPath(target.dataDir, "2024A&A...1A");
       mkdirSync(orphan, { recursive: true });
       writeFileSync(join(orphan, "argument.json"), sharedGraph("2024A&A...1A").argument);
       const before = treeOf(orphan);
       const preview = (await (await previewOf(target, entry)).json()) as ShelfTakePreview;
-      expect(preview.plan.argumentGraph).toBe("written");
-      expect(preview.plan.work.citeKey).not.toBe("2024A&A...1A");
+      expect(preview.plan.argumentGraph).toBe("kept_local");
+      expect(preview.plan.work.citeKey).toBe("2024A&A...1A");
       const result = await takeResult(target, entry);
-      expect(result.argumentGraph).toBe("written");
-      expect(result.work.citeKey).toBe("argelander2024");
+      expect(result.argumentGraph).toBe("kept_local");
+      expect(result.work.citeKey).toBe("2024A&A...1A");
       expect(treeOf(orphan)).toEqual(before);
-      expect(
-        existsSync(join(argumentFolderPath(target.dataDir, "argelander2024"), "argument.json"))
-      ).toBe(true);
+    });
+
+    test("a synthetic key steps aside for a standing folder: the new Work gets another key and the plan says `written`", async () => {
+      const noBibcode = await addToShelf(
+        store,
+        source,
+        { ...BIB, bibcode: undefined },
+        [
+          {
+            docId: LATEX,
+            kind: "latex",
+            annotationsFile: annotationsCurrentPath(source.dataDir, LATEX),
+          },
+        ],
+        { graph: sharedGraph(), note: "shelf note" }
+      );
+      const target = newProject([{ id: "doi:10.9/other", title: "Other", cite_key: "x1" }]);
+      const orphan = argumentFolderPath(target.dataDir, "argelander2024");
+      mkdirSync(orphan, { recursive: true });
+      writeFileSync(join(orphan, "argument.json"), sharedGraph("argelander2024").argument);
+      const before = treeOf(orphan);
+      const preview = (await (await previewOf(target, noBibcode)).json()) as ShelfTakePreview;
+      expect(preview.plan.argumentGraph).toBe("written");
+      expect(preview.plan.work.citeKey).toBe("argelander2024a");
+      const result = await takeResult(target, noBibcode);
+      expect(result.argumentGraph).toBe("written");
+      expect(result.work.citeKey).toBe("argelander2024a");
+      expect(treeOf(orphan)).toEqual(before);
+    });
+
+    test("a take that must choose a synthetic key and cannot list argument-library/ says so with the relative directory only (no absolute path)", async () => {
+      if (process.getuid?.() === 0) return;
+      const noBibcode = await addToShelf(
+        store,
+        source,
+        { ...BIB, bibcode: undefined },
+        [
+          {
+            docId: LATEX,
+            kind: "latex",
+            annotationsFile: annotationsCurrentPath(source.dataDir, LATEX),
+          },
+        ],
+        { graph: sharedGraph(), note: "shelf note" }
+      );
+      const target = newProject([]);
+      mkdirSync(join(target.dataDir, "argument-library"), { recursive: true });
+      chmodSync(join(target.dataDir, "argument-library"), 0o000);
+      try {
+        const res = await take(appFor(target).app, noBibcode.entryId, { rev: noBibcode.rev });
+        expect(res.status).toBe(500);
+        const body = (await res.json()) as { code: string; detail: string };
+        expect(body.code).toBe("argument_graph_unreadable");
+        expect(body.detail).toContain("argument-library");
+        expect(body.detail).not.toContain(target.dataDir);
+      } finally {
+        chmodSync(join(target.dataDir, "argument-library"), 0o755);
+      }
     });
 
     test("a library directory that cannot be listed refuses a take that must choose a key", async () => {
@@ -1103,6 +1166,31 @@ describe("taking into a project that has the same paper", () => {
       const run = spawnSync(process.execPath, [script, "check", folder], { encoding: "utf8" });
       expect(run.status).not.toBe(0); // what the result warned about
     });
+
+    for (const kind of ["link", "directory"] as const)
+      test(`S1: a local figures/<name> that is a ${kind} is kept, named and told what it is (never listed as nothing kept)`, async () => {
+        const entry = await standardEntry();
+        const target = targetWithKey();
+        const folder = folderOf(target);
+        mkdirSync(join(folder, "figures"), { recursive: true });
+        if (kind === "link") {
+          writeFileSync(join(target.dataDir, "elsewhere.png"), "outside");
+          symlinkSync(join(target.dataDir, "elsewhere.png"), join(folder, "figures", "f1.png"));
+        } else mkdirSync(join(folder, "figures", "f1.png"));
+        symlinkSync("nowhere.json", join(folder, "reading.json")); // a dangling link at the reading file's name
+        const preview = (await (await previewOf(target, entry)).json()) as ShelfTakePreview;
+        const want = {
+          folderExisted: true,
+          keptLocal: ["reading.json", "figures/f1.png"],
+          keptLocalKinds: { "reading.json": "link", "figures/f1.png": kind },
+        };
+        expect(preview.plan.argumentGraphDetail, kind).toEqual(want);
+        const result = await takeResult(target, entry);
+        expect(result.argumentGraphDetail, kind).toEqual(want);
+        // nothing was written through the link or into the directory
+        if (kind === "link")
+          expect(readFileSync(join(target.dataDir, "elsewhere.png"), "utf8")).toBe("outside");
+      });
 
     test("a folder the take creates reports no detail", async () => {
       const entry = await standardEntry();
@@ -1635,7 +1723,9 @@ describe("preview and plan", () => {
       { docId: "constructor", kind: "latex", annotationsFile: null },
     ]);
     const target = newProject([]);
-    mkdirSync(join(target.outputDir, ".shelf-take-left-by-a-crash"), { recursive: true });
+    const residue = join(target.outputDir, `.shelf-take-${OLD_ID}`);
+    mkdirSync(residue, { recursive: true });
+    ageBy(residue, 2 * 3600_000);
     const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
     expect(res.status).toBe(200);
     expect(readdirSync(target.outputDir)).toEqual(["constructor"]);
@@ -1755,12 +1845,34 @@ describe("rollback of the argument graph writes", () => {
     const target = newProject([
       { id: `doi:${DOI}`, title: BIB.title, doi: DOI, cite_key: "loc2024" },
     ]);
-    const stale = join(target.dataDir, "argument-library", ".shelf-take-left-by-a-crash");
+    const stale = join(target.dataDir, "argument-library", `.shelf-take-${OLD_ID}`);
     mkdirSync(stale, { recursive: true });
     writeFileSync(join(stale, "argument.json"), "{}");
+    ageBy(stale, 2 * 3600_000);
     const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
     expect(res.status).toBe(200);
     expect(readdirSync(join(target.dataDir, "argument-library"))).toEqual(["loc2024"]);
+  });
+
+  test("only this module's own, old-enough staging folders are cleared: a young one, or a folder of another shape, stays", async () => {
+    const entry = await standardEntry();
+    const target = newProject([
+      { id: `doi:${DOI}`, title: BIB.title, doi: DOI, cite_key: "loc2024" },
+    ]);
+    const lib = join(target.dataDir, "argument-library");
+    const young = join(lib, `.shelf-take-${OLD_ID}`);
+    const odd = join(lib, ".shelf-take-my-own-notes");
+    for (const d of [young, odd]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "keep.txt"), "x");
+    }
+    ageBy(odd, 5 * 3600_000); // old, but not the shape this module names its folders
+    const res = await take(appFor(target).app, entry.entryId, { rev: entry.rev });
+    expect(res.status).toBe(200);
+    expect(readdirSync(lib).sort()).toEqual(
+      [".shelf-take-my-own-notes", `.shelf-take-${OLD_ID}`, "loc2024"].sort()
+    );
+    expect(readFileSync(join(odd, "keep.txt"), "utf8")).toBe("x");
   });
 });
 

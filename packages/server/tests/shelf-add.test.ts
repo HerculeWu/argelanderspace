@@ -539,6 +539,23 @@ describe("adding a Work", () => {
     expect(shelfEntries()).toEqual([]);
   });
 
+  test("the files left out of figures/ are NAMED, and the ones a card or a figures entry cites are told apart", async () => {
+    const folder = putSharedGraph("doe2021");
+    const file = JSON.parse(readFileSync(join(folder, "argument.json"), "utf8"));
+    file.figures = [{ id: "f-link", kind: "figure", file: "figures/link.png", shows: "Fig. 1" }];
+    file.arguments[0].grounds = [{ text: "widths", source: "f-link" }];
+    writeFileSync(join(folder, "argument.json"), `${JSON.stringify(file, null, 2)}\n`);
+    symlinkSync("/etc/hostname", join(folder, "figures", "link.png"));
+    mkdirSync(join(folder, "figures", "sub"));
+    writeFileSync(join(folder, "figures", ".DS_Store"), "x");
+    const res = await add(body({ argumentGraph: true }));
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as ShelfAddResponse;
+    expect(out.carried.argumentFiguresLeftOut).toBe(3);
+    expect(out.carried.argumentFiguresLeftOutNames).toEqual([".DS_Store", "link.png", "sub"]);
+    expect(out.carried.argumentFiguresLeftOutCited).toEqual(["link.png"]);
+  });
+
   test("`.DS_Store` and other dot-leading files in figures/ are left out and counted, not a failure", async () => {
     const folder = putSharedGraph("doe2021");
     writeFileSync(join(folder, "figures", ".DS_Store"), "x");

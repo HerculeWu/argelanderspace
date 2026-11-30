@@ -10,6 +10,10 @@
  * - `inherited`: the survivor had no cite key and took the absorbed Work's with the merge, so the folder named after it is now
  *   the survivor's own; nothing moved, no reference changed (`error: absorbed_unreadable`: the folder is the survivor's now but it
  *   cannot be read).
+ *   `survivor_legacy_hidden`: the survivor ALSO has a graph of its own in the old format (non-empty or unreadable). The page shows
+ *   the old format only while there is no `argument.json`, so what it shows now is the absorbed Work's graph; the survivor's own
+ *   old graph is still on disk at `survivor_legacy_file` (`survivor_legacy_arguments`: how many arguments it holds, absent when it
+ *   could not be read) and was not touched. The key's owner is not changed for this (inheriting a key is the library's rule).
  * - `adopted`: the survivor had no graph (and no folder) under its own key; the absorbed Work's `argument.json` (with
  *   `paper.id` set to the survivor's key), `reading.json` and `figures/` were COPIED into a new folder named after the survivor's
  *   key. The absorbed Work's folder stays where it is, unshown, not deleted. `skipped_files` counts entries of its `figures/`
@@ -75,6 +79,10 @@ export const ArgumentGraphMergeNoteSchema = z.object({
    * which the workbench never rewrites). A survivor that only has an old-format graph is never given a copy.
    */
   survivor_graph: z.enum(["new", "old"]).optional(),
+  /** `inherited` only: see above. */
+  survivor_legacy_hidden: z.boolean().optional(),
+  survivor_legacy_file: z.string().optional(),
+  survivor_legacy_arguments: z.number().int().nonnegative().optional(),
   /** The errno category (`EACCES`, `ENOSPC`, ...) of a `write_failed`/`absorbed_unreadable` that came from the system. */
   code: z.string().optional(),
   /** `moved` (earlier versions) only: the absorbed file could not be removed. */

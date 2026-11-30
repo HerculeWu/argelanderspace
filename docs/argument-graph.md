@@ -150,13 +150,13 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 |---|---|---|
 | 没有引用键，键不能作文件夹名，或没有 `argument.json`（只剩 `reading.json`、`figures/` 也算没有） | 任意 | 无事发生，不产生说明 |
 | 有图 | 引用键与它相同，或库里另一个 Work 还带着这个键 | 一个文件夹一个主人，无事发生 |
-| 有图 | **原先没有引用键**，合并时从被并入者那里取得了同一个键 | `inherited`：文件夹现在就是幸存者的，什么都没动、`paper.id` 本来就对、引用不变；只是告知 |
+| 有图 | **原先没有引用键**，合并时从被并入者那里取得了同一个键 | `inherited`：文件夹现在就是幸存者的，什么都没动、`paper.id` 本来就对、引用不变；只是告知。**幸存者自己还有一张非空（或读不出来）的旧格式图时**，页面只在没有 `argument.json` 时才显示旧格式，所以它的旧图会被这个文件夹「盖住」：说明加 `survivor_legacy_hidden: true`、`survivor_legacy_file`、`survivor_legacy_arguments`（读不出来时无），页面与 `describeArgumentGraphMerge` 明说「页面现在显示的是被并入文献的图，旧图仍在磁盘上、没有动」。键的归属不因此改变（继承键是库层面的既有行为） |
 | 有图 | 有图（新格式的 `argument.json`，**或**旧格式的非空图） | `kept_survivor`：幸存者的原样不动、旁边不复制任何东西（`survivor_graph` 标明它是 `new` 还是 `old`）；被并入者的文件夹留在原处，不展示、不删除 |
 | 有图 | `argument.json` 在但读不出来（坏文件、FIFO、符号链接、目录） | `kept_survivor` 加 `survivor_unreadable`：绝不替换，如实报告 |
 | 有图 | 没有 `argument.json`，**且它的文件夹名一个条目都没有** | `adopted`：把被并入者的 `argument.json`（`paper.id` 改成幸存者的引用键）、`reading.json`（逐字节）与 `figures/` 里的普通文件**复制**成一个新文件夹，被并入者的原文件夹原样留在原处、不展示 |
 | 有图 | 没有 `argument.json`，但它的文件夹已经存在（哪怕是空的，或只有 `reading.json`），或它是符号链接 | `left_in_place`（`survivor_folder_exists`）：不往有东西的文件夹里放任何东西 |
 | 有图 | 引用键不能作文件夹名，或只差大小写／Unicode 形式的另一个文件夹在 | `left_in_place`（`survivor_name_unusable` / `name_collision`）：不动 |
-| 被并入者的文件夹读不出来（`argument.json` 是坏文件、FIFO，文件夹是符号链接，或有只差大小写的同名文件夹） | 任意（幸存者有自己的图时，说明里写明它保留自己的图，`survivor_graph`；幸存者原先没有键而继承了这个键的是 `inherited`，说明里如实写「现在是它的，但读不出来」，`error: absorbed_unreadable`） | `transfer_failed`（`absorbed_unreadable` / `name_collision`），一个字节不动 |
+| 被并入者的文件夹读不出来（`argument.json` 或 `reading.json` 是坏文件、FIFO 或符号链接——不跟随，权限位也只取自真实文件的句柄，——文件夹是符号链接，或有只差大小写的同名文件夹） | 任意（幸存者有自己的图时，说明里写明它保留自己的图，`survivor_graph`；幸存者原先没有键而继承了这个键的是 `inherited`，说明里如实写「现在是它的，但读不出来」，`error: absorbed_unreadable`） | `transfer_failed`（`absorbed_unreadable` / `name_collision`），一个字节不动 |
 | `adopted` 的复制中途失败（某个文件读不出、写不进、临时目录建不出） | 没有图 | `transfer_failed`（`absorbed_unreadable` / `write_failed`）：临时文件夹整个删掉，幸存者的名字下什么都没有，原件不动；合并照样生效 |
 
 **`figures/` 里的条目口径**（Work 合并的复制与文献仓的加入共用一个口径）：不是普通文件的条目（符号链接、子目录、FIFO）与名字以点开头的文件（`.DS_Store`）不复制、不打开，只计数告知（合并：`adopted` 的 `skipped_files`；加入文献仓：回答的 `carried.argumentFiguresLeftOut`）；`figures/` 本身是链接或不是目录同样不跟随，计作一项。文献仓另有一条：含反斜杠或超过 255 字节的文件名带不进条目，整次中止并点名那个文件（`item_unreadable`，`problem: "bad_file_name"`，`item.path`）。**错误分类**：只有「那里什么都没有」（ENOENT/ENOTDIR）才是不存在；其余失败（EIO、EACCES……）都按读不了处理，使结果为 `transfer_failed`，说明与日志带系统错误类别（`code`，如 `EACCES`，从不带路径或系统原文）；复制出的每个文件保留原文件的权限位。`paper.id` 改写后不合 schema 是 `schema_invalid`（不是 `write_failed`）；折叠处理意外抛错是 `transfer_failed`＋`processing_failed`，不静默丢弃。
@@ -173,7 +173,7 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 
 **为什么是复制而不是改名**（决定与依据）：「接手」要让幸存者在自己的引用键下有图，而引用键不同时被并入者的文件夹不能原样变成幸存者的（文件夹以引用键命名，`paper.id` 必须等于它）；改名会让指名被并入者键的引用（提案、Paper、链接清单的连接与 Audit Note）立刻悬空，而契约与规格 Q32 是「不自动改写引用，只告知」。复制不销毁任何东西、幸存者没有图时才做、目标名字必须空闲，复制不成也只是不接手。代价：论证库里若被并入者的键是成员，它还在那里（原件），幸存者的副本不是成员——用户要换成员由用户决定，工作台不自动改写链接清单。
 
-**遗留文件夹与同键后来者**：合并后被并入者的键在库里空了出来，但它的文件夹还在（`kept_survivor`、`left_in_place`、`transfer_failed` 下那是唯一的一份）。**分配新引用键时避开它**：core 的 `citeKeyPool` / `reservedCiteKeys` 把 `argument-library/` 下已存在的文件夹名（按文件系统可能看作同一个名字的方式比较：NFC＋小写，所以只差大小写的也算）与 `argument-graphs/` 里的旧图文件名视为已占用，`assignCiteKey` 因此给后来的、不相干的文献另一个键（用 bibcode 当键的也一样让位，退回「姓＋年」并加字母后缀）。入口全部覆盖：库构建与刷新、手动加入的各种方式（标识符、bibcode、BibTeX 里没写键的条目）、导入、取入新建的 Work、CLI。**只影响新分配的键**，已有 Work 的键永不改变；用户在 BibTeX 里自己写的键不经此（同既有的「尊重用户键」规则）。目录读不了（不是「不存在」）时不当作「没有文件夹」：要分配键的这一步直接报错、什么都不保存（不要分配键的操作不读目录，不受影响）。代价：同一篇文献被移出库后再加入，得不到原来的 bibcode 键，也就看不到那个遗留文件夹里的旧图，那份图要由用户自己处理。
+**遗留文件夹与同键后来者**：合并后被并入者的键在库里空了出来，但它的文件夹还在（`kept_survivor`、`left_in_place`、`transfer_failed` 下那是唯一的一份）。**分配新引用键时避开它**：core 的 `citeKeyPool` / `reservedCiteKeys` 把 `argument-library/` 下已存在的文件夹名（先按 `decodeFolderName` 解码，再按文件系统可能看作同一个名字的方式比较：NFC＋小写，所以只差大小写的也算）视为已占用，**只对合成键（姓＋年＋字母后缀）生效**：`citeKey` 的后缀循环因此给后来的、不相干的文献另一个键。**来自文献自身身份的键不让位**：有 bibcode 的文献键就是 bibcode（只看库里现有 Work 是否占用，与基线一致），以 bibcode 命名的文件夹被同一 bibcode 的文献接上是对的——那是同一篇（外部 agent 按 sci-skills 先建的，或这篇文献自己离开库后留下的）；用户在 BibTeX 里自己写的键同样不避让。`argument-graphs/` 的文件名是编码后的 work id，不会等于引用键，不在比较之列。入口全部覆盖：库构建与刷新、手动加入的各种方式（标识符、bibcode、BibTeX 里没写键的条目）、导入、取入新建的 Work、CLI。**只影响新分配的键**，已有 Work 的键永不改变；用户在 BibTeX 里自己写的键不经此（同既有的「尊重用户键」规则）。目录读不了（不是「不存在」）时不当作「没有文件夹」：要分配键的这一步直接报错、什么都不保存（不要分配键的操作不读目录，不受影响；页面导入时是 500 加 `{error: "argument_graph_unreadable", errno, path}`，页面对话框如实说明，答复里不带本机绝对路径）。**剩余代价**：合成键（无 bibcode）的 Work 被移出库后再加入，得不到原来的键，接不上旧文件夹里的图（那份图要由用户自己处理）；`library.json` 丢失后从 bib 重建，合成键同样可能对不上——这在基线上本来就不可靠，bibcode 的 Work 则拿回原键与原图。
 
 ### 找回
 

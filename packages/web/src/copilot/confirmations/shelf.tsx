@@ -2,6 +2,7 @@ import type { CopilotConfirmation, ShelfDocKind, ShelfReplacedEntry } from "@arg
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { ConfirmationCardKind } from "./kind";
+import { keptLocalLabels } from "../../shelf/format";
 
 type ShelfAddConfirmation = Extract<CopilotConfirmation, { action: "shelf_add" }>;
 type ShelfTakeConfirmation = Extract<CopilotConfirmation, { action: "shelf_take" }>;
@@ -87,7 +88,7 @@ function ShelfTakeBody({ card }: { card: ShelfTakeConfirmation }) {
       <dd data-ui="copilot-confirmation-docs">{plan.docs.taken.length === 0 ? t("copilot.shelfCard.noDocsTaken") : <ul className="copilot-confirmation-works">{plan.docs.taken.map((d) => <li key={d.docId} data-ui="copilot-confirmation-doc" data-ui-key={d.docId}>{t("copilot.shelfCard.docLine", { id: d.docId, kind: kindLabel(t, d.kind), count: d.annotations })}{d.stamped && <>{" · "}{t("copilot.shelfCard.stamped")}</>}</li>)}</ul>}</dd>
       {plan.docs.skipped.length > 0 && <><dt>{t("copilot.shelfCard.skipped")}</dt><dd data-ui="copilot-confirmation-skipped"><ul className="copilot-confirmation-works">{plan.docs.skipped.map((d) => <li key={d.docId} data-ui="copilot-confirmation-skipped-doc" data-ui-key={d.docId}>{t("copilot.shelfCard.skipLine", { id: d.docId, kind: kindLabel(t, d.kind), reason: skipReason(d) })}</li>)}</ul></dd></>}
       <dt>{t("copilot.shelfCard.graph")}</dt>
-      <dd data-ui="copilot-confirmation-graph">{t(`copilot.shelfCard.graphTake.${plan.argumentGraph}`)}{plan.argumentGraph === "written" && (plan.argumentGraphDetail?.keptLocal.length ?? 0) > 0 && <><br />{t("copilot.shelfCard.graphKeptFiles", { files: plan.argumentGraphDetail?.keptLocal.join(", ") ?? "" })}</>}</dd>
+      <dd data-ui="copilot-confirmation-graph">{t(`copilot.shelfCard.graphTake.${plan.argumentGraph}`)}{plan.argumentGraph === "written" && (plan.argumentGraphDetail?.keptLocal.length ?? 0) > 0 && <><br />{t("copilot.shelfCard.graphKeptFiles", { files: keptLocalLabels(t, plan.argumentGraphDetail).join(", ") })}</>}</dd>
       <dt>{t("copilot.shelfCard.note")}</dt>
       <dd data-ui="copilot-confirmation-note">{t(`copilot.shelfCard.noteTake.${plan.note}`)}</dd>
     </dl>

@@ -59,6 +59,37 @@ describe("every outcome says what happened and where the folder is", () => {
     expect(show({ ...base, outcome: "moved" }).querySelector(".merge-note-file")).toBeNull();
   });
 
+  it("an inherited key that hides the survivor's own old-format graph says so, with its count and where it is (en and zh)", async () => {
+    const note = { ...base, outcome: "inherited", survivor_legacy_hidden: true, survivor_legacy_arguments: 3, survivor_legacy_file: "argument-graphs/doi%3A10.1%2Fa.json" } as ArgumentGraphMergeNote;
+    const row = show(note);
+    expect(row.textContent).toMatch(/also has an argument graph of its own in the old format \(3 arguments\)/);
+    expect(row.textContent).toMatch(/still on disk and was not touched/);
+    expect(row.querySelector("[data-ui='t-note-legacy-hidden']")).not.toBeNull();
+    expect(row.textContent).toContain("argument-graphs/doi%3A10.1%2Fa.json");
+    cleanup();
+    expect(show({ ...note, survivor_legacy_arguments: undefined }).textContent).toMatch(/\(it could not be read\)/);
+    cleanup();
+    await i18n.changeLanguage("zh-CN");
+    const zh = show(note).textContent ?? "";
+    expect(zh).toMatch(/旧格式的论证图（3 条论证）/);
+    expect(zh).toMatch(/旧文件仍在磁盘上/);
+  });
+
+  it("processing_failed has its own sentence (no claim that the copy failed or that the original is intact), and a note without a folder shows something recognisable", async () => {
+    const note = { ...base, outcome: "transfer_failed", error: "processing_failed", absorbed_file: "", absorbed_key: null } as ArgumentGraphMergeNote;
+    const row = show(note);
+    expect(row.textContent).toMatch(/failed unexpectedly/);
+    expect(row.textContent).not.toMatch(/could not be copied/);
+    expect(row.querySelector(".merge-note-file")?.textContent).toMatch(/no folder: doi:10\.1\/c has no cite key/);
+    cleanup();
+    await i18n.changeLanguage("zh-CN");
+    const zh = show(note).textContent ?? "";
+    expect(zh).toMatch(/意外失败/);
+    expect(zh).not.toMatch(/未能复制|完好/);
+    cleanup();
+    expect(show({ ...base, outcome: "transfer_failed", error: "absorbed_unreadable" }).textContent).toMatch(/原样留在磁盘上/);
+  });
+
   it("a fixed cause for each error, never the raw kind", () => {
     for (const error of ["absorbed_unreadable", "survivor_name_unusable", "write_failed", "name_collision", "survivor_folder_exists", "schema_invalid", "processing_failed"] as const) {
       const text = show({ ...base, outcome: "left_in_place", error }).textContent ?? "";

@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "entry_id": "c27e637d38034df7fabfba8d1f3f0164",
+  "entry_id": "534abd8ceb52aa08bdd81d71601a238f",
   "rev": 1,
-  "added_at": "2026-11-29T23:55:04.539Z",
+  "added_at": "2026-11-30T01:17:04.521Z",
   "source": {
     "project": "/home/u/projects/one",
     "work_id": "doi:10.1073/pnas.15.3.168"
@@ -14,7 +14,9 @@
   },
   "bibliography": {
     "title": "A paper",
-    "authors": ["Hubble"],
+    "authors": [
+      "Hubble"
+    ],
     "year": 1929,
     "doi": "10.1073/PNAS.15.3.168",
     "arxiv_id": null,

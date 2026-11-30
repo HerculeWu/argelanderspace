@@ -107,6 +107,20 @@ describe("ImportDialog", () => {
     );
   });
 
+  it("the argument library folder cannot be listed: the explanation names the relative folder and the errno category, and nothing is closed", async () => {
+    h.createWorks.mockResolvedValue({ results: [], graph_library_unreadable: { errno: "EACCES", path: "argument-library" } });
+    const onClose = vi.fn();
+    const { container } = render(<ImportDialog mode="identifier" onClose={onClose} onResolved={() => {}} />);
+    fireEvent.change(container.querySelector("input")!, { target: { value: "10.1/a" } });
+    fireEvent.click(container.querySelector(".btn.primary")!);
+    await waitFor(() => expect(container.querySelector(".plan-modal-warning")?.textContent).toContain("argument-library/"));
+    const text = container.querySelector(".plan-modal-warning")?.textContent ?? "";
+    expect(text).toContain("EACCES");
+    expect(text).toContain("没有加入任何条目");
+    expect(text).not.toContain("无法连接");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("bib batch: per-entry results; closing selects the first created", async () => {
     h.createWorks.mockResolvedValue({
       results: [

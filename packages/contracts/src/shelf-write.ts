@@ -124,6 +124,13 @@ export const ShelfAddResponseSchema = z.strictObject({
      * that is not a plain file (a link, a folder, a FIFO). The Work's own folder is not changed. Absent when none.
      */
     argumentFiguresLeftOut: z.number().int().positive().optional(),
+    /** The names of those entries (sorted), with `argumentFiguresLeftOut` present. */
+    argumentFiguresLeftOutNames: z.array(z.string()).optional(),
+    /**
+     * Those of them that the graph itself cites: a `figures` entry's `file`, or a Grounds source of a card naming that figure (by
+     * its id or the file name). The entry will lack the file the card refers to. Absent when none is cited.
+     */
+    argumentFiguresLeftOutCited: z.array(z.string()).optional(),
     note: z.boolean(),
   }),
   /**

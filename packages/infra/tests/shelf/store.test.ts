@@ -879,7 +879,7 @@ describe("the argument graph of an entry (sci-skills-alignment ticket 07)", () =
       recursive: true,
       filter: (src) => !src.endsWith("README.md"),
     });
-    const id = "c27e637d38034df7fabfba8d1f3f0164";
+    const id = "534abd8ceb52aa08bdd81d71601a238f";
     const manifestFile = join(entryDirOf(id), SHELF_MANIFEST_FILE);
     expect(JSON.parse(readFileSync(manifestFile, "utf8")).format).toBe(1);
     const before = readFileSync(manifestFile, "utf8");

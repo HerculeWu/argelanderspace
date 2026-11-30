@@ -128,6 +128,10 @@ export function ImportDialog({
       setFatal(t("library.importDialog.unreachable"));
       return;
     }
+    if (resp.graph_library_unreadable !== undefined) {
+      setFatal(t("library.importDialog.graphLibraryUnreadable", resp.graph_library_unreadable));
+      return;
+    }
     const first = resp.results[0];
     const notes = resp.argument_graph_merges ?? [];
     if (resp.failed_after_merge === true) setFatal(t("library.graphMerge.partial"));

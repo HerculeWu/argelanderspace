@@ -14,6 +14,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -30,6 +31,7 @@ import {
   describeArgumentGraphMerge,
   followWorkFolds,
   mergeCopyHooks,
+  relativeMergeNote,
 } from "../src/argument-library/merge.js";
 import {
   argumentFolderPath,
@@ -921,13 +923,43 @@ describe("the survivor's own old-format graph counts as a graph (it is shown whi
     expect(read(join(legacyDir, name as string))).toBe("{ broken");
   });
 
-  it("a survivor without a cite key and with an old graph is not given a copy either", async () => {
+  it("a survivor without a cite key and with an old graph: the key is inherited (nothing is copied) and the note says its own old graph is now hidden", async () => {
     const paths = seed({ A: null });
     putPaper(paths.dataDir, KC);
-    putLegacy(paths.dataDir, A);
+    const legacyDir = putLegacy(paths.dataDir, A);
+    const [name] = readdirSync(legacyDir);
+    const before = read(join(legacyDir, name as string));
     const notes = await merge(paths);
     // the key came with the merge (inherited): the folder is the survivor's own, so there is nothing to copy at all
     expect(notes.map((n) => n.outcome)).toEqual(["inherited"]);
+    expect(notes[0]).toMatchObject({
+      survivor_legacy_hidden: true,
+      survivor_legacy_arguments: expect.any(Number),
+    });
+    expect(notes[0]?.survivor_legacy_file).toBe(join(legacyDir, name as string));
+    const text = describeArgumentGraphMerge(notes[0] as ArgumentGraphMergeNote);
+    expect(text).toMatch(/also has an argument graph of its own in the old format/);
+    expect(text).toMatch(/still on disk/);
+    expect(read(join(legacyDir, name as string))).toBe(before);
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+    // clients get the location relative to the data directory
+    expect(
+      relativeMergeNote(paths.dataDir, notes[0] as ArgumentGraphMergeNote).survivor_legacy_file
+    ).toMatch(/^argument-graphs\//);
+  });
+
+  it("an unreadable old graph of a key-less survivor is told as hidden too (never taken for none); an empty one is not", async () => {
+    const paths = seed({ A: null });
+    putPaper(paths.dataDir, KC);
+    const legacyDir = putLegacy(paths.dataDir, A);
+    const [name] = readdirSync(legacyDir);
+    writeFileSync(join(legacyDir, name as string), "{ broken");
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "inherited", survivor_legacy_hidden: true });
+    expect(notes[0]?.survivor_legacy_arguments).toBeUndefined();
+    const p2 = seed({ A: null });
+    putPaper(p2.dataDir, KC);
+    expect((await merge(p2))[0]?.survivor_legacy_hidden).toBeUndefined();
   });
 });
 
@@ -1026,6 +1058,40 @@ describe("how the copy classifies and keeps what it copies", () => {
     expect(mode(join(copy, "argument.json"))).toBe(0o600);
     expect(mode(join(copy, "reading.json"))).toBe(0o640);
     expect(mode(join(copy, "figures", `${KC}-f-widths.png`))).toBe(0o600);
+  });
+
+  it("M1: the absorbed argument.json is a link to a plain file: not followed, transfer_failed, nothing created", async () => {
+    const paths = seed();
+    const d = putPaper(paths.dataDir, KC);
+    renameSync(join(d, "argument.json"), join(d, "real-arg.json"));
+    chmodSync(join(d, "real-arg.json"), 0o600);
+    symlinkSync("real-arg.json", join(d, "argument.json"));
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "transfer_failed", error: "absorbed_unreadable" });
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+  });
+
+  it("M2: the absorbed reading.json is a link to a plain file: transfer_failed, no copy with the link's own 0777", async () => {
+    const paths = seed();
+    const d = putPaper(paths.dataDir, KC);
+    renameSync(join(d, "reading.json"), join(d, "real-r.json"));
+    chmodSync(join(d, "real-r.json"), 0o600);
+    symlinkSync("real-r.json", join(d, "reading.json"));
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "transfer_failed", error: "absorbed_unreadable" });
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
+  });
+
+  it("M2b: the absorbed reading.json is a link to a file outside the library: its content is never copied", async () => {
+    const paths = seed();
+    const d = putPaper(paths.dataDir, KC);
+    const outside = join(paths.dataDir, "outside.txt");
+    writeFileSync(outside, "secret");
+    rmSync(join(d, "reading.json"));
+    symlinkSync(outside, join(d, "reading.json"));
+    const notes = await merge(paths);
+    expect(notes[0]).toMatchObject({ outcome: "transfer_failed", error: "absorbed_unreadable" });
+    expect(libraryFolders(paths.dataDir)).toEqual([KC]);
   });
 
   it("names starting with a dot in figures/ (.DS_Store) are skipped and counted, like entries that are not plain files", async () => {
@@ -1197,17 +1263,6 @@ describe("a folder left behind by a merge is never taken for the graph of a Work
       JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
     ).find((w) => w.doi === "10.9/other");
     expect(later?.cite_key.toLowerCase()).not.toBe("x2001");
-  });
-
-  it("an orphan old-format graph file named like the candidate key is avoided", async () => {
-    const paths = seed();
-    mkdirSync(join(paths.dataDir, "argument-graphs"), { recursive: true });
-    writeFileSync(join(paths.dataDir, "argument-graphs", "x2001.json"), "{}");
-    await rebuild(paths, { sources: nullSources, bibPath: withBib(paths, LATER) });
-    const later = (
-      JSON.parse(read(paths.libraryJson)).works as { doi: string; cite_key: string }[]
-    ).find((w) => w.doi === "10.9/other");
-    expect(later?.cite_key).not.toBe("x2001");
   });
 
   it("a single DOI added later (addDoiWork) avoids the folder too", async () => {

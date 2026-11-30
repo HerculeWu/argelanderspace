@@ -1,22 +1,43 @@
 /**
- * The cite keys a NEW assignment must avoid (ticket 07): the keys of the Works in the library, and the names of the folders
- * that already stand in `argument-library/` and of the graph files that stand in `argument-graphs/`. A folder is a Work's
- * graph by its name alone; after a Work merge the absorbed Work's key is free in the library but its folder stays on disk, so
- * a later, unrelated Work given that key would take someone else's graph for its own (and an edit or a clear on its page would
- * change the only copy). Only NEW assignments consult this: no Work's existing key ever changes.
+ * The cite keys a NEW assignment must avoid (ticket 07, second round). Two different questions:
  *
- * Folder names are compared as a case-insensitive or normalizing filesystem would (NFC, lower case). A directory that cannot
- * be listed for any reason but not existing is NOT read as "no folders": the assignment throws, so no key is handed out
- * blind (the build/import reports the error).
+ * - `has(key)`: is the key used by a Work in the library. This is all a key that comes from the paper's own identity (its
+ *   bibcode) or that the user wrote in BibTeX is checked against, as before the ticket.
+ * - `folderTaken(key)`: does `argument-library/` already hold a folder for that key. Only a SYNTHETIC key (family + year +
+ *   letter suffix, see `citeKey`) consults it: such a key means nothing outside this library, so a folder standing under it is
+ *   somebody else's graph (the leftover of a merge, or of a Work that left the library), and a later, unrelated Work given the
+ *   same key would take it for its own. A bibcode names one paper everywhere: a folder under it that an external agent (or an
+ *   earlier merge) left is that very paper's graph, and taking it up is the intended outcome.
+ *
+ * Folder names are decoded (`decodeFolderName`) and compared as a case-insensitive or normalizing filesystem would (NFC, lower
+ * case). A directory that cannot be listed for any reason but not existing is NOT read as "no folders": the question throws
+ * {@link ArgumentLibraryUnreadableError}, so no synthetic key is handed out blind. A pass that needs no synthetic key never
+ * lists the directory and never fails on it. Only NEW assignments consult this: no Work's existing key ever changes.
  */
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { decodeFolderName } from "../argument-library/folder-name.js";
 import { ARGUMENT_LIBRARY_DIR } from "../argument-library/store.js";
 import type { Work } from "./store.js";
 
 const fold = (s: string): string => s.normalize("NFC").toLowerCase();
 
-/** A set of keys in use that also answers `has` for any key that lands on an existing folder or old graph file. */
+/** The argument library directory could not be listed (and is not simply missing). Carries no absolute path in `detail`. */
+export class ArgumentLibraryUnreadableError extends Error {
+  readonly code = "argument_graph_unreadable";
+  constructor(
+    /** errno category, e.g. EACCES, EIO, or UNKNOWN. */
+    readonly errno: string,
+    /** The directory relative to the data directory. */
+    readonly relativeDir: string
+  ) {
+    super(
+      `cite keys cannot be assigned: ${relativeDir} cannot be listed (${errno}), so it is not known which keys already name a graph there`
+    );
+  }
+}
+
+/** A set of keys in use that can also say whether a folder for a key already stands in `argument-library/`. */
 export class CiteKeyPool extends Set<string> {
   private reserved: ReadonlySet<string> | null = null;
   constructor(
@@ -25,9 +46,8 @@ export class CiteKeyPool extends Set<string> {
   ) {
     super(keys);
   }
-  /** The folders are listed on the first question (a pass that needs no new key never reads them, and never fails on them). */
-  override has(key: string): boolean {
-    if (super.has(key)) return true;
+  /** The folders are listed on the first question (a pass that needs no synthetic key never reads them). */
+  folderTaken(key: string): boolean {
     this.reserved ??= this.loadReserved();
     return this.reserved.has(fold(key));
   }
@@ -39,18 +59,20 @@ function listOrEmpty(dir: string): string[] {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return [];
-    throw new Error(
-      `cite keys cannot be assigned: ${dir} cannot be listed (${typeof code === "string" ? code : "UNKNOWN"}), so it is not known which keys already name a graph there`
+    throw new ArgumentLibraryUnreadableError(
+      typeof code === "string" ? code : "UNKNOWN",
+      ARGUMENT_LIBRARY_DIR
     );
   }
 }
 
-/** The folded names that stand in the argument library and the old graph directory. Throws when a directory cannot be listed. */
+/** The folded, decoded folder names that stand in the argument library. Throws when the directory cannot be listed. */
 export function reservedCiteKeys(dataDir: string): Set<string> {
   const out = new Set<string>();
-  for (const name of listOrEmpty(join(dataDir, ARGUMENT_LIBRARY_DIR))) out.add(fold(name));
-  for (const name of listOrEmpty(join(dataDir, "argument-graphs")))
-    out.add(fold(name.replace(/\.json$/i, "")));
+  for (const name of listOrEmpty(join(dataDir, ARGUMENT_LIBRARY_DIR))) {
+    const key = decodeFolderName(name);
+    if (key !== null) out.add(fold(key));
+  }
   return out;
 }
 

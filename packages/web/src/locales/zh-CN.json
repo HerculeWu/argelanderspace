@@ -656,18 +656,24 @@
       "moved_left": "已将 {{absorbed}} 并入 {{survivor}}：它的论证图现在属于 {{survivor}}，但原文件未能删除，仍留在磁盘上，不再使用：",
       "inherited": "已将 {{absorbed}} 并入 {{survivor}}；{{survivor}} 原先没有引用键，沿用了 {{absorbed}} 的引用键，该键对应的论证图文件夹现在就是 {{survivor}} 的，没有移动任何文件：",
       "inherited_unreadable": "已将 {{absorbed}} 并入 {{survivor}}；{{survivor}} 原先没有引用键，沿用了 {{absorbed}} 的引用键，该键对应的论证图文件夹现在就是 {{survivor}} 的，但它读不出来，里面没有改动任何东西：",
+      "inherited_legacy_hidden": "{{survivor}} 自己还有一张旧格式的论证图{{legacy}}。页面现在显示的是 {{absorbed}} 的论证图，因为旧格式只在没有 argument.json 时才显示。旧文件仍在磁盘上，没有被改动：",
+      "inherited_legacy_count_one": "（{{count}} 条论证）",
+      "inherited_legacy_count_other": "（{{count}} 条论证）",
+      "inherited_legacy_unreadable": "（读不出来）",
+      "processing_failed": "已将 {{absorbed}} 并入 {{survivor}}，但跟进 {{absorbed}} 的论证图去向时意外失败。对它是否已复制不作任何断言：",
+      "noFolder": "（没有文件夹：{{id}} 没有可用来命名文件夹的引用键）",
       "adopted": "已将 {{absorbed}} 并入 {{survivor}}；{{survivor}} 原先没有论证图，已把 {{absorbed}} 的论证图复制了一份给它。原件仍留在磁盘上，不展示、未删除。",
       "original": "原件（不展示）：",
       "copy": "副本（现在是 {{survivor}} 的论证图）：",
       "kept_survivor_old": "已将 {{absorbed}} 并入 {{survivor}}：两者都有论证图。{{survivor}} 的是旧格式（只读、绝不替换），所以保留它，没有在它旁边复制任何东西。{{absorbed}} 的那张留在磁盘上，不展示、未删除：",
       "kept_survivor_old_unreadable": "已将 {{absorbed}} 并入 {{survivor}}：两者都有论证图，但 {{survivor}} 的旧格式文件读不出来，所以没有在它旁边复制任何东西。{{absorbed}} 的那张留在磁盘上，不展示、未删除：",
-      "transfer_failed_survivor_kept": "已将 {{absorbed}} 并入 {{survivor}}，但 {{absorbed}} 的论证图读不出来，所以没有复制。{{survivor}} 仍保留自己的论证图，{{absorbed}} 的那张完好地留在磁盘上：",
+      "transfer_failed_survivor_kept": "已将 {{absorbed}} 并入 {{survivor}}，但 {{absorbed}} 的论证图读不出来，所以没有复制。{{survivor}} 仍保留自己的论证图，{{absorbed}} 的那张原样留在磁盘上：",
       "adopted_skipped_one": "它的 figures/ 里有 {{count}} 项不是普通文件或以点开头，没有复制。",
       "adopted_skipped_other": "它的 figures/ 里有 {{count}} 项不是普通文件或以点开头，没有复制。",
       "kept_survivor": "已将 {{absorbed}} 并入 {{survivor}}：两者都有论证图，保留了 {{survivor}} 的；{{absorbed}} 的那张留在磁盘上，不展示、未删除：",
       "kept_survivor_unreadable": "已将 {{absorbed}} 并入 {{survivor}}：两者都有论证图，但 {{survivor}} 的文件读不出来，所以没有替换它。{{absorbed}} 的那张留在磁盘上，不展示、未删除：",
       "left_in_place": "已将 {{absorbed}} 并入 {{survivor}}；{{survivor}} 没有论证图，但没有复制。{{absorbed}} 的论证图留在磁盘上，不展示、未删除：",
-      "transfer_failed": "已将 {{absorbed}} 并入 {{survivor}}，但它的论证图未能复制给 {{survivor}}。原件完好地留在磁盘上：",
+      "transfer_failed": "已将 {{absorbed}} 并入 {{survivor}}，但它的论证图未能复制给 {{survivor}}。原件原样留在磁盘上：",
       "legacy_left": "已将 {{absorbed}} 并入 {{survivor}}。{{absorbed}} 有一份旧格式的论证图；旧格式文件只读、绝不移动，所以它留在磁盘上，不展示、未删除：",
       "legacy_left_unreadable": "已将 {{absorbed}} 并入 {{survivor}}。{{absorbed}} 有一份旧格式的论证图文件，读不出来；它不会被移动或改动，留在磁盘上，不展示：",
       "error": {
@@ -711,6 +717,7 @@
       "created": "已创建",
       "exists": "库中已存在",
       "failed": "失败",
+      "graphLibraryUnreadable": "没有加入任何条目。数据目录里的 {{path}}/ 读不了（{{errno}}），而这篇文献需要一个新的引用键，必须避开那里已有的论证图文件夹。请检查该文件夹的权限或磁盘后重试。（有 ADS bibcode 的文献用 bibcode 当键，不需要新键，不受影响。）",
       "unreachable": "无法连接服务器，请确认 serve 正在运行"
     },
     "intake": {
@@ -3704,6 +3711,7 @@
     }
   },
   "shelf": {
+    "keptKind": { "link": "本地是链接", "directory": "本地是文件夹", "other": "本地不是普通文件" },
     "title": "文献仓",
     "description": "你的跨项目文献储备。这里只能查看、删除和取入；阅读、标注、探索都在项目里进行。",
     "yes": "有",
@@ -3809,6 +3817,8 @@
       "graphUnreadable": "论证图读不出来，所以不能加入",
       "graphLegacyLeftOut": "论证图是旧格式（只读、绝不转换），没有加入。",
       "figuresLeftOut_one": "figures/ 里有 {{count}} 项（以点开头的名字，或不是普通文件）没有带上。",
+      "figuresLeftOutNamed": "没有带进条目：{{names}}。",
+      "figuresLeftOutCited": "图里引用了 {{names}}：这张图被卡片引用，条目里会缺它。",
       "figuresLeftOut_other": "figures/ 里有 {{count}} 项（以点开头的名字，或不是普通文件）没有带上。"
     },
     "replace": {

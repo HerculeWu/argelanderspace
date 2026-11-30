@@ -9,6 +9,17 @@ export function counts(t: Translate, docs: number, annotations: number): { docs:
   return { docs: t("shelf.docCount", { count: docs }), annotations: t("shelf.annCount", { count: annotations }) };
 }
 
+/** The kept local names of a graph take, each followed by what the project's entry is when it is not a plain file ("figures/a.png (a link)"). */
+export function keptLocalLabels(
+  t: Translate,
+  detail: { keptLocal: string[]; keptLocalKinds?: Record<string, "link" | "directory" | "other"> } | undefined
+): string[] {
+  return (detail?.keptLocal ?? []).map((name) => {
+    const kind = detail?.keptLocalKinds?.[name];
+    return kind === undefined ? name : `${name} (${t(`shelf.keptKind.${kind}`)})`;
+  });
+}
+
 /** Bytes as the Shelf shows them (KB / MB / GB, one decimal under 10). */
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB"];

@@ -183,19 +183,13 @@ function adoptByCopy(
     if (sharedArgumentProblems(argument).length > 0) throw new CopyFailure("schema_invalid");
     mkdirSync(stage);
     made = true;
-    writeNewFile(
-      join(stage, ARGUMENT_FILE),
-      serializeArgumentFile(argument),
-      fromOriginal(() => modeOfFile(join(from, ARGUMENT_FILE)))
-    );
-    const readingFrom = join(from, READING_FILE);
-    const reading = fromOriginal(() => readRegularFile(readingFrom));
-    if (reading !== null)
-      writeNewFile(
-        join(stage, READING_FILE),
-        reading,
-        fromOriginal(() => modeOfFile(readingFrom))
-      );
+    // The two files are opened without following a link in the last place (a link there is "cannot be read", as in figures/),
+    // and the permission bits come from the opened handle, never from the link itself or from a second look at the path.
+    const own = fromOriginal(() => readOriginalFile(join(from, ARGUMENT_FILE)));
+    if (own === null) throw new CopyFailure("absorbed_unreadable", "ENOENT");
+    writeNewFile(join(stage, ARGUMENT_FILE), serializeArgumentFile(argument), own.mode);
+    const reading = fromOriginal(() => readOriginalFile(join(from, READING_FILE)));
+    if (reading !== null) writeNewFile(join(stage, READING_FILE), reading.bytes, reading.mode);
     let skipped = 0;
     const figuresFrom = join(from, FIGURES_DIR);
     const figuresStat = fromOriginal(() => lstatOrNull(figuresFrom));
@@ -244,10 +238,16 @@ function adoptByCopy(
   }
 }
 
-/** The permission bits of a file (not followed through a link: a link is not a file to copy). */
-function modeOfFile(path: string): number | null {
-  const st = lstatOrNull(path);
-  return st === null ? null : st.mode & 0o777;
+/**
+ * The bytes and the permission bits (of the opened handle) of one of the original's files; `null` when it is not there.
+ * A link in the last place is refused (ELOOP) and so is anything that is not a plain file: such a file is not copied.
+ */
+function readOriginalFile(path: string): { bytes: Buffer; mode: number } | null {
+  let mode = 0o666;
+  const bytes = readRegularFile(path, undefined, {
+    noFollow: { allowMultipleLinks: true, after: (handle) => (mode = handle.mode & 0o777) },
+  });
+  return bytes === null ? null : { bytes, mode };
 }
 
 function folderPath(dataDir: string, key: string | null): string {
@@ -319,9 +319,13 @@ function keyedNote(
   if (survivorKey === absorbedKey) {
     // The merge gave the survivor the absorbed Work's key: the folder is the survivor's own now, readable or not.
     if ((fold.survivorKeyBefore ?? null) !== null) return null;
+    // The page shows an old-format graph only while there is no `argument.json`: the survivor's own old graph (if any) is
+    // hidden behind the folder it just inherited. It is not touched; the user is told it is still there.
+    const hidden = survivorLegacyHidden(dataDir, fold.survivor);
     return {
       ...base,
       outcome: "inherited",
+      ...hidden,
       ...(absorbed.kind !== "graph" ? { error: "absorbed_unreadable" as const } : {}),
       ...(absorbed.kind === "unreadable" ? { code: absorbed.code } : {}),
     };
@@ -383,6 +387,34 @@ function keyedNote(
     ...(done.skipped > 0 ? { skipped_files: done.skipped } : {}),
     impact: impactOf(paths, absorbedKey),
   };
+}
+
+/** The survivor's own old-format graph, when it has a non-empty (or unreadable) one: the fields that tell it is hidden. */
+function survivorLegacyHidden(
+  dataDir: string,
+  survivorId: string
+): Pick<
+  ArgumentGraphMergeNote,
+  "survivor_legacy_hidden" | "survivor_legacy_file" | "survivor_legacy_arguments"
+> {
+  let file: string;
+  try {
+    file = argumentGraphPath(dataDir, survivorId);
+  } catch {
+    return {};
+  }
+  try {
+    const graph = readLegacyArgumentGraph(dataDir, survivorId);
+    if (graph === null || graph.arguments.length === 0) return {};
+    return {
+      survivor_legacy_hidden: true,
+      survivor_legacy_file: file,
+      survivor_legacy_arguments: graph.arguments.length,
+    };
+  } catch (err) {
+    if (err instanceof ArgumentGraphFileError && err.kind === "unsafe_id") return {};
+    return { survivor_legacy_hidden: true, survivor_legacy_file: file };
+  }
 }
 
 type SurvivorGraph =
@@ -517,6 +549,9 @@ export function relativeMergeNote(
     ...note,
     absorbed_file: rel(note.absorbed_file),
     survivor_file: rel(note.survivor_file),
+    ...(note.survivor_legacy_file !== undefined
+      ? { survivor_legacy_file: rel(note.survivor_legacy_file) }
+      : {}),
   };
 }
 
@@ -570,7 +605,7 @@ export function describeArgumentGraphMerge(note: ArgumentGraphMergeNote): string
         ? `${who}; its argument graph now belongs to ${note.survivor_id} (${note.survivor_file}), but the original file could not be removed and is still at ${note.absorbed_file}, unused.`
         : `${who}; its argument graph was moved to ${note.survivor_id} (${note.survivor_file}).`;
     case "inherited":
-      return `${who} and ${note.survivor_id} took over its cite key ${JSON.stringify(note.absorbed_key)}, so its argument graph folder ${note.absorbed_file} is now ${note.survivor_id}'s own${note.error === "absorbed_unreadable" ? `, but it cannot be read${note.code !== undefined && note.code !== "UNKNOWN" ? ` (${note.code})` : ""}; it was not touched` : ""}.`;
+      return `${who} and ${note.survivor_id} took over its cite key ${JSON.stringify(note.absorbed_key)}, so its argument graph folder ${note.absorbed_file} is now ${note.survivor_id}'s own${note.error === "absorbed_unreadable" ? `, but it cannot be read${note.code !== undefined && note.code !== "UNKNOWN" ? ` (${note.code})` : ""}; it was not touched` : ""}.${note.survivor_legacy_hidden === true ? ` ${note.survivor_id} also has an argument graph of its own in the old format${note.survivor_legacy_arguments !== undefined ? ` (${note.survivor_legacy_arguments} argument(s))` : " (it could not be read)"} at ${note.survivor_legacy_file ?? ""}; the page now shows the graph of ${note.absorbed_id}, not that one. The old file is still on disk and was not touched.` : ""}`;
     case "adopted":
       return `${who}; ${note.survivor_id} had no argument graph, so a copy of it was made at ${note.survivor_file} (the copy, the one now shown). The original at ${note.absorbed_file} stays as it was, not shown and not deleted.${note.skipped_files ? ` ${note.skipped_files} entr(ies) of its figures/ that were not plain files or began with a dot were not copied.` : ""}${impactText(note)}`;
     case "kept_survivor":
