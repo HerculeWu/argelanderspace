@@ -18,7 +18,8 @@
 .rs-pv-left { flex: 1 1 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border-soft); }
 .rs-pv-right { flex: 1 1 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .rs-pv-right > div { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.rs-pv-tabs { flex-wrap: wrap; }
+.rs-pv-tabs { overflow-x: auto; scrollbar-width: thin; }
+.rs-pv-tabs .ui-tab { flex: none; white-space: nowrap; }
 .rs-pv-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
 
 .rs-pv-pdfpane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
