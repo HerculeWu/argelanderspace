@@ -138,11 +138,56 @@ function Pages({ id, total, view }: { id: string; total: number; view: React.Mut
   const restored = useRef(false);
   useEffect(() => {
     if (!scroll || !zoom || restored.current) return;
-    restored.current = true;
-    if (view.current.zoom !== null) zoom.forDocument(id).requestZoom(view.current.zoom as never);
+    const saved = view.current;
+    const scope = scroll.forDocument(id);
+    if (saved.zoom !== null) zoom.forDocument(id).requestZoom(saved.zoom as never);
     // the page the user was on, or the last one when the rebuilt document is shorter
-    const target = Math.min(Math.max(1, view.current.page), Math.max(1, total));
-    if (target > 1) scroll.forDocument(id).scrollToPage({ pageNumber: target, behavior: "instant" } as never);
+    const target = Math.min(Math.max(1, saved.page), Math.max(1, total));
+    if (target <= 1) {
+      restored.current = true;
+      return;
+    }
+    // a scroll asked for before the layout exists and the viewport has subscribed is lost (the Reader's link landing has the
+    // same lesson): ask once the layout is there, and again until the page is current, counted in painted frames
+    // the plugin's own current page moves at once; the DOM move is what counts, so the page is looked for in the viewport
+    const pageInView = (n: number): boolean => {
+      const scroller = document.querySelector<HTMLElement>(`[data-ui="paper-version-pdf"][data-ui-key="${CSS.escape(id)}"] .pdf-viewport`);
+      const page = scroller?.querySelector<HTMLElement>(`[data-ui="paper-version-pdf-page"][data-ui-key="${n - 1}"]`);
+      if (!scroller || !page) return false;
+      const box = scroller.getBoundingClientRect();
+      const rect = page.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom <= box.top || rect.top >= box.bottom) return false;
+      const atEnd = scroller.scrollHeight > scroller.clientHeight + 1 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      return rect.top <= box.top + 24 || atEnd;
+    };
+    let frame = 0;
+    let framesLeft = 300;
+    let landed = 0;
+    let cancelled = false;
+    const step = () => {
+      if (cancelled) return;
+      if (--framesLeft < 0) {
+        restored.current = true;
+        return;
+      }
+      if (scope.getTotalPages() === total && scope.getLayout().totalContentSize.height > 0) {
+        if (pageInView(target)) {
+          if (++landed >= 6) {
+            restored.current = true;
+            return;
+          }
+        } else {
+          landed = 0;
+          scope.scrollToPage({ pageNumber: target, behavior: "instant" } as never);
+        }
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
   }, [scroll, zoom, id, total, view]);
   useEffect(() => {
     if (!scroll) return;

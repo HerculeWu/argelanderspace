@@ -17,7 +17,10 @@ export function prose(tex: string): string {
     .split("\n")
     .filter((l) => !/^\s*%/.test(l))
     .join("\n")
-    .replace(/\\begin\{(figure|table|equation|align|eqnarray|gather|multline)\*?\}[\s\S]*?\\end\{\1\*?\}/g, " ")
+    .replace(
+      /\\begin\{(figure|table|equation|align|eqnarray|gather|multline)\*?\}[\s\S]*?\\end\{\1\*?\}/g,
+      " "
+    )
     .replace(/\\(?:sub)*section\*?\{[^}]*\}/g, " ")
     .replace(/\\(?:cite[a-z]*|ref|eqref|label|url|input|include)\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ")
     .replace(/(?<!\\)%.*$/gm, " ")
@@ -100,9 +103,11 @@ export function readVersionText(
       maxBytes: PAPER_LIMITS.sectionFileMaxBytes,
       pinned,
     });
-    if (!read.ok) return { state: "incomplete", reason: `sections/${name} cannot be read (${read.status})` };
+    if (!read.ok)
+      return { state: "incomplete", reason: `sections/${name} cannot be read (${read.status})` };
     const text = decode(read.bytes);
-    if (text.state !== "ok") return { state: "incomplete", reason: `sections/${name} is not UTF-8` };
+    if (text.state !== "ok")
+      return { state: "incomplete", reason: `sections/${name} is not UTF-8` };
     files.push({ name, text: text.value });
   }
   return { state: "ok", paragraphs: paragraphsOf(files) };

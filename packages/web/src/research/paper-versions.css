@@ -83,3 +83,4 @@ button.rs-pv-card:hover { border-color: var(--accent); background: var(--accent-
 .rs-pv-bar .w { background: var(--warn); }
 .rs-pv-budget { font-size: var(--fs-xs); font-family: var(--font-mono); color: var(--text-dim); }
 .rs-pv-budget.under, .rs-pv-budget.over { color: var(--warn); font-weight: 600; }
+[data-ui="paper-version-checks-stale"] { margin: 0 0 8px; }

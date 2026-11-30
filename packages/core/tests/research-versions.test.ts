@@ -6,13 +6,13 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
-  lstatSync,
   readlinkSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -360,18 +360,21 @@ describe("reading one Version", () => {
     }
   );
 
-  it.skipIf(spawnSync("mkfifo", ["--version"]).error !== undefined)("does not open a pipe in a file's place", () => {
-    const root = project();
-    tree(root);
-    const made = spawnSync("mkfifo", [join(ALPHA(root), "v2", "CALIBRATION.md")]);
-    expect(made.status).toBe(0);
-    const read = readVersion(root, "alpha", "v2");
-    if (!read.ok) throw new Error("read");
-    expect(read.files["CALIBRATION.md"]).toEqual({
-      state: "problem",
-      problem: { kind: "not_regular_file" },
-    });
-  });
+  it.skipIf(spawnSync("mkfifo", ["--version"]).error !== undefined)(
+    "does not open a pipe in a file's place",
+    () => {
+      const root = project();
+      tree(root);
+      const made = spawnSync("mkfifo", [join(ALPHA(root), "v2", "CALIBRATION.md")]);
+      expect(made.status).toBe(0);
+      const read = readVersion(root, "alpha", "v2");
+      if (!read.ok) throw new Error("read");
+      expect(read.files["CALIBRATION.md"]).toEqual({
+        state: "problem",
+        problem: { kind: "not_regular_file" },
+      });
+    }
+  );
 
   it("a Paper folder that is a link is not entered", () => {
     const root = project();
@@ -430,19 +433,24 @@ describe("the PDF", () => {
   });
 
   // a sparse file, so the test does not write 64 MiB; where `truncate` is missing the test is SKIPPED, not passed
-  it.skipIf(spawnSync("truncate", ["--version"]).error !== undefined)("a PDF over the limit is too_large, not read", () => {
-    const root = project();
-    tree(root);
-    const big = join(ALPHA(root), "v1", "big.pdf");
-    writeFileSync(big, "");
-    expect(spawnSync("truncate", ["-s", String(PAPER_LIMITS.versionPdfMaxBytes + 1), big]).status).toBe(0);
-    expect(statSync(big).size).toBeGreaterThan(PAPER_LIMITS.versionPdfMaxBytes);
-    expect(readVersionPdf(root, "alpha", "v1", "big.pdf")).toMatchObject({
-      ok: false,
-      status: "problem",
-      problem: { kind: "too_large" },
-    });
-  });
+  it.skipIf(spawnSync("truncate", ["--version"]).error !== undefined)(
+    "a PDF over the limit is too_large, not read",
+    () => {
+      const root = project();
+      tree(root);
+      const big = join(ALPHA(root), "v1", "big.pdf");
+      writeFileSync(big, "");
+      expect(
+        spawnSync("truncate", ["-s", String(PAPER_LIMITS.versionPdfMaxBytes + 1), big]).status
+      ).toBe(0);
+      expect(statSync(big).size).toBeGreaterThan(PAPER_LIMITS.versionPdfMaxBytes);
+      expect(readVersionPdf(root, "alpha", "v1", "big.pdf")).toMatchObject({
+        ok: false,
+        status: "problem",
+        problem: { kind: "too_large" },
+      });
+    }
+  );
 });
 
 describe("a read changes nothing", () => {
@@ -506,15 +514,21 @@ describe("a Paper with more Versions than are listed", () => {
 
   it("the Paper read keeps the newest too and turns the count into 'at least N' (the three states stay)", () => {
     const dir = (name: string) => ({ name, kind: "dir" as const });
-    const entries = Array.from({ length: PAPER_LIMITS.maxVersions + 30 }, (_, i) => dir(`v${i + 1}`));
+    const entries = Array.from({ length: PAPER_LIMITS.maxVersions + 30 }, (_, i) =>
+      dir(`v${i + 1}`)
+    );
     const read = versionsFromListing({ entries, more: false });
     expect(read.versions).toHaveLength(PAPER_LIMITS.maxVersions);
     expect(read.versions.at(-1)).toBe(`v${PAPER_LIMITS.maxVersions + 30}`);
     expect(read.truncated).toBe(true);
     expect(versionStanding(read)).toEqual({ state: "at_least", count: PAPER_LIMITS.maxVersions });
-    expect(versionStanding(versionsFromListing({ entries: entries.slice(0, 3), more: false }))).toEqual({ state: "exact", count: 3 });
+    expect(
+      versionStanding(versionsFromListing({ entries: entries.slice(0, 3), more: false }))
+    ).toEqual({ state: "exact", count: 3 });
     const failed = versionsFromListing({ error: "EACCES" });
-    expect(versionStanding({ versions: failed.versions, versionsUnreadable: failed.unreadable })).toEqual({ state: "unknown" });
+    expect(
+      versionStanding({ versions: failed.versions, versionsUnreadable: failed.unreadable })
+    ).toEqual({ state: "unknown" });
   });
 
   it("watches the newest Versions only (the ones the page lists): an edit in an older one is not stamped", () => {
@@ -541,7 +555,9 @@ describe("a build/ that is not a folder", () => {
     symlinkSync(join(root, "elsewhere"), join(v1, "build"));
     const listed = listVersions(root, "alpha");
     if (!listed.ok) throw new Error("expected ok");
-    expect(listed.versions[0]?.pdfs).toEqual([{ path: "build", problem: { kind: "symbolic_link" } }]);
+    expect(listed.versions[0]?.pdfs).toEqual([
+      { path: "build", problem: { kind: "symbolic_link" } },
+    ]);
     const read = readVersion(root, "alpha", "v1");
     if (!read.ok) throw new Error("expected ok");
     expect(read.pdfs).toEqual([{ path: "build", problem: { kind: "symbolic_link" } }]);
@@ -550,30 +566,50 @@ describe("a build/ that is not a folder", () => {
     writeFileSync(join(ALPHA(root), "v2", "build"), "x");
     const again = listVersions(root, "alpha");
     if (!again.ok) throw new Error("expected ok");
-    expect(again.versions[1]?.pdfs).toEqual([{ path: "build", problem: { kind: "not_regular_file" } }]);
+    expect(again.versions[1]?.pdfs).toEqual([
+      { path: "build", problem: { kind: "not_regular_file" } },
+    ]);
   });
 });
 
 describe("the classification's heading and items (final rule)", () => {
-  const head = (h: string) => `# Referee\n\n${h}\n\n- (a) the graph is wrong\n- (d) the referee erred\n`;
+  const head = (h: string) =>
+    `# Referee\n\n${h}\n\n- (a) the graph is wrong\n- (d) the referee erred\n`;
   it("takes a heading that is the word Classification, in any case, with numbering or a colon", () => {
-    for (const h of ["## Classification", "## classification", "## CLASSIFICATION", "## 3. Classification", "## 3) Classification:", "### Classification:", "## **Classification**"])
+    for (const h of [
+      "## Classification",
+      "## classification",
+      "## CLASSIFICATION",
+      "## 3. Classification",
+      "## 3) Classification:",
+      "### Classification:",
+      "## **Classification**",
+    ])
       expect(classifyReferee(head(h)).state, h).toBe("parsed");
   });
   it("does not take a heading that merely contains the word", () => {
-    for (const h of ["## Classification of galaxies", "## Our classification scheme", "## Misclassification", "## Classified points"])
+    for (const h of [
+      "## Classification of galaxies",
+      "## Our classification scheme",
+      "## Misclassification",
+      "## Classified points",
+    ])
       expect(classifyReferee(head(h)), h).toEqual({ state: "none" });
   });
   it("reads a marker only at the START of a list item: 'panel (a)' inside a sentence is not one", () => {
-    const text = "## Classification\n\n- the figure in panel (a) is wrong (b)\n- (c) needs a new run\n";
+    const text =
+      "## Classification\n\n- the figure in panel (a) is wrong (b)\n- (c) needs a new run\n";
     expect(classifyReferee(text).state).toBe("unparsed");
-    const ok = classifyReferee("## Classification\n\n- (a) in panel (b) the axis is off\n- (c) new run\n");
+    const ok = classifyReferee(
+      "## Classification\n\n- (a) in panel (b) the axis is off\n- (c) new run\n"
+    );
     expect(ok.state).toBe("parsed");
     if (ok.state !== "parsed") return;
     expect(ok.groups.map((g) => g.class)).toEqual(["a", "c"]);
   });
   it("gives an item its continuation lines, indented or lazy (not indented)", () => {
-    const text = "## Classification\n\n- (a) the graph is wrong\n  and a second line\nand a lazy line\n- (b) text\n";
+    const text =
+      "## Classification\n\n- (a) the graph is wrong\n  and a second line\nand a lazy line\n- (b) text\n";
     const r = classifyReferee(text);
     expect(r.state).toBe("parsed");
     if (r.state !== "parsed") return;
@@ -581,7 +617,9 @@ describe("the classification's heading and items (final rule)", () => {
     expect(r.groups[0]?.items[0]).toContain("lazy line");
   });
   it("a marker only on a continuation line does not count: an item without a leading marker is unparsed", () => {
-    expect(classifyReferee("## Classification\n\n- Major 1 text\n  (a) on the second line\n").state).toBe("unparsed");
+    expect(
+      classifyReferee("## Classification\n\n- Major 1 text\n  (a) on the second line\n").state
+    ).toBe("unparsed");
   });
 });
 
@@ -591,14 +629,18 @@ describe("outline parsing is upstream's, on the edges", () => {
     missingFields: "## S\n#### s.a\n- only instruction\n#### s.b\n",
     dupIds: "## S · G\n#### s.a\ncards: r-a\n#### s.a\ncards: r-b\n",
     dupField: "## S · G\n#### s.a\ncards: r-a\ncards: r-b\n- x\n",
-    cardsForms: "## S · G\n#### s.a\ncards: r-a(Claim),e-b (Sentence,  title ), n-c ()\n#### s.b\ncards: —\n#### s.c\ncards: -\n#### s.d\ncards:\n#### s.e\ncards: R-Upper, r_under, x-1, r-a.b, rr-x, r-é\n#### s.f\ncards: `r-a` and [e-b](x)\n#### s.g\nCards: r-a\n",
-    indent: "## S · G\n####   s.a  \n  cards: r-a\ncards: r-b\n  - indented instr\n- real instr\nkind: after-instr\n",
+    cardsForms:
+      "## S · G\n#### s.a\ncards: r-a(Claim),e-b (Sentence,  title ), n-c ()\n#### s.b\ncards: —\n#### s.c\ncards: -\n#### s.d\ncards:\n#### s.e\ncards: R-Upper, r_under, x-1, r-a.b, rr-x, r-é\n#### s.f\ncards: `r-a` and [e-b](x)\n#### s.g\nCards: r-a\n",
+    indent:
+      "## S · G\n####   s.a  \n  cards: r-a\ncards: r-b\n  - indented instr\n- real instr\nkind: after-instr\n",
     crlf: "## S · G\r\n#### s.a\r\ncards: r-a (Claim)\r\n- x\r\n",
     bom: "\uFEFF## S · G\n#### s.a\ncards: r-a\n",
     bomEntry: "\uFEFF#### s.a\ncards: r-a\n",
     noSection: "#### s.a\ncards: r-a\n## Later · G\n#### s.b\ncards: e-b\n",
-    afterInstructionField: "## S · G\n#### s.a\ncards: r-a\n- do it\nkind: after-instruction\nrole: x\n",
-    subsections: "## S · G\n### Sub one\n#### s.a\ncards: r-a\n### Sub two\nkind: ignored\n#### s.b\ncards: e-b\n",
+    afterInstructionField:
+      "## S · G\n#### s.a\ncards: r-a\n- do it\nkind: after-instruction\nrole: x\n",
+    subsections:
+      "## S · G\n### Sub one\n#### s.a\ncards: r-a\n### Sub two\nkind: ignored\n#### s.b\ncards: e-b\n",
     hashes: "## S · A · B\n##No space\n#####  deep\n#### s.a\ncards: r-a\n",
     tabs: "##\tTab · G\n####\ts.a\ncards:\tr-a\n",
     fence: "## S · G\n```\n#### not.entry\ncards: r-z\n```\n",
@@ -642,8 +684,10 @@ describe("outline parsing is upstream's, on the edges", () => {
 
 describe("the paragraphs of a Version's text are upstream's", () => {
   const TEX = {
-    "01-intro.tex": "\\section{Introduction}\n% outline: intro.stake\n% source: copy Kupper2010 §4.2 ¶3\nWe measure the width $w$ of the tail~\\cite{Kupper2010} in 12 runs (see Fig.~\\ref{f:w}).\n\\begin{figure}\ncaption words that do not count\n\\end{figure}\n\n% outline: intro.again\n% source: imitate Dinnbier2020a §5 ¶2\nThe “quoted” text, with a 3.5 \\% rate and \\emph{emphasis}.\n",
-    "02-results.tex": "% outline: results.width\n% source: written\n% not written: context ?\n\n% outline: results.x\nNo source line here.\n% source: imitated badly\n",
+    "01-intro.tex":
+      "\\section{Introduction}\n% outline: intro.stake\n% source: copy Kupper2010 §4.2 ¶3\nWe measure the width $w$ of the tail~\\cite{Kupper2010} in 12 runs (see Fig.~\\ref{f:w}).\n\\begin{figure}\ncaption words that do not count\n\\end{figure}\n\n% outline: intro.again\n% source: imitate Dinnbier2020a §5 ¶2\nThe “quoted” text, with a 3.5 \\% rate and \\emph{emphasis}.\n",
+    "02-results.tex":
+      "% outline: results.width\n% source: written\n% not written: context ?\n\n% outline: results.x\nNo source line here.\n% source: imitated badly\n",
   };
   const files = Object.entries(TEX).map(([name, text]) => ({ name, text }));
   it("returns what the bundled paper.mjs units, prose and wordCount return", async () => {
@@ -657,23 +701,35 @@ describe("the paragraphs of a Version's text are upstream's", () => {
       expect(prose(text)).toBe(up.prose(text));
       expect(wordCount(prose(text))).toBe(up.wordCount(up.prose(text)));
     }
-    const theirs = up.units(files).map((u: { id: string; file: string; notWritten: boolean; prose: string; source: string | null }) => ({
-      id: u.id,
-      file: u.file,
-      notWritten: u.notWritten,
-      words: up.wordCount(u.prose),
-      rawSource: u.source,
-    }));
+    const theirs = up
+      .units(files)
+      .map(
+        (u: {
+          id: string;
+          file: string;
+          notWritten: boolean;
+          prose: string;
+          source: string | null;
+        }) => ({
+          id: u.id,
+          file: u.file,
+          notWritten: u.notWritten,
+          words: up.wordCount(u.prose),
+          rawSource: u.source,
+        })
+      );
     const ours = paragraphsOf(files);
-    expect(ours.map((p) => ({ id: p.id, file: p.file, notWritten: p.notWritten, words: p.words }))).toEqual(
-      theirs.map(({ rawSource: _r, ...rest }: { rawSource: string | null }) => rest)
-    );
+    expect(
+      ours.map((p) => ({ id: p.id, file: p.file, notWritten: p.notWritten, words: p.words }))
+    ).toEqual(theirs.map(({ rawSource: _r, ...rest }: { rawSource: string | null }) => rest));
     // the class of each, by upstream's own pattern on its own `source`
     const classOf = (raw: string | null) => {
       const m = /^(copy|imitate)\s+([A-Za-z0-9._-]+)\b|^written\b/.exec(raw ?? "");
       return m ? (m[1] ?? "written") : null;
     };
-    expect(ours.map((p) => p.source)).toEqual(theirs.map((t: { rawSource: string | null }) => classOf(t.rawSource)));
+    expect(ours.map((p) => p.source)).toEqual(
+      theirs.map((t: { rawSource: string | null }) => classOf(t.rawSource))
+    );
     expect(ours.map((p) => p.source)).toEqual(["copy", "imitate", "written", null]);
   });
 
@@ -686,7 +742,13 @@ describe("the paragraphs of a Version's text are upstream's", () => {
     const ok = readVersion(root, "alpha", "v2");
     if (!ok.ok) throw new Error("read");
     expect(ok.text).toMatchObject({ state: "ok" });
-    if (ok.text?.state === "ok") expect(ok.text.paragraphs.map((p) => p.id)).toEqual(["intro.stake", "intro.again", "results.width", "results.x"]);
+    if (ok.text?.state === "ok")
+      expect(ok.text.paragraphs.map((p) => p.id)).toEqual([
+        "intro.stake",
+        "intro.again",
+        "results.width",
+        "results.x",
+      ]);
     // no sections/ at all
     const none = readVersion(root, "alpha", "v1");
     if (!none.ok) throw new Error("read");
@@ -704,7 +766,8 @@ describe("the paragraphs of a Version's text are upstream's", () => {
     expect(linked.text).toMatchObject({ state: "incomplete" });
     rmSync(join(sections, "04-link.tex"));
     // too many files
-    for (let i = 0; i <= PAPER_LIMITS.maxSectionFiles; i++) writeFileSync(join(sections, `x${String(i).padStart(3, "0")}.tex`), "");
+    for (let i = 0; i <= PAPER_LIMITS.maxSectionFiles; i++)
+      writeFileSync(join(sections, `x${String(i).padStart(3, "0")}.tex`), "");
     const many = readVersion(root, "alpha", "v2");
     if (!many.ok) throw new Error("read");
     expect(many.text).toMatchObject({ state: "incomplete" });

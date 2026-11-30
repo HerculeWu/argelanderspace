@@ -6,12 +6,12 @@
 import {
   chmodSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
-  lstatSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -26,8 +26,8 @@ import type { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
-import { versionRun } from "../src/paper-version-operations.js";
 import { JobRunner } from "../src/jobs.js";
+import { versionRun } from "../src/paper-version-operations.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { miniPdf, writePapers, writeVersionedPaper } from "./papers-fixture.js";
 import { writeSampleProject } from "./research-fixture.js";
@@ -251,26 +251,37 @@ describe("the check reads outline.md the way the reading does", () => {
     expect(run).toMatchObject({ state: "not_run" });
     expect(run?.note).toContain("not a regular file");
   });
-  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a system error is reported with its code, not as absence", async () => {
-    mkdirSync(join(root, "papers", "versioned", "v4"));
-    writeFileSync(outlinePath("v4"), "# x\n");
-    chmodSync(join(root, "papers", "versioned", "v4"), 0o000);
-    try {
-      const run = await lint("v4");
-      expect(run).toMatchObject({ state: "not_run" });
-      expect(run?.note).toContain("EACCES");
-      expect(run?.note).not.toContain("There is no outline.md");
-    } finally {
-      chmodSync(join(root, "papers", "versioned", "v4"), 0o755);
+  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)(
+    "a system error is reported with its code, not as absence",
+    async () => {
+      mkdirSync(join(root, "papers", "versioned", "v4"));
+      writeFileSync(outlinePath("v4"), "# x\n");
+      chmodSync(join(root, "papers", "versioned", "v4"), 0o000);
+      try {
+        const run = await lint("v4");
+        expect(run).toMatchObject({ state: "not_run" });
+        expect(run?.note).toContain("EACCES");
+        expect(run?.note).not.toContain("There is no outline.md");
+      } finally {
+        chmodSync(join(root, "papers", "versioned", "v4"), 0o755);
+      }
     }
-  });
+  );
   test("a plain absence is still said to be an absence", async () => {
     expect((await lint("v3"))?.note).toContain("no outline.md");
   });
 });
 
 describe("a finding is an error: line", () => {
-  const ran = (stderr: string) => ({ ok: true, status: "failed", stdout: "", stderr, stdoutTruncated: false, stderrTruncated: false }) as never;
+  const ran = (stderr: string) =>
+    ({
+      ok: true,
+      status: "failed",
+      stdout: "",
+      stderr,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    }) as never;
   test("with only error: lines every line is a finding; with other lines too, the note says which are not", () => {
     const only = versionRun("check", ran("error: a\nerror: b\n"), []);
     expect(only.state).toBe("findings");
@@ -291,7 +302,12 @@ describe("one status code per kind of failure", () => {
     }
   });
   test("a Paper whose name differs from another only by case is name_collision (409) on every route, the PDF route included", async () => {
-    for (const path of ["/versions", "/versions/v1", "/versions/v1/check", "/versions/v1/pdf?file=build%2Fmain.pdf"]) {
+    for (const path of [
+      "/versions",
+      "/versions/v1",
+      "/versions/v1/check",
+      "/versions/v1/pdf?file=build%2Fmain.pdf",
+    ]) {
       const { status, body } = await get(`/api/research/papers/VERSIONED${path}`);
       expect(status, path).toBe(409);
       expect(body.status, path).toBe("name_collision");

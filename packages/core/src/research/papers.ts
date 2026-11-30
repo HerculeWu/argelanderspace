@@ -57,8 +57,8 @@ import {
   replaceFileAtomically,
   serializeArgumentFile,
 } from "../argument-library/store.js";
-import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
 import { entriesOf } from "./folder-entries.js";
+import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
 import { versionStamp } from "./version-stamp.js";
 
 const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => ({

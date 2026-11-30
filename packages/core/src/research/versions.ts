@@ -36,10 +36,10 @@ import {
 } from "@argelanderspace/contracts";
 import { type BytesUnderRootResult, pinRoot, readBytesUnderRoot } from "./file.js";
 import { entriesOf } from "./folder-entries.js";
-import { readVersionText } from "./version-text.js";
 import { resolvePaperFolder } from "./papers.js";
 import { code, decode, problemOf } from "./proposals.js";
 import { isPdfName } from "./version-stamp.js";
+import { readVersionText } from "./version-text.js";
 
 type FileStatus = PaperVersionSummary["files"][PaperVersionFile];
 type TextOutcomes = Extract<PaperVersionRead, { ok: true }>["files"];
@@ -457,7 +457,14 @@ export type VersionPdfRead =
   | { ok: true; bytes: Buffer }
   | {
       ok: false;
-      status: "bad_version" | "bad_request" | "bad_name" | "not_found" | "name_collision" | "problem" | "error";
+      status:
+        | "bad_version"
+        | "bad_request"
+        | "bad_name"
+        | "not_found"
+        | "name_collision"
+        | "problem"
+        | "error";
       detail: string;
       problem?: ReadProblem;
     };
