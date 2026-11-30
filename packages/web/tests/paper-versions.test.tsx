@@ -389,6 +389,71 @@ describe("which entries list a card, and the cards no entry lists", () => {
   });
 });
 
+describe("what the text and the report say, where upstream gives a definite source", () => {
+  const PARAGRAPHS = [
+    { id: "intro.stake", file: "01.tex", source: "copy", notWritten: false, words: 40 },
+    { id: "results.width", file: "02.tex", source: "imitate", notWritten: false, words: 150 },
+    { id: "results.again", file: "02.tex", source: "written", notWritten: false, words: 60 },
+  ];
+  const withBudgets = {
+    entries: OUTLINE.entries.map((e, i) => ({ ...e, fields: [...e.fields, { name: "budget", value: ["30–50", "90–130", "not a budget"][i] as string }] })),
+  };
+  const arrange = (text: unknown) => fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { text, outline: withBudgets }));
+
+  it("shows the shown Version's words, copied / imitated / written and the referee's (a)-(d) counts on its row", async () => {
+    arrange({ state: "ok", paragraphs: PARAGRAPHS });
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-metrics").length).toBe(1));
+    const m = ui("paper-version-metrics")[0] as HTMLElement;
+    expect(m.closest('[data-ui="paper-version-row"]')?.getAttribute("data-ui-key")).toBe("v2");
+    expect(m.textContent).toContain("250 words");
+    expect(m.textContent).toContain("copied 1");
+    expect(m.textContent).toContain("imitated 1");
+    expect(m.textContent).toContain("written 1");
+    expect(m.textContent).toContain("(a) 1");
+    expect(m.textContent).toContain("(d) 1");
+    expect(m.textContent).not.toContain("(b)");
+  });
+
+  it("gives a paragraph's words against its entry's budget, and marks one outside it", async () => {
+    arrange({ state: "ok", paragraphs: PARAGRAPHS });
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    const intro = byKey("paper-version-entry", "intro.stake")?.querySelector('[data-ui="paper-version-budget"]') as HTMLElement;
+    expect(intro.textContent).toContain("40 / 30–50");
+    expect(intro.getAttribute("data-state")).toBe("within");
+    const width = byKey("paper-version-entry", "results.width")?.querySelector('[data-ui="paper-version-budget"]') as HTMLElement;
+    expect(width.textContent).toContain("150 / 90–130");
+    expect(width.getAttribute("data-state")).toBe("over");
+    // an entry whose budget is not `lo–hi` shows no budget, not 0
+    expect(byKey("paper-version-entry", "results.again")?.querySelector('[data-ui="paper-version-budget"]')).toBeNull();
+  });
+
+  it("shows no count and no budget when the text was not read (absent or incomplete), never zeros", async () => {
+    for (const text of [{ state: "absent" }, { state: "incomplete", reason: "sections/x.tex is not UTF-8" }, undefined]) {
+      cleanup();
+      arrange(text);
+      renderView();
+      await openVersions();
+      await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+      expect(ui("paper-version-budget").length).toBe(0);
+      const m = ui("paper-version-metrics")[0]?.textContent ?? "";
+      expect(m).not.toContain("words");
+      expect(m).not.toContain("copied");
+    }
+  });
+
+  it("says a paragraph with no readable source line is not counted as any class", async () => {
+    arrange({ state: "ok", paragraphs: [...PARAGRAPHS, { id: "x.y", file: "03.tex", source: null, notWritten: false, words: 5 }] });
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-metrics").length).toBe(1));
+    expect(ui("paper-version-metrics")[0]?.textContent).toContain("1 without a source line");
+  });
+});
+
 describe("the tabs", () => {
   it("shows the outline entry by entry, with the cards as jumps and the ones the graph lacks as plain text", async () => {
     renderView();

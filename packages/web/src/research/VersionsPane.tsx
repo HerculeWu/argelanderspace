@@ -27,7 +27,7 @@ import { useResetOnChange } from "../lib/use-reset-on-change";
 import { Badge, Button, InlineMessage, Select, Tabs } from "../ui";
 import { ProblemText } from "./RoundPanels";
 import { VersionPdfViewer } from "./VersionPdfViewer";
-import { listedCount, outlineUses, unlistedCards } from "./versions-model";
+import { entryWords, listedCount, outlineUses, unlistedCards, versionMetrics } from "./versions-model";
 import "./paper-versions.css";
 
 type TextOutcome = Extract<PaperVersionRead, { ok: true }>["files"][PaperVersionFile];
@@ -68,7 +68,34 @@ const SHORT = {
   "REFEREE.md": "referee",
 } as const;
 
-function VersionRow({ summary, on, onChoose }: { summary: PaperVersionSummary; on: boolean; onChoose: (name: string) => void }) {
+/** What the shown Version's row adds (from its own read): words, how its paragraphs were sourced and the referee's classes. */
+function RowMetrics({ read }: { read: Extract<PaperVersionRead, { ok: true }> }) {
+  const { t } = useTranslation();
+  const m = versionMetrics(read);
+  if (!m.text && !m.referee) return <span className="rs-pv-metrics" data-ui="paper-version-metrics" />;
+  const total = m.text ? m.text.copy + m.text.imitate + m.text.written : 0;
+  return (
+    <span className="rs-pv-metrics" data-ui="paper-version-metrics">
+      {m.text && (
+        <>
+          <span>{t("research.paper.version.metrics.words", { count: m.text.words })}</span>
+          {total > 0 && (
+            <span className="rs-pv-bar" role="img" aria-label={t("research.paper.version.metrics.barLabel", { copy: m.text.copy, imitate: m.text.imitate, written: m.text.written })}>
+              <i className="c" style={{ flex: m.text.copy }} />
+              <i className="m" style={{ flex: m.text.imitate }} />
+              <i className="w" style={{ flex: m.text.written }} />
+            </span>
+          )}
+          <span>{t("research.paper.version.metrics.sources", { copy: m.text.copy, imitate: m.text.imitate, written: m.text.written })}</span>
+          {m.text.withoutSource > 0 && <span className="warn">{t("research.paper.version.metrics.withoutSource", { count: m.text.withoutSource })}</span>}
+        </>
+      )}
+      {m.referee && <span>{m.referee.map((g) => `(${g.class}) ${g.items}`).join(" · ")}</span>}
+    </span>
+  );
+}
+
+function VersionRow({ summary, on, onChoose, metrics }: { summary: PaperVersionSummary; on: boolean; onChoose: (name: string) => void; metrics?: React.ReactNode }) {
   const { t } = useTranslation();
   const present = PAPER_VERSION_FILES.filter((f) => summary.files[f].state === "present");
   const broken = PAPER_VERSION_FILES.filter((f) => summary.files[f].state === "problem");
@@ -96,6 +123,7 @@ function VersionRow({ summary, on, onChoose }: { summary: PaperVersionSummary; o
             {summary.truncated && <span className="rs-pv-flag bad">{t("research.paper.version.truncatedShort")}</span>}
           </span>
         )}
+        {metrics}
       </button>
     </li>
   );
@@ -148,6 +176,7 @@ function OutlinePanel({
   const file = read.files["outline.md"];
   const uses = useMemo(() => outlineUses(outline, argumentIds), [outline, argumentIds]);
   const unlisted = useMemo(() => unlistedCards(uses, argumentIds), [uses, argumentIds]);
+  const paragraphs = read.text?.state === "ok" ? read.text.paragraphs : null;
   const focusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (focus) focusRef.current?.scrollIntoView?.({ block: "center" });
@@ -195,6 +224,15 @@ function OutlinePanel({
               <header className="rs-pv-entry-head">
                 <code className="rs-pv-entry-id">{entry.id}</code>
                 {entry.subsection && <span className="rs-muted">{entry.subsection}</span>}
+                {(() => {
+                  const w = entryWords(paragraphs, entry.id, entry.fields.find((f) => f.name === "budget")?.value);
+                  return w ? (
+                    <span className={`rs-pv-budget ${w.state}`} data-ui="paper-version-budget" data-state={w.state} title={t("research.paper.version.budget.title", { words: w.words, lo: w.lo, hi: w.hi })}>
+                      {w.words} / {w.lo}–{w.hi} {t("research.paper.version.budget.words")}
+                      {w.state !== "within" ? ` · ${t(`research.paper.version.budget.${w.state}`)}` : ""}
+                    </span>
+                  ) : null;
+                })()}
               </header>
               <div className="rs-pv-cards" data-ui="paper-version-entry-cards">
                 <span className="rs-pv-field-name">cards</span>
@@ -565,7 +603,7 @@ export function VersionsPane({
           ) : (
             <ul className="rs-pv-list" data-ui="paper-version-list" aria-label={t("research.paper.version.list")}>
               {all.map((v) => (
-                <VersionRow key={v.name} summary={v} on={v.name === chosen} onChoose={onChoose} />
+                <VersionRow key={v.name} summary={v} on={v.name === chosen} onChoose={onChoose} {...(v.name === chosen && shown ? { metrics: <RowMetrics read={shown} /> } : {})} />
               ))}
             </ul>
           )}

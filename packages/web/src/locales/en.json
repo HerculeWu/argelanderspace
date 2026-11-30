@@ -4622,7 +4622,20 @@
         "countOdd": "(and {{count}} more named like one but not a folder)",
         "olderOmitted": "Only the newest {{shown}} Versions are shown; {{count}} older ones are not.",
         "markNote_one": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} card).",
-        "markNote_other": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} cards)."
+        "markNote_other": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} cards).",
+        "metrics": {
+          "words_one": "{{count}} word",
+          "words_other": "{{count}} words",
+          "sources": "copied {{copy}} · imitated {{imitate}} · written {{written}}",
+          "withoutSource": "{{count}} without a source line",
+          "barLabel": "copied {{copy}}, imitated {{imitate}}, written {{written}}"
+        },
+        "budget": {
+          "words": "words",
+          "title": "{{words}} words in the paragraph; the entry's budget is {{lo}}–{{hi}}",
+          "under": "under",
+          "over": "over"
+        }
       },
       "gone": {
         "bad_name": "Not a Paper name",

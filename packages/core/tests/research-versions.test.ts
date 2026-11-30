@@ -24,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PAPER_LIMITS, versionStanding } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { papersFingerprint, versionsFromListing } from "../src/research/papers.js";
+import { paragraphsOf, prose, wordCount } from "../src/research/version-text.js";
 import {
   classifyReferee,
   listVersions,
@@ -637,4 +638,75 @@ describe("outline parsing is upstream's, on the edges", () => {
       );
       expect(ours).toEqual(theirs);
     });
+});
+
+describe("the paragraphs of a Version's text are upstream's", () => {
+  const TEX = {
+    "01-intro.tex": "\\section{Introduction}\n% outline: intro.stake\n% source: copy Kupper2010 §4.2 ¶3\nWe measure the width $w$ of the tail~\\cite{Kupper2010} in 12 runs (see Fig.~\\ref{f:w}).\n\\begin{figure}\ncaption words that do not count\n\\end{figure}\n\n% outline: intro.again\n% source: imitate Dinnbier2020a §5 ¶2\nThe “quoted” text, with a 3.5 \\% rate and \\emph{emphasis}.\n",
+    "02-results.tex": "% outline: results.width\n% source: written\n% not written: context ?\n\n% outline: results.x\nNo source line here.\n% source: imitated badly\n",
+  };
+  const files = Object.entries(TEX).map(([name, text]) => ({ name, text }));
+  it("returns what the bundled paper.mjs units, prose and wordCount return", async () => {
+    const script = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../sci-skills/skills/write-paper/scripts/paper.mjs"
+    );
+    // biome-ignore lint/suspicious/noExplicitAny: an untyped upstream module, exercised by name
+    const up: any = await import(pathToFileURL(script).href);
+    for (const { text } of files) {
+      expect(prose(text)).toBe(up.prose(text));
+      expect(wordCount(prose(text))).toBe(up.wordCount(up.prose(text)));
+    }
+    const theirs = up.units(files).map((u: { id: string; file: string; notWritten: boolean; prose: string; source: string | null }) => ({
+      id: u.id,
+      file: u.file,
+      notWritten: u.notWritten,
+      words: up.wordCount(u.prose),
+      rawSource: u.source,
+    }));
+    const ours = paragraphsOf(files);
+    expect(ours.map((p) => ({ id: p.id, file: p.file, notWritten: p.notWritten, words: p.words }))).toEqual(
+      theirs.map(({ rawSource: _r, ...rest }: { rawSource: string | null }) => rest)
+    );
+    // the class of each, by upstream's own pattern on its own `source`
+    const classOf = (raw: string | null) => {
+      const m = /^(copy|imitate)\s+([A-Za-z0-9._-]+)\b|^written\b/.exec(raw ?? "");
+      return m ? (m[1] ?? "written") : null;
+    };
+    expect(ours.map((p) => p.source)).toEqual(theirs.map((t: { rawSource: string | null }) => classOf(t.rawSource)));
+    expect(ours.map((p) => p.source)).toEqual(["copy", "imitate", "written", null]);
+  });
+
+  it("is read from sections/ in name order; no count when a file cannot be taken or there are too many", () => {
+    const root = project();
+    tree(root);
+    const sections = join(ALPHA(root), "v2", "sections");
+    mkdirSync(sections);
+    for (const [name, text] of Object.entries(TEX)) writeFileSync(join(sections, name), text);
+    const ok = readVersion(root, "alpha", "v2");
+    if (!ok.ok) throw new Error("read");
+    expect(ok.text).toMatchObject({ state: "ok" });
+    if (ok.text?.state === "ok") expect(ok.text.paragraphs.map((p) => p.id)).toEqual(["intro.stake", "intro.again", "results.width", "results.x"]);
+    // no sections/ at all
+    const none = readVersion(root, "alpha", "v1");
+    if (!none.ok) throw new Error("read");
+    expect(none.text).toEqual({ state: "absent" });
+    // a file that is not UTF-8: no counts, said so
+    writeFileSync(join(sections, "03-bad.tex"), Buffer.from([0xff, 0xfe, 0x41]));
+    const bad = readVersion(root, "alpha", "v2");
+    if (!bad.ok) throw new Error("read");
+    expect(bad.text).toMatchObject({ state: "incomplete" });
+    rmSync(join(sections, "03-bad.tex"));
+    // a link in a file's place
+    symlinkSync(join(sections, "01-intro.tex"), join(sections, "04-link.tex"));
+    const linked = readVersion(root, "alpha", "v2");
+    if (!linked.ok) throw new Error("read");
+    expect(linked.text).toMatchObject({ state: "incomplete" });
+    rmSync(join(sections, "04-link.tex"));
+    // too many files
+    for (let i = 0; i <= PAPER_LIMITS.maxSectionFiles; i++) writeFileSync(join(sections, `x${String(i).padStart(3, "0")}.tex`), "");
+    const many = readVersion(root, "alpha", "v2");
+    if (!many.ok) throw new Error("read");
+    expect(many.text).toMatchObject({ state: "incomplete" });
+  });
 });

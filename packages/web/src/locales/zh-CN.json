@@ -4621,7 +4621,20 @@
         "count_one": "{{count}} 个 Version 文件夹",
         "count_other": "{{count}} 个 Version 文件夹",
         "markNote_one": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。",
-        "markNote_other": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。"
+        "markNote_other": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。",
+        "metrics": {
+          "words_one": "{{count}} 词",
+          "words_other": "{{count}} 词",
+          "sources": "照搬 {{copy}} · 仿写 {{imitate}} · 新写 {{written}}",
+          "withoutSource": "{{count}} 段没有来源行",
+          "barLabel": "照搬 {{copy}}，仿写 {{imitate}}，新写 {{written}}"
+        },
+        "budget": {
+          "words": "词",
+          "title": "该段 {{words}} 词；条目预算 {{lo}}–{{hi}}",
+          "under": "不足",
+          "over": "超出"
+        }
       },
       "gone": {
         "bad_name": "不是 Paper 的名字",

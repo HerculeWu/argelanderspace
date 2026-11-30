@@ -102,6 +102,7 @@ export * from "./research/record.js";
 export * from "./research/record-file.js";
 export * from "./research/record-write.js";
 export * from "./research/version-stamp.js";
+export * from "./research/version-text.js";
 export * from "./research/versions.js";
 export * from "./research/waiting.js";
 export * from "./text-assets.js";

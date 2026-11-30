@@ -36,6 +36,7 @@ import {
 } from "@argelanderspace/contracts";
 import { type BytesUnderRootResult, pinRoot, readBytesUnderRoot } from "./file.js";
 import { entriesOf } from "./folder-entries.js";
+import { readVersionText } from "./version-text.js";
 import { resolvePaperFolder } from "./papers.js";
 import { code, decode, problemOf } from "./proposals.js";
 import { isPdfName } from "./version-stamp.js";
@@ -445,6 +446,7 @@ export function readVersion(projectRoot: string, paper: string, version: string)
     files,
     outline: outline.state === "ok" ? parseVersionOutline(outline.text) : null,
     referee: referee.state === "ok" ? classifyReferee(referee.text) : null,
+    text: readVersionText(pinned, paper, version, dir),
     pdfs: found.pdfs,
     ...(found.unlisted !== undefined ? { unlisted: found.unlisted } : {}),
     ...(found.truncated ? { truncated: true } : {}),

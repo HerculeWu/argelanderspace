@@ -37,6 +37,10 @@ export const PAPER_LIMITS = {
   versionTextMaxBytes: 1024 * 1024,
   /** A Version's PDF read at most this big. */
   versionPdfMaxBytes: 64 * 1024 * 1024,
+  /** Section files (`sections/*.tex`) read for the paragraph counts of one Version; more and the counts are not given. */
+  maxSectionFiles: 40,
+  /** One section file read at most this big. */
+  sectionFileMaxBytes: 512 * 1024,
   /** PDFs named for one Version. */
   maxVersionPdfs: 10,
   /** Outline entries returned for one Version (more is `truncated`). */
@@ -448,6 +452,31 @@ export const RefereeClassificationSchema = z.discriminatedUnion("state", [
 ]);
 export type RefereeClassification = z.infer<typeof RefereeClassificationSchema>;
 
+/** One paragraph of a Version's text as upstream `units` finds it: from a `% outline: <id>` line to the next. */
+export const VersionParagraphSchema = z
+  .object({
+    id: z.string(),
+    file: z.string(),
+    /** The `% source:` line's class (`copy`, `imitate`, `written`), as upstream `check` reads it; null: no such line it can read. */
+    source: z.enum(["copy", "imitate", "written"]).nullable(),
+    notWritten: z.boolean(),
+    /** Upstream's word count of the paragraph's prose (`wordCount(prose(...))`). */
+    words: z.number().int(),
+  })
+  .strict();
+export type VersionParagraph = z.infer<typeof VersionParagraphSchema>;
+
+/**
+ * The paragraphs of `sections/*.tex` (name order), the only deterministic source of copied / imitated / written counts and of
+ * a paragraph's words against its entry's budget. `incomplete`: a file was not taken or there were too many, so NO count is given.
+ */
+export const VersionTextSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("ok"), paragraphs: z.array(VersionParagraphSchema) }).strict(),
+  z.object({ state: z.literal("absent") }).strict(),
+  z.object({ state: z.literal("incomplete"), reason: z.string() }).strict(),
+]);
+export type VersionText = z.infer<typeof VersionTextSchema>;
+
 export const PaperVersionReadSchema = z.discriminatedUnion("ok", [
   z
     .object({
@@ -462,6 +491,8 @@ export const PaperVersionReadSchema = z.discriminatedUnion("ok", [
       outline: PaperOutlineSchema.nullable(),
       /** The classification of `REFEREE.md`; null where the file was not taken. */
       referee: RefereeClassificationSchema.nullable(),
+      /** The paragraphs of the text (`sections/`); absent in an answer of an older server. */
+      text: VersionTextSchema.optional(),
       pdfs: z.array(VersionPdfSchema),
       /** The folder could not be listed (the system's code) or holds more entries than are examined: `pdfs` is then not the whole. */
       unlisted: z.string().optional(),
