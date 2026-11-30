@@ -20,7 +20,7 @@ import { pageFontFallback } from "../doc/pdf-font-fallback";
 import { ActionButton } from "../ui";
 import "../doc/pdf-reader.css";
 
-type Load = { phase: "loading" } | { phase: "error"; status: number; detail: string } | { phase: "ready"; bytes: ArrayBuffer; revision: number };
+type Load = { phase: "loading" } | { phase: "absent" } | { phase: "error"; status: number; detail: string } | { phase: "ready"; bytes: ArrayBuffer; revision: number };
 
 /** Where the user is in the document: kept across a reload of the same file so a rebuilt PDF opens where they were. */
 type View = { page: number; zoom: number | string | null };
@@ -49,14 +49,15 @@ export function VersionPdfViewer({ paper, version, file, generation, gone = fals
     void fetchPaperVersionPdf(paper, version, file, abort.signal)
       .then((result) => {
         if (abort.signal.aborted) return;
-        shownFor.current = result.ok ? key : "";
-        setState((was) => (result.ok ? { phase: "ready", bytes: result.bytes, revision: was.phase === "ready" ? was.revision + 1 : 0 } : { phase: "error", status: result.status, detail: result.detail }));
+        // where the user was is kept across a failure too (the file may be back a moment later): only another file resets it
+        if (result.ok) shownFor.current = key;
+        setState((was) => (result.ok ? { phase: "ready", bytes: result.bytes, revision: was.phase === "ready" ? was.revision + 1 : 0 } : result.status === 404 ? { phase: "absent" } : { phase: "error", status: result.status, detail: result.detail }));
       })
       .catch(() => undefined);
     return () => abort.abort();
   }, [paper, version, file, attempt, generation, gone]);
 
-  if (gone)
+  if (gone || state.phase === "absent")
     return (
       <div className="pdf-reader-state" data-ui="paper-version-pdf-gone" role="status">
         {t("research.paper.version.pdfGone", { file })}
@@ -149,16 +150,18 @@ function Pages({ id, total, view }: { id: string; total: number; view: React.Mut
     if (!scroll || !zoom || restored.current) return;
     const saved = view.current;
     const scope = scroll.forDocument(id);
-    if (saved.zoom !== null) zoom.forDocument(id).requestZoom(saved.zoom as never);
+    const zoomScope = zoom.forDocument(id);
+    const wantZoom = typeof saved.zoom === "number" ? saved.zoom : null;
     // the page the user was on, or the last one when the rebuilt document is shorter
     const target = Math.min(Math.max(1, saved.page), Math.max(1, total));
-    if (target <= 1) {
+    if (target <= 1 && wantZoom === null) {
       restored.current = true;
       return;
     }
-    // a scroll asked for before the layout exists and the viewport has subscribed is lost (the Reader's link landing has the
-    // same lesson): ask once the layout is there, and again until the page is current, counted in painted frames
-    // the plugin's own current page moves at once; the DOM move is what counts, so the page is looked for in the viewport
+    // a request made before the plugin has laid the document out is lost to its own fit-width pass that follows the load: the
+    // zoom is asked for again, in painted frames, until it holds; a scroll asked for before the layout exists and the viewport has
+    // subscribed is lost the same way (the Reader's link landing has the same lesson), so the page is asked for again too, and
+    // both must hold for a few frames before the user's own movements are recorded again
     const pageInView = (n: number): boolean => {
       const scroller = document.querySelector<HTMLElement>(`[data-ui="paper-version-pdf"][data-ui-key="${CSS.escape(id)}"] .pdf-viewport`);
       const page = scroller?.querySelector<HTMLElement>(`[data-ui="paper-version-pdf-page"][data-ui-key="${n - 1}"]`);
@@ -168,6 +171,11 @@ function Pages({ id, total, view }: { id: string; total: number; view: React.Mut
       if (rect.height <= 0 || rect.bottom <= box.top || rect.top >= box.bottom) return false;
       const atEnd = scroller.scrollHeight > scroller.clientHeight + 1 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
       return rect.top <= box.top + 24 || atEnd;
+    };
+    const zoomHolds = (): boolean => {
+      if (wantZoom === null) return true;
+      const state = zoomScope.getState();
+      return typeof state.zoomLevel === "number" && Math.abs(state.currentZoomLevel - wantZoom) < 0.002;
     };
     let frame = 0;
     let framesLeft = 300;
@@ -180,14 +188,15 @@ function Pages({ id, total, view }: { id: string; total: number; view: React.Mut
         return;
       }
       if (scope.getTotalPages() === total && scope.getLayout().totalContentSize.height > 0) {
-        if (pageInView(target)) {
-          if (++landed >= 6) {
-            restored.current = true;
-            return;
-          }
-        } else {
+        if (!zoomHolds()) {
+          landed = 0;
+          zoomScope.requestZoom(wantZoom as never);
+        } else if (target > 1 && !pageInView(target)) {
           landed = 0;
           scope.scrollToPage({ pageNumber: target, behavior: "instant" } as never);
+        } else if (++landed >= 6) {
+          restored.current = true;
+          return;
         }
       }
       frame = requestAnimationFrame(step);
