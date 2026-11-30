@@ -16,7 +16,7 @@
 import { type CardEditResult, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type LegacyGraphLoad, fetchArgumentImpact, fetchLegacyGraph } from "../api/argument";
+import { type LegacyGraphLoad, fetchLegacyGraph } from "../api/argument";
 import { onLegacyArgumentGraphChanged } from "../api/ws";
 import type { ViewActionOutcome } from "../argelander/panes";
 import { registerWorkspaceLeaveGuard } from "../argelander/workspace";
@@ -41,6 +41,7 @@ import { type ArgumentPage, captureArgumentPage } from "./page";
 import { useArgumentCheck } from "./useArgumentCheck";
 import { useArgumentFile } from "./useArgumentFile";
 import { useArgumentWrites } from "./useArgumentWrites";
+import { type ArgumentTarget, workTarget } from "./target";
 import { useSourceResolver } from "./useSourceResolver";
 
 /** "Author · year — title" as the explore header writes it; the bare id when the library does not list the work. */
@@ -92,8 +93,23 @@ export function ArgumentGraphMode({
   onPage,
   onControl,
   initialCard = null,
+  target: givenTarget,
+  chrome,
+  renderSource,
+  figureUrl,
 }: {
   workId: string;
+  /**
+   * Where the graph lives and how it is read, written, checked and told about (`target.ts`); absent: the Work `workId`. A
+   * Paper of the Project is the other target (sci-skills-alignment ticket 14); everything below the header is the same page.
+   */
+  target?: ArgumentTarget;
+  /** The header's eyebrow (the breadcrumb) and title when it is not a Work's of the Library page. */
+  chrome?: { eyebrow: string; crumb: string; title: string };
+  /** How a source string of a card is shown (the panel's own default resolves it against the Work's main Doc). */
+  renderSource?: (text: string, key: string | number) => React.ReactNode | null;
+  /** Where an image file of a figure card is served (null: there is no way to show it). */
+  figureUrl?: (file: string) => string | null;
   /** The library's entry for the work; null when the library does not list it (the server's answer still decides). */
   work: LibraryRef | null;
   /** The pane that holds this page: the workspace leave guard speaks only when this pane is switched or closed. */
@@ -111,7 +127,8 @@ export function ArgumentGraphMode({
   initialCard?: string | null;
 }) {
   const { t } = useTranslation();
-  const { state, reload, refresh, refreshFailed, refreshing, adopt } = useArgumentFile(workId);
+  const target = useMemo(() => givenTarget ?? workTarget(workId), [givenTarget, workId]);
+  const { state, reload, refresh, refreshFailed, refreshing, adopt } = useArgumentFile(workId, true, target);
   const [selectedId, setSelectedId] = useState<string | null>(initialCard);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
@@ -122,8 +139,8 @@ export function ArgumentGraphMode({
   const lastRead = useRef(read);
   if (read) lastRead.current = read;
   const file: SharedArgumentFile | null = read?.argument ?? null;
-  const heading = workHeading(workId, work);
-  const writes = useArgumentWrites({ workId, read, adopt, refresh });
+  const heading = chrome?.title ?? workHeading(workId, work);
+  const writes = useArgumentWrites({ workId, read, adopt, refresh, target });
   const workDocIds = useMemo(() => work?.doc_ids ?? (work?.doc_id ? [work.doc_id] : []), [work]);
   const resolveSource = useSourceResolver(workDocIds[0] ?? null);
   const cite = read?.key ?? lastRead.current?.key ?? "";
@@ -139,21 +156,26 @@ export function ArgumentGraphMode({
       setLegacy(null);
       return;
     }
+    // a target with no old format (a Paper) has no old graph to wait for: "no graph" is the answer at once
+    if (!target.hasLegacy) {
+      setLegacy({ kind: "ok", graph: null });
+      return;
+    }
     const controller = new AbortController();
     void fetchLegacyGraph(workId, controller.signal).then(
       (loaded) => !controller.signal.aborted && setLegacy(loaded),
       () => undefined
     );
     return () => controller.abort();
-  }, [noFile, workId, legacyTry]);
+  }, [noFile, workId, legacyTry, target]);
   // the old file is written by the Shelf (cards taken along) and the Work merge: the read-only view follows it
   useEffect(() => {
-    if (!noFile) return;
+    if (!noFile || !target.hasLegacy) return;
     return onLegacyArgumentGraphChanged(
       (id) => (id === workId || id === null) && setLegacyTry((n) => n + 1),
       () => setLegacyTry((n) => n + 1)
     );
-  }, [noFile, workId]);
+  }, [noFile, workId, target]);
   const legacyGraph = legacy?.kind === "ok" ? legacy.graph : null;
   /** An old-format file with no card in it has nothing to protect or to show: the Work is treated as having no graph. */
   const legacyEmpty = legacyGraph !== null && legacyGraph.arguments.length === 0;
@@ -164,7 +186,7 @@ export function ArgumentGraphMode({
   const reading = read?.reading;
   // what the check reads: the file, reading.json and which image files are in figures/ (a referenced image that is missing is a finding)
   const checkKey = read && file ? `${read.fingerprint}|${JSON.stringify(read.reading)}|${read.figures.join("\n")}` : null;
-  const { state: checkState, rerun } = useArgumentCheck(workId, checkKey, read?.fingerprint ?? null);
+  const { state: checkState, rerun } = useArgumentCheck(workId, checkKey, read?.fingerprint ?? null, target);
   // only the result for the file on screen (never the last run's, never one of another file)
   const check = checkState.phase === "done" ? checkState.check : null;
   // a hint the check already says is counted once (the check's line), in the chip and on the card alike
@@ -388,8 +410,8 @@ export function ArgumentGraphMode({
    * the person first. Nothing found: true at once, no dialog. `always` asks even then (a clear).
    */
   const confirmLoss = async (spec: { title: string; ask: { gone: string[]; renamed: string[] }; confirmLabel: string; cards: string; intro?: string[]; always?: boolean }): Promise<boolean> => {
-    const linesOf = (load: Awaited<ReturnType<typeof fetchArgumentImpact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t("argument.edit.impact.unknown")])];
-    const first = await fetchArgumentImpact(workId, spec.ask);
+    const linesOf = (load: Awaited<ReturnType<typeof target.impact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t("argument.edit.impact.unknown")])];
+    const first = await target.impact(spec.ask);
     if (!spec.always && first.kind === "ok" && !impactNeedsAsking(first.impact)) return true;
     let lines = linesOf(first);
     let changed = false;
@@ -398,7 +420,7 @@ export function ArgumentGraphMode({
     for (;;) {
       const go = await new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, changed, confirmLabel: spec.confirmLabel, resolve }));
       if (!go) return false;
-      const now = linesOf(await fetchArgumentImpact(workId, spec.ask));
+      const now = linesOf(await target.impact(spec.ask));
       if (now.length === lines.length && now.every((line, i) => line === lines[i])) return true;
       lines = now;
       changed = true;
@@ -540,7 +562,7 @@ export function ArgumentGraphMode({
       confirmLabel: t("argument.edit.clearConfirm"),
       cards: t("argument.edit.impact.cardsAll"),
       always: true,
-      intro: [t("argument.edit.clear.scope", { cards: t("argument.edit.clear.cards", { count: file.arguments.length }), figures: t("argument.edit.clear.figures", { count: file.figures.length }), edges: t("argument.edit.clear.edges", { count: file.edges.length }) })],
+      intro: [t(target.texts?.clearScope ?? "argument.edit.clear.scope", { cards: t("argument.edit.clear.cards", { count: file.arguments.length }), figures: t("argument.edit.clear.figures", { count: file.figures.length }), edges: t("argument.edit.clear.edges", { count: file.edges.length }) })],
     });
     if (!go) return;
     const outcome = await writes.clear(fingerprint);
@@ -639,9 +661,9 @@ export function ArgumentGraphMode({
         <ActionButton unstyled mode="icon" iconSize="small" iconName="arrow-left" className="btn icon ghost" data-ui="argument-return-to-library" label={t("argument.view.back")} tooltip={t("argument.view.backTooltip")} onClick={exit} />
         <div className="explore-context">
           <div className="explore-eyebrow">
-            <span>{t("shell.nav.library")}</span>
+            <span>{chrome?.eyebrow ?? t("shell.nav.library")}</span>
             <Icon name="chevron-right" cls="ico-sm" />
-            <span style={{ color: "var(--accent)" }}>{t("argument.view.breadcrumb")}</span>
+            <span style={{ color: "var(--accent)" }}>{chrome?.crumb ?? t("argument.view.breadcrumb")}</span>
           </div>
           <div className="explore-title" data-ui="argument-graph-title" title={heading}>
             {heading}
@@ -665,7 +687,7 @@ export function ArgumentGraphMode({
               {t("argument.edit.draftCount", { count: dirtyCount })}
             </span>
           )}
-          {hasCards && <CheckPopover state={checkState} mismatches={mismatches.map((m) => ({ ...m, title: titleOf(m.id) }))} auditNotes={auditNotes} readingAbsent={reading?.state === "absent"} titleOf={titleOf} onSelect={choose} onRerun={rerun} />}
+          {hasCards && <CheckPopover state={checkState} mismatches={mismatches.map((m) => ({ ...m, title: titleOf(m.id) }))} auditNotes={auditNotes} readingAbsent={target.hasReading && reading?.state === "absent"} titleOf={titleOf} onSelect={choose} onRerun={rerun} />}
           {file && (
             <div className="ag-chip-anchor" data-ui="argument-more-anchor">
               <ActionButton unstyled mode="icon" iconSize="small" iconName="more" className="btn icon ghost" data-ui="argument-more-menu" label={t("argument.edit.more")} tooltip={t("argument.edit.more")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)} />
@@ -757,8 +779,8 @@ export function ArgumentGraphMode({
             {noFile && legacy !== null && !legacyHolds && (
               <div className="empty-state" role={legacyUnreadable ? "alert" : undefined} data-ui={legacyUnreadable ? "argument-legacy-unreadable" : "argument-graph-empty"} data-kind={legacyUnreadable?.kind}>
                 <Icon name={legacyUnreadable ? "info" : "workflow"} cls="ico-lg" />
-                <h3>{t(legacyUnreadable ? "argument.legacy.unreadableTitle" : "argument.view.state.emptyTitle")}</h3>
-                <p>{t(legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? "argument.legacy.unreadableCorrupt" : legacyUnreadable.unreachable ? "argument.legacy.unreadableUnreachable" : "argument.legacy.unreadableError") : "argument.view.state.emptyHint")}</p>
+                <h3>{t(legacyUnreadable ? "argument.legacy.unreadableTitle" : (target.texts?.emptyTitle ?? "argument.view.state.emptyTitle"))}</h3>
+                <p>{t(legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? "argument.legacy.unreadableCorrupt" : legacyUnreadable.unreachable ? "argument.legacy.unreadableUnreachable" : "argument.legacy.unreadableError") : (target.texts?.emptyHint ?? "argument.view.state.emptyHint"))}</p>
                 {legacyUnreadable && (
                   <p>
                     <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-legacy" onClick={() => { setLegacy(null); setLegacyTry((n) => n + 1); }}>
@@ -815,6 +837,9 @@ export function ArgumentGraphMode({
               auditNotes={panelCardId ? (readNotes?.audit ?? []).filter((a) => a.cards.includes(panelCardId)).map((a) => a.note) : []}
               references={panelCardId ? (readNotes?.references ?? []).filter((r) => r.card === panelCardId).map((r) => r.entry) : []}
               resolveSource={resolveSource}
+              {...(renderSource ? { renderSource } : {})}
+              {...(figureUrl ? { figureUrl } : {})}
+              {...(target.texts?.figureNoImage ? { figureNoImage: target.texts.figureNoImage } : {})}
               stale={stale}
               movedTo={moved?.id ?? null}
               onOpenSource={onOpenDoc}

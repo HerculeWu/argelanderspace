@@ -5,7 +5,7 @@ import type { ConfirmationCardKind } from "./kind";
 
 type ReplaceArgumentGraphConfirmation = Extract<CopilotConfirmation, { action: "replace_argument_graph" }>;
 
-type Citations = ReplaceArgumentGraphConfirmation["citations"];
+type Citations = NonNullable<ReplaceArgumentGraphConfirmation["citations"]>;
 
 /**
  * What the references of proposals and Papers to this graph's cards come to. A replace breaks only the references to cards
@@ -44,16 +44,24 @@ function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirma
   const clearing = card.mode === "clear";
   const citations = card.citations;
   const cards = t(clearing ? "copilot.confirmation.argumentCitationsCardsAll" : "copilot.confirmation.argumentCitationsCardsGone");
-  const references = citations.state === "unknown" ? null : citationsLine(t, citations, cards);
-  const linkList = citations.state === "member" ? linkListLine(t, citations, cards) : null;
+  const references = citations === undefined || citations.state === "unknown" ? null : citationsLine(t, citations, cards);
+  const linkList = citations?.state === "member" ? linkListLine(t, citations, cards) : null;
   return <>
     <h3 data-ui="copilot-confirmation-title">{t(clearing ? "copilot.confirmation.clearArgument" : "copilot.confirmation.replaceArgument")}</h3>
     <p data-ui="copilot-confirmation-work">{card.label}</p>
-    <p data-ui="copilot-confirmation-scope">{t(clearing ? "copilot.confirmation.clearArgumentScope" : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
+    <p data-ui="copilot-confirmation-scope">{t(clearing ? (card.object.kind === "paper" ? "copilot.confirmation.paperClearArgumentScope" : "copilot.confirmation.clearArgumentScope") : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
     {references !== null && <p data-ui="copilot-confirmation-citations">{references}</p>}
     {linkList !== null && <p data-ui="copilot-confirmation-link-list">{linkList}</p>}
-    {citations.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
+    {card.object.kind === "paper" && card.versionsState !== undefined && <p data-ui="copilot-confirmation-versions">{versionsLine(t, card.versionsState, card.versions)}</p>}
+    {citations?.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
   </>;
+}
+
+/** What the card and the page's dialog say of a Paper's Version folders: the exact number, "at least N", or that it is not known (never "none" for what was not seen). */
+export function versionsLine(t: TFunction, state: "exact" | "at_least" | "unknown", count: number | undefined): string {
+  if (state === "unknown" || count === undefined) return t("copilot.confirmation.paperVersionsUnknown");
+  if (state === "at_least") return t("copilot.confirmation.paperVersionsAtLeast", { count });
+  return t(count === 0 ? "copilot.confirmation.paperNoVersions" : "copilot.confirmation.paperVersions", { count });
 }
 
 export const replaceArgumentGraph: ConfirmationCardKind<ReplaceArgumentGraphConfirmation> = {

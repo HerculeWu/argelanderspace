@@ -1770,6 +1770,7 @@
       "replaceArgument": "Replace the argument graph",
       "clearArgument": "Clear the argument graph",
       "replaceArgumentScope": "The existing {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges will be replaced by {{nextArguments}} arguments, {{nextFigures}} figure cards and {{nextEdges}} edges.",
+      "paperClearArgumentScope": "All {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges of this Paper's argument.json will be deleted (paper.md, the Versions and final/ stay). This cannot be undone.",
       "clearArgumentScope": "All {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges of this work will be deleted. This cannot be undone.",
       "argumentCitationsMember_one": "{{count}} reference in proposals and Papers to {{cards}} will stop resolving.",
       "argumentCitationsMember_other": "{{count}} references in proposals and Papers to {{cards}} will stop resolving.",
@@ -1779,6 +1780,12 @@
       "argumentCitationsMemberUnknownOnly": "{{files}} among the proposals and Papers could not be read, so how many references to {{cards}} will stop resolving is not known.",
       "argumentCitationsCardsAll": "the cards of this graph",
       "argumentCitationsCardsGone": "cards the new graph no longer has",
+      "paperVersions_one": "This Paper has {{count}} Version folder. Their outlines name cards by id and are not read here, so some of them may cite cards that will be gone.",
+      "paperVersions_other": "This Paper has {{count}} Version folders. Their outlines name cards by id and are not read here, so some of them may cite cards that will be gone.",
+      "paperNoVersions": "This Paper has no Version folder yet, so no outline cites these cards.",
+      "paperVersionsAtLeast_one": "This Paper has at least {{count}} Version folder (its folder holds more entries than are looked at). Their outlines name cards by id and are not read here, so some of them may cite cards that will be gone.",
+      "paperVersionsAtLeast_other": "This Paper has at least {{count}} Version folders (its folder holds more entries than are looked at). Their outlines name cards by id and are not read here, so some of them may cite cards that will be gone.",
+      "paperVersionsUnknown": "It is not known whether this Paper has Version folders: its folder could not be listed. Their outlines name cards by id and are not read here, so some of them may cite cards that will be gone.",
       "argumentCitationsUnknown": "How many references in the argument library would stop resolving is not known.",
       "argumentCitationsNotMember_one": "This Work is not in the argument library's link list, yet {{count}} reference in proposals and Papers to {{cards}} will stop resolving.",
       "argumentCitationsNotMember_other": "This Work is not in the argument library's link list, yet {{count}} references in proposals and Papers to {{cards}} will stop resolving.",
@@ -3794,7 +3801,11 @@
     }
   },
   "shelf": {
-    "keptKind": { "link": "a link here", "directory": "a folder here", "other": "not a plain file here" },
+    "keptKind": {
+      "link": "a link here",
+      "directory": "a folder here",
+      "other": "not a plain file here"
+    },
     "title": "Shelf",
     "description": "Your paper stock across projects. Here you can only look, delete and take; reading, annotating and exploring happen in a project.",
     "yes": "yes",
@@ -4483,7 +4494,57 @@
     "roundTooMany": "This proposal holds more round and record files than can be listed, so it is not known whether this round exists",
     "roundTruncated": "The folder holds more round files than can be listed: the round list is partial.",
     "roundAtLeast": "At least round {{n}}",
-    "notLatest": "The list is partial: round {{n}} is the highest known, not necessarily the latest."
+    "notLatest": "The list is partial: round {{n}} is the highest known, not necessarily the latest.",
+    "paper": {
+      "folderProblem": "papers/ cannot be used",
+      "list": {
+        "absent": "This Project has no papers/ folder yet.",
+        "empty": "There are no Papers in papers/ yet.",
+        "unread": "{{n}} more Papers (of {{total}}) are not listed here.",
+        "atLeast": "There are more folders than can be counted: the list is partial."
+      },
+      "graph": {
+        "present": "argument graph",
+        "absent": "no argument graph"
+      },
+      "versionsN_one": "{{count}} Version",
+      "versionsN_other": "{{count}} Versions",
+      "versionsAtLeast_one": "at least {{count}} Version",
+      "versionsAtLeast_other": "at least {{count}} Versions",
+      "versionsUnknown": "Versions not known",
+      "collisionNotRun": "papers/ holds too many folders: whether another folder differs from this one only by case was not checked",
+      "texts": {
+        "clearScope": "All {{cards}}, {{figures}} and {{edges}} of this graph will be deleted. paper.md, the Versions and final/ stay. This cannot be undone.",
+        "emptyTitle": "This Paper has no argument graph yet",
+        "emptyHint": "Add the main End by hand, or ask Copilot to build the graph from the Paper (the sci-skills build-paper-argument skill).",
+        "figureNoImage": "This page does not show the image files of a Paper (file: {{file}})."
+      },
+      "final": "final",
+      "lookalike": "differs only by case from: {{names}}",
+      "startSkill": "Draft with build-paper-argument",
+      "skillHint": "Start the research skill that drafts this Paper's argument graph in a new conversation",
+      "argumentProblem": "argument.json cannot be used",
+      "notRepaired": "It is shown as it is and is never repaired or rewritten here: fix or remove it outside the workbench.",
+      "crumb": "Argument graph",
+      "tabMd": "paper.md",
+      "gone": {
+        "bad_name": "Not a Paper name",
+        "not_found": "There is no such Paper",
+        "name_collision": "Another folder differs from this name only by case",
+        "problem": "This Paper cannot be opened",
+        "error": "This Paper cannot be read"
+      },
+      "source": {
+        "node": "Select this card",
+        "judgement": "Open this judgement's card in its round",
+        "library": "Open this card in the argument library",
+        "file": "Open this file"
+      },
+      "md": {
+        "absent": "This Paper has no paper.md yet.",
+        "problem": "paper.md cannot be shown"
+      }
+    }
   },
   "argumentLibrary": {
     "entry": "Argument library",

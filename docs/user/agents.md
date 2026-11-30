@@ -227,3 +227,5 @@ cross-references render as:
 | `[ref: fig-3 | figure | number: 3 | <preview>]` | cross-ref → figure/equation/section |
 | `[ref: figure-9 | unresolved]` | detected but unresolved cross-ref |
 | `[Figure omitted | id: fig-3 | number: 3 | caption: … | path: …]` | a figure/table placeholder |
+
+A Paper's argument graph (`papers/<paper>/argument.json`) is read and edited with `argelanderspace argument ... --paper <folder name>` (or the Copilot's `argument` tool with `paper`; `argument papers`, `shape` and `judgements` read Papers): every write names the fingerprint `read` gave, `paper.md`, the Versions and `final/` are never written, and replacing a graph that exists or clearing it shows a confirmation card in the running workbench (`workbench_required` without one).

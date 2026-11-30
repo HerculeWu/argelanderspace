@@ -77,6 +77,11 @@ import {
   runConfirmed,
 } from "./confirmed-operation.js";
 import { ARGUMENT_GUIDE } from "./copilot-argument-guide.js";
+import {
+  PAPER_ONLY_ACTIONS,
+  type PaperToolContext,
+  runPaperAction,
+} from "./copilot-argument-paper.js";
 import { historyCost, RESULT_OVERHEAD_BYTES } from "./copilot-batching.js";
 import {
   askUser,
@@ -86,7 +91,6 @@ import {
   type Op,
   record as recordFor,
   runOperation,
-  type ToolHostContext,
   type ToolResult,
 } from "./copilot-tool-kit.js";
 import { type ViewActionOutcome, viewOutcomeResult } from "./copilot-workspace-tool.js";
@@ -146,7 +150,7 @@ export interface ArgumentOpDeps {
   sci?: SciScriptRunner | undefined;
 }
 
-export interface ArgumentToolContext extends ToolHostContext {
+export interface ArgumentToolContext extends PaperToolContext {
   argument: ArgumentOpDeps;
   /** Resolves only after the bound browser view reports the outcome. */
   viewAction: (action: ArgumentViewAction) => Promise<ViewActionOutcome>;
@@ -1005,6 +1009,8 @@ const parameters = Type.Object(
     action: lit(ARGUMENT_TOOL_ACTIONS),
     operationId: opt(Type.String({ minLength: 1, maxLength: 64 })),
     workId: opt(Type.String()),
+    paper: opt(Type.String()),
+    mdOffset: Type.Optional(Type.Integer({ minimum: 0 })),
     expectedFingerprint: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     id: opt(Type.String()),
     argument: loose(),
@@ -1024,7 +1030,7 @@ const parameters = Type.Object(
 );
 
 const description = [
-  "Argument graph (论证图) of one Work in the shared schema (argument.json), every call names workId and the page need not be open.",
+  "Argument graph (论证图) of one Work (workId) or one Paper (paper) in the shared schema (argument.json); the page need not be open.",
   "read: fingerprint, counts, cards, figures, edges; big files come in parts (partial = the rest is NOT read: do what the note says); ids: only those cards; ids [id] + field + offset: a cut text's rest.",
   "guide: the method for organizing a paper's graph; call it first for that, then read the body with the reader tool.",
   "Writes need expectedFingerprint (the one read returned, null or none: no file); on conflict the result carries the latest file: form a new edit from it, never resend the stale one.",
@@ -1032,6 +1038,7 @@ const description = [
   "Card fields: kind native|intro|method|result|discussion|end (id prefix n- i- m- r- d- e-), title, claim, grounds [{text, source}], warrant, warrant_implicit, backing, qualifier, rebuttal, sources [text], cites [bibcode]; end cards also rank main|secondary|side, sentence, reader. A write that does not fit the schema writes nothing.",
   "read_reading / write_reading {reading}: reading.json (Audit Notes, references). check: the bundled library check as findings. read_legacy: the old-format graph, read only.",
   "replace and clear of a Work that has a graph only REQUEST the change: the user confirms on a card, you cannot approve it; declined and expired mean nothing was written.",
+  "paper (a papers/ folder) in place of workId, except on guide, open, select, exit, undo_delete, *_reading, read_legacy (no undo; paper.md stays); mdOffset reads paper.md; papers, shape, judgements read Papers.",
   "open / select {id} / exit change what the user sees. Only ok and noop are done; unknown: read to find out.",
 ].join(" ");
 
@@ -1054,6 +1061,16 @@ export function createArgumentTool(context: ArgumentToolContext) {
         });
       const { operationId: requestedId, ...rest } = params as Record<string, unknown>;
       try {
+        // A Paper of the Project, or one of the Paper-only reads: the Paper's own functions (`copilot-argument-paper.ts`)
+        if (rest.paper !== undefined || PAPER_ONLY_ACTIONS.includes(action))
+          return await runPaperAction(
+            context,
+            ARGUMENT_TOOL_NAME,
+            toolCallId,
+            rest,
+            requestedId as string | undefined,
+            signal
+          );
         if (action === "guide")
           return done(record(toolCallId, "guide", { status: "ok" }), {
             ok: true,
@@ -1191,7 +1208,11 @@ async function read(
       detail: unsupportedRead(
         rest,
         cataloged.match && !cataloged.success
-          ? cataloged.issues.map((issue) => ({ path: issue.path.split("."), code: "" }))
+          ? cataloged.issues.map((issue) => ({
+              path: issue.path === "" ? [] : issue.path.split("."),
+              code: "",
+              message: issue.message,
+            }))
           : []
       ),
     });
@@ -1265,12 +1286,14 @@ function gapResult(
 /** Why a read request was refused, in words that say what to change (the schema's own messages are for programs). */
 export function unsupportedRead(
   rest: Record<string, unknown>,
-  issues: readonly { path: PropertyKey[]; code: string }[]
+  issues: readonly { path: PropertyKey[]; code: string; message?: string }[]
 ): string {
   const reasons: string[] = [];
   for (const issue of issues) {
     const key = issue.path[0];
-    if (key === "ids" && Array.isArray(rest.ids) && rest.ids.length > ARGUMENT_READ_MAX_IDS)
+    // a rule of the entry (which target, what only one kind of target takes) words its own refusal
+    if (key === undefined) reasons.push(issue.message ?? "read needs workId or paper");
+    else if (key === "ids" && Array.isArray(rest.ids) && rest.ids.length > ARGUMENT_READ_MAX_IDS)
       reasons.push(
         `ids names ${rest.ids.length} cards but a read takes at most ${ARGUMENT_READ_MAX_IDS}: read them in calls of at most ${ARGUMENT_READ_MAX_IDS} (or read the file without ids, which comes in parts)`
       );
@@ -1630,7 +1653,8 @@ async function readOther(
     return done(record(toolCallId, action, { status: "unsupported" }), {
       ok: false,
       status: "unsupported",
-      detail: `${action} needs workId; nothing was read`,
+      // `check` also reads a Paper; the other two are the Work's own
+      detail: `${action} needs ${action === "check" ? "workId or paper" : "workId"}; nothing was read`,
     });
   const workId = cataloged.params.workId;
   const answered =
@@ -1935,10 +1959,18 @@ export function editedAnswer(
   };
 }
 
-/** The pure edit of every write but replace, clear and write_reading, applied to the stored file. */
-export function applyEditRequest(
-  deps: ArgumentOpDeps,
-  request: Exclude<ArgumentToolWrite, { action: "replace" | "clear" | "write_reading" }>,
+/** The edit actions a card edit applies (every write but replace, clear and write_reading). */
+export type CardEditRequest = Exclude<
+  ArgumentToolWrite,
+  { action: "replace" | "clear" | "write_reading" }
+>;
+
+/**
+ * The pure edit of one card or edge, applied to the stored file: a Work's and a Paper's graph take it alike
+ * (`paper-catalog-operations.ts` calls it with the Paper's request, which has no `undo_delete`).
+ */
+export function applyCardEdit(
+  request: Exclude<CardEditRequest, { action: "undo_delete" }>,
   file: SharedArgumentFile,
   onDeleted: (removed: RemovedCard) => void
 ): CardEditResult<object> {
@@ -1966,16 +1998,24 @@ export function applyEditRequest(
       if (result.ok) onDeleted(result.removed);
       return result;
     }
-    case "undo_delete": {
-      const entry = deps.undo.take(request.workId, request.id);
-      if (!entry) return { ok: false, rejection: { code: "not_found", id: request.id } };
-      return restoreCard(file, entry.removed);
-    }
     case "add_edge":
       return addCardEdge(file, { from: request.from, to: request.to, role: request.role });
     case "remove_edge":
       return removeCardEdge(file, { from: request.from, to: request.to, role: request.role });
   }
+}
+
+/** A Work's edit: the pure edit, plus `undo_delete` from the asker's own memory of what they deleted. */
+export function applyEditRequest(
+  deps: ArgumentOpDeps,
+  request: CardEditRequest,
+  file: SharedArgumentFile,
+  onDeleted: (removed: RemovedCard) => void
+): CardEditResult<object> {
+  if (request.action !== "undo_delete") return applyCardEdit(request, file, onDeleted);
+  const entry = deps.undo.take(request.workId, request.id);
+  if (!entry) return { ok: false, rejection: { code: "not_found", id: request.id } };
+  return restoreCard(file, entry.removed);
 }
 
 /** The answer to an undo_delete with nothing of the asker's to undo. */

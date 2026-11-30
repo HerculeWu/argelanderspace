@@ -43,7 +43,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { extractSkillCommands, operationCliPath } from "../../cli/dist/index.js";
-import { OPERATION_CATALOG } from "../../contracts/dist/index.js";
+import { OPERATION_CATALOG, operationOptions } from "../../contracts/dist/index.js";
+import { SAMPLE } from "../../server/tests/research-fixture.ts";
 
 const WORK = "doi:10.1051/0004-6361/202039949"; // the sample's Work with a LaTeX Doc and an argument graph
 const DOC = "arxiv-2103.12080";
@@ -299,9 +300,39 @@ export async function runCliE2E(o) {
     const covered = new Map(); // "mode|command" -> count
     const table = []; // evidence lines
     const keyOf = (argv) => (CATALOG_GROUPS.has(argv[0]) ? argv.slice(0, 2).join(" ") : argv[0]);
+    // which kind of target a command line names: `--work-id` / `--paper`, or the `workId` / `paper` of a `--json` file
+    const targetsOf = (argv) => {
+      const found = new Set();
+      if (argv.includes("--work-id")) found.add("work");
+      if (argv.includes("--paper")) found.add("paper");
+      const j = argv.indexOf("--json");
+      if (j >= 0 && argv[j + 1]) {
+        try {
+          const body = JSON.parse(readFileSync(argv[j + 1], "utf8"));
+          if (body && typeof body === "object") {
+            if (body.workId !== undefined) found.add("work");
+            if (body.paper !== undefined) found.add("paper");
+          }
+        } catch {
+          /* inline JSON text, or a file already gone: the flags above are what counts then */
+          try {
+            const body = JSON.parse(argv[j + 1]);
+            if (body?.workId !== undefined) found.add("work");
+            if (body?.paper !== undefined) found.add("paper");
+          } catch {
+            /* neither */
+          }
+        }
+      }
+      return found;
+    };
     const mark = (mode, argv, r) => {
       const key = `${mode}|${keyOf(argv)}`;
       covered.set(key, (covered.get(key) ?? 0) + 1);
+      for (const target of targetsOf(argv)) {
+        const targeted = `${key}|${target}`;
+        covered.set(targeted, (covered.get(targeted) ?? 0) + 1);
+      }
       const status = r.json?.status ?? (r.json?.ok === true ? "ok" : "-");
       table.push(
         `${mode.padEnd(8)} ${String(r.code).padStart(3)} ${String(status).padEnd(20)} ${argv.join(" ").replace(/\s+/g, " ").slice(0, 110)}`
@@ -434,6 +465,7 @@ export async function runCliE2E(o) {
         return r;
       };
       const wbRequired = { code: 1, status: "workbench_required" };
+      const pp = `e2e-paper-${mode}`;
 
       // library: reads, writes without a card
       await c(["library", "read"], "library read lists the Library", { code: 0 });
@@ -834,12 +866,302 @@ export async function runCliE2E(o) {
         }
       }
 
+      // argument --paper: a Paper of the Project's papers/ folder (sci-skills-alignment ticket 14): a synthetic Paper, read, checked and edited
+      // card by card on the fingerprint each answer returns; a Paper that is not there is not created
+      {
+        const pcard = (id, over = {}) => ({
+          id,
+          kind: id.startsWith("e-") ? "end" : id.startsWith("n-") ? "native" : "result",
+          title: `Title ${id}`,
+          claim: `Claim ${id}.`,
+          grounds: [{ text: "a ground", source: "n-law" }],
+          warrant: "a warrant",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+          ...(id.startsWith("e-")
+            ? { rank: "main", sentence: "One sentence.", reader: "Readers." }
+            : {}),
+          ...over,
+        });
+        // one proposal per track whose round is handed over with a held Conjecture (C1) that the Paper cites: judgements reads
+        // every proposal of the Project, so the other track's proposals are around, but this track's own is what it asserts on
+        const jp = `e2e-judge-${mode}`;
+        mkdirSync(join(root, "proposals", jp), { recursive: true });
+        writeFileSync(
+          join(root, "proposals", jp, "round-1.json"),
+          `${JSON.stringify({ ...SAMPLE.ROUND_1, name: jp }, null, 2)}\n`
+        );
+        writeFileSync(
+          join(root, "proposals", jp, "round-1.progress.md"),
+          SAMPLE.RECORD_1.replace("tail-widths", jp)
+        );
+        // one Paper per track: the stopped and the running track run at the same time on this one Project folder, and two
+        // processes writing the same argument.json is not supported (contracts 第四款) -- a shared name made them conflict
+        mkdirSync(join(root, "papers", pp), { recursive: true });
+        writeFileSync(
+          join(root, "papers", pp, "argument.json"),
+          JSON.stringify({
+            version: 1,
+            paper: { id: pp, title: "An e2e paper" },
+            arguments: [
+              pcard("n-law"),
+              pcard("e-main", {
+                grounds: [
+                  { text: "a ground", source: "n-law" },
+                  { text: "the held Conjecture", source: `${jp}/round-1:C1` },
+                ],
+              }),
+            ],
+            figures: [],
+            edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+          })
+        );
+        const pj = (name, value) => {
+          const file = join(root, `${mode}-paper-${name}.json`);
+          writeFileSync(file, JSON.stringify(value));
+          return file;
+        };
+        await c(["argument", "papers"], "argument papers", { code: 0 });
+        const pr = await c(["argument", "read", "--paper", pp], "argument --paper read", {
+          code: 0,
+        });
+        const pfp = pr.json?.fingerprint;
+        check(
+          typeof pfp === "string" && pfp.length === 64,
+          tag("argument --paper read gives the fingerprint a write names"),
+          String(pfp)
+        );
+        await c(["argument", "check", "--paper", pp], "argument --paper check", { code: 0 });
+        // the library may or may not hold a library.json here: both answers are honest, a number invented is not
+        const sh = await c(["argument", "shape", "--paper", pp], "argument --paper shape", {
+          code: [0, 1],
+        });
+        check(
+          sh.json?.ok === true
+            ? sh.json?.thisGraph?.cards === 2
+            : sh.json?.status === "unavailable",
+          tag("argument --paper shape gives the graph's cards or says it is unavailable"),
+          JSON.stringify(sh.json).slice(0, 120)
+        );
+        // judgements: this track's own handed-over round is in the answer, held, and the Paper's graph cites it already
+        const jd = await c(
+          ["argument", "judgements", "--paper", pp],
+          "argument --paper judgements",
+          {
+            code: 0,
+          }
+        );
+        const own = jd.json?.judgements?.find((x) => x.ref === `${jp}/round-1:C1`);
+        check(
+          jd.json?.ok === true &&
+            own?.status === "held" &&
+            own?.inGraph === true &&
+            typeof own?.claim === "string" &&
+            own.claim.length > 0,
+          tag(
+            "argument --paper judgements: the track's own Conjecture, held, already in the graph"
+          ),
+          JSON.stringify(jd.json?.judgements ?? jd.json).slice(0, 200)
+        );
+        const up = await c(
+          [
+            "argument",
+            "update",
+            "--json",
+            pj("u", {
+              paper: pp,
+              expectedFingerprint: (
+                await c(["argument", "read", "--paper", pp], "argument --paper read again", {
+                  code: 0,
+                })
+              ).json?.fingerprint,
+              id: "e-main",
+              patch: { sentence: "Changed." },
+            }),
+          ],
+          "argument --paper update",
+          { code: 0 }
+        );
+        const cr = await c(
+          [
+            "argument",
+            "create",
+            "--json",
+            pj("c", {
+              paper: pp,
+              expectedFingerprint: up.json?.fingerprint,
+              id: "r-x",
+              argument: (({ id: _id, ...rest }) => rest)(pcard("r-x")),
+            }),
+          ],
+          "argument --paper create",
+          { code: 0 }
+        );
+        const ae = await c(
+          [
+            "argument",
+            "add-edge",
+            "--paper",
+            pp,
+            "--expected-fingerprint",
+            cr.json?.fingerprint ?? "",
+            "--from",
+            "r-x",
+            "--to",
+            "e-main",
+            "--role",
+            "grounds",
+          ],
+          "argument --paper add-edge",
+          { code: 0 }
+        );
+        const re = await c(
+          [
+            "argument",
+            "remove-edge",
+            "--paper",
+            pp,
+            "--expected-fingerprint",
+            ae.json?.fingerprint ?? "",
+            "--from",
+            "r-x",
+            "--to",
+            "e-main",
+            "--role",
+            "grounds",
+          ],
+          "argument --paper remove-edge",
+          { code: 0 }
+        );
+        await c(
+          [
+            "argument",
+            "delete",
+            "--paper",
+            pp,
+            "--expected-fingerprint",
+            re.json?.fingerprint ?? "",
+            "--id",
+            "r-x",
+          ],
+          "argument --paper delete",
+          { code: 0 }
+        );
+        await c(
+          [
+            "argument",
+            "replace",
+            "--json",
+            pj("r", {
+              paper: "e2e-ghost",
+              expectedFingerprint: null,
+              graph: {
+                arguments: [pcard("n-law"), pcard("e-main")],
+                edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+              },
+            }),
+          ],
+          "argument --paper replace of a Paper that is not there is not created",
+          { code: 1, status: "not_found" }
+        );
+        // replace and clear of a graph that exists wait for the card (the Paper as its target): none without a workbench
+        {
+          const fpNow = async () =>
+            (await cli(["argument", "read", "--paper", pp], { dataDir })).json?.fingerprint;
+          const REPLACE_P = (fp) => [
+            "argument",
+            "replace",
+            "--json",
+            pj("rp", {
+              paper: pp,
+              expectedFingerprint: fp,
+              graph: {
+                arguments: [pcard("n-law"), pcard("e-main", { sentence: "Replaced." })],
+                edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+              },
+            }),
+          ];
+          const CLEAR_P = (fp) => [
+            "argument",
+            "clear",
+            "--paper",
+            pp,
+            "--expected-fingerprint",
+            String(fp),
+          ];
+          const fp0 = await fpNow();
+          const bytesOf = () => readFileSync(join(root, "papers", pp, "argument.json"), "utf8");
+          const before = bytesOf();
+          if (!running) {
+            await c(
+              REPLACE_P(fp0),
+              "argument --paper replace of a graph that exists without a workbench: workbench_required",
+              wbRequired
+            );
+            await c(
+              CLEAR_P(fp0),
+              "argument --paper clear of a graph that exists without a workbench: workbench_required",
+              wbRequired
+            );
+            check(bytesOf() === before, tag("no Paper graph was written without a workbench"));
+          } else {
+            const ask = async (argv, decision, what, spec) => {
+              const pendingCall = start(argv, { dataDir });
+              const card = await wb.waitCard();
+              check(
+                JSON.stringify(card).includes(`"kind":"paper","id":"${pp}"`),
+                tag(`${what}: the card's target is the Paper`),
+                JSON.stringify(card).slice(0, 200)
+              );
+              await wb.decide(card.id, decision);
+              const done = await pendingCall.done;
+              done.json = parseJson(done.stdout);
+              mark(mode, argv, done);
+              expect(tag(what), done, spec);
+            };
+            await ask(REPLACE_P(fp0), "deny", "argument --paper replace denied: exit 3", {
+              code: 3,
+              status: "denied",
+            });
+            check(bytesOf() === before, tag("a denied Paper replace wrote nothing"));
+            await ask(REPLACE_P(fp0), "approve", "argument --paper replace approved: exit 0", {
+              code: 0,
+              status: "ok",
+            });
+            check(bytesOf() !== before, tag("the approved Paper replace wrote the new graph"));
+            const fp1 = await fpNow();
+            await ask(CLEAR_P(fp1), "deny", "argument --paper clear denied: exit 3", {
+              code: 3,
+              status: "denied",
+            });
+            await ask(CLEAR_P(fp1), "approve", "argument --paper clear approved: exit 0", {
+              code: 0,
+              status: "ok",
+            });
+            check(
+              !existsSync(join(root, "papers", pp, "argument.json")),
+              tag("the approved Paper clear removed argument.json")
+            );
+            await c(CLEAR_P("none"), "argument --paper clear of a Paper with no graph: noop", {
+              code: 0,
+              status: "noop",
+            });
+          }
+        }
+      }
+
       // proposal: the Project's proposals/ folder, read only (sci-skills-alignment ticket 12): a synthetic proposal whose
       // round file is not JSON, so the answers are the reported categories (nothing is repaired, nothing is "absent"), and
       // the same answers from this process and from a running workbench
       {
-        mkdirSync(join(root, "proposals", "e2e-prop"), { recursive: true });
-        writeFileSync(join(root, "proposals", "e2e-prop", "round-1.json"), "{ not json");
+        // each track builds and removes its own proposal: the other track runs at the same time on this Project folder
+        const prop = `e2e-prop-${mode}`;
+        mkdirSync(join(root, "proposals", prop), { recursive: true });
+        writeFileSync(join(root, "proposals", prop, "round-1.json"), "{ not json");
         const propList = await c(
           ["proposal", "list"],
           "proposal list: the synthetic proposal, its round reported",
@@ -850,12 +1172,12 @@ export async function runCliE2E(o) {
         );
         check(
           propList.json?.ok === true &&
-            propList.json?.proposals?.some((p) => p.name === "e2e-prop" && p.latest === 1),
+            propList.json?.proposals?.some((p) => p.name === prop && p.latest === 1),
           tag("proposal list names the proposal and its highest round"),
           JSON.stringify(propList.json?.proposals).slice(0, 160)
         );
         const propRead = await c(
-          ["proposal", "read", "--name", "e2e-prop"],
+          ["proposal", "read", "--name", prop],
           "proposal read: a round file that is not JSON is reported by category",
           { code: 0 }
         );
@@ -874,13 +1196,14 @@ export async function runCliE2E(o) {
           }
         );
         await c(
-          ["proposal", "read", "--name", "e2e-prop", "--round", "7"],
+          ["proposal", "read", "--name", prop, "--round", "7"],
           "proposal read of a round that is not there",
           {
             code: 1,
             status: "not_found",
           }
         );
+        rmSync(join(root, "proposals", prop), { recursive: true, force: true });
       }
 
       // proposal judge / decide / go (sci-skills-alignment ticket 13): a legal round and the record the bundled `progress init`
@@ -1684,13 +2007,25 @@ export async function runCliE2E(o) {
     );
     for (const lines of finished) flush(lines);
 
-    // every catalog command ran on both paths
-    for (const path of CATALOG_PATHS) {
-      for (const mode of ["stopped", "running"])
-        check(
-          covered.has(`${mode}|${path}`),
-          `coverage: \`${path}\` ran with the workbench ${mode === "running" ? "running" : "not running"}`
-        );
+    // every catalog command ran on both paths; one that takes a Work or a Paper (`--work-id` / `--paper`) ran for each of the two
+    for (const op of OPERATION_CATALOG) {
+      const path = operationCliPath(op).join(" ");
+      const params = new Set(operationOptions(op).map((option) => option.param));
+      // a Paper-only command (`shape`, `judgements`) has no Work to run on
+      const targets = params.has("paper")
+        ? params.has("workId")
+          ? ["work", "paper"]
+          : ["paper"]
+        : [];
+      for (const mode of ["stopped", "running"]) {
+        const how = `with the workbench ${mode === "running" ? "running" : "not running"}`;
+        check(covered.has(`${mode}|${path}`), `coverage: \`${path}\` ran ${how}`);
+        for (const target of targets)
+          check(
+            covered.has(`${mode}|${path}|${target}`),
+            `coverage: \`${path}\` ran on a ${target === "paper" ? "Paper (--paper)" : "Work (--work-id)"} ${how}`
+          );
+      }
     }
 
     // ---- evidence ----

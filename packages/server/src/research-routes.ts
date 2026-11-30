@@ -20,14 +20,17 @@ import {
   PROPOSALS_DIR,
   ProposalPageWriteRequestSchema,
   type ProposalPageWriteResult,
+  paperFilePaths,
   pointerPaths,
   type ResearchFileResult,
   type RoundChecksResult,
+  validPaperName,
 } from "@argelanderspace/contracts";
 import {
   argumentLibraryDir,
   LIBRARY_FILE,
   listProposals,
+  readPaper,
   readProjectText,
   readRound,
   roundFileNames,
@@ -339,8 +342,21 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     c.header("Cache-Control", "no-store");
     const name = c.req.query("proposal");
     const roundText = c.req.query("round");
+    const paper = c.req.query("paper");
     let pointed: Set<string> | undefined;
-    if (name !== undefined || roundText !== undefined) {
+    if (paper !== undefined) {
+      // A Paper's graph names project files in its Grounds and `sources`: the server re-reads the graph and offers exactly
+      // those (the page's button and this whitelist come from the same `paperFilePaths`); a graph that cannot be taken
+      // names nothing, so nothing outside `proposals/` opens.
+      if (name !== undefined || roundText !== undefined || !validPaperName(paper))
+        return c.json(
+          { ok: false, status: "bad_path", detail: "paper is a Paper's name and goes alone" },
+          400
+        );
+      const read = readPaper(deps.projectRoot, paper);
+      if (read.ok && read.argument.state === "ok")
+        pointed = paperFilePaths(read.argument.file as Parameters<typeof paperFilePaths>[0]);
+    } else if (name !== undefined || roundText !== undefined) {
       const n = roundText === undefined ? null : roundNumber(roundText);
       if (name === undefined || n === null || !validProposalName(name))
         return c.json(

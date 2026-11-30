@@ -239,6 +239,8 @@ export const CopilotOperationSchema = z
           "shelf_entry",
           /** A member of the Project's argument library (sci-skills-alignment ticket 08): `id` is its key. */
           "library_member",
+          /** A Paper of the Project (sci-skills-alignment ticket 14): `id` is its folder name under `papers/`. */
+          "paper",
         ]),
         id: z.string(),
         planId: z.string().optional(),

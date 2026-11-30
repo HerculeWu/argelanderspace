@@ -145,8 +145,9 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `library.acquire_arxiv_pdf` | write | none | 「从 arXiv 获取 PDF」（票 06） |
 | `library.attach_arxiv` | write | conditional | 「从 arXiv 获取 LaTeX 源码」；替换既有 arXiv Doc 正文时要确认卡（票 06） |
 | `library.read_jobs` | read | none | 获取任务状态行（票 06） |
-| `argument.read` / `read_reading` / `read_legacy` / `check` / `create` / `update` / `delete` / `undo_delete` / `add_edge` / `remove_edge` / `write_reading` | read / write | none | 论证图的业务操作（票 08；票 05 改到共享 schema 并新增 `read_reading`、`write_reading`、`check`、`read_legacy`），见下节 |
-| `argument.replace` / `clear` | write | conditional | 整图替换与清空：Work 有 `argument.json` 时经确认卡（票 08；`clear` 在共享 schema 下是删除该文件，票 05） |
+| `argument.read` / `read_reading` / `read_legacy` / `check` / `create` / `update` / `delete` / `undo_delete` / `add_edge` / `remove_edge` / `write_reading` | read / write | none | 论证图的业务操作（票 08；票 05 改到共享 schema 并新增 `read_reading`、`write_reading`、`check`、`read_legacy`），见下节。`read`、`check`、`create`、`update`、`delete`、`add_edge`、`remove_edge` 的目标是一篇 Work（`workId`）**或**一篇 Paper（`paper`），见「Paper 作为目标」 |
+| `argument.replace` / `clear` | write | conditional | 整图替换与清空：Work（或 Paper，`paper` 参数）有 `argument.json` 时经确认卡（票 08；`clear` 在共享 schema 下是删除该文件，票 05；Paper 见「Paper 作为目标」） |
+| `argument.papers` / `shape` / `judgements` | read | none | 只读 `papers/`（票 14）：Paper 列表；一篇 Paper（`paper`）的图形状与论证库中位数并排；判定是否已在它的图里。只接受 Paper，见「Paper 作为目标」 |
 | `reader.read` / `read_image` / `read_svg_image` / `read_page_image` | read | none | 阅读：Doc 全文、插图、页图（票 07），见「阅读与标注」 |
 | `text.read_source` | read | none | 文本 Doc 的 Markdown 源（票 07） |
 | `reader.create_annotation` / `update_annotation` / `delete_annotation` | write | none | LaTeX/文本 Doc 的标注增改删，CLI 在 `annotation create|update|delete`（票 07） |
@@ -158,6 +159,19 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.remove_member` | write | card | 移出成员，卡上写明会有几处引用失效（票 08） |
 | `proposal.list` / `read` | read | none | 只读 `proposals/`：提案列表；一轮的卡片、边、记录状态、等你处理、问题类别（sci-skills 对齐票 12），见「提案领域」 |
 | `proposal.judge` / `decide` / `go` | write | card | 把用户的判定、决定、go 写进 `round-N.progress.md`（票 13）：卡上是将写入的原文行与调用方填的「用户原话」，批准才写；见「提案领域」 |
+
+## Paper 作为目标（sci-skills 对齐票 14）
+
+**Paper 的论证图不另开操作领域，沿用 `argument` 领域，目标从 Work 扩到 Paper**（用户 2026-11-28 确认，规格「拆票时补定 (a)」）。Paper 是 Project 的 `papers/<paper>/` 文件夹，图是其中的 `argument.json`（共享 schema），详见 [research](research.md)「Paper」。
+
+- **目标参数**：`read`、`check`、`create`、`update`、`delete`、`add_edge`、`remove_edge`、`replace`、`clear` 多一个可选参数 `paper`（CLI `--paper <文件夹名>`），与 Work 的 `workId`（`--work-id`）**恰给其一**；两个都给或都不给是参数错误（退出 2，`status: "unsupported"`；规则是 `OperationDef.rule`，CLI、操作路由与 Copilot 的目录解析各自在 `params` 之后应用）。`read` 另有：给 `paper` 时多一个 `mdOffset`（`--md-offset`，读 `paper.md` 的文本），不接受 `edgeOffset` 与 `field`；`ids` 至多 20 个。
+- **Paper 没有对应物、不接受 `paper` 的既有操作**：`undo_delete`（Paper 的图没有撤销登记）、`read_reading`、`write_reading`（Paper 没有 `reading.json`）、`read_legacy`（没有旧格式图）、`open`（导航，`open argument-graph` 只开 Work 的图页面）。这些命令没有 `--paper` 选项，给了就是未知选项错误（commander 的一行拒绝，什么都不运行）。
+- **Paper 独有的读**：`argument.papers`（列出 `papers/`，至多 100 个一页；翻页参数 `offset`，答复的 `more` 是之后还剩几个。参数不叫 `from`：Copilot 的 `argument` 工具里 `from` 是 add_edge 的卡片 id，同名不同型会让翻页被拒；目录与工具的参数名与类型一致由 `copilot-argument-params.test.ts` 守护）、`argument.shape`、`argument.judgements`（只接受 `paper`）。
+- **读出来的状态不会比实际好看**：`papers` 的 `argument`/`paperMd` 只有文件不在（ENOENT）才是 `absent`；版本文件夹数是**确数**、**至少 N**（文件夹里的项目多于读取上限，`truncated`）或**不知道**（文件夹列不出来，`versionsUnreadable`，此时 `versions` 为空只是什么都没看到）；`check` 的输出被运行器截断时答 `truncated: true`、状态 `incomplete`、「至少 N 条」，被截断的最后一行不算一条发现，永远不是通过；`judgements` 认不出的输出行计入 `unrecognised`，Project 没有 `proposals/` 答 `noProposals: true`（「没有提案可比」，不是错误；`proposals` 不是文件夹或读不了则是 `error`）。
+- **写入**：只写 `argument.json`；名 `expectedFingerprint`（`null`/`none`：没有文件），文件变了是 `conflict`、什么都不写；`paper.md`、`vN/`、`final/` 逐字节不变；读不了、不合格式的现有文件永不覆盖。逐卡编辑与页面是同一批纯编辑函数（`applyCardEdit`，Work 的 `applyEditRequest` 在它之上加 `undo_delete`），经 `replaceFileAtomically`（与论证库同一写法）落盘。
+- **确认**：`replace`/`clear` 是**条件卡**：Paper 没有图时 `replace` 直接写、`clear` 答 `noop`；有图时经 `replace_argument_graph` 确认卡，`object` 是 `{kind:"paper", id}`，带 `versions` 与 `versionsState`、不带 `citations`；无工作台答 `workbench_required`（CLI 退出 1，零写入）。Paper 文件变了，待决的卡与 Work 的卡一样被重验（`papers/` 的变化也触发 `argument` 重验）。
+- **Copilot**：同一个 `argument` 工具、同一批函数（`copilot-argument-paper.ts` 只是把带 `paper` 的调用与 `papers`/`shape`/`judgements` 分给 Paper 的函数），没有第二个工具；工具说明只多一句。
+- 目录现有 58 个条目，其中 `confirm: "conditional"` 三个（`library.attach_arxiv`、`argument.replace`、`argument.clear`）。
 
 ## 探索领域与 ADS 只读搜索（票 09）
 
@@ -330,7 +344,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## CLI 命令一览与 Copilot 对照（票 15）
 
-目录现有 55 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
+目录现有 58 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
 
 | 操作 | CLI 命令 | Copilot（工具 · 动作） | effect | 确认 |
 |---|---|---|---|---|
@@ -362,6 +376,9 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument.replace` | `argument replace` | `argument` · `replace` | write | 条件卡 |
 | `argument.clear` | `argument clear` | `argument` · `clear` | write | 条件卡 |
 | `argument.write_reading` | `argument write-reading` | `argument` · `write_reading` | write | — |
+| `argument.papers` | `argument papers` | `argument` · `papers` | read | — |
+| `argument.shape` | `argument shape` | `argument` · `shape` | read | — |
+| `argument.judgements` | `argument judgements` | `argument` · `judgements` | read | — |
 | `reader.read` | `reader read` | `reader` · `read` | read | — |
 | `reader.read_image` | `reader read-image` | `reader` · `read_image` | read | — |
 | `reader.read_svg_image` | `reader read-svg-image` | `reader` · `read_svg_image` | read | — |
@@ -396,7 +413,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 `packages/app/scripts/cli-e2e-lib.mjs`（入口：`smoke-pack.mjs` 第 7 节，在刚打包、干净安装出的 `bin.js` 上跑；`smoke-cli.mjs` 在仓库自己的 `packages/app/dist` 上跑同一组检查，不打包，开发时用）。**不进 `pnpm -r test`**，与 `smoke-pack.mjs` 同一定位（需要先 `corepack pnpm -r build`，起真实子进程与工作台）。隔离：临时 HOME/XDG、无会话总线（凭据库找不到钥匙串）、教程示例的临时拷贝作数据目录、合成 PDF 与 .bib；**不联网**：每个子进程预载 `--import netblock.mjs`，把非回环的 `fetch` 换成记录主机名的拒绝，所以 ADS（没有保存的 token，答 `no_token`，根本不发请求）与 arXiv/Crossref/OpenAlex 的操作只测到「要出门为止」，其成功答案由 server 测试以桩 HTTP 覆盖。
 
-- **目录命令**（55 个，全部目录条目）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear`、`proposal judge` / `decide` / `go` 都走卡（后三个：未运行工作台时 `workbench_required` 且记录字节不变；运行中出卡，批准后退出 0、记录出现卡上的那一行且 `progress check` 通过，拒绝退出 3、零写入）。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
+- **目录命令**（58 个，全部目录条目）在两条路径各跑：未运行工作台，与运行中的工作台（`serve --port 0`）。确认卡经页面接口 `POST /api/external-requests/:id/decision`（带 Origin；无 Origin 另测得 403）决定：批准、拒绝（退出 3）、命令被 SIGINT 中断（退出 130，卡片变 `withdrawn`，再批准得 409）、工作台在命令等待时被终止（退出 4，实例记录被撤销）；`delete-doc`、`attach-arxiv`（刷新既有 arXiv Doc）、`argument replace` / `clear`、`proposal judge` / `decide` / `go` 都走卡（后三个：未运行工作台时 `workbench_required` 且记录字节不变；运行中出卡，批准后退出 0、记录出现卡上的那一行且 `progress check` 通过，拒绝退出 3、零写入）。导航用脚本化的页面：在 `/ws` 报 `window.active`、对 `workbench.navigate` 回 `window.navigated`；没有页面时答 `no_window`。末尾的覆盖检查：每个目录命令（含 `sci run-script` / `run-script-write`）在两条路径都跑过，否则失败。
 - **既有 16 个命令**各跑一次（`ingest` 需要 TeX Live，缺则明说跳过），加 `agent-plugin`；`ingest --figure-dpi 300` 被接收。
 - **操作说明里的每条命令**：用 `extractSkillCommands`（票 12 的模块）从安装包里的 `dist/skills`（README 与七份 SKILL.md）取出，把 `<占位符>` 按选项与位置填成固定夹具的值（有状态的值，如标注的 `--rev`、论证图的 `--expected-fingerprint`，在每条命令前现读），在另一份数据拷贝、无工作台下真实执行。通过条件：到了处理器——无 commander 用法错误、无堆栈、退出码为 0 或 1（`--help` 要有 Usage；只写了命令名而无选项的提及，答退出 2 的参数清单即可）；`not_found`、`conflict`、`workbench_required` 这类操作自己的答案算答案，逐条列在 `cli-e2e-commands.txt`。填不出占位符是失败（说明引入了新的占位符，要补夹具）。
 - 输出：每条检查一行 PASS/FAIL，每条命令的退出码与 status 写进证据目录的 `cli-e2e-commands.txt`，末尾报告被拦截的网络请求数与主机。

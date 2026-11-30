@@ -121,6 +121,10 @@ export function decodeFolderName(name: string): string | null {
 
 /** Two names a case-insensitive or normalizing filesystem would treat as one folder. */
 export function sameFolderOnSomeFilesystem(a: string, b: string): boolean {
-  const fold = (s: string) => s.normalize("NFC").toLowerCase();
-  return fold(a) === fold(b);
+  return foldFolderName(a) === foldFolderName(b);
+}
+
+/** A folder name as a case-insensitive or normalizing filesystem would compare it. */
+export function foldFolderName(name: string): string {
+  return name.normalize("NFC").toLowerCase();
 }

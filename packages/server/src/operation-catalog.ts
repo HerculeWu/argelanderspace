@@ -5,6 +5,7 @@
  * handler here is a type error (`OperationHandlers` is keyed by every catalog id).
  */
 import {
+  ARGUMENT_TARGET_REFUSAL,
   type CatalogOperation,
   type ExternalRequestClient,
   OPERATION_CATALOG,
@@ -40,6 +41,16 @@ import {
   readLibrary,
 } from "./library-actions.js";
 import { runNavigationOperation } from "./navigation-operation.js";
+import {
+  paperOpCheck,
+  paperOpEdit,
+  paperOpJudgements,
+  paperOpList,
+  paperOpRead,
+  paperOpShape,
+} from "./paper-catalog-operations.js";
+import { NO_PAPERS } from "./paper-operations.js";
+import { runPaperReplace } from "./paper-replace.js";
 import {
   CATALOG_PDF_SCOPE,
   runPdfWrite,
@@ -120,6 +131,41 @@ export interface OperationCall {
 
 type ParamsOf<Id extends OperationId> = Extract<CatalogOperation, { id: Id }>["params"]["_output"];
 
+/** The Paper operations' deps: the Project folder (the `research` deps) and the runtime's script runner. */
+const papersOf = (runtime: OperationRuntime) => ({
+  projectRoot: (runtime.research as ResearchOpDeps).projectRoot,
+  dataDir: (runtime.research as ResearchOpDeps).dataDir,
+  sci: runtime.sci,
+});
+
+/**
+ * The argument operations that take a Work (`workId`) or a Paper (`paper`): exactly one. The parameter rule refuses anything
+ * else at every entrance; this answers the same way for a caller that skipped it.
+ */
+async function onTarget(
+  runtime: OperationRuntime,
+  params: { workId?: string | undefined; paper?: string | undefined },
+  run: {
+    work: () => unknown;
+    paper: (deps: ReturnType<typeof papersOf>) => unknown;
+  }
+): Promise<unknown> {
+  if ((params.workId === undefined) === (params.paper === undefined))
+    return { ok: false, status: "unsupported", detail: ARGUMENT_TARGET_REFUSAL };
+  if (params.paper === undefined) return run.work();
+  return runtime.research ? run.paper(papersOf(runtime)) : NO_PAPERS;
+}
+
+const editOf = (
+  runtime: OperationRuntime,
+  action: "create" | "update" | "delete" | "add_edge" | "remove_edge",
+  params: { workId?: string | undefined; paper?: string | undefined }
+) =>
+  onTarget(runtime, params, {
+    work: () => runArgumentEdit(runtime, { action, ...params } as never),
+    paper: (deps) => paperOpEdit(deps, action, params as never),
+  });
+
 export type OperationHandlers = {
   [Id in OperationId]: (
     runtime: OperationRuntime,
@@ -165,26 +211,48 @@ export const OPERATION_HANDLERS: OperationHandlers = {
   "discovery.explore": (runtime, params, call) =>
     exploreSeed(runtime.library, params, call?.signal ?? runtime.signal),
   "argument.read": async (runtime, params) =>
-    runArgumentRead(runtime, { action: "read", ...params }),
-  "argument.create": (runtime, params) => runArgumentEdit(runtime, { action: "create", ...params }),
-  "argument.update": (runtime, params) => runArgumentEdit(runtime, { action: "update", ...params }),
-  "argument.delete": (runtime, params) => runArgumentEdit(runtime, { action: "delete", ...params }),
+    onTarget(runtime, params, {
+      work: () => runArgumentRead(runtime, { action: "read", ...params } as never),
+      paper: (deps) => paperOpRead(deps, params as never),
+    }),
+  "argument.create": (runtime, params) => editOf(runtime, "create", params),
+  "argument.update": (runtime, params) => editOf(runtime, "update", params),
+  "argument.delete": (runtime, params) => editOf(runtime, "delete", params),
   "argument.undo_delete": (runtime, params) =>
     runArgumentEdit(runtime, { action: "undo_delete", ...params }),
-  "argument.add_edge": (runtime, params) =>
-    runArgumentEdit(runtime, { action: "add_edge", ...params }),
-  "argument.remove_edge": (runtime, params) =>
-    runArgumentEdit(runtime, { action: "remove_edge", ...params }),
+  "argument.add_edge": (runtime, params) => editOf(runtime, "add_edge", params),
+  "argument.remove_edge": (runtime, params) => editOf(runtime, "remove_edge", params),
   "argument.replace": (runtime, params, call) =>
-    runArgumentReplace(runtime, { action: "replace", ...params }, call),
+    onTarget(runtime, params, {
+      work: () => runArgumentReplace(runtime, { action: "replace", ...params } as never, call),
+      paper: () => runPaperReplace(runtime, { action: "replace", ...params } as never, call),
+    }),
   "argument.clear": (runtime, params, call) =>
-    runArgumentReplace(runtime, { action: "clear", ...params }, call),
+    onTarget(runtime, params, {
+      work: () => runArgumentReplace(runtime, { action: "clear", ...params } as never, call),
+      paper: () => runPaperReplace(runtime, { action: "clear", ...params } as never, call),
+    }),
   "argument.read_reading": async (runtime, params) => runArgumentReadReading(runtime, params),
   "argument.write_reading": (runtime, params) =>
     runArgumentWriteReading(runtime, { action: "write_reading", ...params }),
   "argument.check": (runtime, params, call) =>
-    runArgumentCheck(runtime, params, call?.signal ?? runtime.signal),
+    onTarget(runtime, params, {
+      work: () =>
+        runArgumentCheck(runtime, params as { workId: string }, call?.signal ?? runtime.signal),
+      paper: (deps) =>
+        paperOpCheck(deps, params as { paper: string }, call?.signal ?? runtime.signal),
+    }),
   "argument.read_legacy": async (runtime, params) => runArgumentReadLegacy(runtime, params),
+  "argument.papers": async (runtime, params) =>
+    runtime.research ? paperOpList(papersOf(runtime), params) : NO_PAPERS,
+  "argument.shape": async (runtime, params, call) =>
+    runtime.research
+      ? paperOpShape(papersOf(runtime), params, call.signal ?? runtime.signal)
+      : NO_PAPERS,
+  "argument.judgements": async (runtime, params, call) =>
+    runtime.research
+      ? paperOpJudgements(papersOf(runtime), params, call.signal ?? runtime.signal)
+      : NO_PAPERS,
   "reader.read": (runtime, params) => runReaderRead(readerOf(runtime), params),
   "reader.read_image": (runtime, params) => runReadImage(readerOf(runtime), params),
   "reader.read_svg_image": (runtime, params) => runReadSvgImage(readerOf(runtime), params),
@@ -270,7 +338,11 @@ export function parseOperationParams(
   raw: unknown
 ): { ok: true; params: Record<string, unknown> } | { ok: false; detail: string } {
   const parsed = op.params.safeParse(raw);
-  if (parsed.success) return { ok: true, params: parsed.data as Record<string, unknown> };
+  if (parsed.success) {
+    const refused = op.rule?.(parsed.data as Record<string, unknown>) ?? null;
+    if (refused === null) return { ok: true, params: parsed.data as Record<string, unknown> };
+    return { ok: false, detail: `(parameters): ${refused}` };
+  }
   return {
     ok: false,
     detail: parsed.error.issues

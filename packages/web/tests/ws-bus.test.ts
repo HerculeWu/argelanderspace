@@ -64,6 +64,7 @@ const FRAMES: Record<WsServerMessage["type"], WsServerMessage> = {
   "argument.changed": { type: "argument.changed", cause: "external", work_id: "w1", key: "k1", at: "2026-11-28T00:00:00Z" },
   "argument-library.changed": { type: "argument-library.changed", parts: ["library", "links"], at: "2026-11-29T00:00:00Z" },
   "proposals.changed": { type: "proposals.changed", names: ["p"], at: "2026-11-29T00:00:00Z" },
+  "papers.changed": { type: "papers.changed", names: ["p"], at: "2026-11-30T00:00:00Z" },
   "writer.changed": { type: "writer.changed" } as unknown as WsServerMessage,
   "pdf-reading-position.changed": { type: "pdf-reading-position.changed", doc_id: "d1" } as unknown as WsServerMessage,
   "text-source.changed": { type: "text-source.changed", doc_id: "d1" } as unknown as WsServerMessage,

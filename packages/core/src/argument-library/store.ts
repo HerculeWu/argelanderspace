@@ -24,6 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   fchmodSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -326,6 +327,16 @@ function modeOf(file: string): number | null {
   }
 }
 
+/** Guards `replaceFileAtomically` takes (the Paper writer pins its folder with them) and the temp names it sweeps. */
+export interface ReplaceOptions {
+  /** Runs right before the temp file is created (a test swaps the folder here). */
+  beforeCreate?: () => void;
+  /** Runs once the temp file exists, before anything is written: `false` writes nothing and removes only that file. */
+  afterCreate?: (tmp: string) => boolean;
+  /** The temp names swept after a successful write (default: every name this module writes). */
+  sweepPattern?: RegExp;
+}
+
 /** The temp files this module names (`.<file>.<16 hex>.tmp`) and how old one must be before it counts as left behind. */
 const STALE_TEMP = /^\.(?:argument|reading)\.json\.[0-9a-f]{16}\.tmp$/;
 const STALE_TEMP_AGE_MS = 10 * 60 * 1000;
@@ -333,13 +344,14 @@ const STALE_TEMP_AGE_MS = 10 * 60 * 1000;
 /**
  * Removes temp files of this module's naming that an interrupted write left in `dir` (a process killed between the
  * staging and the rename), when they are older than ten minutes. Best effort, and only after a write succeeded: a write in
- * flight owns a young temp file, and nothing else is ever touched.
+ * flight owns a young temp file, and nothing else is ever touched. `pattern` narrows the names to those of one writer (the
+ * default is both this module's files).
  */
-function sweepStaleTemps(dir: string): void {
+export function sweepStaleTemps(dir: string, pattern: RegExp = STALE_TEMP): void {
   try {
     const now = Date.now();
     for (const name of readdirSync(dir)) {
-      if (!STALE_TEMP.test(name)) continue;
+      if (!pattern.test(name)) continue;
       try {
         const path = join(dir, name);
         const st = lstatSync(path);
@@ -353,25 +365,66 @@ function sweepStaleTemps(dir: string): void {
   }
 }
 
-function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
-  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
-  const created = mkdirSync(dir, { recursive: true });
+/**
+ * Replace `file` (in `dir`, which must exist) with `text` through a same-directory temp file renamed over it, keeping the
+ * permission bits of the file it replaces. `beforeRename` runs after the temp file is complete: it may throw (the write fails
+ * and the temp is removed) or return `false` (nothing is renamed, the temp is removed, the answer is `false`) — the Paper
+ * writer re-checks its folder there. The temp file is created exclusively (`wx`): an entry already there, a planted link
+ * included, is never followed, and only a file this call created is ever removed. A temp file a killed process left is swept
+ * after a successful write. The cleanup is best effort and a guard, not a guarantee: a directory swapped for another between
+ * the check and the rename is a window this does not close (contracts: two processes writing the same Doc are not supported).
+ */
+export function replaceFileAtomically(
+  dir: string,
+  file: string,
+  text: string,
+  beforeRename?: (tmp: string) => boolean,
+  options: ReplaceOptions = {}
+): boolean {
   // A random name taken exclusively (`wx`): an entry that is already there (a planted link included) is never followed
   // or written through, and only a file this call created is ever removed.
   const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
   let tmpCreated = false;
   const mode = modeOf(file);
   try {
+    options.beforeCreate?.();
     const fd = openSync(tmp, "wx", 0o666);
     tmpCreated = true;
+    let refused = false;
+    let ours = false;
     try {
-      if (mode !== null) fchmodSync(fd, mode);
-      writeFileSync(fd, text, "utf8");
+      // The folder is checked again now that the temp file exists, before a byte is written: if it is no longer the folder
+      // the caller pinned, or the name no longer leads to the file just created (the folder was swapped and swapped back
+      // meanwhile, so the file is in the other one), nothing is written and only that file (by identity) is removed.
+      if (options.afterCreate) {
+        try {
+          const made = fstatSync(fd, { bigint: true });
+          const named = lstatSync(tmp, { bigint: true });
+          ours = made.dev === named.dev && made.ino === named.ino && named.isFile();
+        } catch {
+          ours = false;
+        }
+        refused = !ours || !options.afterCreate(tmp);
+      }
+      if (!refused) {
+        if (mode !== null) fchmodSync(fd, mode);
+        writeFileSync(fd, text, "utf8");
+      }
     } finally {
       closeSync(fd);
     }
+    if (refused) {
+      if (ours) rmSync(tmp, { force: true });
+      tmpCreated = false;
+      return false;
+    }
+    if (beforeRename && !beforeRename(tmp)) {
+      rmSync(tmp, { force: true });
+      return false;
+    }
     renameSync(tmp, file);
-    sweepStaleTemps(dir);
+    sweepStaleTemps(dir, options.sweepPattern);
+    return true;
   } catch (err) {
     if (tmpCreated) {
       try {
@@ -380,6 +433,16 @@ function writeAtomically(libraryDir: string, dir: string, file: string, text: st
         /* the original error is the one to report */
       }
     }
+    throw err;
+  }
+}
+
+function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
+  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
+  const created = mkdirSync(dir, { recursive: true });
+  try {
+    replaceFileAtomically(dir, file, text);
+  } catch (err) {
     if (created !== undefined) {
       for (const made of [dir, libraryDir]) {
         try {

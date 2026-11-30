@@ -1770,6 +1770,7 @@
       "replaceArgument": "替换论证图",
       "clearArgument": "清空论证图",
       "replaceArgumentScope": "现有的 {{currentArguments}} 个论证、{{currentFigures}} 张图卡和 {{currentEdges}} 条边将被 {{nextArguments}} 个论证、{{nextFigures}} 张图卡、{{nextEdges}} 条边替换。",
+      "paperClearArgumentScope": "将删除这篇 Paper 的 argument.json 里全部 {{currentArguments}} 个论证、{{currentFigures}} 张图卡和 {{currentEdges}} 条边（paper.md、各版本和 final/ 不动）。此操作不能撤销。",
       "clearArgumentScope": "将删除这篇文献的全部 {{currentArguments}} 个论证、{{currentFigures}} 张图卡和 {{currentEdges}} 条边。此操作不能撤销。",
       "argumentCitationsMember_one": "提案和论文中有 {{count}} 处对{{cards}}的引用将不再能解析。",
       "argumentCitationsMember_other": "提案和论文中有 {{count}} 处对{{cards}}的引用将不再能解析。",
@@ -1779,6 +1780,12 @@
       "argumentCitationsMemberUnknownOnly": "提案和论文中有 {{files}}读不了，所以不知道有多少处对{{cards}}的引用将不再能解析。",
       "argumentCitationsCardsAll": "这张图的卡片",
       "argumentCitationsCardsGone": "新图里不再有的卡片",
+      "paperVersions_one": "这篇 Paper 有 {{count}} 个版本文件夹。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
+      "paperVersions_other": "这篇 Paper 有 {{count}} 个版本文件夹。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
+      "paperNoVersions": "这篇 Paper 还没有版本文件夹，没有大纲引用这些卡片。",
+      "paperVersionsAtLeast_one": "这篇 Paper 至少有 {{count}} 个版本文件夹（它的文件夹里项目多于读取的上限）。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
+      "paperVersionsAtLeast_other": "这篇 Paper 至少有 {{count}} 个版本文件夹（它的文件夹里项目多于读取的上限）。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
+      "paperVersionsUnknown": "不知道这篇 Paper 有没有版本文件夹：它的文件夹列不出来。它们的大纲按 id 引用卡片，这里不读它们，所以其中可能有对将消失的卡片的引用。",
       "argumentCitationsUnknown": "论证库里有几处引用会因此失效，目前未知。",
       "argumentCitationsNotMember_one": "这篇文献不在论证库的链接清单里，但提案和论文中仍有 {{count}} 处对{{cards}}的引用将不再能解析。",
       "argumentCitationsNotMember_other": "这篇文献不在论证库的链接清单里，但提案和论文中仍有 {{count}} 处对{{cards}}的引用将不再能解析。",
@@ -3794,7 +3801,11 @@
     }
   },
   "shelf": {
-    "keptKind": { "link": "本地是链接", "directory": "本地是文件夹", "other": "本地不是普通文件" },
+    "keptKind": {
+      "link": "本地是链接",
+      "directory": "本地是文件夹",
+      "other": "本地不是普通文件"
+    },
     "title": "文献仓",
     "description": "你的跨项目文献储备。这里只能查看、删除和取入；阅读、标注、探索都在项目里进行。",
     "yes": "有",
@@ -4483,7 +4494,57 @@
     "roundTooMany": "这个提案的轮次与记录文件多于能列出的数量，所以不知道这一轮是否存在",
     "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。",
     "roundAtLeast": "至少第 {{n}} 轮",
-    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。"
+    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。",
+    "paper": {
+      "folderProblem": "papers/ 无法使用",
+      "list": {
+        "absent": "这个 Project 还没有 papers/ 文件夹。",
+        "empty": "papers/ 里还没有 Paper。",
+        "unread": "另有 {{n}} 个 Paper（共 {{total}} 个）没有列在这里。",
+        "atLeast": "文件夹多到数不完：这份列表不完整。"
+      },
+      "graph": {
+        "present": "论证图",
+        "absent": "无论证图"
+      },
+      "versionsN_other": "{{count}} 个 Version",
+      "versionsAtLeast_one": "至少 {{count}} 个 Version",
+      "versionsAtLeast_other": "至少 {{count}} 个 Version",
+      "versionsUnknown": "不知道有几个 Version",
+      "collisionNotRun": "papers/ 里的文件夹太多，没能检查是否有只差大小写的同名文件夹",
+      "texts": {
+        "clearScope": "将删除这张图里的全部 {{cards}}、{{figures}}和 {{edges}}。paper.md、各版本和 final/ 不动。此操作不能撤销。",
+        "emptyTitle": "这篇 Paper 还没有论证图",
+        "emptyHint": "可以手动加主 End，也可以让 Copilot 按 Paper 建图（sci-skills 的 build-paper-argument 技能）。",
+        "figureNoImage": "这个页面不显示 Paper 的图片文件（文件：{{file}}）。"
+      },
+      "final": "final",
+      "lookalike": "与下列只差大小写：{{names}}",
+      "startSkill": "用 build-paper-argument 起草",
+      "skillHint": "在新对话里启动为这篇 Paper 起草论证图的研究技能",
+      "argumentProblem": "argument.json 无法使用",
+      "notRepaired": "按原样显示，这里从不修复或改写：请在工作台之外修好或移除它。",
+      "crumb": "论证图",
+      "tabMd": "paper.md",
+      "gone": {
+        "bad_name": "不是 Paper 的名字",
+        "not_found": "没有这篇 Paper",
+        "name_collision": "另有文件夹与这个名字只差大小写",
+        "problem": "这篇 Paper 打不开",
+        "error": "这篇 Paper 读不了"
+      },
+      "source": {
+        "node": "选中这张卡片",
+        "judgement": "在它的那一轮里打开这条判定的卡片",
+        "library": "在论证库里打开这张卡片",
+        "file": "打开这个文件"
+      },
+      "md": {
+        "absent": "这篇 Paper 还没有 paper.md。",
+        "problem": "paper.md 无法显示"
+      },
+      "versionsN_one": "{{count}} 个 Version"
+    }
   },
   "argumentLibrary": {
     "entry": "论证库",

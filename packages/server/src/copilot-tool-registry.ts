@@ -282,6 +282,16 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     context: (host, deps, { workbench }) => ({
       ...host,
       argument: workbench.argument as NonNullable<Workbench["argument"]>,
+      // the Papers of the Project (ticket 14): the same tool reads and edits a Paper's graph where the Project folder is known
+      ...(workbench.research
+        ? {
+            papers: {
+              projectRoot: workbench.research.projectRoot,
+              dataDir: workbench.research.dataDir,
+              sci: workbench.sci,
+            },
+          }
+        : {}),
       viewAction: (action) => deps.viewAction(action),
       budget: deps.budget,
     }),

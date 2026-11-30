@@ -414,6 +414,12 @@ export function createServer(opts: ServerOptions): RunningServer {
     // Sci-skills alignment ticket 12: `proposals/` of the Project (an external agent wrote a round or a record).
     onProposalsChange: (names) =>
       hub.broadcast({ type: "proposals.changed", names, at: new Date().toISOString() }),
+    // Ticket 14: `papers/` of the Project (an external agent wrote a Paper's graph, `paper.md` or a Version).
+    onPapersChange: (names) => {
+      hub.broadcast({ type: "papers.changed", names, at: new Date().toISOString() });
+      // an outside write of a Paper's graph may make a pending replace/clear card obsolete (the card kind revalidates on `argument`) (click time stays the authority)
+      void copilot.revalidate("argument").catch(() => {});
+    },
     onLibraryChange: () =>
       hub.broadcast({ type: "library.changed", cause: "external", at: new Date().toISOString() }),
     onPlansChange: () => {

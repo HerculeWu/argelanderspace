@@ -794,6 +794,14 @@ const golden: Golden = JSON.parse(
 );
 /** The keys a card schema allows, and which of them a card may leave out: only `subsession` (set by a sub-session's card, ticket 10). */
 const OPTIONAL_CARD_KEYS = ["subsession"];
+/** Optional keys of one kind only (a Paper's card of `replace_argument_graph` carries `versions` and `versionsState`: sci-skills-alignment ticket 14). */
+const OPTIONAL_KEYS_OF: Record<string, string[]> = {
+  replace_argument_graph: ["versions", "versionsState"],
+  // the three proposal-record cards: carried only when the record already had findings
+  proposal_judge: ["existingFindings"],
+  proposal_decide: ["existingFindings"],
+  proposal_go: ["existingFindings"],
+};
 const cardSchema = (action: string) => {
   const schema = CopilotConfirmationSchema.options.find(
     (card) => card.shape.action.value === action
@@ -812,14 +820,17 @@ test("every card is the golden card by value, with exactly the keys of its card 
     const card = confirmationCard(kindOf(action), golden.confirmationId, golden.runId, request);
     expect(card, action).toEqual(golden.cards[action]);
     // exactly the schema's keys, except the optional ones, which the golden cards (not a sub-session's) do not carry
-    // (the three proposal-record cards also have `existingFindings`, optional: carried only when the record already had findings)
-    const optionalHere = action.startsWith("proposal_")
-      ? [...OPTIONAL_CARD_KEYS, "existingFindings"]
-      : OPTIONAL_CARD_KEYS;
     expect(Object.keys(card).sort(), action).toEqual(
-      schemaKeys(action).filter((key) => !optionalHere.includes(key))
+      schemaKeys(action).filter(
+        (key) =>
+          !OPTIONAL_CARD_KEYS.includes(key) && !(OPTIONAL_KEYS_OF[action] ?? []).includes(key)
+      )
     );
-    for (const key of optionalHere)
+    for (const key of OPTIONAL_KEYS_OF[action] ?? [])
+      expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
+        true
+      );
+    for (const key of OPTIONAL_CARD_KEYS)
       expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
         true
       );
@@ -902,4 +913,69 @@ test("a key the request carries beyond its card schema never reaches the card", 
   // the flat identifier is the object's, not a card field
   expect(card).not.toHaveProperty("docId");
   expect(card.object).toEqual({ kind: "doc", id: "d_1" });
+});
+
+// ---- a Paper's replace/clear card (sci-skills-alignment ticket 14): the golden entry added beside the Work's ------------- //
+
+const paperGolden = (
+  golden as unknown as {
+    paperGraph: {
+      request: ConfirmationRequest;
+      card: Record<string, unknown>;
+      records: { requested: string; approved: string; declined: string; expired: string };
+    };
+  }
+).paperGraph;
+
+test("a Paper's card is the golden card by value, its records are the golden bytes, and both parse as their schemas", () => {
+  const kind = createConfirmationKinds(workbench() as never)
+    .replace_argument_graph as ConfirmationKind;
+  const card = confirmationCard(kind, golden.confirmationId, golden.runId, paperGolden.request);
+  expect(card).toEqual(paperGolden.card);
+  expect(CopilotConfirmationSchema.safeParse(card).success).toBe(true);
+  expect(JSON.stringify(confirmationRecord(kind, card, "requested"))).toBe(
+    paperGolden.records.requested
+  );
+  for (const outcome of ["approved", "declined", "expired"] as const)
+    expect(JSON.stringify(confirmationRecord(kind, card, "resolved", outcome))).toBe(
+      paperGolden.records[outcome]
+    );
+  for (const line of Object.values(paperGolden.records))
+    expect(OperationConfirmationSchema.safeParse(JSON.parse(line)).success).toBe(true);
+});
+
+test("the card schema holds exactly one target's fields: a Work's card carries citations and no Versions, a Paper's carries versionsState and no citations; the records name exactly one target", () => {
+  const work = golden.cards.replace_argument_graph;
+  const paper = paperGolden.card;
+  // the cards of the old golden (a Work's) still parse
+  expect(CopilotConfirmationSchema.safeParse(work).success).toBe(true);
+  expect(CopilotConfirmationSchema.safeParse(paper).success).toBe(true);
+  const { citations: _c, ...workNoCitations } = work as { citations: unknown };
+  expect(CopilotConfirmationSchema.safeParse(workNoCitations).success).toBe(false);
+  expect(
+    CopilotConfirmationSchema.safeParse({ ...work, versions: 1, versionsState: "exact" }).success
+  ).toBe(false);
+  expect(
+    CopilotConfirmationSchema.safeParse({ ...paper, citations: { state: "unknown" } }).success
+  ).toBe(false);
+  const { versionsState: _v, ...paperNoState } = paper as { versionsState: unknown };
+  expect(CopilotConfirmationSchema.safeParse(paperNoState).success).toBe(false);
+  // not known has no count; a count with "not known" (or none with "exact") is a malformed card
+  const { versions: _n, ...paperNoCount } = paper as { versions: unknown };
+  expect(
+    CopilotConfirmationSchema.safeParse({ ...paperNoCount, versionsState: "unknown" }).success
+  ).toBe(true);
+  expect(CopilotConfirmationSchema.safeParse({ ...paper, versionsState: "unknown" }).success).toBe(
+    false
+  );
+  expect(CopilotConfirmationSchema.safeParse(paperNoCount).success).toBe(false);
+  // the records: the Work's old golden parses; both targets, or none, do not
+  const record = JSON.parse(golden.records.replace_argument_graph.requested) as Record<
+    string,
+    unknown
+  >;
+  expect(OperationConfirmationSchema.safeParse(record).success).toBe(true);
+  expect(OperationConfirmationSchema.safeParse({ ...record, paper: "p" }).success).toBe(false);
+  const { workId: _w, ...noTarget } = record;
+  expect(OperationConfirmationSchema.safeParse(noTarget).success).toBe(false);
 });

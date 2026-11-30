@@ -493,8 +493,8 @@ test("request output reservation permits a model whose maximum output equals its
   // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 52879 -> 53248
   // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 53248 -> 53476
   // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 53476 -> 53495
-  model.contextWindow = 54_917; // ticket 13 (footprint 93583 B (third repair round of ticket 13), +2074 B over the 91509 baseline, x 4/7 = +1185; baseline 91509 B); 53_495 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
-  model.maxTokens = 54_917;
+  model.contextWindow = 55_253; // tickets 13 and 14 merged (footprint 94171 B, +2662 B over the 91509 B baseline, x 4/7 = +1521); 53_495 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
+  model.maxTokens = 55_253;
   try {
     const snapshot = await host.create({ provider: "openai", model: model.id, thinking: null });
     const context = page();

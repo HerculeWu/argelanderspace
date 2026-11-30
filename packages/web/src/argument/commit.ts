@@ -5,7 +5,7 @@
  * overwrites nothing and the caller keeps what the person typed; a 400 carries the validator's own problem list.
  */
 import type { CardEditRejection, CardEditResult, SharedArgumentFile, SharedArgumentProblem } from "@argelanderspace/contracts";
-import { putArgumentFile } from "../api/argument";
+import { type ArgumentTarget, workTarget } from "./target";
 
 export type CommitOutcome<T extends object = Record<never, never>> =
   | ({ kind: "ok"; file: SharedArgumentFile; fingerprint: string; reading?: "rewritten" | "untouched" | "unusable"; readingFingerprint?: string | null } & T)
@@ -50,14 +50,15 @@ export interface CardRename {
 export async function commitArgumentEdit<T extends object = Record<never, never>>(
   workId: string,
   base: CommitBase,
-  edit: (file: SharedArgumentFile | null) => CardEditResult<T> | StaleEdit
+  edit: (file: SharedArgumentFile | null) => CardEditResult<T> | StaleEdit,
+  target: ArgumentTarget = workTarget(workId)
 ): Promise<CommitOutcome<T>> {
   const result = edit(base.file);
   if ("stale" in result) return { kind: "conflict", fingerprint: base.fingerprint };
   if (!result.ok) return { kind: "rejected", rejection: result.rejection };
   const { ok: _ok, file: next, ...extra } = result;
   const renames = (extra as { renames?: CardRename[] }).renames ?? [];
-  const written = await putArgumentFile(workId, next, base.fingerprint, renames.length > 0 ? { renames, expectedReadingFingerprint: base.readingFingerprint ?? null } : undefined);
+  const written = await target.writeFile(next, base.fingerprint, renames.length > 0 ? { renames, expectedReadingFingerprint: base.readingFingerprint ?? null } : undefined);
   if (written.kind === "ok") return { kind: "ok", file: next, fingerprint: written.fingerprint, ...(written.reading ? { reading: written.reading } : {}), ...(written.readingFingerprint !== undefined ? { readingFingerprint: written.readingFingerprint } : {}), ...(extra as unknown as T) };
   if (written.kind === "partial") return { kind: "partial", file: next, fingerprint: written.fingerprint, readingFingerprint: written.readingFingerprint };
   if (written.kind === "rolled-back") return { kind: "rolled-back" };

@@ -359,6 +359,10 @@ describe("operation catalog (ADR 0015)", () => {
       "replace",
       "clear",
       "write_reading",
+      // a Paper's own reads (ticket 14)
+      "papers",
+      "shape",
+      "judgements",
     ]);
     // the Copilot actions that are not business operations stay out
     for (const out of ["select", "exit", "guide"])
@@ -416,6 +420,8 @@ describe("operation catalog (ADR 0015)", () => {
       ["--from", "string"],
       ["--to", "string"],
       ["--role", "enum"],
+      // a Paper's graph instead of a Work's (ticket 14): exactly one of the two
+      ["--paper", "string"],
     ]);
     // array and object parameters are options that take JSON text
     expect(operationOptions(by("create")).find((o) => o.param === "argument")?.kind).toBe("json");
@@ -427,6 +433,8 @@ describe("operation catalog (ADR 0015)", () => {
       ["--edge-offset", "integer"],
       ["--ids", "json"],
       ["--field", "string"],
+      ["--paper", "string"],
+      ["--md-offset", "integer"],
     ]);
   });
 });

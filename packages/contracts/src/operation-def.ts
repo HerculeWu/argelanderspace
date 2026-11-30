@@ -51,6 +51,12 @@ export interface OperationDef<
    */
   readonly params: Params;
   /**
+   * A rule over the parsed parameters that the object schema cannot say (an exactly-one-of pair): the one-line reason the
+   * call is refused, or null. Every entrance applies it where it applies `params` (the CLI before anything runs, the
+   * operation route, the Copilot's catalog parse), so the refusal is the same parameter error everywhere.
+   */
+  readonly rule?: (params: Record<string, unknown>) => string | null;
+  /**
    * What the operation answers: the JSON the Copilot tool returns as its result and the CLI prints on stdout.
    * Failures that are part of the answer (`{ ok: false, status, detail }`) belong to it.
    */
@@ -104,7 +110,11 @@ export function parseOperationCall(
   const op = catalog.find((entry) => entry.domain === domain && entry.name === action);
   if (!op) return { match: false };
   const parsed = op.params.safeParse(rest);
-  if (parsed.success) return { match: true, op, success: true, params: parsed.data };
+  if (parsed.success) {
+    const refused = op.rule?.(parsed.data as Record<string, unknown>) ?? null;
+    if (refused === null) return { match: true, op, success: true, params: parsed.data };
+    return { match: true, op, success: false, issues: [{ path: "", message: refused }] };
+  }
   return {
     match: true,
     op,

@@ -566,10 +566,18 @@ export const CopilotArgumentReplaceConfirmationSchema = z
   .object({
     ...ConfirmationBase,
     action: z.literal("replace_argument_graph"),
-    object: z
-      .object({ kind: z.literal("work"), id: z.string().min(1), workId: z.string().min(1) })
-      .strict(),
-    /** The Work's title. */
+    /**
+     * The Work whose graph it is, or (sci-skills-alignment ticket 14) a Paper of the Project: `{ kind: "paper", id }`, `id`
+     * being the Paper's folder name. A card of a Paper is the same card (same kind, same wording, same digest rule); it
+     * carries `versions` and no `citations` (an argument library does not cite a Paper's cards).
+     */
+    object: z.union([
+      z
+        .object({ kind: z.literal("work"), id: z.string().min(1), workId: z.string().min(1) })
+        .strict(),
+      z.object({ kind: z.literal("paper"), id: z.string().min(1) }).strict(),
+    ]),
+    /** The Work's title, or the Paper's name. */
     label: z.string(),
     /** `clear` empties the graph; `replace` writes the proposed one. */
     mode: z.enum(["replace", "clear"]),
@@ -578,10 +586,36 @@ export const CopilotArgumentReplaceConfirmationSchema = z
     /** What it holds after (0 and 0 for a clear). */
     next: ArgumentGraphSizeSchema,
     /** How many references of an argument library stop resolving (Q32); `unknown` until the library data layer says. */
-    citations: CitationImpactSchema,
+    citations: CitationImpactSchema.optional(),
+    /**
+     * A Paper's card only: how many Version folders (`vN/`) the Paper has, as far as it is known (absent when it is not).
+     * Their outlines name cards by id, and no Version is read here, so the card says "N Versions are not looked into", never
+     * that nothing refers to the cards.
+     */
+    versions: z.number().int().min(0).optional(),
+    /**
+     * A Paper's card only: whether `versions` is exact, "at least" (the folder holds more entries than are examined) or not
+     * known (the folder cannot be listed: then there is no `versions`, and the card says so, never "0 Versions"). The digest
+     * binds it.
+     */
+    versionsState: z.enum(["exact", "at_least", "unknown"]).optional(),
     objectDigest: z.string().min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((card, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (card.object.kind === "work") {
+      // a Work's card (and every card written before Papers had one) carries the library's citation standing
+      if (card.citations === undefined) issue("a Work's card carries citations");
+      if (card.versions !== undefined || card.versionsState !== undefined)
+        issue("a Work's card has no Versions");
+      return;
+    }
+    if (card.citations !== undefined) issue("a Paper's card has no citations");
+    if (card.versionsState === undefined) issue("a Paper's card carries versionsState");
+    else if ((card.versionsState === "unknown") !== (card.versions === undefined))
+      issue("versions is given exactly when the Versions are known");
+  });
 export type CopilotArgumentReplaceConfirmation = z.infer<
   typeof CopilotArgumentReplaceConfirmationSchema
 >;
@@ -887,9 +921,19 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
     .object({
       ...OperationConfirmationBase,
       action: z.literal("replace_argument_graph"),
-      workId: z.string().min(1),
+      /** A Work's id; absent on the record of a Paper's card (then `paper`). */
+      workId: z.string().min(1).optional(),
+      /** A Paper's folder name (ticket 14). Records written before it have `workId` only and still parse. */
+      paper: z.string().min(1).optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((record, ctx) => {
+      if ((record.workId === undefined) === (record.paper === undefined))
+        ctx.addIssue({
+          code: "custom",
+          message: "exactly one of workId and paper names the target",
+        });
+    }),
   z
     .object({
       ...OperationConfirmationBase,
