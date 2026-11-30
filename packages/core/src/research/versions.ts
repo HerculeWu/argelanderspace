@@ -38,8 +38,8 @@ import { type BytesUnderRootResult, pinRoot, readBytesUnderRoot } from "./file.j
 import { entriesOf } from "./folder-entries.js";
 import { resolvePaperFolder } from "./papers.js";
 import { code, decode, problemOf } from "./proposals.js";
-import { readVersionText } from "./version-text.js";
 import { isPdfName, versionStampDigest } from "./version-stamp.js";
+import { readVersionText } from "./version-text.js";
 
 type FileStatus = PaperVersionSummary["files"][PaperVersionFile];
 type TextOutcomes = Extract<PaperVersionRead, { ok: true }>["files"];
@@ -427,7 +427,10 @@ export async function readVersion(
   const folder = resolvePaperFolder(projectRoot, paper);
   const pinned = pinRoot(projectRoot);
   if (!folder.ok || pinned === null) return read;
-  return { ...read, text: await readVersionText(pinned, paper, version, join(folder.dir, version)) };
+  return {
+    ...read,
+    text: await readVersionText(pinned, paper, version, join(folder.dir, version)),
+  };
 }
 
 /** `readVersion` without the text: everything that is read at once (nothing here waits on a worker). */

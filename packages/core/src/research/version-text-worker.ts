@@ -28,7 +28,7 @@ export function prose(tex: string): string {
     .replace(/\\(?:sub)*section\*?\{[^}]*\}/g, " ")
     .replace(/\\(?:cite[a-z]*|ref|eqref|label|url|input|include)\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ")
     .replace(/(?<!\\)%.*$/gm, " ")
-    .replace(/~|\\,|\\ |\;|\\!/g, " ")
+    .replace(/~|\\,|\\ |;|\\!/g, " ")
     .replace(/\\[A-Za-z]+\*?/g, " ")
     .replace(/[{}$\\^_]/g, " ")
     .replace(/[“”"]/g, '"')
@@ -81,7 +81,11 @@ export function paragraphsOf(files: { name: string; text: string }[]): VersionPa
 }
 
 // The worker side: the files come in `workerData`, the paragraphs go back in one message.
-if (!isMainThread && parentPort && (workerData as { marker?: string } | null)?.marker === VERSION_TEXT_WORKER_MARKER) {
+if (
+  !isMainThread &&
+  parentPort &&
+  (workerData as { marker?: string } | null)?.marker === VERSION_TEXT_WORKER_MARKER
+) {
   const { files } = workerData as { files: { name: string; text: string }[] };
   parentPort.postMessage(paragraphsOf(files));
 }

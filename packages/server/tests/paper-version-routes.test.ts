@@ -297,7 +297,11 @@ describe("a script that is refused says so without the Project's path", () => {
   test("the runner's detail loses the Project's absolute path", () => {
     const run = versionRun(
       "check",
-      { ok: false, status: "rejected", detail: `cannot start ${root}/papers/versioned/v1: no` } as never,
+      {
+        ok: false,
+        status: "rejected",
+        detail: `cannot start ${root}/papers/versioned/v1: no`,
+      } as never,
       [`${root}/`]
     );
     expect(run.state).toBe("not_run");

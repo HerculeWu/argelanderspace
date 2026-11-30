@@ -56,8 +56,7 @@ export function sectionFiles(
     const stat = lstatSync(at);
     if (stat.isSymbolicLink())
       return incomplete("sections_link", "sections/ is a symbolic link: it is not followed");
-    if (!stat.isDirectory())
-      return incomplete("sections_not_folder", "sections is not a folder");
+    if (!stat.isDirectory()) return incomplete("sections_not_folder", "sections is not a folder");
   } catch (err) {
     const c = code(err);
     return c === "ENOENT" || c === "ENOTDIR"
@@ -156,7 +155,8 @@ const running = new Map<string, Promise<Computed>>();
 
 const digestOf = (files: { name: string; text: string }[]): string => {
   const hash = createHash("sha256");
-  for (const f of files) hash.update(`${f.name.length}:${f.name}\n${f.text.length}:`).update(f.text);
+  for (const f of files)
+    hash.update(`${f.name.length}:${f.name}\n${f.text.length}:`).update(f.text);
   return hash.digest("hex");
 };
 
@@ -181,15 +181,15 @@ function startWorker(files: { name: string; text: string }[], limitMs: number): 
       finish(incomplete("unreadable", `the counts could not be started (${code(err)})`));
       return;
     }
-    worker.once("message", (paragraphs: VersionParagraph[]) =>
-      finish({ state: "ok", paragraphs })
-    );
+    worker.once("message", (paragraphs: VersionParagraph[]) => finish({ state: "ok", paragraphs }));
     worker.once("error", (err) =>
       finish(
         /memory|heap/i.test(String(err)) ? TOO_SLOW : incomplete("unreadable", "the counts failed")
       )
     );
-    worker.once("exit", () => finish(incomplete("unreadable", "the counts ended without an answer")));
+    worker.once("exit", () =>
+      finish(incomplete("unreadable", "the counts ended without an answer"))
+    );
   });
 }
 

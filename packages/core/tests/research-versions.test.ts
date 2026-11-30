@@ -294,8 +294,14 @@ describe("reading one Version", () => {
       outline: null,
       referee: null,
     });
-    expect(await readVersion(root, "alpha", "v99")).toMatchObject({ ok: false, status: "not_found" });
-    expect(await readVersion(root, "alpha", "v1/..")).toMatchObject({ ok: false, status: "bad_version" });
+    expect(await readVersion(root, "alpha", "v99")).toMatchObject({
+      ok: false,
+      status: "not_found",
+    });
+    expect(await readVersion(root, "alpha", "v1/..")).toMatchObject({
+      ok: false,
+      status: "bad_version",
+    });
     expect(await readVersion(root, "alpha", "final")).toMatchObject({ ok: true, version: "final" });
   });
 

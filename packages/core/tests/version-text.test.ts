@@ -34,7 +34,8 @@ function project() {
   writeFileSync(join(v, "outline.md"), "## A · Intro\n#### a.b\nbudget: 1-5\n- x\n");
   return { root, v, s: join(v, "sections") };
 }
-const para = (id: string, text = "some words here") => `% outline: ${id}\n% source: written\n${text}\n`;
+const para = (id: string, text = "some words here") =>
+  `% outline: ${id}\n% source: written\n${text}\n`;
 const textOf = async (root: string) => {
   const r = await readVersion(root, "p", "v1");
   if (!r.ok) throw new Error("read");
@@ -67,15 +68,23 @@ describe("why the counts are not given", () => {
     const { root, s } = project();
     expect(await textOf(root)).toEqual({ state: "absent" });
     mkdirSync(s);
-    writeFileSync(join(s, "big.tex"), `% outline: a.b\n${"w ".repeat(PAPER_LIMITS.sectionFileMaxBytes)}`);
-    expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "too_large", file: "big.tex" });
+    writeFileSync(
+      join(s, "big.tex"),
+      `% outline: a.b\n${"w ".repeat(PAPER_LIMITS.sectionFileMaxBytes)}`
+    );
+    expect(await textOf(root)).toMatchObject({
+      state: "incomplete",
+      cause: "too_large",
+      file: "big.tex",
+    });
   });
 
   it("the files together over their total are too_large_total", async () => {
     const { root, s } = project();
     mkdirSync(s);
     const piece = "w ".repeat(PAPER_LIMITS.sectionFileMaxBytes / 2 - 30);
-    for (let i = 0; i < 10; i++) writeFileSync(join(s, `s${i}.tex`), `% outline: a.b${i}\n${piece}\n`);
+    for (let i = 0; i < 10; i++)
+      writeFileSync(join(s, `s${i}.tex`), `% outline: a.b${i}\n${piece}\n`);
     expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "too_large_total" });
   });
 
@@ -85,12 +94,14 @@ describe("why the counts are not given", () => {
     for (let i = 0; i < 3; i++) writeFileSync(join(s, `s${i}.tex`), para(`a.b${i}`));
     for (let i = 0; i < 39; i++) writeFileSync(join(s, `s${i}.tex.bak${i}`), "x");
     expect(await textOf(root)).toMatchObject({ state: "ok" });
-    for (let i = 3; i <= PAPER_LIMITS.maxSectionFiles; i++) writeFileSync(join(s, `s${i}.tex`), para(`a.b${i}`));
+    for (let i = 3; i <= PAPER_LIMITS.maxSectionFiles; i++)
+      writeFileSync(join(s, `s${i}.tex`), para(`a.b${i}`));
     expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "too_many_files" });
     rmSync(s, { recursive: true });
     mkdirSync(s);
     writeFileSync(join(s, "a.tex"), para("a.b"));
-    for (let i = 0; i < PAPER_LIMITS.maxSectionEntries + 5; i++) writeFileSync(join(s, `n${i}.txt`), "x");
+    for (let i = 0; i < PAPER_LIMITS.maxSectionEntries + 5; i++)
+      writeFileSync(join(s, `n${i}.txt`), "x");
     expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "too_many_entries" });
   });
 
@@ -99,10 +110,18 @@ describe("why the counts are not given", () => {
     mkdirSync(s);
     writeFileSync(join(v, "b.txt"), para("a.b"));
     symlinkSync(join(v, "b.txt"), join(s, "a.tex"));
-    expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "file_problem", file: "a.tex" });
+    expect(await textOf(root)).toMatchObject({
+      state: "incomplete",
+      cause: "file_problem",
+      file: "a.tex",
+    });
     rmSync(join(s, "a.tex"));
     writeFileSync(join(s, "c.tex"), Buffer.from([0x25, 0xff, 0x0a]));
-    expect(await textOf(root)).toMatchObject({ state: "incomplete", cause: "not_utf8", file: "c.tex" });
+    expect(await textOf(root)).toMatchObject({
+      state: "incomplete",
+      cause: "not_utf8",
+      file: "c.tex",
+    });
   });
 });
 
@@ -180,7 +199,9 @@ describe("the stamp the watcher takes", () => {
     writeFileSync(join(s, "a.tex"), para("a.b"));
     const before = [lstatSync(join(s, "a.tex")).mtimeMs, readFileSync(join(s, "a.tex"), "utf8")];
     versionStamp(v);
-    expect([lstatSync(join(s, "a.tex")).mtimeMs, readFileSync(join(s, "a.tex"), "utf8")]).toEqual(before);
+    expect([lstatSync(join(s, "a.tex")).mtimeMs, readFileSync(join(s, "a.tex"), "utf8")]).toEqual(
+      before
+    );
   });
 });
 
@@ -188,21 +209,37 @@ describe("the referee's classification: what is not guessed", async () => {
   const { classifyReferee } = await import("../src/research/versions.js");
   const rest = (text: string) => classifyReferee(text);
   it("two markers at the start of one item leave the whole section unparsed", () => {
-    expect(rest("## Classification\n\n- (a) (b) both\n- (c) x\n")).toMatchObject({ state: "unparsed" });
+    expect(rest("## Classification\n\n- (a) (b) both\n- (c) x\n")).toMatchObject({
+      state: "unparsed",
+    });
     expect(rest("## Classification\n\n- **(a)** (b) both\n")).toMatchObject({ state: "unparsed" });
     // a marker later in the sentence is only words
-    expect(rest("## Classification\n\n- (a) the graph, panel (b) of the figure\n")).toMatchObject({ state: "parsed" });
+    expect(rest("## Classification\n\n- (a) the graph, panel (b) of the figure\n")).toMatchObject({
+      state: "parsed",
+    });
   });
   it("a deeper heading ends the section: what follows is not folded into the last item", () => {
-    const r = rest("## Classification\n\n- (a) x\n\n### Notes\n\n- (b) not a class of this report\n");
+    const r = rest(
+      "## Classification\n\n- (a) x\n\n### Notes\n\n- (b) not a class of this report\n"
+    );
     expect(r).toMatchObject({ state: "parsed" });
     if (r.state === "parsed") expect(r.groups).toEqual([{ class: "a", items: ["(a) x"] }]);
-    expect(rest("## Classification\n\n### Major\n- (a) x\n### Minor\n- (b) y\n")).toMatchObject({ state: "unparsed" });
+    expect(rest("## Classification\n\n### Major\n- (a) x\n### Minor\n- (b) y\n")).toMatchObject({
+      state: "unparsed",
+    });
   });
   it("a list inside an item is not read (nested at any depth)", () => {
-    expect(rest("## Classification\n\n- (a) top\n  - (b) nested child\n- (c) next\n")).toMatchObject({ state: "unparsed" });
-    expect(rest("## Classification\n\n- (a) top\n  - sub point without marker\n")).toMatchObject({ state: "unparsed" });
-    expect(rest("## Classification\n\n- (a) top\n    - deep child\n")).toMatchObject({ state: "unparsed" });
-    expect(rest("## Classification\n\n- (a) top\n\n  1. numbered child\n")).toMatchObject({ state: "unparsed" });
+    expect(
+      rest("## Classification\n\n- (a) top\n  - (b) nested child\n- (c) next\n")
+    ).toMatchObject({ state: "unparsed" });
+    expect(rest("## Classification\n\n- (a) top\n  - sub point without marker\n")).toMatchObject({
+      state: "unparsed",
+    });
+    expect(rest("## Classification\n\n- (a) top\n    - deep child\n")).toMatchObject({
+      state: "unparsed",
+    });
+    expect(rest("## Classification\n\n- (a) top\n\n  1. numbered child\n")).toMatchObject({
+      state: "unparsed",
+    });
   });
 });

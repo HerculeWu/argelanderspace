@@ -74,7 +74,14 @@ if (!existsSync(pdfiumWorkerSrc)) {
 }
 copyFileSync(pdfiumWorkerSrc, join(appRoot, "dist", "pdfium-worker.js"));
 
-const versionTextWorkerSrc = join(repoRoot, "packages", "core", "dist", "research", "version-text-worker.js");
+const versionTextWorkerSrc = join(
+  repoRoot,
+  "packages",
+  "core",
+  "dist",
+  "research",
+  "version-text-worker.js"
+);
 if (!existsSync(versionTextWorkerSrc)) {
   throw new Error(
     "packages/core/dist/research/version-text-worker.js is missing — build @argelanderspace/core first"

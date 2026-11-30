@@ -31,8 +31,11 @@ import { runSciOperation, type SciRunResult } from "./sci-scripts.js";
 
 export const versionList = (deps: PaperOpDeps, name: string): PaperVersionsResult =>
   listVersions(deps.projectRoot, name);
-export const versionRead = (deps: PaperOpDeps, name: string, version: string): Promise<PaperVersionRead> =>
-  readVersion(deps.projectRoot, name, version);
+export const versionRead = (
+  deps: PaperOpDeps,
+  name: string,
+  version: string
+): Promise<PaperVersionRead> => readVersion(deps.projectRoot, name, version);
 
 /** Why `lint-outline` was not run: the same categories the reading of `outline.md` reports (no path of the Project in the text). */
 const outlineNotRun = (state: Exclude<FileState, "regular">): string => {
