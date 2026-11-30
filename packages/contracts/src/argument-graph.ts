@@ -4,7 +4,8 @@
  * One graph per Work, stored as `<dataDir>/argument-graphs/<encoded work id>.json`
  * (core `argument-graphs/store.ts`). This module holds the shared, pure parts:
  * the `version: 1` zod schema, the write-time structural rules, and the six
- * 论证审计 findings. Web and server import the same functions.
+ * audit findings of the old-format graph (a historical function: the check of the
+ * shared-schema graph is the bundled script's). Web and server import the same functions.
  *
  * Structural rules (a violation is a write failure, `ArgumentGraphSchema`
  * reports it as a zod issue): ids unique; short title non-empty after trim;

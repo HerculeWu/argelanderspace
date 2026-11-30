@@ -1,4 +1,4 @@
-# 论证图：数据、审计与读写接口
+# 论证图：数据、检查与读写接口
 
 状态：已实施并经工程核查（2026-10-12；页面于 2026-11-29 切到共享 schema，见下首节）：数据层与 HTTP 接口、画布、只读视图、手动编辑、Work 合并跟随、CLI（原 `argument get` / `argument put` 已于 2026-11-29 退役，现为 `argument read` 等；`pdf-path` 不变）、Copilot 工具与整图替换确认卡，以及 `skills/argelander-argument-graph`。用户终验于 2026-10-13 通过，CLI 新命令的冻结面自该日生效。归属取舍见 [ADR 0009](adr/0009-argument-graph-work-owned.md)，数据保护与冻结边界以 [contracts](contracts.md)「论证图」一节为准，本文只写技术机制。
 
@@ -14,9 +14,9 @@
 - **编辑**：逐卡。草稿（`CardForm`）按卡保存在页面里，关闭面板或切卡都保留，只有该卡的「放弃草稿」才丢，离开页面时问一次（工作区离开守卫）。保存按钮仅当「草稿所产生的整份文件」通过上游校验器（`sharedArgumentProblems`，与服务端、`library check` 同一个）才可用，并指出哪一项不合（字段与条目，常见问题译成当前语言，其余是校验器原话）。保存是整文件 PUT、带读到的指纹；409 时页面重读，**未保存的文字保留**，「重新读取并保留我的文字」把文字按字段重新套到卡片现状上（没动过的字段取新值，不用旧副本盖掉别人的改动）。改种类会给卡片换新 id（id 前缀与种类绑定）并改写它的边；把一个 End 改为 main 会同一次写入里把原来的 main 降为 secondary（逐卡操作做不到，中间状态不合 schema；等价于工具的 `replace`）。**页面有「清空整张图…」**（「更多操作」菜单；确认框写明将删的数目与失效计数，总是弹；`DELETE …/argument` 删 `argument.json`，`reading.json` 与 `figures/` 不动），不能撤销；唯一的 main End 单张删不掉（schema 拒绝），清空是整份文件的删除。删卡仍可撤销，但外面有东西指着它时先问（见「失效告知…」节）。
 - **页面写 ↔ 工具操作**（ADR 0005 的对拍保护，票 06 重建）：页面保存/新建/删除/撤销/删边用的是 `contracts/argument-library-edit.ts` 里与操作同一批纯函数（保存经 `draftFile`，`tests/argument-model.test.ts` 与 `tests/argument-page-parity.test.tsx` 钉住：页面在渲染出的页面上操作、截获实际发出的 PUT 文件，与对同一起始文件调用 `updateCard`/`createArgumentCard`/`deleteCard`/`restoreCard`/`addCardEdge`/`removeCardEdge` 的结果相等，参数按「人做了什么」给，不从页面输出反推；server 的 `tests/argument-edit-request-parity.test.ts` 钉住 `applyEditRequest`，即 `argument` 操作实际调用的那一层，就是这些函数，两头在同一个函数相遇）。
 - **Copilot 的页面上下文**（`page.argument`，contracts `argument-ops.ts`）：是页面显示的 `argument.json`，以内容指纹标识（没有 `rev`，没有 `audit`——检查是工具的 `check`）；阶段 `loading | ready | empty | legacy | not-found | corrupt | error`；整份或分档缩减的规则不变。已存的旧格式页面记录（旧对话）仍可读回（`LegacyArgumentPageSchema`）。
-- **教程第 5 章**：样例 Jerabkova 2021 的图改为 `tutorial-sample/literatures/argument-library/<引用键>/argument.json`（共享 schema，带 reading.json），步骤与文案跟随（审计 → 论证检查；孤立 Native 是「种类与图不一致」）。
+- **教程第 5 章**：样例 Jerabkova 2021 的图改为 `tutorial-sample/literatures/argument-library/<引用键>/argument.json`（共享 schema，带 reading.json），步骤与文案用「论证检查」一词；孤立 Native 是「种类与图不一致」。
 
-**符号链接与非常规文件（现状，2026-11-29 第二轮改）。** 论证库文件夹是符号链接时读写都跟随它，文件落在链接的目标目录里；`argument.json` 本身是符号链接时读会跟随（指向普通文件才读），写会把链接本身换成普通文件，原目标文件不变；不当作错误。**读取只读普通文件**（core `readRegularFile`，`argument.json`、`reading.json` 与旧存储的图文件共用）：先 `stat`（跟随链接），不是普通文件（管道、套接字、设备、目录，包括指向它们的链接）就当「读不了」——`argument.json` 抛 `ArgumentLibraryFileError`（`unreadable`，错误码 `EISDIR` 或 `ENOTREGULAR`），`reading.json` 的状态是 `unreadable`，旧图抛旧存储的 `unreadable` 错误——任何写入、清空、读取都据此拒绝，既不当作「没有文件」，也不覆盖、不替换那个目录项；是普通文件才以 `O_NONBLOCK` 打开并 `fstat` 复核后再读，`stat` 与打开之间被换成管道也不会阻塞（此前对 FIFO 的同步读会冻结整个进程，包括 HTTP、确认卡点击与监视器的复查）。**写入的临时文件**是同目录里的随机名（`.<文件名>.<16 位十六进制>.tmp`），以排他方式（`wx`）创建后改名覆盖目标：预先放好的同名符号链接不会被跟随写到库外，写失败时只删本次自己创建的临时文件。
+**符号链接与非常规文件（现状）。** 论证库文件夹是符号链接时读写都跟随它，文件落在链接的目标目录里；`argument.json` 本身是符号链接时读会跟随（指向普通文件才读），写会把链接本身换成普通文件，原目标文件不变；不当作错误。**读取只读普通文件**（core `readRegularFile`，`argument.json`、`reading.json` 与旧存储的图文件共用）：先 `stat`（跟随链接），不是普通文件（管道、套接字、设备、目录，包括指向它们的链接）就当「读不了」——`argument.json` 抛 `ArgumentLibraryFileError`（`unreadable`，错误码 `EISDIR` 或 `ENOTREGULAR`），`reading.json` 的状态是 `unreadable`，旧图抛旧存储的 `unreadable` 错误——任何写入、清空、读取都据此拒绝，既不当作「没有文件」，也不覆盖、不替换那个目录项；是普通文件才以 `O_NONBLOCK` 打开并 `fstat` 复核后再读，`stat` 与打开之间被换成管道也不会阻塞（此前对 FIFO 的同步读会冻结整个进程，包括 HTTP、确认卡点击与监视器的复查）。**写入的临时文件**是同目录里的随机名（`.<文件名>.<16 位十六进制>.tmp`），以排他方式（`wx`）创建后改名覆盖目标：预先放好的同名符号链接不会被跟随写到库外，写失败时只删本次自己创建的临时文件。
 
 **参数。** 写操作的参数 `expectedRev` 换成 `expectedFingerprint`：读到的 `argument.json` 的内容指纹（字节的 SHA-256；该 Work 没有文件则读到 `none`，写入时传 `null` 或 `"none"` 等价）。与当前内容不同即 `conflict`（带 `currentFingerprint` 与 `latest` 一页最新内容），零写入。`undo_delete` 的 `expectedFingerprint` 必须是 `delete` 返回的指纹。逐卡操作按共享 schema 的卡片形状：`kind` 六种（`native`/`intro`/`method`/`result`/`discussion`/`end`），id 前缀与 kind 对应（`n-` `i-` `m-` `r-` `d-` `e-`），`grounds` 是 `{text, source?}` 数组，`sources` 与 `cites` 是字符串数组，End 另有 `rank`/`sentence`/`reader`；`create` 也可建图卡（`figure`，id `f-`/`t-`），`update`/`delete`/`add_edge` 对图卡同样适用；`patch` 里把 `rank`/`sentence`/`reader` 设为 `null` 即删去。
 
@@ -53,7 +53,7 @@ error: "argument put" is retired and no longer writes any graph; use "argelander
 - **磁盘监视**（`watch.ts`）：新增一个子指纹，按引用键给出每个论文文件夹的 `argument.json`、`reading.json` 的 `mtimeNs:size` 与 `figures/` 里各文件的名字加戳；回调带解码后的引用键（排序）。库自己的条目（`library.json`、`shorts/`、`writing/`）、临时文件与写法不规范的文件夹名不触发；旧的 `argument-graphs/` 子指纹照旧。`proposals/`、`papers/` 的监视是后续票。
 - **出处解析**（contracts `argument-source.ts`，纯函数）：`resolveArgumentSource(text, ir)` 把 `Sect. 3.2`、`Section 3`、`§3.2`、`Appendix A`、`Fig. 4`、`Figs. 4 and 5`、`Fig. 4a`、`Table 2`、`Table II`、`Eq. (7)`、`Eq. (A3)` 一类字符串对着主 Doc 的 IR 解析成 `{kind, anchor, number}`（`anchor` 是 IR 的节/块 id，即 `Workspace.openDoc(docId, anchor)` 要的）；字符串里有多处只解析第一处；面板字母（`4a`、`4(b)`）在 Doc 没有按该字母编号时忽略；解析不出（不是位置、Doc 没有这个编号、没有编号的 PDF Doc）返回 `null`，页面只显示文字、不报错。按阅读顺序第一个同种同号的位置生效。卡片 id、判定、文件路径一类的出处不是文献里的位置，同样返回 `null`，由调用方另行处理。结果不保存。
 - **代码**：contracts `argument-library.ts`、`argument-source.ts`、`sci-skills/`；core `argument-library/{folder-name,store}.ts`；server `argument-library-actions.ts`、`app.ts` 的 `/argument` 路由、`watch.ts`、`server.ts` 的外部写入广播。
-- **本票（04）不做**：操作、Copilot 工具与 CLI（票 05，已落地，见上节）；页面与手动编辑、`figures/` 图片的 HTTP 服务（票 06）；Work 合并与文献仓跟随（票 07，已落地，见「Work 合并」一节与 [library](library.md)「文献仓」）；论证库成员、链接清单与 `library.json`（票 08，已落地，见 [argument-library](argument-library.md)）。
+- **存储层之外**：操作、Copilot 工具与 CLI、页面与手动编辑、`figures/` 图片的 HTTP 服务见上节；Work 合并与文献仓跟随见「Work 合并」一节与 [library](library.md)「文献仓」；论证库成员、链接清单与 `library.json` 见 [argument-library](argument-library.md)。
 
 ## 存储
 
@@ -81,9 +81,9 @@ error: "argument put" is retired and no longer writes any graph; use "argelander
 
 schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id 唯一；短标题 trim 后非空；每条边两端都存在；无自环；同一对论证（有向）同一角色至多一条边。**环、缺 Claim/Grounds/Warrant、End 有出边、Native 有入边都不是写入失败**，由审计报告。
 
-## 论证审计
+## 旧格式图的审计函数（历史）
 
-**旧格式（`argument-graphs/`）的审计，现状**：`auditArgumentGraph(graph)`（contracts `argument-graph.ts`）是纯函数，结果永不落盘；票 06 之后页面、操作与 Copilot 都不再用它——新格式的检查是上游 `library check`（经 `check` 操作与页面「检查」，见「页面（票 06）」），web 与 server 都没有调用 `auditArgumentGraph`，它只留在 contracts 里随旧格式的类型与测试。下表是它对旧格式图的返回，留作历史：
+**旧格式（`argument-graphs/`）的审计函数，现状**：`auditArgumentGraph(graph)`（contracts `argument-graph.ts`）是纯函数，结果永不落盘；票 06 之后页面、操作与 Copilot 都不再用它——新格式的检查是上游 `library check`（经 `check` 操作与页面「检查」，见「页面（票 06）」），web 与 server 都没有调用 `auditArgumentGraph`，它只留在 contracts 里随旧格式的类型与测试。下表是它对旧格式图的返回，留作历史：
 
 | 字段 | 含义 |
 |---|---|
@@ -234,16 +234,16 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 
 - **提交路径只有一条**（`web/src/argument/commit.ts`）。纯操作在 contracts `argument-library-edit.ts`：`addCardEdge`、`removeCardEdge`、`deleteCard`（返回 `removed`）、`restoreCard`，以及整份文件的 `proposedFile`；保存与新建经 `web/src/argument/model.ts` 的 `draftFile`（对着 `argument` 工具的对应操作对拍，`tests/argument-page-parity.test.tsx` 逐条比对）。每个结果整份过上游校验器（`sharedArgumentProblems`，与服务端、`library check` 同一个），所以「操作拒绝」与「服务端 400」是同一套规则；写入永远是 `PUT /api/works/:id/argument`，带读到的**内容指纹**。页面的写入排成一条队（`useArgumentWrites`），每一项对「它运行那一刻最新的文件」套用，所以连续两次快速编辑不会互相用旧指纹撞车。
 - **冲突（409）不覆盖**。立即生效的写入（连边、移除边、删除、撤销）遇到 409 时页面重取并说明「这次改动没有写入」，请用户再试。表单保存遇到 409，或表单开始后这张卡已在别处被改，先显示冲突，未保存的文字保留，「重新读取并保留我的文字」把文字按字段重新套到卡片现状上（没动过的字段取新值；我与外部都改过的字段保留我的并标出外部的值）。外部**删了**这张卡：保存会用原来的 id 把它加回来，原有的边不恢复，文案如实说。外部**改了种类**（卡片换了带新前缀的 id、其余文字相同、旧 id 已不在）：识别为「被改成了另一个种类」，冲突说明写出新 id，重读后草稿接到新 id 的那张卡上，不会多出一张重复的卡（只有恰好一张文字字段与旧卡相同、种类不同的新卡才这样认，认不出就按删除说）。
-- **删除可撤销，外面有东西指着它时先问**。删除经同一条路径写入，随后给 8 秒的「撤销」提示（Ctrl/Cmd+Z 在文本框之外、本视图之内也能撤）；撤销以**删除之后那份文件及其指纹**为基础把卡连同它的边放回，期间文件被改过则得到 409，页面如实说「文件在此期间被改动过，无法撤销」。撤销恢复卡片，但如果这时有一张表单开着（打字了或只是打开），不把面板换成恢复的卡。提案、Paper、链接清单、本论文 `reading.json` 指着这张卡时，删除前先弹确认框（见「失效告知…」节）；撤销放不回这些外部引用，因为它们从未被动过。
+- **删除可撤销，外面有东西指着它时先问**。删除经同一条路径写入，随后给 8 秒的「撤销」提示（Ctrl/Cmd+Z 在文本框之外、本视图之内也能撤）；撤销以**删除之后那份文件及其指纹**为基础把卡连同它的边放回，期间文件被改过则得到 409，页面如实说「文件在此期间被改动过，无法撤销」。撤销恢复卡片，但如果这时有一张表单开着（打字了或只是打开），不把面板换成恢复的卡。提案、Paper、链接清单、该 Work 的 `reading.json` 指着这张卡时，删除前先弹确认框（见「失效告知…」节）；撤销放不回这些外部引用，因为它们从未被动过。
 - **新建**：标题栏与空图状态的「新建论证」打开面板的编辑态并聚焦短标题；卡片不在文件里直到第一次保存，所以新卡的「添加来自其他论证的依据」等连边按钮在保存前是关的并写明原因。id 是种类前缀加 6 位随机小写 base36（`nextCardId(file, kind, random?)`，随机源可注入，与文件中现有卡片与图卡的 id 不撞）；新卡的 id 在草稿里只预留一次，面板预告的就是保存的那个。Work 还没有文件时第一张卡是 main End 的新文件（用 Work 的引用键与标题做 `paper`）。
 - **连边**：面板里各 Toulmin 元素的「添加来自其他卡片的依据」与「被用于」，以及从选中卡片的手柄拖到另一张卡（落点处弹出角色选择，已有的角色禁用）。选择器（`ArgumentPicker`）默认只列比当前卡低一层（「被用于」方向为高一层）的卡，层取当前画布布局的分层；「显示全部」勾选后近组排在最前；近组为空时自动显示全部；已有该角色的卡不出现；同一对卡以两种角色相连时是两行、两个移除按钮。
 - **出处**：共享 schema 里 Ground 的 `source` 与卡片的 `sources` 都是**纯文字**（如 `Sect. 3.2`、`Fig. 4`、图卡 id）；页面按行编辑它们，不再有「选 Doc、选章节」的结构选择器（旧格式的 `api/doc-structure.ts` 已随旧编辑退役）。显示时用 `resolveArgumentSource` 对着主 Doc 的 IR 解析成位置：解析得出且 Doc 仍属该 Work 才是可点按钮，点击经 `Workspace.openDoc(doc_id, anchor)` 跳到那里，解析不出就只显示文字，不报错。
 - **未保存草稿与离开保护**：草稿按卡保存在页面里（`DraftEntry`），关闭面板或切卡都保留，只有该卡的「放弃草稿」才丢；只是打开、什么都没打的表单不算草稿（离开不问）。离开页面（返回按钮、工作区离开守卫）时有未保存草稿就问一次，**问的是应用自己的确认对话框**（`argument-leave-dialog`，默认焦点在「继续编辑」）；Copilot 要离开时有草稿则直接 `leave_blocked`，不弹窗、不丢草稿。清空整图不丢草稿（草稿留在面板里，说明那张卡已不在）。
 - **通知**：删除后的撤销、写入失败、自环提示等都在画布列底部居中显示（`.ag-notices` 在 `argument-main` 内，样式与层级取 `.plan-undo` / `.ann-toast` 的 toast 约定，`aria-live="polite"`；位置随画布图例的高度抬升，不遮挡图例、缩放栏与大纲；沿用 toast 的底部居中约定，所以 8 秒的删除撤销提示可能短暂遮住画布最底层节点的标签（已知，不改位置）；左右各留 76px 给缩放栏）。每条通知及它的按钮带区分实例的 `data-ui-key`。撤销可用键盘：Tab 到通知上的「撤销」，或在不在文本框/对话框里时按 Ctrl/Cmd+Z。「无法撤销」这类原先常驻的通知 15 秒后自行消失，也可关闭。
 
-## 失效告知、页面清空与检查结果（票 06 修复轮，2026-11-29）
+## 失效告知、页面清空与检查结果
 
-契约（[contracts](contracts.md)「与 sci-skills 对齐」第一款）：页面不静默留下悬空引用，覆盖非空的图须经确认。本轮的做法，**只写实际覆盖到的**：
+契约（[contracts](contracts.md)「与 sci-skills 对齐」第一款）：页面不静默留下悬空引用，覆盖非空的图须经确认。页面的做法，**只写实际覆盖到的**：
 
 - **影响（impact）**：`POST /api/works/:id/argument/impact`，body `{gone: string[], renamed: string[]}`（清空要点名每张卡，放查询串里一千张左右就会 431，所以是 POST；原 GET 查询串形式仍可用）（只读，`server/src/argument-page-actions.ts`）。`citations` 复用票 05/08 的 `citationStanding`/`citationImpactOf`（提案与 Paper 的 `<key>:<card>` 引用、链接清单的连接与 Audit Note；读不了的文件说成「至少 N 处，另有 M 个文件读不了」，链接清单读不了是 `unknown`，从不当 0），并减去本来就悬空的部分，只数这次保存**新增**的；`reading` 是该 Work 自己的 `reading.json`：点名被删卡的 Audit Note 与 references 条数（会悬空），点名被换 id 的卡的条数（会随保存改写）。
 - **何时问**：页面保存会让某个卡片 id 消失的草稿（改种类：新 id 带新种类的前缀；见下）、页面单张删卡（仍可撤销）。影响里有任何非零或未知项才弹自己的确认对话框（`Dialog`，文案复用 `replace`/`remove_member` 确认卡的片段 `copilot.confirmation.argumentCitations*`），全为零则直接保存。查不到影响时对话框说「不知道」，不当 0。对话框只告知文件夹之外的；本 Work 自己的 `reading.json` 见下。**图中其他写入（连边、撤销等）没有这道确认。** **读不了 `reading.json`（`unusable`）也问**：数目未知，对话框说它可能含有指向这张卡的 Audit Note 或参考条目、保存后不会被改写。**确认时复核**：点确认后页面再读一次影响，与对话框上显示的不一致（期间有新的引用）就不写入，对话框换成新的数目并注明「数目已更新」，请用户再确认一次；改种类、删卡、清空三处相同。
@@ -265,7 +265,7 @@ schema 内（`checkArgumentGraphStructure`，zod `superRefine`）：论证 id �
 
 > **本节整节是 2026-11-29 之前的旧机制，已被取代，留作历史**（`rev`、`argumentGraphLock`、`argument-graphs/`、`PUT …/argument-graph`、`ARGUMENT_PAGE_WRITE_TOOL` 对拍、旧的 `audit` 字段与确认卡摘要都指旧存储）。**现行描述在本文件「页面、操作与 CLI 都读写共享 schema」一节的「Copilot 工具」一条**（`read` 头部是 `fingerprint`、`work`、`paper`、`counts`、`figures`、`reading` 摘要；写操作带指纹而不是 `expectedRev`；检查用 `check`；视图动作 `open`/`select`/`exit` 不变），操作目录见 [operation-catalog](operation-catalog.md)「论证图领域」。下文的有界性、续读协议与字节预算的推导思路仍可参考，但具体字段与数字以现行代码和那一条为准；占用的现值见下一条与 [architecture](architecture.md)。
 
-**固定占用的现值（票 06，2026-11-29）**：本票相对基线 87 581 B（票 08 与票 05 合并后）**增加 +33 B，实测 87 614 B**，不是 0（上一轮报告里的「0」指那一轮自己没有再变）：基础提示词里 `page.argument` 一句改回「页面显示该 Work 的 argument 文件（`argument read` 给同一份），没有文件时只读显示旧格式图」。窗口常量七处各 +19 token（`copilot-batching.test.ts` 的 `WINDOW_BIG_DOC` 71 227 → 71 246 等，记录见 [architecture](architecture.md)「窗口常量（票 06，页面切到共享 schema）」），`copilot-reader.test.ts` 的窗口 58 395 与之相符。
+**固定占用**：基础提示词里 `page.argument` 一句写「页面显示该 Work 的 argument 文件（`argument read` 给同一份），没有文件时只读显示旧格式图」；占用的现值与窗口常量只在 [architecture](architecture.md)「窗口常量」一条。
 
 
 页面上能做的论证图操作，Copilot 都能做（ADR 0005）：一个 `argument` 工具，每次调用都点名 `workId`，不要求视图已打开，读写不跳页。

@@ -1491,8 +1491,8 @@
       "cardsN_other": "{{count}} 张卡片",
       "edgesN_one": "{{count}} 条边",
       "edgesN_other": "{{count}} 条边",
-      "findings_one": "{{count}} 项审计发现",
-      "findings_other": "{{count}} 项审计发现"
+      "findings_one": "{{count}} 项检查发现",
+      "findings_other": "{{count}} 项检查发现"
     },
     "operations": {
       "count": "{{count}} 项计划操作",
@@ -2603,7 +2603,7 @@
         "retry": "重试",
         "retrying": "重试中…",
         "emptyTitle": "这篇文献还没有论证图",
-        "emptyHint": "可以手动添加主 End，或让 Copilot 读这篇论文并写出论证图（sci-skills 的 read-a-paper 研究技能）。",
+        "emptyHint": "可以手动添加主 End，或让 Copilot 读这篇文献并写出论证图（sci-skills 的 read-a-paper 研究技能）。",
         "corruptHint": "文件已损坏，或是更新版本写的；工作台不会改动它。修复或移走该文件后再试。",
         "unusable": "这篇文献暂时不能有论证文件",
         "unusableHint": "论证文件以文献的引用键命名。这篇文献还没有引用键，或它的键不能作文件夹名，或另一个文件夹会被当成它。"
@@ -2696,7 +2696,7 @@
       "groundSourceHint": "出处 source：Sect. 3.2，或图表 id 如 f-width",
       "groundRemove": "删除第 {{n}} 条 Grounds",
       "groundAdd": "添加 Grounds",
-      "sourcesHint": "每行写论文里的一个位置，如 Sect. 3.2",
+      "sourcesHint": "每行写文献里的一个位置，如 Sect. 3.2",
       "citesHint": "ADS bibcode，19 位，用空格分隔",
       "rule": "不合 schema 的内容不能保存，未写完的留在这里作草稿。图规则问题（环、没有通向 End 的卡）可以保存，由论证检查显示。",
       "fitsSchema": "合 schema，可以保存。",
@@ -2732,13 +2732,13 @@
         "cardsRenamed": "这张卡（旧 id）",
         "cardsDeleted": "这张卡",
         "cardsAll": "这张图的全部卡片",
-        "reading": "本论文的 reading.json 里有 {{notes}}、{{references}}指向{{cards}}，之后会无处可指。",
-        "readingFollows": "本论文 reading.json 里的 {{notes}}、{{references}}会随这次保存改指新 id。",
+        "reading": "这篇文献的 reading.json 里有 {{notes}}、{{references}}指向{{cards}}，之后会无处可指。",
+        "readingFollows": "这篇文献的 reading.json 里的 {{notes}}、{{references}}会随这次保存改指新 id。",
         "referenceEntries_one": "{{count}} 条参考文献条目",
         "referenceEntries_other": "{{count}} 条参考文献条目",
-        "readingUnusable": "本论文的 reading.json 读不了或不合格式，里面可能有指向这张卡的 Audit Note 或参考文献条目；保存后它不会被改写。",
+        "readingUnusable": "这篇文献的 reading.json 读不了或不合格式，里面可能有指向这张卡的 Audit Note 或参考文献条目；保存后它不会被改写。",
         "changed": "你看到上面的数目之后，有新的变化，数目已更新。请再确认一次。",
-        "readingLeft": "已保存。本论文的 reading.json 读不了，所以没有更新：里面的提示可能还指着旧 id。"
+        "readingLeft": "已保存。这篇文献的 reading.json 读不了，所以没有更新：里面的提示可能还指着旧 id。"
       },
       "clear": {
         "menu": "清空整张图…",
