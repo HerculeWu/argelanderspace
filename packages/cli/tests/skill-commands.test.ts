@@ -116,7 +116,12 @@ test("the three guides that overlap a research skill carry no method, only the w
     expect(graph, gone).not.toContain(gone);
   // the reading rules are gone from the read guide, its interface reference stays
   const reading = read("argelander-read-paper");
-  for (const gone of ["Answer workflow", "Common request types", "Accuracy rules", "Reading priority"])
+  for (const gone of [
+    "Answer workflow",
+    "Common request types",
+    "Accuracy rules",
+    "Reading priority",
+  ])
     expect(reading, gone).not.toContain(gone);
   expect(reading).toContain("[cite: ref-6 | Bok 1934]");
   // the ranking and reporting steps of find-papers are gone from its guide
@@ -177,9 +182,9 @@ test("a command that does not exist is reported: unknown command, option, choice
 
 test("a file name that begins like a domain is not an operation id", () => {
   expect(
-    extractOperationIds("The files `argument.json`, `library.json` and `argument.read` and `library.read_jobs`.").map(
-      (found) => found.id
-    )
+    extractOperationIds(
+      "The files `argument.json`, `library.json` and `argument.read` and `library.read_jobs`."
+    ).map((found) => found.id)
   ).toEqual(["argument.read", "library.read_jobs"]);
 });
 

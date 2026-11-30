@@ -93,7 +93,10 @@ test("the plugin carries the one guide of its own besides the bundled ones, and 
   for (const name of ["sci-skills", "find-papers", "GLOSSARY.md", "PINNED.json"])
     assert.throws(() => readFileSync(join(plugin(), name)));
   // a plugin built without the guide (or from a folder that lacks it) is refused
-  assert.throws(() => buildAgentPlugin(dist, "1.2.3", undefined, join(root, "nowhere")), /no argelander-with-sci-skills/);
+  assert.throws(
+    () => buildAgentPlugin(dist, "1.2.3", undefined, join(root, "nowhere")),
+    /no argelander-with-sci-skills/
+  );
 });
 
 test("the guide the repository ships is the one the plugin is built from, and says where sci-skills comes from", () => {
