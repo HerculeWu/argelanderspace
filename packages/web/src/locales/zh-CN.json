@@ -4382,6 +4382,7 @@
       "notRepaired": "按原样显示，这里从不修复或改写：请在工作台之外修好或移除它。",
       "pickCard": "选中一张卡片查看内容。",
       "theFile": "整个文件",
+      "crumb": "论证图",
       "tabMd": "paper.md",
       "gone": {
         "bad_name": "不是 Paper 的名字",

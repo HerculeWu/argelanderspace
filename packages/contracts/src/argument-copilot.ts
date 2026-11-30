@@ -305,6 +305,12 @@ export const ArgumentImpactSchema = z.object({
   gone: z.array(z.string()),
   renamed: z.array(z.string()),
   citations: CitationImpactSchema,
+  /**
+   * A Paper's graph only (sci-skills-alignment ticket 14): how many Version folders (`vN/`) the Paper has. Their outlines
+   * name cards by id and no Version is read here, so the page says "N Versions are not looked into" and asks before a card
+   * goes; absent on a Work's impact.
+   */
+  versions: z.number().int().nonnegative().optional(),
   reading: z.object({
     state: z.enum(["absent", "ok", "unusable"]),
     dangling: z.object({

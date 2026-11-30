@@ -742,6 +742,8 @@ const golden: Golden = JSON.parse(
 );
 /** The keys a card schema allows, and which of them a card may leave out: only `subsession` (set by a sub-session's card, ticket 10). */
 const OPTIONAL_CARD_KEYS = ["subsession"];
+/** Optional keys of one kind only (a Paper's card of `replace_argument_graph` carries `versions`: sci-skills-alignment ticket 14). */
+const OPTIONAL_KEYS_OF: Record<string, string[]> = { replace_argument_graph: ["versions"] };
 const cardSchema = (action: string) => {
   const schema = CopilotConfirmationSchema.options.find(
     (card) => card.shape.action.value === action
@@ -761,8 +763,15 @@ test("every card is the golden card by value, with exactly the keys of its card 
     expect(card, action).toEqual(golden.cards[action]);
     // exactly the schema's keys, except the optional ones, which the golden cards (not a sub-session's) do not carry
     expect(Object.keys(card).sort(), action).toEqual(
-      schemaKeys(action).filter((key) => !OPTIONAL_CARD_KEYS.includes(key))
+      schemaKeys(action).filter(
+        (key) =>
+          !OPTIONAL_CARD_KEYS.includes(key) && !(OPTIONAL_KEYS_OF[action] ?? []).includes(key)
+      )
     );
+    for (const key of OPTIONAL_KEYS_OF[action] ?? [])
+      expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
+        true
+      );
     for (const key of OPTIONAL_CARD_KEYS)
       expect(cardSchema(action).shape[key as "subsession"].isOptional(), `${action}.${key}`).toBe(
         true

@@ -57,6 +57,7 @@ protection:
 | `annotation` | `create`, `update`, `delete` (LaTeX / text Docs); `create-pdf`, `update-pdf`, `delete-pdf` (PDF Docs) |
 | `argument` | `read`, `read-reading`, `write-reading`, `check`, `read-legacy`, `create`, `update`, `delete`, `undo-delete`, `add-edge`, `remove-edge`, `replace`, `clear` (`get` and `put` are retired, above) |
 | `proposal` | `list`, `read` — read-only: the proposals under the project's `proposals/` folder, each one's highest round and how far it is judged, and one round's cards, edges, what waits on you and any problem with a file (`read --card <id>` gives one card's full texts) |
+| `paper_graph` | `list`, `read`, `check`, `shape`, `judgements`, `create`, `update`, `delete`, `add-edge`, `remove-edge`, `replace`, `clear` — a Paper's argument graph, `papers/<paper>/argument.json` (`--paper <folder name>`; every write names the fingerprint `read` gave; `paper.md`, the Versions and `final/` are never written; `replace` of a graph that exists and `clear` show a card in the running workbench) |
 | `argument_library` | `read`, `add-member`, `remove-member`, `write-links`, `write-notes`, `rebuild`, `card`, `uses`, `references` — the project's argument library: members, links and Audit Notes, and how many places cite a member (`remove-member` shows a card) |
 | `open` | `doc`, `work`, `argument-graph` — ask the running workbench to show a place |
 

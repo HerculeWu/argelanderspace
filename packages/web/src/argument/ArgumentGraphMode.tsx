@@ -152,8 +152,13 @@ export function ArgumentGraphMode({
   const [legacyTry, setLegacyTry] = useState(0);
   const noFile = read !== null && read.argument === null;
   useEffect(() => {
-    if (!noFile || !target.hasLegacy) {
+    if (!noFile) {
       setLegacy(null);
+      return;
+    }
+    // a target with no old format (a Paper) has no old graph to wait for: "no graph" is the answer at once
+    if (!target.hasLegacy) {
+      setLegacy({ kind: "ok", graph: null });
       return;
     }
     const controller = new AbortController();

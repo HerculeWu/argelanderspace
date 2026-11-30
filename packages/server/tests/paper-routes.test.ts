@@ -530,3 +530,40 @@ describe("one Paper written in turns through the workbench's routes", () => {
     expect(readFileSync(join(root, "papers", "tail-width", "paper.md"), "utf8")).toBe(mdBefore);
   });
 });
+
+describe("DELETE /api/research/papers/:name/argument (the page's Clear)", () => {
+  const del = async (name: string, fp: string | null) => {
+    const res = await app.request(
+      `/api/research/papers/${name}/argument${fp === null ? "" : `?expected_fingerprint=${fp}`}`,
+      { method: "DELETE" }
+    );
+    return { status: res.status, body: (await res.json()) as Json };
+  };
+  const arg = (name = "tail-width") => join(root, "papers", name, "argument.json");
+  const fpOf = async () =>
+    ((await get("/api/research/papers/tail-width")).body as Json).argument.fingerprint as string;
+
+  test("removes argument.json only, on the fingerprint read; a stale one, none, a bad name or a broken file remove nothing", async () => {
+    const rest = ["paper.md", "v1/outline.md"].map((f) =>
+      readFileSync(join(root, "papers", "tail-width", f), "utf8")
+    );
+    expect((await del("tail-width", null)).status).toBe(400);
+    expect((await del("not-there", "0".repeat(64))).status).toBe(404);
+    const stale = await del("tail-width", "0".repeat(64));
+    expect(stale).toMatchObject({ status: 409, body: { status: "conflict" } });
+    expect(existsSync(arg())).toBe(true);
+    const broken = await del("schema-bad", "0".repeat(64));
+    expect(broken).toMatchObject({ status: 409, body: { status: "refused" } });
+    expect(existsSync(arg("schema-bad"))).toBe(true);
+    const done = await del("tail-width", await fpOf());
+    expect(done).toMatchObject({ status: 200, body: { ok: true, status: "cleared" } });
+    expect(existsSync(arg())).toBe(false);
+    expect(
+      ["paper.md", "v1/outline.md"].map((f) =>
+        readFileSync(join(root, "papers", "tail-width", f), "utf8")
+      )
+    ).toEqual(rest);
+    // nothing to remove now: a conflict, not a success
+    expect(await del("tail-width", "1".repeat(64))).toMatchObject({ status: 409 });
+  });
+});

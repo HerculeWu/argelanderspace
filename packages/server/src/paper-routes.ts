@@ -4,6 +4,8 @@
  * - `GET /api/research/papers`: the Papers under `papers/`, bounded, each with what its folder holds;
  * - `GET /api/research/papers/:name`: one Paper (its graph with the content fingerprint, `paper.md` as text, the Versions);
  * - `GET /api/research/papers/:name/check` and `/shape`: the bundled `paper-argument.mjs` check and shape;
+ * - `DELETE /api/research/papers/:name/argument?expected_fingerprint=…`: the page's Clear (removes `argument.json` only, on the
+ *   fingerprint the page read; the page asks its own dialog first and checks again at the click);
  * - `PUT /api/research/papers/:name/argument`: the page's edit of the Paper's graph — the ONLY write of `papers/` this
  *   workbench makes besides the user's decisions of ticket 13. It is a guarded write route; the body is
  *   `{ value, expectedFingerprint }` (`null`: the writer saw no file) and the answer is `saved`, `unchanged`, a conflict that
@@ -12,7 +14,7 @@
  * Answers are never cached. What a Paper holds is a file's content: the page shows it as text.
  */
 import { validPaperName } from "@argelanderspace/contracts";
-import { readPaper } from "@argelanderspace/core";
+import { clearPaperArgument, readPaper } from "@argelanderspace/core";
 import {
   type PaperOpDeps,
   paperCheck,
@@ -170,5 +172,78 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
       },
       409
     );
+  });
+
+  app.delete("/api/research/papers/:name/argument", (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const expected = c.req.query("expected_fingerprint");
+    if (typeof expected !== "string" || !/^[0-9a-f]{64}$/.test(expected))
+      return c.json(
+        {
+          ok: false,
+          status: "bad_request",
+          detail: "send expected_fingerprint (the sha-256 hex string of the file you read)",
+        },
+        400
+      );
+    try {
+      const outcome = clearPaperArgument(deps.projectRoot, name, expected);
+      if ("cleared" in outcome) return c.json({ ok: true, status: "cleared" });
+      if ("absent" in outcome)
+        return c.json(
+          {
+            ok: false,
+            status: "conflict",
+            detail: "there is no argument.json now",
+            fingerprint: null,
+          },
+          409
+        );
+      if ("conflict" in outcome)
+        return c.json(
+          {
+            ok: false,
+            status: "conflict",
+            detail: "argument.json is not what you read; nothing was removed",
+            fingerprint: outcome.conflict.fingerprint,
+          },
+          409
+        );
+      if ("folder_changed" in outcome)
+        return c.json(
+          {
+            ok: false,
+            status: "folder_changed",
+            detail: "the Paper's folder changed while it was written; nothing was removed",
+          },
+          409
+        );
+      const refused = outcome.refused;
+      return c.json(
+        {
+          ok: false,
+          status: "refused",
+          reason: refused.reason,
+          detail:
+            refused.reason === "folder"
+              ? `${refused.detail}; nothing was removed`
+              : `argument.json cannot be used (${refused.problem.kind}); it is not removed here. Fix or remove it outside the workbench`,
+          ...(refused.reason === "file" ? { problem: refused.problem } : {}),
+        },
+        refused.reason === "folder" && refused.status === "not_found" ? 404 : 409
+      );
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return c.json(
+        {
+          ok: false,
+          status: "error",
+          detail: `the file could not be removed (${typeof code === "string" ? code : "UNKNOWN"}); the Paper's argument.json is as it was`,
+        },
+        500
+      );
+    }
   });
 }

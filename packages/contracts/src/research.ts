@@ -591,6 +591,8 @@ export const ResearchPageSchema = z
   })
   .strict();
 export type ResearchPage = z.infer<typeof ResearchPageSchema>;
+/** The Paper part of the page context (ticket 14). */
+export type ResearchPaperPage = NonNullable<ResearchPage["paper"]>;
 
 // ---- WebSocket ------------------------------------------------------------------------------------------------------ //
 

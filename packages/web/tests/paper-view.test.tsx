@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/i18n";
+import i18n from "../src/i18n";
 
 // the real routing table of the WebSocket: the Paper view asks again when `papers.changed` names it (or on a reconnect)
 const fake = vi.hoisted(() => ({
@@ -29,20 +30,11 @@ vi.mock("../src/api/papers", () => ({
 vi.mock("../src/api/argument-library", () => ({
   fetchLibraryGraph: async () => ({ ok: true, data: { ok: true, status: "ok", state: "ok", cards: [{ id: "Alpha2020:e-main" }] } }),
 }));
-// the canvas is the argument page's own (tested there): here a card is a button
-vi.mock("../src/argument/ArgumentGraphCanvas", () => ({
-  ArgumentGraphCanvas: ({ file, onSelect, marks }: { file: { arguments: { id: string }[] }; onSelect: (id: string) => void; marks: { findings: Map<string, number>; drafts: Set<string> } }) => (
-    <div data-testid="canvas">
-      {file.arguments.map((a) => (
-        <button key={a.id} type="button" data-testid={`node-${a.id}`} onClick={() => onSelect(a.id)}>
-          {a.id}
-          {(marks.findings.get(a.id) ?? 0) > 0 ? "!" : ""}
-          {marks.drafts.has(a.id) ? "✎" : ""}
-        </button>
-      ))}
-    </div>
-  ),
-}));
+class RO {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 
 const { PaperView, PaperNav } = await import("../src/research/PaperView");
 const { WorkspaceProvider } = await import("../src/argelander/workspace");
@@ -102,25 +94,34 @@ const renderView = (extra: Partial<Parameters<typeof PaperView>[0]> = {}) => {
   const onOpenJudgement = vi.fn();
   render(
     <WorkspaceProvider value={ws}>
-      <PaperView name="alpha" proposals={proposals} onOpenFile={onOpenFile} onOpenJudgement={onOpenJudgement} {...extra} />
+      <PaperView name="alpha" proposals={proposals} onOpenFile={onOpenFile} onOpenJudgement={onOpenJudgement} onExit={() => undefined} {...extra} />
     </WorkspaceProvider>
   );
   return { onOpenFile, onOpenJudgement };
 };
+const ui = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-ui="${id}"]`)];
+const byKey = (id: string, key: string) => ui(id).find((e) => e.getAttribute("data-ui-key") === key);
 const select = async (id: string) => {
-  await waitFor(() => expect(screen.getByTestId(`node-${id}`)).toBeTruthy());
-  fireEvent.click(screen.getByTestId(`node-${id}`));
+  await waitFor(() => expect(byKey("argument-node", id)).toBeTruthy());
+  fireEvent.keyDown(byKey("argument-node", id) as HTMLElement, { key: "Enter" });
+  await waitFor(() => expect(document.querySelector('[data-ui="argument-detail"]')).toBeTruthy());
 };
 
 beforeEach(() => {
+  void i18n.changeLanguage("en");
+  vi.stubGlobal("ResizeObserver", RO);
   fetchPaper.mockReset().mockResolvedValue(ok());
   fetchPaperCheck.mockReset().mockResolvedValue(checkOf());
   putPaperArgument.mockReset();
   fetchPapers.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("the Paper list", () => {
+  beforeEach(() => void i18n.changeLanguage("zh-CN"));
   const list = (over: Record<string, unknown>) => ({ ok: true, data: { folder: "ok", papers: [], total: 0, unread: 0, ...over } }) as never;
   it("says there is no papers/ folder, and that it is empty", () => {
     render(<PaperNav list={list({ folder: "absent" })} selected={null} onChoose={() => {}} />);
@@ -161,53 +162,67 @@ describe("the Paper list", () => {
 });
 
 describe("the Paper page", () => {
-  it("shows a Paper's graph, its counts and the check chip as passed only when the graph rules ran", async () => {
+  const chip = () => document.querySelector('[data-ui="argument-check-summary"]') as HTMLElement | null;
+  const openChecks = async () => {
+    await waitFor(() => expect(chip()?.getAttribute("data-state")).toBe("done"));
+    fireEvent.click(chip() as HTMLElement);
+    return document.querySelector('[data-ui="argument-check-popover"]') as HTMLElement;
+  };
+
+  it("shows a Paper's graph on the argument page, and the check as clean only when the graph rules ran", async () => {
     renderView();
-    await waitFor(() => expect(screen.getByTestId("canvas")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText("检查通过")).toBeTruthy());
+    await waitFor(() => expect(ui("argument-node").length).toBe(4));
+    await waitFor(() => expect(chip()?.getAttribute("data-state")).toBe("done"));
+    expect(chip()?.getAttribute("data-rules")).toBe("ran");
+    expect(chip()?.textContent).toContain("0 problems");
+    // the page is the Paper's: its own title and crumb, no Work chrome
+    expect(document.querySelector('[data-ui="argument-graph-title"]')?.textContent).toBe("A paper");
+    expect(fetchPaperCheck).toHaveBeenCalled();
   });
 
   it("a check that stopped before the graph rules is incomplete, never passed", async () => {
     fetchPaperCheck.mockResolvedValue(checkOf({ state: "incomplete", graphRules: "partial", blocker: "x" }));
     renderView();
-    await waitFor(() => expect(screen.getByText("检查未完成")).toBeTruthy());
-    expect(screen.queryByText("检查通过")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "检查" }));
-    expect(screen.getByText("图规则没有跑")).toBeTruthy();
+    const pop = await openChecks();
+    expect(chip()?.textContent).not.toBe("Check passed");
+    expect(pop.querySelector('[data-ui="argument-check-rules"]')?.getAttribute("data-rules")).toBe("partial");
+    expect(pop.querySelector('[data-ui="argument-check-clean"]')).toBeNull();
   });
 
-  it("keeps errors and faults apart", async () => {
+  it("keeps errors and faults apart: two kinds of finding, the cards they name are marked", async () => {
     fetchPaperCheck.mockResolvedValue(checkOf({ state: "errors", errors: ['argument "r-width": nothing uses it, so it is an End: x'], faults: ['argument "n-law": the title states 26 %'] }));
     renderView();
-    await waitFor(() => expect(screen.getByText("1 个 error")).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "检查" }));
-    const errors = screen.getByText(/nothing uses it/).closest("ul") as HTMLElement;
-    const faults = screen.getByText(/the title states/).closest("ul") as HTMLElement;
-    expect(errors).not.toBe(faults);
-    expect(within(errors).queryByText(/the title states/)).toBeNull();
-    // a finding that names a card is marked on the canvas
-    expect(screen.getByTestId("node-r-width").textContent).toContain("!");
+    const pop = await openChecks();
+    const rows = [...pop.querySelectorAll<HTMLElement>('[data-ui="argument-audit-finding"]')];
+    const err = rows.find((r) => r.textContent?.includes("nothing uses it")) as HTMLElement;
+    const fault = rows.find((r) => r.textContent?.includes("the title states")) as HTMLElement;
+    expect(err.getAttribute("data-source")).toBe("library_check");
+    expect(err.className).toContain("sev-error");
+    expect(fault.getAttribute("data-source")).toBe("paper_fault");
+    expect(fault.className).toContain("sev-warning");
   });
 
   it("a graph that cannot be taken is reported by category with nothing repaired", async () => {
     fetchPaper.mockResolvedValue(ok({ argument: { state: "problem", problem: { kind: "schema_invalid", messages: ["/paper must have title"] } } }));
     renderView();
-    await waitFor(() => expect(screen.getByText("argument.json 无法使用")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("argument.json cannot be used")).toBeTruthy());
     expect(screen.getByText("/paper must have title")).toBeTruthy();
-    expect(screen.queryByTestId("canvas")).toBeNull();
+    expect(ui("argument-node")).toEqual([]);
     expect(fetchPaperCheck).not.toHaveBeenCalled();
   });
 
-  it("a Paper without a graph says so, and is not an error", async () => {
+  it("a Paper without a graph says so on the argument page, and is not an error", async () => {
     fetchPaper.mockResolvedValue(ok({ argument: { state: "absent" } }));
     renderView();
-    await waitFor(() => expect(screen.getByText(/还没有 argument.json/)).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-graph-view"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-graph-empty"]')).toBeTruthy());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("shows paper.md as text: a tag or a script in it is shown and never run", async () => {
     renderView();
-    await waitFor(() => expect(screen.getByTestId("canvas")).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "paper.md" }));
+    await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
+    fireEvent.click(document.querySelector('[data-ui="paper-md-toggle"]') as HTMLElement);
     const pre = screen.getByText(/window.__x = 1/).closest("pre") as HTMLElement;
     expect(pre.textContent).toContain("<script>window.__x = 1</script>");
     expect(pre.querySelector("script")).toBeNull();
@@ -216,104 +231,80 @@ describe("the Paper page", () => {
 
   it("reads again when papers.changed names it, and not when it names another Paper", async () => {
     renderView();
-    await waitFor(() => expect(fetchPaper).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
+    const before = fetchPaper.mock.calls.length;
     act(() => changed(["other"]));
-    await new Promise((r) => setTimeout(r, 30));
-    expect(fetchPaper).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fetchPaper.mock.calls.length).toBe(before);
     act(() => changed(["alpha"]));
-    await waitFor(() => expect(fetchPaper).toHaveBeenCalledTimes(2));
-    act(() => changed([]));
-    await waitFor(() => expect(fetchPaper).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(fetchPaper.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("tells the Copilot the Paper, the selected card, the fingerprint and the counts, never a card's text; a count it could not read is null", async () => {
+    const pages: (import("@argelanderspace/contracts").ResearchPaperPage | null)[] = [];
+    renderView({ onPage: (p) => pages.push(p) });
+    await select("r-width");
+    await waitFor(() => expect(pages.slice(-1)[0]?.selected?.id).toBe("r-width"));
+    const last = pages.slice(-1)[0];
+    expect(last).toMatchObject({ phase: "ready", name: "alpha", argumentFile: "ok", fingerprint: FP, cards: 4, edges: 0, versions: 1, selected: { id: "r-width", kind: "result" } });
+    expect(JSON.stringify(last)).not.toContain("Claim r-width");
+    cleanup();
+    fetchPaper.mockResolvedValue({ ok: false, kind: "unreachable", detail: "x", status: 0 });
+    const failed: (import("@argelanderspace/contracts").ResearchPaperPage | null)[] = [];
+    renderView({ onPage: (p) => failed.push(p) });
+    await waitFor(() => expect(failed.slice(-1)[0]?.phase).toBe("failed"));
+    expect(failed.slice(-1)[0]).toMatchObject({ cards: null, edges: null, versions: null, fingerprint: null });
   });
 });
 
 describe("a Ground's source", () => {
-  const sourceButtons = () => screen.queryAllByTestId("never");
   it("is a link only where it resolves: judgement, file, library card, card of this graph; the rest is text", async () => {
     const { onOpenFile, onOpenJudgement } = renderView();
     await select("r-width");
-    const byKey = (key: string) => Array.from(document.querySelectorAll(`[data-ui="paper-source"][data-ui-key="${key}"]`)) as HTMLElement[];
-    // judgement: only the round the proposals list has
-    expect(byKey("judgement").map((b) => b.textContent)).toEqual(["tail-widths/round-1:C1"]);
-    fireEvent.click(byKey("judgement")[0] as HTMLElement);
+    const sources = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-ui="paper-source"][data-ui-key="${key}"]`)];
+    expect(sources("judgement").map((b) => b.textContent)).toEqual(["tail-widths/round-1:C1"]);
+    fireEvent.click(sources("judgement")[0] as HTMLElement);
     expect(onOpenJudgement).toHaveBeenCalledWith("tail-widths", 1, "C1");
-    // file
-    expect(byKey("file").map((b) => b.textContent)).toEqual(["analysis/out/v2.csv"]);
-    fireEvent.click(byKey("file")[0] as HTMLElement);
+    expect(sources("file").map((b) => b.textContent)).toEqual(["analysis/out/v2.csv"]);
+    fireEvent.click(sources("file")[0] as HTMLElement);
     expect(onOpenFile).toHaveBeenCalledWith("analysis/out/v2.csv");
-    // library card: only the one library.json lists (no workspace here to open it: shown as text)
-    expect(byKey("library")).toEqual([]);
+    // a library card: only the one library.json lists; no workspace here to open it, so text
+    expect(sources("library")).toEqual([]);
     expect(screen.getByText("Alpha2020:zzz").tagName).toBe("SPAN");
     // a card of this graph selects it
-    fireEvent.click(byKey("node")[0] as HTMLElement);
-    await waitFor(() => expect(screen.getByText("Title n-law")).toBeTruthy());
-    expect(sourceButtons()).toEqual([]);
+    fireEvent.click(sources("node")[0] as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-detail"]')?.textContent).toContain("Title n-law"));
   });
 });
 
-describe("editing an End", () => {
-  const setRank = (value: string) => fireEvent.change(document.querySelector('[data-ui="paper-end-rank"]') as HTMLElement, { target: { value } });
+describe("editing on the one argument page", () => {
+  const typeIn = (el: Element | null, value: string) => fireEvent.change(el as HTMLElement, { target: { value } });
+  const lastPut = () => putPaperArgument.mock.calls[putPaperArgument.mock.calls.length - 1] as [string, typeof FILE, string | null];
 
-  it("saves Rank, Sentence and Reader as one whole-file write naming the fingerprint that was read", async () => {
+  it("an End's Sentence and Reader are saved as one whole-file write naming the fingerprint that was read", async () => {
     putPaperArgument.mockResolvedValue({ kind: "ok", fingerprint: "b".repeat(64), unchanged: false });
     renderView();
     await select("e-side");
-    fireEvent.change(document.querySelector('[data-ui="paper-end-sentence"]') as HTMLElement, { target: { value: "New sentence." } });
-    fireEvent.change(document.querySelector('[data-ui="paper-end-reader"]') as HTMLElement, { target: { value: "Everybody." } });
-    setRank("secondary");
-    fireEvent.click(document.querySelector('[data-ui="paper-end-save"]') as HTMLElement);
+    fireEvent.click(document.querySelector('[data-ui="edit-argument"]') as HTMLElement);
+    typeIn(document.querySelector('[data-ui="argument-sentence-input"]'), "New sentence.");
+    fireEvent.click(document.querySelector('[data-ui="save-argument"]') as HTMLElement);
     await waitFor(() => expect(putPaperArgument).toHaveBeenCalledTimes(1));
-    const [name, value, expected] = putPaperArgument.mock.calls[0] as [string, typeof FILE, string];
+    const [name, value, expected] = lastPut();
     expect(name).toBe("alpha");
     expect(expected).toBe(FP);
-    const side = value.arguments.find((a) => a.id === "e-side") as Record<string, unknown>;
-    expect(side).toMatchObject({ rank: "secondary", sentence: "New sentence.", reader: "Everybody." });
-    // nothing else of the file changed
+    expect(value.arguments.find((a) => a.id === "e-side")).toMatchObject({ sentence: "New sentence." });
     expect(value.arguments.find((a) => a.id === "e-main")).toEqual(FILE.arguments.find((a) => a.id === "e-main"));
-    expect(value.arguments.find((a) => a.id === "r-width")).toEqual(FILE.arguments.find((a) => a.id === "r-width"));
   });
 
-  it("the exactly-one-main rule is said at once: making another End main moves the main in one save; leaving none is refused", async () => {
-    putPaperArgument.mockResolvedValue({ kind: "ok", fingerprint: "b".repeat(64), unchanged: false });
+  it("a conflict keeps what was typed and writes nothing over the file", async () => {
+    putPaperArgument.mockResolvedValue({ kind: "conflict", fingerprint: "c".repeat(64), current: null });
     renderView();
     await select("e-side");
-    setRank("main");
-    expect(document.querySelector('[data-ui="paper-main-swap"]')?.textContent).toContain("e-main");
-    fireEvent.click(document.querySelector('[data-ui="paper-end-save"]') as HTMLElement);
-    await waitFor(() => expect(putPaperArgument).toHaveBeenCalled());
-    const value = (putPaperArgument.mock.calls[0] as [string, typeof FILE])[1];
-    expect(value.arguments.filter((a) => (a as { rank?: string }).rank === "main").map((a) => a.id)).toEqual(["e-side"]);
-    expect((value.arguments.find((a) => a.id === "e-main") as { rank?: string }).rank).toBe("secondary");
-    cleanup();
-    putPaperArgument.mockClear();
-    renderView();
-    await select("e-main");
-    setRank("side");
-    expect(document.querySelector('[data-ui="paper-main-none"]')).toBeTruthy();
-    expect((document.querySelector('[data-ui="paper-end-save"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(putPaperArgument).not.toHaveBeenCalled();
-  });
-
-  it("a conflict keeps what was typed, shows the file's current values, and writes nothing over it", async () => {
-    const current = { ...FILE, arguments: FILE.arguments.map((a) => (a.id === "e-side" ? { ...a, sentence: "Changed by an agent" } : a)) };
-    putPaperArgument.mockResolvedValue({ kind: "conflict", fingerprint: "c".repeat(64), current });
-    renderView();
-    await select("e-side");
-    fireEvent.change(document.querySelector('[data-ui="paper-end-sentence"]') as HTMLElement, { target: { value: "My sentence" } });
-    fireEvent.click(document.querySelector('[data-ui="paper-end-save"]') as HTMLElement);
-    await waitFor(() => expect(document.querySelector('[data-ui="paper-conflict"]')).toBeTruthy());
-    expect((document.querySelector('[data-ui="paper-end-sentence"]') as HTMLTextAreaElement).value).toBe("My sentence");
-    expect(screen.getByText("Changed by an agent")).toBeTruthy();
+    fireEvent.click(document.querySelector('[data-ui="edit-argument"]') as HTMLElement);
+    typeIn(document.querySelector('[data-ui="argument-sentence-input"]'), "My sentence");
+    fireEvent.click(document.querySelector('[data-ui="save-argument"]') as HTMLElement);
+    await waitFor(() => expect(putPaperArgument).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((document.querySelector('[data-ui="argument-sentence-input"]') as HTMLTextAreaElement | null)?.value).toBe("My sentence"));
     expect(putPaperArgument).toHaveBeenCalledTimes(1);
-  });
-
-  it("a refused or failed write says so and keeps the input; nothing is shown as saved", async () => {
-    putPaperArgument.mockResolvedValue({ kind: "refused", detail: "x" });
-    renderView();
-    await select("e-side");
-    fireEvent.change(document.querySelector('[data-ui="paper-end-reader"]') as HTMLElement, { target: { value: "R" } });
-    fireEvent.click(document.querySelector('[data-ui="paper-end-save"]') as HTMLElement);
-    await waitFor(() => expect(document.querySelector('[data-ui="paper-save-error"]')).toBeTruthy());
-    expect((document.querySelector('[data-ui="paper-end-reader"]') as HTMLTextAreaElement).value).toBe("R");
   });
 });

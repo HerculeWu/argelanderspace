@@ -584,11 +584,12 @@ const seen = [];
 // permission is not "off": it follows that switch, so the permission-off list below has no `sci`; `subsession`,
 // sci-skills-alignment ticket 10: offered wherever the conversation has its tools, whatever the permission;
 // `argument_library`, ticket 08: offered wherever the workbench gives the argument library; `proposal`, ticket 12:
-// offered wherever the workbench gives the Project folder, read only).
+// offered wherever the workbench gives the Project folder, read only; `paper_graph`, ticket 14: offered wherever the workbench gives the Project folder).
 const APP_TOOLS = [
   "argument",
   "argument_library",
   "library",
+  "paper_graph",
   "plan",
   "proposal",
   "reader",

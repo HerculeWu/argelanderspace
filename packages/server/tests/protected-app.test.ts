@@ -329,6 +329,7 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["DELETE", "/api/argument-library/members/:key"],
   ["POST", "/api/argument-library/rebuild"],
   ["PUT", "/api/research/papers/:name/argument"],
+  ["DELETE", "/api/research/papers/:name/argument"], // the Paper page's Clear (ticket 14, second round)
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],
   ["POST", "/api/writer/manuscripts/:id/numbering/refresh"],

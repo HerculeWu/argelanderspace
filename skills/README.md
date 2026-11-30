@@ -25,7 +25,7 @@ Both reach the same code, so an operation has the same effect and the same prote
 
 Data flow: **find-papers** names what to read → **paper-ingest** (or intake) builds the library → **query** selects from it → **read-paper** reads what query selected → **argument-graph** organises one paper. Read-paper and query never ingest; ingest never answers questions.
 
-`proposal.list` and `proposal.read` read the Project's `proposals/` folder (read-only: each proposal's highest round and how far it is judged, and one round's cards, edges and what waits on the user); the research skills' own guides direct that work, so there is no operation guide for them. Plans, the Writer, Mail and the shelf have no guide in this release: the Copilot uses its tools for them, and the CLI has no commands for them.
+`proposal.list` and `proposal.read` read the Project's `proposals/` folder (read-only: each proposal's highest round and how far it is judged, and one round's cards, edges and what waits on the user); the research skills' own guides direct that work, so there is no operation guide for them. `paper_graph.*` does the same for a Paper's argument graph (`papers/<paper>/argument.json`: read, check, edit card by card, replace and clear on a card), and has no operation guide either. Plans, the Writer, Mail and the shelf have no guide in this release: the Copilot uses its tools for them, and the CLI has no commands for them.
 
 ## Operation guides and research skills are two things
 

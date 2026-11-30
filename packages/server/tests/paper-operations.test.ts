@@ -221,7 +221,7 @@ describe("writes", () => {
     expect(readFileSync(argFile("schema-bad"), "utf8")).toBe(broken);
   });
 
-  test("replace gives a Paper with no graph its graph; one that has a graph is not replaced (no card is drawn)", async () => {
+  test("replace gives a Paper with no graph its graph; one that has a graph is not replaced without a running workbench (the card needs one)", async () => {
     const graph = {
       ...CLEAN_PAPER,
       paper: { title: "Fresh" },
@@ -250,7 +250,7 @@ describe("writes", () => {
       expectedFingerprint: await fp(),
       graph: { arguments: CLEAN_PAPER.arguments, figures: [], edges: CLEAN_PAPER.edges },
     });
-    expect(again).toMatchObject({ ok: false, status: "unsupported" });
+    expect(again).toMatchObject({ ok: false, status: "workbench_required" });
     expect(readFileSync(argFile(), "utf8")).toBe(bytes);
   });
 

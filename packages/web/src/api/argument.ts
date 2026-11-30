@@ -138,7 +138,7 @@ export async function fetchLegacyGraph(workId: string, signal?: AbortSignal): Pr
 /** One line of the check: from the bundled `library check` (`library_check`) or the workbench's own rules (`workbench`). */
 export interface ArgumentFinding {
   severity: "error" | "warning";
-  source: "library_check" | "workbench";
+  source: "library_check" | "workbench" | "paper_fault";
   message: string;
   /** The cards the message names (that exist in the file). */
   cards: string[];
