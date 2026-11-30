@@ -7,6 +7,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  ArgumentToolGraphBodySchema,
+  DiscoverySearchAdsSchema,
+  ProposalDecideParamsSchema,
+} from "@argelanderspace/contracts";
 import { expect, test } from "vitest";
 import {
   buildProgram,
@@ -114,15 +119,26 @@ test("the three guides that overlap a research skill carry no method, only the w
     "Never refer to an argument by a number or letter code",
   ])
     expect(graph, gone).not.toContain(gone);
-  // the reading rules are gone from the read guide, its interface reference stays
+  // the read guide carries no argument-graph method (that is `read-a-paper`'s), but it keeps the workbench's guidance for ordinary Q&A
   const reading = read("argelander-read-paper");
   for (const gone of [
-    "Answer workflow",
-    "Common request types",
-    "Accuracy rules",
-    "Reading priority",
+    "Toulmin",
+    "Native argument",
+    "End argument",
+    "Grounds",
+    "Warrant",
+    "Rebuttal",
   ])
     expect(reading, gone).not.toContain(gone);
+  for (const kept of [
+    "## Reading priority",
+    "## Answer workflow",
+    "## Common request types",
+    "## Accuracy rules",
+    "Never describe a cited external algorithm as this paper's contribution",
+    "Do not treat every cited algorithm as proposed by this paper",
+  ])
+    expect(reading, kept).toContain(kept);
   expect(reading).toContain("[cite: ref-6 | Bok 1934]");
   // the ranking and reporting steps of find-papers are gone from its guide
   const find = read("argelander-find-papers");
@@ -204,4 +220,102 @@ test("an operation id must exist, and its row must show its own command", () => 
   expect(guide("| `argument.read` | `argelanderspace argument get <workId>` |")).toEqual([]);
   // a dotted name that is not a domain (a file name, a version) is prose
   expect(guide("see `config.toml` and `ads.mjs`")).toEqual([]);
+});
+
+test("an operation of a domain whose name has an underscore is checked too (argument_library.*)", () => {
+  const program = buildProgram();
+  expect(
+    extractOperationIds("`argument_library.read` and `argument_library.nope`").map((f) => f.id)
+  ).toEqual(["argument_library.read", "argument_library.nope"]);
+  expect(
+    checkSkillGuide(program, "The operation `argument_library.read` lists the members.")
+  ).toEqual([]);
+  expect(checkSkillGuide(program, "The operation `argument_library.nope` does it.")[0]).toContain(
+    "not in the catalog"
+  );
+});
+
+test("an option whose values are words with a space (--judgement 'not done') is checked like any other: a value it does not take is reported, a listed set is checked value by value", () => {
+  const program = buildProgram();
+  const fence = (judgement: string) =>
+    `\`\`\`bash\nargelanderspace proposal judge --name p --round 1 --conjecture C1 --judgement ${judgement} --words w\n\`\`\``;
+  expect(checkSkillGuide(program, fence("held"))).toEqual([]);
+  expect(checkSkillGuide(program, fence("'not done'"))).toEqual([]);
+  expect(checkSkillGuide(program, fence("'held|failed|not done'"))).toEqual([]);
+  expect(checkSkillGuide(program, fence("maybe"))[0]).toContain('not "maybe"');
+  expect(checkSkillGuide(program, fence("'not finished'"))[0]).toContain('not "not finished"');
+  expect(checkSkillGuide(program, fence("'held|failed|maybe'"))[0]).toContain('not "maybe"');
+});
+
+const PLUGIN_GUIDE = join(PLUGIN_ONLY, "argelander-with-sci-skills", "SKILL.md");
+const pluginGuide = () => readFileSync(PLUGIN_GUIDE, "utf8");
+
+test("the guides that ship together do not contradict each other about the argument library folder: only the plugin guide states the rule, the others limit their ban to the literature library", () => {
+  const graph = readFileSync(join(SKILLS, "argelander-argument-graph", "SKILL.md"), "utf8");
+  const plugin = pluginGuide();
+  // the sentences the first round had: a ban on hand-reading and hand-writing the argument library folder
+  for (const text of [graph, plugin]) {
+    expect(text).not.toContain("do not write those files by hand or with a file tool");
+    expect(text).not.toMatch(/never hand-read or hand-write files under `literatures\/`/);
+  }
+  // the plugin guide is the one place: external agents may read the folder by path and write it directly
+  expect(plugin).toContain("**Write the folder directly**");
+  expect(plugin).toContain(
+    "only the argument library folder is for the research skills to read by path"
+  );
+  // the graph guide says the Copilot's own file tools refuse the folder, points external agents at the plugin guide, and
+  // limits its ban to the literature library itself
+  expect(graph).toContain("the Copilot reads and writes the graph through the operations below");
+  expect(graph).toContain("write the folder directly");
+  expect(graph).toContain("`argelander-with-sci-skills`");
+  expect(graph).toContain("The argument library folder is not in that rule");
+  // no guide in the folder forbids writing a whole `literatures/` tree without the exception
+  for (const { file, text } of guides())
+    expect(text, file).not.toMatch(
+      /never (?:hand-)?(?:read or )?(?:hand-)?write (?:any )?files under `literatures\/`/i
+    );
+});
+
+test("the plugin guide's `argument replace` example is runnable: the graph is the skill's argument.json without `version`, and that is exactly what the operation's parameter schema accepts", () => {
+  const plugin = pluginGuide();
+  expect(plugin).toContain("without its `version` key");
+  const file = {
+    version: 1,
+    paper: { id: "2025arXiv250117225W", title: "A paper" },
+    arguments: [{ id: "a1", claim: "c" }],
+    figures: [],
+    edges: [],
+  };
+  const { version: _version, ...graph } = file;
+  expect(ArgumentToolGraphBodySchema.safeParse(graph).success).toBe(true);
+  // the file as the skill writes it is refused: this is why the guide says to drop the key
+  expect(ArgumentToolGraphBodySchema.safeParse(file).success).toBe(false);
+  // the JSON block of the guide parses, has the three parameters and no `version`
+  const block = /```json\n([\s\S]*?)\n```/.exec(plugin)?.[1] ?? "";
+  const example = JSON.parse(block) as { graph: Record<string, unknown> };
+  expect(Object.keys(example).sort()).toEqual(["expectedFingerprint", "graph", "workId"]);
+  expect(example.graph).not.toHaveProperty("version");
+  expect(ArgumentToolGraphBodySchema.safeParse(example.graph).success).toBe(true);
+});
+
+test("the plugin guide is true about what the workbench reads and limits: the folder rule is pointed at not half-listed, the ADS key file is read only on import, --field has its three forms, the query limit is the schema's", () => {
+  const plugin = pluginGuide();
+  // the `%XX` rule is not listed here (a list of some of the characters is wrong by omission): it names the rule's owner
+  expect(plugin).not.toContain('`/ \\ : * ? " < > |`');
+  expect(plugin).toContain("by a rule that is the workbench's and is not repeated here");
+  expect(plugin).toContain("literatures/library/library.json");
+  expect(plugin).toContain("has only a PDF Doc counts as having none");
+  // ~/.ads/dev_key: read once, when the user chooses to import it
+  expect(plugin).not.toContain("The workbench does not read that file:");
+  expect(plugin).toContain("reads it once only when the user chooses to import it");
+  // --field forms are the contract's pattern
+  const field = ProposalDecideParamsSchema.shape.field;
+  for (const form of ["for_user.0", "needs.1.text", "progress.decided.2"])
+    expect(field.safeParse(form).success).toBe(true);
+  expect(plugin).toContain("for_user.N, needs.N.text or progress.decided.N");
+  // the query limit
+  const ads = (n: number) =>
+    DiscoverySearchAdsSchema.safeParse({ action: "search_ads", query: "x".repeat(n) }).success;
+  expect([ads(500), ads(501)]).toEqual([true, false]);
+  expect(plugin).toContain("at most 500 characters");
 });

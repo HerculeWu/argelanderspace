@@ -13,14 +13,14 @@ The `argelanderspace` command (the same version as the workbench) is on `PATH`; 
 
 | What | Where | Who writes it |
 |---|---|---|
-| The literature library (Works, Docs, notes, annotations) | `literatures/` | the workbench and its operations only; never by hand |
+| The literature library (Works, Docs, notes, annotations) | `literatures/` (its own index is `literatures/library/library.json`) | the workbench and its operations only; never by hand |
 | The argument library | `literatures/argument-library/`: one folder per Work named by its cite key (`<key>/argument.json`, `reading.json`, `figures/`), beside them `library.json`, `links.json` (the link list), `shorts/`, `writing/` | the skills, the workbench's operations, and the user in the workbench |
 | Proposals | `proposals/<name>/round-N.json`, `round-N.progress.md`, `table.md` in the Project root | the skills (the user's judgements: see below) |
 | Papers | `papers/<paper>/argument.json`, `paper.md`, `vN/`, `final/` in the Project root | the skills; a Paper's `argument.json` also the workbench |
 
-A folder of the argument library is named by the Work's **cite key** (a bibcode when the Work has one, otherwise an author-year key); a key with a space or one of `/ \ : * ? " < > |` or `%` is written with those characters as `%XX`. `argelanderspace argument_library read` lists the members, the links and the Audit Notes; `argelanderspace argument_library add-member …` and `rebuild` change the library (`library.json` is rebuilt from `links.json` by the skill's own `library.mjs merge`).
+A folder of the argument library is named by the Work's **cite key** (a bibcode when the Work has one, otherwise an author-year key). A key made only of letters, digits and `_ + & -` (with `.` inside) is its own folder name; any other key is written with `%XX` escapes, by a rule that is the workbench's and is not repeated here (two keys that differ only in case cannot both be members). So never build `<key>/` from a key by hand when the key has anything else in it: take the folder from `dir` of the member in `links.json`, or from `argelanderspace argument_library read`, which lists the members (with their `dir`), the links and the Audit Notes; `argelanderspace argument_library add-member …` and `rebuild` change the library (`library.json` is rebuilt from `links.json` by the skill's own `library.mjs merge`).
 
-Of everything under `literatures/`, only the argument library folder is for the research skills to read by path (its `argument.json`, `reading.json`, `figures/`, `library.json`, `links.json`, `shorts/`, `writing/`). **Do not read** the Document JSON under `literatures/output/`, the literature library's own `library.json` in the data directory itself (not the argument library's), or any annotation file; their content comes only through the commands below.
+Of everything under `literatures/`, only the argument library folder is for the research skills to read by path (its `argument.json`, `reading.json`, `figures/`, `library.json`, `links.json`, `shorts/`, `writing/`). **Do not read** the Document JSON under `literatures/output/`, the literature library's own `literatures/library/library.json` (not the argument library's `library.json` beside `links.json`), or any annotation file or the annotation archive; their content comes only through the commands below.
 
 ## A paper's full text
 
@@ -33,7 +33,7 @@ argelanderspace read <docId>                    # the whole paper as markdown (r
 argelanderspace read <docId> --section <secId>  # one section
 ```
 
-A Work that has only a PDF Doc is read as that PDF: `argelanderspace pdf-path <docId>` prints the original file's path, `argelanderspace reader read --doc-id <docId>` gives each page's extractable text. A Work with no Doc has no full text; say so (the skill `argelander-paper-ingest` brings one in). `argelander-read-paper` describes the commands in full.
+A Work that has only a PDF Doc is read as that PDF: `argelanderspace pdf-path <docId>` prints the original file's path, `argelanderspace reader read --doc-id <docId>` gives each page's extractable text. A Work with no Doc has no full text; say so (the skill `argelander-paper-ingest` brings one in). When `calibrate-to-library` counts the Works that have a full text, a Work that has only a PDF Doc counts as having none. `argelander-read-paper` describes the commands in full.
 
 ## A Work's argument graph: a file, or `argument replace`
 
@@ -47,6 +47,14 @@ argelanderspace argument read --work-id <workId>              # fingerprint, cou
 argelanderspace argument replace --json /tmp/replace.json     # {"workId":…,"expectedFingerprint":…,"graph":{…}}
 argelanderspace argument check --work-id <workId>             # findings; graphRules says whether the graph rules ran
 ```
+
+**The `graph` is the skill's `argument.json` without its `version` key** (`{"paper"?, "arguments", "figures"?, "edges"}`; the file's `version` is not a parameter, and a `graph` that still has it is refused as `unsupported`, exit 2, nothing written). `paper.id`, when given, must be the Work's cite key (a Paper: its folder name), as the skill writes it. So to put a graph the skill wrote into `/tmp/replace.json`, take `argument.json`, delete `version`, and wrap it:
+
+```json
+{"workId": "arxiv:2501.17225", "expectedFingerprint": null, "graph": {"paper": {"id": "2025arXiv250117225W", "title": "…"}, "arguments": [], "figures": [], "edges": []}}
+```
+
+(`"arguments": []` stands for the skill's cards, copied unchanged; `expectedFingerprint` is `null` when `argument read` says the Work has no graph, otherwise the `fingerprint` it printed.)
 
 `argelander-argument-graph` describes these operations in full. The graph is the shared sci-skills schema either way.
 
@@ -62,7 +70,7 @@ A **judgement** of a Conjecture (held, failed, not done), a **decision** on some
 argelanderspace proposal list
 argelanderspace proposal read --name <proposal> --round <n>
 argelanderspace proposal judge --name <proposal> --round <n> --conjecture <card id> --judgement held --words '<words the user said>'
-argelanderspace proposal decide --name <proposal> --round <n> --verification <card id> --field <field> --item <item> --decision '<what the user decided>'
+argelanderspace proposal decide --name <proposal> --round <n> --verification <card id> --field <field> --item <item> --decision '<what the user decided>'   # --field, as `proposal read` lists it under waiting: for_user.N, needs.N.text or progress.decided.N; --item is that item's text, unchanged
 argelanderspace proposal go --name <proposal> --round <n> --verification <card id>
 ```
 
@@ -74,4 +82,4 @@ It re-reads the argument library, `proposals/` and `papers/` when their files ch
 
 ## ADS
 
-`find-papers` ships `ads.mjs`, which reads the key in `~/.ads/dev_key`. The workbench does not read that file: it searches ADS with the token the user saved in its settings, through `argelanderspace discovery search-ads --query '<ADS query>' --limit 20` (the query is the one `ads.mjs search` takes; `similar(bibcode:"A" OR bibcode:"B")` and `useful(…)` are queries too). `ads.mjs` works only where the user keeps that key file; the operation works wherever the workbench has the token, and the token never appears in a command. `argelander-find-papers` describes the operation.
+`find-papers` ships `ads.mjs`, which reads the key in `~/.ads/dev_key`. The workbench does not read that file to search: it reads it once only when the user chooses to import it in its settings (the token is then copied into the workbench's credential store). It searches ADS with the token the user saved there, through `argelanderspace discovery search-ads --query '<ADS query>' --limit 20` (the query is the one `ads.mjs search` takes; `similar(bibcode:"A" OR bibcode:"B")` and `useful(…)` are queries too; a query is at most 500 characters, so `similar(…)` / `useful(…)` takes about a dozen seed bibcodes, each costing about 33 characters, and more seeds go in several searches). Records come in ADS's relevance order (the operation asks ADS for `sort: score desc`, as `ads.mjs` does). `ads.mjs` works only where the user keeps that key file; the operation works wherever the workbench has the token, and the token never appears in a command. `argelander-find-papers` describes the operation.

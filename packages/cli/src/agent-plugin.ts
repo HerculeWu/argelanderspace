@@ -51,7 +51,7 @@ export function registerAgentPluginCommand(program: Command): void {
   program
     .command("agent-plugin")
     .description(
-      "Print the path of the Claude Code Agent plugin and the two commands that install it (changes no configuration)."
+      "Print the path of the Claude Code Agent plugin, the two commands that install it, and where to install the sci-skills research skills from (changes no configuration)."
     )
     .action(() => {
       try {

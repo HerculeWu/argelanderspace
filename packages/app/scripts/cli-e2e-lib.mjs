@@ -2153,8 +2153,10 @@ export async function runCliE2E(o) {
       });
       check(
         /\/plugin marketplace add .+\n/.test(ap.stdout) &&
-          /\/plugin install argelanderspace@argelanderspace-local/.test(ap.stdout) &&
-          ap.stdout.includes("/plugin install sci-skills@sci-skills"),
+          // the earlier lines end at the install command; the one sentence ticket 16 added ends the output
+          ap.stdout.endsWith(
+            `/plugin install argelanderspace@argelanderspace-local\n\nThe research skills are not in this plugin; install them from https://github.com/HerculeWu/sci-skills with /plugin marketplace add HerculeWu/sci-skills and /plugin install sci-skills@sci-skills.\n`
+          ),
         "[legacy] agent-plugin names both commands"
       );
 

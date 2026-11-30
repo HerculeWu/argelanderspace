@@ -462,7 +462,13 @@ test("a stored listing is given the current places of the skills the model may c
     `  <skill>\n    <name>${name}</name>\n    <description>d</description>\n    <location>/OLD/skills/${name}/SKILL.md</location>\n  </skill>`;
   const stored = `prefix\n<research_skills>\n${["read-a-paper", "research-proposal", "write-paper", "not-in-table"].map(entry).join("\n")}\n</research_skills>`;
   const out = withCurrentLocations(stored, "/NEW/sci-skills");
-  const places = (text: string) => Object.fromEntries([...text.matchAll(/<name>([^<]*)<\/name>[\s\S]*?<location>([^<]*)<\/location>/g)].map((m) => [m[1], m[2]]));
+  const places = (text: string) =>
+    Object.fromEntries(
+      [...text.matchAll(/<name>([^<]*)<\/name>[\s\S]*?<location>([^<]*)<\/location>/g)].map((m) => [
+        m[1],
+        m[2],
+      ])
+    );
   expect(places(out)).toEqual({
     "read-a-paper": "/NEW/sci-skills/skills/read-a-paper/SKILL.md",
     // only the user starts these: the stored (old, possibly still valid) place is emptied, never replaced by a current one
