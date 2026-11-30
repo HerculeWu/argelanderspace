@@ -88,7 +88,7 @@ describe("B2: the go dialog's words field", () => {
     }
     // a previews was asked for what was typed each time
     expect(postResearchWrite.mock.calls.length).toBeGreaterThanOrEqual(5);
-    expect(postResearchWrite.mock.calls.at(-1)?.[2]).toMatchObject({
+    expect(postResearchWrite.mock.calls[postResearchWrite.mock.calls.length - 1]?.[2]).toMatchObject({
       preview: true,
       write: { words: "Go V1" },
     });
