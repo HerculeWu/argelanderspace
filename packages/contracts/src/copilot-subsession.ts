@@ -17,6 +17,8 @@ export const SUBSESSION_STATUSES = [
   "failed",
   /** The service ended while it ran: its result is unknown and it is never rerun by itself. */
   "interrupted",
+  /** Its last reply hit the model's output limit: what it wrote is cut off, and it is not a complete result. */
+  "truncated",
 ] as const;
 export const SubsessionStatusSchema = z.enum(SUBSESSION_STATUSES);
 export type SubsessionStatus = z.infer<typeof SubsessionStatusSchema>;

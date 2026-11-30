@@ -81,6 +81,10 @@ export type ScriptedTurn = {
   error?: string;
   /** The turn starts and never ends. */
   hang?: boolean;
+  /** The reply ends because it hit the output token limit (`stopReason: "length"`), whatever it holds. */
+  length?: boolean;
+  /** Reasoning the reply carries before its text (the text is empty with `text: ""`). */
+  thinking?: string;
 };
 export type ScriptStep = (
   context: TranscriptContext,
@@ -133,6 +137,8 @@ export type CopilotFixture = {
   seen: TranscriptContext[];
   /** The model id of each request, in the order of `seen`. */
   modelsSeen: string[];
+  /** The maximum output each request asked for, in the order of `seen`. */
+  maxTokens: (number | undefined)[];
   broadcasts: WsServerMessage[];
   /**
    * Re-installs the workbench with only the plans deps (a plan lock of its own, no data lookups) and the view-action
@@ -185,6 +191,8 @@ export type ScriptedModel = {
   script: ScriptStep[];
   seen: TranscriptContext[];
   modelsSeen: string[];
+  /** The maximum output each request asked for, in order (what the host passed as `maxTokens`). */
+  maxTokens: (number | undefined)[];
 };
 
 /**
@@ -196,10 +204,11 @@ export async function installScriptedModel(
   tool?: string,
   provider?: StreamSimple
 ): Promise<ScriptedModel> {
-  const model: ScriptedModel = { script: [], seen: [], modelsSeen: [] };
+  const model: ScriptedModel = { script: [], seen: [], modelsSeen: [], maxTokens: [] };
   const scripted: StreamSimple = (requested, context, streamOptions) => {
     model.seen.push(structuredClone(context));
     model.modelsSeen.push(requested.id);
+    model.maxTokens.push(streamOptions?.maxTokens);
     const index = model.seen.length;
     const step = model.script[index - 1];
     const stream = createAssistantMessageEventStream();
@@ -213,19 +222,24 @@ export async function installScriptedModel(
           : [];
       const message: AssistantMessage = {
         role: "assistant",
-        content: calls.length
-          ? calls.map((c) => ({
-              type: "toolCall" as const,
-              id: c.id,
-              name: toolName as string,
-              arguments: c.arguments_ as never,
-            }))
-          : [{ type: "text", text: out.text ?? "done" }],
+        content: [
+          ...(out.thinking ? [{ type: "thinking" as const, thinking: out.thinking }] : []),
+          ...(calls.length
+            ? calls.map((c) => ({
+                type: "toolCall" as const,
+                id: c.id,
+                name: toolName as string,
+                arguments: c.arguments_ as never,
+              }))
+            : out.text === "" && out.thinking
+              ? []
+              : [{ type: "text" as const, text: out.text ?? "done" }]),
+        ],
         api: requested.api,
         provider: requested.provider,
         model: requested.id,
         timestamp: Date.now(),
-        stopReason: calls.length ? "toolUse" : "stop",
+        stopReason: out.length ? "length" : calls.length ? "toolUse" : "stop",
         usage: usage(),
       };
       if (out.error) {
@@ -238,7 +252,11 @@ export async function installScriptedModel(
       }
       stream.push({ type: "start", partial: message });
       if (out.hang) return;
-      stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
+      stream.push({
+        type: "done",
+        reason: message.stopReason as "stop" | "toolUse" | "length",
+        message,
+      });
     })();
     return stream;
   };
@@ -321,6 +339,9 @@ export async function openCopilotFixture(
       },
       get modelsSeen() {
         return model.modelsSeen;
+      },
+      get maxTokens() {
+        return model.maxTokens;
       },
       broadcasts: [],
       useViewTiming(timing) {

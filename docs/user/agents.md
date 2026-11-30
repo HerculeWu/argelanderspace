@@ -89,6 +89,29 @@ the way to the setting), the bundled copy was changed or cannot be read. If the 
 is refused as a whole; the skill text is never cut. Every confirmation card still comes
 to you as usual. A judgement, a decision and a go for a costly Verification stay yours.
 
+## When a reply reaches the output limit
+
+A model can write only so much in one reply, and a reply that reaches that limit is
+cut off mid-sentence (or mid-file). The Copilot no longer shows such a run as done:
+the conversation ends with a note, *The reply reached the model's output limit and
+was cut off*, and a **Continue** button. What was written stays; **Continue** asks
+the model to go on from where it stopped (a tool call that was cut off was not run,
+and the model is told to make it again); the conversation marks the point as *Continued after the output limit*. You can also just type a new message. The
+Copilot never continues by itself.
+
+If the note says the reply reached the limit *while the model was still thinking*,
+it wrote no answer at all: the thinking used the whole allowance. Press **Continue**,
+or lower the **Thinking level** under the input first (a research skill started from the
+menu or a page button uses the model and the level the input shows now, *Off* included).
+
+The limit is the model's own, at most 32,768 tokens per reply, and never more than
+what is left of its context window after the conversation so far; a conversation that
+has filled most of the window allows shorter replies. A sub-session whose last reply is
+cut off is marked *Cut off*, and what it wrote is handed back as incomplete, not as a
+finished report. With some providers thinking shares the allowance with the answer (Anthropic's
+budget-style thinking adds its budget on top), so a high thinking level can leave little
+for the answer.
+
 ## The Library page's argument library mode
 
 The Project's **Argument Library** (the papers you chose and the links between them) is shown in the

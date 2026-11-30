@@ -45,6 +45,19 @@ export function intakeModel(list: readonly CopilotProvider[], choice: Conversati
   return null;
 }
 
+/**
+ * The model a research skill's start uses: what `intakeModel` picks, and, when that is the model the composer shows, the
+ * composer's thinking level with it (Off is a level like any other; null is the model's own default, which is also what a
+ * panel that never chose one holds). A level the model does not offer, or another model than the composer's, starts on the
+ * model's default.
+ */
+export function launchModel(list: readonly CopilotProvider[], choice: ConversationModel | null, autoKey: string | null): ConversationModel | null {
+  const picked = intakeModel(list, choice, autoKey);
+  if (!picked || !choice || modelKey(picked) !== modelKey(choice)) return picked;
+  const offered = keptChoice(list, picked)?.model.thinkingLevels ?? [];
+  return choice.thinking === null || offered.includes(choice.thinking) ? { ...picked, thinking: choice.thinking } : picked;
+}
+
 const keptChoice = (list: readonly CopilotProvider[], choice: ConversationModel | null) => {
   const provider = choice && list.find((item) => item.id === choice.provider);
   const model = provider?.models.find((item) => item.id === choice?.model);

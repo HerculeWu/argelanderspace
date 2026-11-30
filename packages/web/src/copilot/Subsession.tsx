@@ -21,6 +21,7 @@ const MARK: Record<SubsessionStatus, { cls: string; icon: string }> = {
   stopped: { cls: "stopped", icon: "octagon-x" },
   failed: { cls: "danger", icon: "triangle-alert" },
   interrupted: { cls: "stopped", icon: "octagon-x" },
+  truncated: { cls: "stopped", icon: "octagon-x" },
 };
 const FILE_CARD_ACTIONS: ReadonlySet<string> = new Set(["run_command", "edit_file", "write_file"]);
 const STATUS_KEY = {
@@ -30,6 +31,7 @@ const STATUS_KEY = {
   stopped: "copilot.subsession.status.stopped",
   failed: "copilot.subsession.status.failed",
   interrupted: "copilot.subsession.status.interrupted",
+  truncated: "copilot.subsession.status.truncated",
 } as const satisfies Record<SubsessionStatus, string>;
 
 export function SubsessionBlock({ conversationId, summary, operation, confirmations, onGrow, renderOperations, renderConfirmation, errorCopy }: {
@@ -121,6 +123,7 @@ export function SubsessionBlock({ conversationId, summary, operation, confirmati
         <h4>{t(summary.status === "completed" ? "copilot.subsession.report" : "copilot.subsession.lastText")}</h4>
         {summary.status === "failed" && <p className="copilot-subsession-note error" data-ui="copilot-subsession-failure" role="alert">{t("copilot.subsession.failedNote", { reason: errorCopy(summary.error ?? null) })}</p>}
         {summary.status === "stopped" && <p className="copilot-subsession-note" data-ui="copilot-subsession-stopped">{t("copilot.subsession.stoppedNote")}</p>}
+        {summary.status === "truncated" && <p className="copilot-subsession-note" data-ui="copilot-subsession-truncated" role="status">{t("copilot.subsession.truncatedNote")}</p>}
         {summary.status === "interrupted" && <p className="copilot-subsession-note" data-ui="copilot-subsession-interrupted">{t("copilot.subsession.interruptedNote")}</p>}
         {report ? <div className="copilot-markdown copilot-subsession-report" dangerouslySetInnerHTML={{ __html: copilotMarkdown(report) }} /> : <p className="copilot-subsession-note" data-ui="copilot-subsession-no-report">{t(summary.status === "completed" ? "copilot.subsession.noReport" : "copilot.subsession.noText")}</p>}
       </section>}
