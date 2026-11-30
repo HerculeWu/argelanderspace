@@ -5,7 +5,8 @@
  *
  *   shelf/
  *   ├── shelf.lock/                 the cross-process write lock (proper-lockfile)
- *   ├── entries/<entry id>.r<rev>/  one entry: entry.json + docs/, annotations/, argument-graph.json, note.md
+ *   ├── entries/<entry id>.r<rev>/  one entry: entry.json + docs/, annotations/, argument/ (format 2) or
+ *   │                               argument-graph.json (format 1, legacy), note.md
  *   ├── staging/<…>/                an entry being written (never read)
  *   └── trash/<…>/                  an entry being removed (never read)
  *
@@ -42,6 +43,9 @@ import {
   SHELF_DOC_ID_RE,
   SHELF_ENTRY_ID_RE,
   SHELF_FORMAT,
+  SHELF_FORMAT_ARGUMENT,
+  SHELF_FORMATS,
+  type ShelfArgument,
   type ShelfBibliography,
   ShelfBibliographySchema,
   type ShelfDoc,
@@ -51,6 +55,7 @@ import {
   ShelfManifestSchema,
   shelfDocFileAllowed,
   shelfDocRequiredFiles,
+  shelfManifestJson,
 } from "@argelanderspace/contracts";
 import { arxivFromDoi, normArxiv, normDoi } from "@argelanderspace/core";
 import lockfile from "proper-lockfile";
@@ -60,6 +65,11 @@ export const SHELF_DIR = "shelf";
 export const SHELF_LOCK = "shelf.lock";
 export const SHELF_MANIFEST_FILE = "entry.json";
 export const SHELF_ARGUMENT_GRAPH_FILE = "argument-graph.json";
+/** The folder of a format 2 entry that holds the Work's shared-schema graph: `argument.json`, `reading.json`, `figures/`. */
+export const SHELF_ARGUMENT_DIR = "argument";
+export const SHELF_ARGUMENT_FILE = `${SHELF_ARGUMENT_DIR}/argument.json`;
+export const SHELF_READING_FILE = `${SHELF_ARGUMENT_DIR}/reading.json`;
+const figurePath = (name: string) => `${SHELF_ARGUMENT_DIR}/figures/${name}`;
 export const SHELF_NOTE_FILE = "note.md";
 
 /** The Shelf directory in the global data directory. Like `resolveGlobalDirs`, touches nothing but (maybe) config.toml. */
@@ -120,6 +130,15 @@ export type ShelfCheck =
   | { status: "incompatible"; rev: number }
   | { status: "damaged"; rev: number; problem: ShelfDamage };
 
+/** The three parts of a carried shared-schema graph, as read (each checked against its record). */
+export interface ShelfArgumentContent {
+  /** The cite key the Work had in the source project. */
+  key: string;
+  argument: Buffer;
+  reading: Buffer | null;
+  figures: { name: string; bytes: Buffer }[];
+}
+
 export interface ShelfDocContent {
   docId: string;
   kind: ShelfDocKind;
@@ -133,7 +152,10 @@ export type ShelfRead =
       status: "ok";
       entry: ShelfEntry;
       docs: ShelfDocContent[];
+      /** The OLD-format graph of a format 1 entry. */
       argumentGraph: Buffer | null;
+      /** The shared-schema graph of a format 2 entry, every file checked against the manifest. */
+      argument: ShelfArgumentContent | null;
       note: string | null;
     }
   | Exclude<ShelfCheck, { status: "ok" }>;
@@ -152,8 +174,17 @@ export interface ShelfPutInput {
   source: { project: string; workId: string };
   /** In the Work's order, primary first. May be empty. */
   docs: ShelfDocInput[];
-  /** The argument graph file's bytes, or null when not carried. */
-  argumentGraph: Uint8Array | null;
+  /**
+   * The Work's graph in the shared schema (its `argument.json`, `reading.json` when it has one, and the plain files of its
+   * `figures/`), or null when not carried. `key` is the cite key the Work has in the source project. An entry that carries
+   * one is written in format 2; one that does not stays format 1.
+   */
+  argument: {
+    key: string;
+    argument: Uint8Array;
+    reading: Uint8Array | null;
+    figures: { name: string; bytes: Uint8Array }[];
+  } | null;
   /** The Work's note, or null when not carried. */
   note: string | null;
 }
@@ -222,7 +253,8 @@ export interface ShelfStoreIo {
 }
 
 /** The parts of an entry {@link ShelfStore.readPart} reads. */
-export type ShelfPart = "argument_graph" | "note";
+/** `argument_graph`: the old-format file of a format 1 entry; `argument`: the `argument.json` of a format 2 entry. */
+export type ShelfPart = "argument_graph" | "argument" | "note";
 
 export interface ShelfStore {
   /** Every entry, newest addition first; never throws for one entry it cannot use. */
@@ -345,6 +377,11 @@ function manifestBytes(m: ShelfManifest, manifestSize: number): number {
   let n = manifestSize;
   for (const d of m.docs) n += d.bytes + (d.annotations?.bytes ?? 0);
   n += m.argument_graph?.bytes ?? 0;
+  if (m.argument)
+    n +=
+      m.argument.argument.bytes +
+      (m.argument.reading?.bytes ?? 0) +
+      m.argument.figures.reduce((sum, f) => sum + f.bytes, 0);
   n += m.note?.bytes ?? 0;
   return n;
 }
@@ -363,6 +400,12 @@ function manifestFiles(m: ShelfManifest): { path: string; bytes: number; sha256:
       });
   }
   if (m.argument_graph) out.push({ path: SHELF_ARGUMENT_GRAPH_FILE, ...m.argument_graph });
+  if (m.argument) {
+    out.push({ path: SHELF_ARGUMENT_FILE, ...m.argument.argument });
+    if (m.argument.reading) out.push({ path: SHELF_READING_FILE, ...m.argument.reading });
+    for (const f of m.argument.figures)
+      out.push({ path: figurePath(f.name), bytes: f.bytes, sha256: f.sha256 });
+  }
   if (m.note) out.push({ path: SHELF_NOTE_FILE, ...m.note });
   return out;
 }
@@ -425,7 +468,7 @@ async function parseManifest(dir: string, entryId: string, rev: number): Promise
     json !== null && typeof json === "object" && !Array.isArray(json)
       ? (json as Record<string, unknown>)
       : null;
-  if (obj && obj.format !== SHELF_FORMAT) {
+  if (obj && !(SHELF_FORMATS as readonly unknown[]).includes(obj.format)) {
     const bib = obj.bibliography as Record<string, unknown> | undefined;
     return {
       kind: "incompatible",
@@ -634,6 +677,17 @@ export function createShelfStore(opts: ShelfStoreOptions = {}): ShelfStore {
             : null,
         })),
         argumentGraph: m.argument_graph ? at(SHELF_ARGUMENT_GRAPH_FILE) : null,
+        argument: m.argument
+          ? {
+              key: m.argument.key,
+              argument: at(SHELF_ARGUMENT_FILE),
+              reading: m.argument.reading ? at(SHELF_READING_FILE) : null,
+              figures: m.argument.figures.map((f) => ({
+                name: f.name,
+                bytes: at(figurePath(f.name)),
+              })),
+            }
+          : null,
         note: m.note ? at(SHELF_NOTE_FILE).toString("utf8") : null,
       };
     }
@@ -641,11 +695,20 @@ export function createShelfStore(opts: ShelfStoreOptions = {}): ShelfStore {
   };
 
   const readPart: ShelfStore["readPart"] = async (entry, part) => {
-    const record = part === "argument_graph" ? entry.manifest.argument_graph : entry.manifest.note;
+    const record =
+      part === "argument_graph"
+        ? entry.manifest.argument_graph
+        : part === "argument"
+          ? (entry.manifest.argument?.argument ?? null)
+          : entry.manifest.note;
     if (record === null) return null;
     const file = join(
       entryDir(resolveRoot(), entry.entryId, entry.rev),
-      part === "argument_graph" ? SHELF_ARGUMENT_GRAPH_FILE : SHELF_NOTE_FILE
+      part === "argument_graph"
+        ? SHELF_ARGUMENT_GRAPH_FILE
+        : part === "argument"
+          ? SHELF_ARGUMENT_FILE
+          : SHELF_NOTE_FILE
     );
     let bytes: Buffer;
     try {
@@ -813,7 +876,7 @@ export function createShelfStore(opts: ShelfStoreOptions = {}): ShelfStore {
       const rev = first ? first.rev + 1 : 1;
 
       const manifest: ShelfManifest = ShelfManifestSchema.parse({
-        format: SHELF_FORMAT,
+        format: prepared.argument ? SHELF_FORMAT_ARGUMENT : SHELF_FORMAT,
         entry_id: entryId,
         rev,
         added_at: new Date().toISOString(),
@@ -821,10 +884,14 @@ export function createShelfStore(opts: ShelfStoreOptions = {}): ShelfStore {
         identity: prepared.identity,
         bibliography: input.bibliography,
         docs: prepared.docs,
-        argument_graph: prepared.argumentGraph ? record(prepared.argumentGraph) : null,
+        // a format 1 entry says "no graph" in its own field; a format 2 entry names the shared-schema one
+        ...(prepared.argument ? { argument: prepared.argument } : { argument_graph: null }),
         note: prepared.note ? record(prepared.note) : null,
       });
-      const manifestText = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+      const manifestText = Buffer.from(
+        `${JSON.stringify(shelfManifestJson(manifest), null, 2)}\n`,
+        "utf8"
+      );
 
       const stage = join(root, "staging", `${process.pid}-${randomBytes(8).toString("hex")}`);
       const dropStage = () => rm(stage, { recursive: true, force: true }).catch(() => {});
@@ -905,7 +972,7 @@ const record = (bytes: Uint8Array) => ({ bytes: bytes.length, sha256: sha256(byt
 interface Prepared {
   identity: ShelfIdentity;
   docs: ShelfDoc[];
-  argumentGraph: Uint8Array | null;
+  argument: ShelfArgument | null;
   note: Uint8Array | null;
   writes: { path: string; bytes: Uint8Array }[];
 }
@@ -961,20 +1028,44 @@ function prepare(input: ShelfPutInput): Prepared {
       annotations,
     };
   });
-  if (input.argumentGraph) {
+  let argument: ShelfArgument | null = null;
+  if (input.argument) {
+    const a = input.argument;
+    if (!a.key) fail("the carried graph names no cite key");
     try {
-      JSON.parse(Buffer.from(input.argumentGraph).toString("utf8"));
+      JSON.parse(Buffer.from(a.argument).toString("utf8"));
     } catch {
-      fail("the argument graph is not JSON");
+      fail("the argument file is not JSON");
     }
-    writes.push({ path: SHELF_ARGUMENT_GRAPH_FILE, bytes: input.argumentGraph });
+    if (a.reading)
+      try {
+        JSON.parse(Buffer.from(a.reading).toString("utf8"));
+      } catch {
+        fail("the reading file is not JSON");
+      }
+    const names = new Set<string>();
+    for (const f of a.figures) {
+      if (f.name === "" || f.name.includes("/") || f.name.includes("\\") || f.name.startsWith("."))
+        fail("a figure is not a plain file name");
+      if (names.has(f.name)) fail("a figure is given twice");
+      names.add(f.name);
+    }
+    writes.push({ path: SHELF_ARGUMENT_FILE, bytes: a.argument });
+    if (a.reading) writes.push({ path: SHELF_READING_FILE, bytes: a.reading });
+    for (const f of a.figures) writes.push({ path: figurePath(f.name), bytes: f.bytes });
+    argument = {
+      key: a.key,
+      argument: record(a.argument),
+      reading: a.reading ? record(a.reading) : null,
+      figures: a.figures.map((f) => ({ name: f.name, ...record(f.bytes) })),
+    };
   }
   const note = input.note === null ? null : Buffer.from(input.note, "utf8");
   if (note) writes.push({ path: SHELF_NOTE_FILE, bytes: note });
   return {
     identity: shelfIdentityOf(input.bibliography),
     docs,
-    argumentGraph: input.argumentGraph,
+    argument,
     note,
     writes,
   };

@@ -56,6 +56,7 @@ export const OK_ROW: ShelfListRow = {
   ],
   annotations: 3,
   argumentGraph: true,
+  argumentFormat: "shared",
   argumentCount: 7,
   note: true,
 };

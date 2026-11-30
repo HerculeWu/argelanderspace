@@ -654,13 +654,46 @@
       "dismiss": "Dismiss argument graph notice",
       "moved": "Merged {{absorbed}} into {{survivor}}: its argument graph was moved to {{survivor}}.",
       "moved_left": "Merged {{absorbed}} into {{survivor}}: its argument graph now belongs to {{survivor}}, but the original file could not be removed. It is still on disk, unused:",
+      "inherited": "Merged {{absorbed}} into {{survivor}}, which had no cite key and took over the one of {{absorbed}}. The argument graph folder of that key is now {{survivor}}'s own; nothing was moved:",
+      "inherited_unreadable": "Merged {{absorbed}} into {{survivor}}, which had no cite key and took over the one of {{absorbed}}. The argument graph folder of that key is now {{survivor}}'s own, but it cannot be read; nothing was changed in it:",
+      "inherited_legacy_hidden": "{{survivor}} also has an argument graph of its own in the old format{{legacy}}. The page now shows the graph of {{absorbed}} instead, because the old format is shown only while there is no argument.json. The old file is still on disk and was not touched:",
+      "inherited_legacy_count_one": " ({{count}} argument)",
+      "inherited_legacy_count_other": " ({{count}} arguments)",
+      "inherited_legacy_unreadable": " (it could not be read)",
+      "processing_failed": "Merged {{absorbed}} into {{survivor}}, but following what became of the argument graph of {{absorbed}} failed unexpectedly. Nothing is claimed about whether it was copied:",
+      "noFolder": "(no folder: {{id}} has no cite key that names one)",
+      "adopted": "Merged {{absorbed}} into {{survivor}}, which had no argument graph. A copy of the graph of {{absorbed}} was made for {{survivor}}. The original stays on disk, not shown and not deleted.",
+      "original": "Original (not shown):",
+      "copy": "Copy (now {{survivor}}'s graph):",
+      "kept_survivor_old": "Merged {{absorbed}} into {{survivor}}: both had an argument graph. {{survivor}}'s is in the old format (read only, never replaced), so it was kept and nothing was copied beside it. The one of {{absorbed}} stays on disk, not shown and not deleted:",
+      "kept_survivor_old_unreadable": "Merged {{absorbed}} into {{survivor}}: both have an argument graph, but the old-format file of {{survivor}} could not be read, so nothing was copied beside it. The one of {{absorbed}} stays on disk, not shown and not deleted:",
+      "transfer_failed_survivor_kept": "Merged {{absorbed}} into {{survivor}}, but the argument graph of {{absorbed}} could not be read, so it was not copied. {{survivor}} keeps its own graph, and the one of {{absorbed}} is untouched on disk:",
+      "adopted_skipped_one": "{{count}} entry of its figures/ folder was not a plain file or began with a dot, and was not copied.",
+      "adopted_skipped_other": "{{count}} entries of its figures/ folder were not plain files or began with a dot, and were not copied.",
       "kept_survivor": "Merged {{absorbed}} into {{survivor}}: both had an argument graph. The one of {{survivor}} was kept; the one of {{absorbed}} stays on disk, not shown and not deleted:",
       "kept_survivor_unreadable": "Merged {{absorbed}} into {{survivor}}: both have an argument graph, but the file of {{survivor}} could not be read, so it was not replaced. The one of {{absorbed}} stays on disk, not shown and not deleted:",
-      "transfer_failed": "Merged {{absorbed}} into {{survivor}}, but its argument graph could not be moved. It is intact on disk:",
+      "left_in_place": "Merged {{absorbed}} into {{survivor}}, which has no argument graph, but none was copied. The graph of {{absorbed}} stays on disk, not shown and not deleted:",
+      "transfer_failed": "Merged {{absorbed}} into {{survivor}}, but its argument graph could not be copied for {{survivor}}. It is untouched on disk:",
+      "legacy_left": "Merged {{absorbed}} into {{survivor}}. {{absorbed}} had an argument graph in the old format; old-format files are read only and are never moved, so it stays on disk, not shown and not deleted:",
+      "legacy_left_unreadable": "Merged {{absorbed}} into {{survivor}}. {{absorbed}} has an argument graph file in the old format that could not be read; it is never moved or changed and stays on disk, not shown:",
       "error": {
-        "absorbed_unreadable": "Its file could not be read.",
-        "survivor_name_unusable": "The id of the surviving Work cannot be used as a file name.",
-        "write_failed": "The new file could not be written."
+        "absorbed_unreadable": "Its files could not be read.",
+        "survivor_name_unusable": "The surviving Work has no cite key that can name a folder.",
+        "write_failed": "The copy could not be written; nothing it wrote was left behind.",
+        "name_collision": "A folder that differs only in case or Unicode form is there, so it could belong to another paper.",
+        "survivor_folder_exists": "The folder of the surviving Work already exists, so nothing is put into it.",
+        "schema_invalid": "With the surviving Work's key as its paper id, the copy would not fit the schema, so none was made.",
+        "processing_failed": "Following this merge's argument graphs failed unexpectedly; nothing is claimed about them, and no file was deleted."
+      },
+      "errno": "System error: {{code}}.",
+      "impact": {
+        "unknown": "How many references name the cards of {{key}} could not be found out.",
+        "line": "References are not rewritten. These name {{key}} or its cards, and no Work shows that folder now: {{parts}}.",
+        "member": "its entry in the link list's papers (it is a member of the Argument Library)",
+        "sep": ", ",
+        "places_one": "{{count}} place in proposals and Papers",
+        "places_other": "{{count}} places in proposals and Papers",
+        "atLeast": "{{files}} could not be read, so there may be more"
       },
       "partial": "The Work merge was saved, but a later step of the import failed."
     },
@@ -684,6 +717,7 @@
       "created": "Created",
       "exists": "Already in library",
       "failed": "Failed",
+      "graphLibraryUnreadable": "Nothing was added. The folder {{path}}/ in the data directory cannot be read ({{errno}}), and this paper needs a new cite key that must not collide with a graph folder there. Check the folder’s permissions or disk, then try again. (A paper that has an ADS bibcode needs no new key and is not affected.)",
       "unreachable": "Cannot reach the server — make sure serve is running"
     },
     "intake": {
@@ -2038,8 +2072,12 @@
         "written": "Taken",
         "kept_local": "Not taken: the work already has a non-empty graph, kept",
         "not_carried": "The entry has none",
-        "not_chosen": "Not taken"
+        "not_chosen": "Not taken",
+        "no_cite_key": "Not taken: the work has no cite key yet, so its graph cannot be placed",
+        "legacy_written": "Taken as an old-format graph (read only, not converted)",
+        "kept_local_empty_legacy": "Not taken: the work has an old-format graph file with no arguments in it, which is never rewritten"
       },
+      "graphKeptFiles": "Kept, not overwritten (the entry's versions are not written): {{files}}. A kept reading.json may name cards the written graph does not have, so `library check` may report problems.",
       "noteTake": {
         "written": "Taken into the new work",
         "kept_local": "Not taken: the work's own note is kept",
@@ -2700,7 +2738,7 @@
       },
       "notesGroup": "Audit Notes (saved by the author, not the check’s)",
       "englishNote": "The findings below come from the bundled check script and are worded in English.",
-        "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
+      "footnote": "The check is computed now and never saved. Audit Notes are findings saved in reading.json.",
       "problemsN_one": "{{count}} problem",
       "problemsN_other": "{{count}} problems",
       "notesN_one": "{{count}} note",
@@ -3723,6 +3761,7 @@
     }
   },
   "shelf": {
+    "keptKind": { "link": "a link here", "directory": "a folder here", "other": "not a plain file here" },
     "title": "Shelf",
     "description": "Your paper stock across projects. Here you can only look, delete and take; reading, annotating and exploring happen in a project.",
     "yes": "yes",
@@ -3822,7 +3861,15 @@
       "confirmationGone": "The Shelf no longer holds an entry to replace; you can add directly.",
       "about": "about {{size}}",
       "annotationsStale": "These annotations belong to older content of this Doc: this add neither carries nor archives them, so none can be chosen; the next time the Doc is opened in the project they move to its archive, as the rules say.",
-      "annotationsBusy": "This Doc is being processed; its annotations cannot be read right now."
+      "annotationsBusy": "This Doc is being processed; its annotations cannot be read right now.",
+      "graphReading": "Reading the argument graph…",
+      "graphLegacy": "Only an old-format graph (read only, not converted): it cannot be added",
+      "graphUnreadable": "The argument graph could not be read, so it cannot be added",
+      "graphLegacyLeftOut": "The argument graph is in the old format (read only, never converted) and was not added.",
+      "figuresLeftOut_one": "{{count}} entry of figures/ (a name starting with a dot, or not a plain file) was left out.",
+      "figuresLeftOut_other": "{{count}} entries of figures/ (names starting with a dot, or not plain files) were left out.",
+      "figuresLeftOutNamed": "Not taken into the entry: {{names}}.",
+      "figuresLeftOutCited": "The graph cites {{names}}: this picture is referred to by a card, and the entry will lack it."
     },
     "replace": {
       "title": "Replace this Shelf entry?",
@@ -3890,7 +3937,11 @@
       "busy": "Taking…",
       "failTitle": "Nothing was taken",
       "previewFailed": "The take could not be planned",
-      "planChanged": "Something changed in the project or the Shelf; this is the plan now. Check it and take again."
+      "planChanged": "Something changed in the project or the Shelf; this is the plan now. Check it and take again.",
+      "graphLegacy": "old format: taken as an old-format graph, read only, not converted",
+      "graphNoCiteKey": "This Work has no cite key yet, so the graph cannot be placed and will not be taken.",
+      "keepLocalEmptyLegacy": "This paper has an old-format argument graph file here with no arguments in it. Old-format files are never rewritten, so the Shelf's graph will not be taken.",
+      "graphKeptFiles": "This paper's folder here already has some of the graph's files; they are kept and the entry's versions are not written: {{files}}. A kept reading.json may name cards the written graph does not have, so `library check` may report problems to fix."
     },
     "result": {
       "title": "Taken",
@@ -3910,7 +3961,11 @@
       "noteKept": "The project note is not empty; the Shelf’s note was not written.",
       "noteExisting": "Merged into an existing Work; no note was written.",
       "done": "Done",
-      "view": "View in Library"
+      "view": "View in Library",
+      "graphLegacyWritten": "Argument graph taken as an old-format graph (read only, not converted).",
+      "graphNoCiteKey": "The Work has no cite key yet, so the argument graph was not taken.",
+      "graphKeptEmptyLegacy": "The Work has an old-format argument graph file with no arguments in it; it is never rewritten, so the Shelf's graph was not taken.",
+      "graphKeptFiles": "The folder already had some of the graph's files, so they were kept and the entry's versions were not written: {{files}}. A kept reading.json may name cards the written graph does not have: run `library check` and fix what it reports."
     },
     "delete": {
       "open": "Delete Shelf entry",
@@ -3968,6 +4023,7 @@
       "incomplete": "a file it needs is missing",
       "not_a_regular_file": "a file or folder is a link or not a plain file",
       "unreadable": "a file could not be read (permissions or I/O)",
+      "bad_file_name": "a figure has a name the Shelf does not carry (a backslash, or longer than 255 bytes)",
       "invalid": "its reading text, metadata or source is damaged or of a later version",
       "asset_mismatch": "an image or asset is missing or does not match its record",
       "asset_outside_carried": "its reading text uses an image outside assets/, which the Shelf does not carry",
@@ -4007,6 +4063,7 @@
       "pdf_original": "the PDF original does not match its record",
       "text_source": "the text source is not valid",
       "future_version": "a newer version wrote it",
+      "reading_not_json": "its reading.json is not valid JSON",
       "schema": "it is not in the expected format"
     },
     "hint": {

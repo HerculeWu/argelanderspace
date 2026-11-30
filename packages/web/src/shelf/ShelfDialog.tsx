@@ -1,13 +1,13 @@
 import { SHELF_FORMAT, type ShelfAnnotationsResponse, type ShelfEntryResponse, type ShelfEntrySummary, type ShelfListRow, type ShelfNotePreview, type ShelfTakeRequest, type ShelfTakeResult } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchArgumentGraph } from "../api/argument-graph";
+import { localGraphOf } from "./local-graph";
 import { deleteShelfEntry, fetchShelf, fetchShelfAnnotations, fetchShelfEntry, onShelfChanged, previewTake, type ShelfFailure, takeFromShelf } from "../api/shelf";
 import { Icon } from "../lib/icons";
 import type { LibraryRef } from "../library/types";
 import { ActionButton, Badge, Dialog, InlineMessage } from "../ui";
 import { AnnotationText, DocKindIcon, formatTime } from "./AddToShelf";
-import { counts, damageText, formatBytes, shelfFailureLines, type Translate } from "./format";
+import { counts, damageText, formatBytes, keptLocalLabels, shelfFailureLines, type Translate } from "./format";
 import { projectWorksMatching } from "./already-on-shelf";
 import "./shelf.css";
 
@@ -348,7 +348,9 @@ function Summary({ row, works, onTake, onDelete }: { row: ShelfListRow; works: r
  */
 function graphText(row: OkRow, t: Translate, carried: "shelf.yes" | "shelf.take.graphCarried", none: "shelf.no" | "shelf.add.noGraph" = "shelf.no"): string {
   if (!row.argumentGraph) return t(none);
-  return row.argumentCount === null ? t(carried) : t("shelf.add.arguments", { count: row.argumentCount });
+  const what = row.argumentCount === null ? t(carried) : t("shelf.add.arguments", { count: row.argumentCount });
+  // an entry of an earlier version carries an old-format graph: it is taken as one (read only, not converted)
+  return row.argumentFormat === "legacy" ? `${what} · ${t("shelf.take.graphLegacy")}` : what;
 }
 
 /** The note's opening as the page shows it: an ellipsis marks that the note goes on. */
@@ -377,6 +379,8 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
   const [note, setNote] = useState(row.note);
   const [base, setBase] = useState<{
     argumentGraph: ShelfTakeResult["argumentGraph"] | null;
+    /** Files of the carried graph that the project's own folder already has (kept, not written). */
+    keptFiles: string[];
     note: ShelfTakeResult["note"] | null;
     skipped: ShelfTakeResult["docs"]["skipped"];
     work: ShelfTakeResult["work"];
@@ -448,12 +452,18 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
   const learn = (p: ShelfTakeResult) =>
     setBase((b) => ({
       argumentGraph: p.argumentGraph !== "not_chosen" ? p.argumentGraph : (b?.argumentGraph ?? null),
+      keptFiles: p.argumentGraph !== "not_chosen" ? keptLocalLabels(t, p.argumentGraphDetail) : (b?.keptFiles ?? []),
       note: p.note !== "not_chosen" ? p.note : (b?.note ?? null),
       skipped: p.docs.skipped,
       work: p.work,
     }));
   const skipped = new Map((plan?.result.docs.skipped ?? base?.skipped ?? []).map((s) => [s.docId, s]));
   const keepLocalGraph = base?.argumentGraph === "kept_local";
+  // The graph will not be taken at all: a local graph in either format, an empty old-format file, or no cite key to name its folder.
+  const emptyLegacy = base?.argumentGraph === "kept_local_empty_legacy";
+  const noCiteKey = base?.argumentGraph === "no_cite_key";
+  const graphBlocked = keepLocalGraph || emptyLegacy || noCiteKey;
+  const keptFiles = base?.keptFiles ?? [];
   // The project's own graph that is kept: its argument count, read (only) from the project's graph (follow-up 01).
   const keptWorkId = keepLocalGraph ? (base?.work.id ?? null) : null;
   const [localCount, setLocalCount] = useState<number | null>(null);
@@ -461,9 +471,9 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
     setLocalCount(null);
     if (keptWorkId === null) return;
     const controller = new AbortController();
-    void fetchArgumentGraph(keptWorkId, controller.signal)
-      .then((load) => {
-        if (!controller.signal.aborted && load.kind === "ok") setLocalCount(load.graph.arguments.length);
+    void localGraphOf(keptWorkId, controller.signal)
+      .then((local) => {
+        if (!controller.signal.aborted && (local.state === "shared" || local.state === "legacy")) setLocalCount(local.count);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -612,13 +622,28 @@ function TakePane({ row, onBusy, onBack, onDone, onStale }: { row: OkRow; onBusy
         <section className="shelf-sec" data-ui="take-more">
           <h3 className="shelf-sec-h">{t("shelf.add.more")}</h3>
           <label className="shelf-check-row" data-ui="take-argument-graph">
-            <input type="checkbox" checked={graph && !keepLocalGraph} disabled={!row.argumentGraph || keepLocalGraph || busy} onChange={(e) => setGraph(e.target.checked)} />
+            <input type="checkbox" checked={graph && !graphBlocked} disabled={!row.argumentGraph || graphBlocked || busy} onChange={(e) => setGraph(e.target.checked)} />
             <span className="shelf-row-main">
               <strong>{t("shelf.graph")}</strong>
               <span className="shelf-dim">{graphText(row, t, "shelf.take.graphCarried", "shelf.add.noGraph")}</span>
               {keepLocalGraph && (
                 <span className="shelf-warn-text" data-ui="take-keep-local-graph">
                   {localCount === null ? t("shelf.take.keepLocalGraph") : t("shelf.take.keepLocalGraphCount", { count: localCount })}
+                </span>
+              )}
+              {emptyLegacy && (
+                <span className="shelf-warn-text" data-ui="take-keep-empty-legacy">
+                  {t("shelf.take.keepLocalEmptyLegacy")}
+                </span>
+              )}
+              {noCiteKey && (
+                <span className="shelf-warn-text" data-ui="take-graph-no-cite-key">
+                  {t("shelf.take.graphNoCiteKey")}
+                </span>
+              )}
+              {graph && !graphBlocked && keptFiles.length > 0 && (
+                <span className="shelf-warn-text" data-ui="take-graph-kept-files">
+                  {t("shelf.take.graphKeptFiles", { files: keptFiles.join(", ") })}
                 </span>
               )}
             </span>
@@ -661,7 +686,24 @@ function resultLines(res: ShelfTakeResult, t: Translate): { text: string; warn?:
   if (res.docs.skipped.length) lines.push({ text: t("shelf.result.skipped", { list: res.docs.skipped.map((d) => d.docId).join(", ") }), warn: true });
   if (!res.work.created && res.mainDoc.changed && res.mainDoc.after) lines.push({ text: t("shelf.result.main", { doc: res.mainDoc.after }) });
   lines.push({ text: t("shelf.result.annotations", { count: res.docs.taken.reduce((n, d) => n + d.annotations, 0) }) });
-  lines.push({ text: t(res.argumentGraph === "written" ? "shelf.result.graphWritten" : res.argumentGraph === "kept_local" ? "shelf.result.graphKept" : "shelf.result.graphNone") });
+  lines.push({
+    text: t(
+      res.argumentGraph === "written"
+        ? "shelf.result.graphWritten"
+        : res.argumentGraph === "legacy_written"
+          ? "shelf.result.graphLegacyWritten"
+          : res.argumentGraph === "kept_local"
+            ? "shelf.result.graphKept"
+            : res.argumentGraph === "kept_local_empty_legacy"
+              ? "shelf.result.graphKeptEmptyLegacy"
+              : res.argumentGraph === "no_cite_key"
+                ? "shelf.result.graphNoCiteKey"
+                : "shelf.result.graphNone"
+    ),
+    ...(res.argumentGraph === "no_cite_key" || res.argumentGraph === "kept_local_empty_legacy" ? { warn: true } : {}),
+  });
+  if (res.argumentGraph === "written" && (res.argumentGraphDetail?.keptLocal.length ?? 0) > 0)
+    lines.push({ text: t("shelf.result.graphKeptFiles", { files: keptLocalLabels(t, res.argumentGraphDetail).join(", ") }), warn: true });
   if (res.note === "written") lines.push({ text: t("shelf.result.noteWritten") });
   if (res.note === "kept_local") lines.push({ text: t("shelf.result.noteKept") });
   if (res.note === "existing_work") lines.push({ text: t("shelf.result.noteExisting") });

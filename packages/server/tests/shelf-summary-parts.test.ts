@@ -6,7 +6,8 @@
  * Everything runs on a throwaway Shelf directory and a throwaway project.
  */
 
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -50,12 +51,22 @@ const graph = (n: number): ArgumentGraph => ({
 
 const enc = (s: string) => Buffer.from(s, "utf8");
 
+/** A carried shared-schema graph whose `argument.json` is `file` (the count only reads `version` and `arguments`). */
+const shared = (file: unknown): ShelfPutInput["argument"] => ({
+  key: "k2024",
+  argument: enc(JSON.stringify(file)),
+  reading: null,
+  figures: [],
+});
+const sharedGraph = (n: number) =>
+  shared({ version: 1, arguments: Array.from({ length: n }, (_, i) => ({ id: `c${i}` })) });
+
 function input(doi: string, over: Partial<ShelfPutInput> = {}): ShelfPutInput {
   return {
     bibliography: { title: `Paper ${doi}`, authors: ["Argelander"], year: 2024, doi },
     source: { project: "/elsewhere/project", workId: `doi:${doi}` },
     docs: [],
-    argumentGraph: enc(JSON.stringify(graph(3))),
+    argument: sharedGraph(3),
     note: NOTE,
     ...over,
   };
@@ -101,18 +112,37 @@ function app() {
 describe("the argument count", () => {
   test("the list and the summary count the carried graph's arguments; no graph is null", async () => {
     const withGraph = await put(input("10.1234/one"));
-    const without = await put(input("10.1234/two", { argumentGraph: null, note: null }));
+    const without = await put(input("10.1234/two", { argument: null, note: null }));
+    // an entry of an earlier build: format 1 with an old-format graph file, counted from that file
+    const legacy = await put(input("10.1234/legacy", { argument: null }));
+    const dir = join(shelfDir, "entries", `${legacy.entryId}.r1`);
+    const legacyBytes = enc(JSON.stringify(graph(2)));
+    writeFileSync(join(dir, "argument-graph.json"), legacyBytes);
+    const manifest = JSON.parse(readFileSync(join(dir, "entry.json"), "utf8"));
+    manifest.argument_graph = {
+      bytes: legacyBytes.length,
+      sha256: createHash("sha256").update(legacyBytes).digest("hex"),
+    };
+    writeFileSync(join(dir, "entry.json"), JSON.stringify(manifest));
     const a = app();
     const list = (await (await a.request("/api/shelf")).json()) as ShelfListResponse;
     const row = (id: string) => list.entries.find((e) => e.entryId === id);
     expect(row(withGraph.entryId)).toMatchObject({
       status: "ok",
       argumentGraph: true,
+      argumentFormat: "shared",
       argumentCount: 3,
+    });
+    expect(row(legacy.entryId)).toMatchObject({
+      status: "ok",
+      argumentGraph: true,
+      argumentFormat: "legacy",
+      argumentCount: 2,
     });
     expect(row(without.entryId)).toMatchObject({
       status: "ok",
       argumentGraph: false,
+      argumentFormat: null,
       argumentCount: null,
     });
     const summary = (await (
@@ -123,15 +153,15 @@ describe("the argument count", () => {
 
   test("a graph of a later version, one that is not a graph, or one whose file changed has an unknown count, not an error", async () => {
     const later = await put(
-      input("10.1234/later", { argumentGraph: enc(JSON.stringify({ ...graph(2), version: 2 })) })
+      input("10.1234/later", { argument: shared({ version: 2, arguments: [{ id: "x" }] }) })
     );
     const notAGraph = await put(
-      input("10.1234/notagraph", { argumentGraph: enc('{"version":1,"arguments":"none"}') })
+      input("10.1234/notagraph", { argument: shared({ version: 1, arguments: "none" }) })
     );
     const changed = await put(input("10.1234/changed"));
     writeFileSync(
-      join(shelfDir, "entries", `${changed.entryId}.r1`, "argument-graph.json"),
-      JSON.stringify(graph(9))
+      join(shelfDir, "entries", `${changed.entryId}.r1`, "argument", "argument.json"),
+      JSON.stringify({ version: 1, arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9] })
     );
     const a = app();
     const res = await a.request("/api/shelf");

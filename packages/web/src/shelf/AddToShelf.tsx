@@ -1,7 +1,7 @@
 import type { Annotation, DocDescription, PdfAnnotation, ShelfAddCandidateDoc, ShelfAddResponse, ShelfDocKind, ShelfReplaceImpact } from "@argelanderspace/contracts";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchArgumentGraph } from "../api/argument-graph";
+import { type LocalGraph, localGraphOf } from "./local-graph";
 import { fetchDocDescription } from "../api/doc";
 import { addToShelf, fetchAddCandidates, fetchPdfAnnotationsForShelf, lookupShelf, onShelfChanged, previewAddToShelf, refusalParts, type ShelfFailure } from "../api/shelf";
 import { Icon } from "../lib/icons";
@@ -87,6 +87,8 @@ function useOnShelf(work: LibraryRef): boolean {
 export interface AddedNotice {
   workId: string;
   text: string;
+  /** Files of the graph did not go in: shown as a notice, not as the plain success line. */
+  warn?: boolean;
 }
 
 /**
@@ -118,15 +120,21 @@ export function useWorkShelf(work: LibraryRef): { button: ReactNode; dialog: Rea
         onAdded={(result) => {
           setOpen(false);
           if (fromPrompt) dismissIngestPrompt(work.id);
-          setNotice({ workId: work.id, text: addedText(result, t) });
+          setNotice({ workId: work.id, text: addedText(result, t), warn: addedWithGaps(result) });
         }}
       />
     ) : null,
     feedback:
       notice && notice.workId === work.id ? (
-        <p data-ui="add-to-shelf-feedback" className="ref-copy-status" role="status">
-          {notice.text}
-        </p>
+        notice.warn === true ? (
+          <InlineMessage tone="warning" uiId="add-to-shelf-feedback">
+            {notice.text}
+          </InlineMessage>
+        ) : (
+          <p data-ui="add-to-shelf-feedback" className="ref-copy-status" role="status">
+            {notice.text}
+          </p>
+        )
       ) : null,
     ingestPrompt: prompted ? (
       <InlineMessage uiId="ingest-add-to-shelf-prompt" title={t("shelf.ingest.title")}>
@@ -142,10 +150,23 @@ export function useWorkShelf(work: LibraryRef): { button: ReactNode; dialog: Rea
   };
 }
 
-function addedText(result: ShelfAddResponse, t: Translate): string {
+/** Whether files of the graph's figures/ did not go in: shown as a notice, not as the plain success line. */
+export function addedWithGaps(result: ShelfAddResponse): boolean {
+  return result.carried.argumentFiguresLeftOut !== undefined;
+}
+
+export function addedText(result: ShelfAddResponse, t: Translate): string {
   const docs = result.carried.docs.length;
   const annotations = result.carried.docs.reduce((n, d) => n + d.annotations, 0);
   const parts = [t(result.replaced.length > 0 ? "shelf.add.replacedOk" : "shelf.add.addedOk", counts(t, docs, annotations))];
+  if (result.carried.argumentGraphLegacyLeftOut === true) parts.push(t("shelf.add.graphLegacyLeftOut"));
+  if (result.carried.argumentFiguresLeftOut !== undefined) {
+    parts.push(t("shelf.add.figuresLeftOut", { count: result.carried.argumentFiguresLeftOut }));
+    const names = result.carried.argumentFiguresLeftOutNames ?? [];
+    if (names.length > 0) parts.push(t("shelf.add.figuresLeftOutNamed", { names: names.join(", ") }));
+    const cited = result.carried.argumentFiguresLeftOutCited ?? [];
+    if (cited.length > 0) parts.push(t("shelf.add.figuresLeftOutCited", { names: cited.join(", ") }));
+  }
   const notCarried = result.notCarried.reduce((n, d) => n + d.annotationIds.length, 0);
   if (notCarried > 0) parts.push(t("shelf.add.notCarried", { count: notCarried }));
   if (result.archived.length > 0) parts.push(t("shelf.add.archivedOnTheWay", { docs: result.archived.map((a) => a.docId).join(", ") }));
@@ -159,7 +180,9 @@ export function AddToShelfDialog({ work, onClose, onAdded }: { work: LibraryRef;
   const [descriptions, setDescriptions] = useState<Record<string, DocDescription | null>>({});
   const [candidates, setCandidates] = useState<Record<string, ShelfAddCandidateDoc>>({});
   const [annotations, setAnnotations] = useState<Record<string, AnnotationsState>>({});
-  const [graphCount, setGraphCount] = useState<number | null>(null);
+  // What the Work has as a graph: read when the dialog opens. `null`: not read yet.
+  const [localGraph, setLocalGraph] = useState<LocalGraph | null>(null);
+  const graphCount = localGraph?.state === "shared" ? localGraph.count : null;
   const [impact, setImpact] = useState<ShelfReplaceImpact | null | undefined>(undefined);
   const [chosenDocs, setChosenDocs] = useState<string[]>(docIds);
   const [chosenAnns, setChosenAnns] = useState<Record<string, string[]>>({});
@@ -202,9 +225,9 @@ export function AddToShelfDialog({ work, onClose, onAdded }: { work: LibraryRef;
     void previewAddToShelf({ workId: work.id, docs: [], argumentGraph: false, note: false }).then((answer) => {
       if (!signal.aborted) setImpact(answer.ok ? answer.value.impact : null);
     });
-    void fetchArgumentGraph(work.id, signal)
-      .then((load) => {
-        if (!signal.aborted) setGraphCount(load.kind === "ok" ? load.graph.arguments.length : 0);
+    void localGraphOf(work.id, signal)
+      .then((local) => {
+        if (!signal.aborted) setLocalGraph(local);
       })
       .catch(() => undefined);
     for (const docId of docIds) {
@@ -583,7 +606,17 @@ export function AddToShelfDialog({ work, onClose, onAdded }: { work: LibraryRef;
             <input type="checkbox" checked={graph} disabled={!graphCount || busy} onChange={(e) => { setGraph(e.target.checked); setError(null); }} />
             <span className="shelf-row-main">
               <strong>{t("shelf.graph")}</strong>
-              <span className="shelf-dim">{graphCount ? t("shelf.add.arguments", { count: graphCount }) : t("shelf.add.noGraph")}</span>
+              <span className="shelf-dim" data-ui="add-to-shelf-graph-state">
+                {localGraph === null
+                  ? t("shelf.add.graphReading")
+                  : localGraph.state === "shared"
+                    ? t("shelf.add.arguments", { count: localGraph.count })
+                    : localGraph.state === "legacy"
+                      ? t("shelf.add.graphLegacy")
+                      : localGraph.state === "unreadable"
+                        ? t("shelf.add.graphUnreadable")
+                        : t("shelf.add.noGraph")}
+              </span>
             </span>
           </label>
           <label className="shelf-check-row" data-ui="add-to-shelf-note">

@@ -7,7 +7,11 @@
  *
  *   docs/<doc id>/<path>        one Doc's files, at the same relative paths as under the project's `output/<doc id>/`
  *   annotations/<doc id>.json   the annotation copy of that Doc (bytes as handed in), when one was carried
- *   argument-graph.json         the Work's argument graph file, when carried
+ *   argument/argument.json      the Work's argument graph in the shared schema, when carried (format 2)
+ *   argument/reading.json       its reading.json, when it has one (format 2)
+ *   argument/figures/<name>     the plain files of its figures/ folder (format 2)
+ *   argument-graph.json         the Work's argument graph in the OLD format, only in format 1 entries: never written now,
+ *                               read when such an entry is taken (it is carried into the project as an old-format graph)
  *   note.md                     the Work's note (UTF-8), when carried
  *
  * The envelope stays the same in every later format, so an older build can still list (and delete) an entry a newer
@@ -23,14 +27,23 @@
  *   - `shelf/staging/` holds entries being written and `shelf/trash/` entries being removed; neither is ever read,
  *     and a writer holding the lock may clear trash and staging older than an hour.
  *
- * A `format` other than {@link SHELF_FORMAT} is not understood: such an entry is listed as incompatible, never read,
+ * A `format` this build does not know ({@link SHELF_FORMATS}) is not understood: such an entry is listed as incompatible, never read,
  * never rewritten, and the directories of its id are left alone; only a delete removes it.
  */
 
 import { z } from "zod";
 
-/** The entry format this build reads and writes. */
+/**
+ * The entry formats this build understands. 1: the original (an old-format `argument-graph.json` at most). 2 (sci-skills
+ * alignment ticket 07): the argument graph is the Work's own `argument.json`, `reading.json` and figures in the shared
+ * schema. A build writes format 2 only for an entry that carries such a graph, so every other entry stays readable by a
+ * build that knows only format 1; an entry of a format this build does not know is listed as incompatible, never read.
+ */
+export const SHELF_FORMATS = [1, 2] as const;
+/** The format of an entry that carries no shared-schema graph (what builds before format 2 write and read). */
 export const SHELF_FORMAT = 1;
+/** The format of an entry that carries the Work's graph in the shared schema. */
+export const SHELF_FORMAT_ARGUMENT = 2;
 
 export const SHELF_DOC_KINDS = ["latex", "pdf", "text"] as const;
 export type ShelfDocKind = (typeof SHELF_DOC_KINDS)[number];
@@ -169,25 +182,98 @@ export const ShelfBibliographySchema = z
   });
 export type ShelfBibliography = z.infer<typeof ShelfBibliographySchema>;
 
-export const ShelfManifestSchema = z
+/** One figure file of a carried graph: its name inside `figures/` (a plain file name) and its record. */
+export const ShelfArgumentFigureSchema = z
   .object({
-    format: z.literal(SHELF_FORMAT),
-    entry_id: z.string().regex(SHELF_ENTRY_ID_RE),
-    /** 1 when created, +1 at each replacement; also in the directory name. */
-    rev: z.number().int().min(1),
-    /** When this content was added (a replacement is a new addition). */
-    added_at: z.iso.datetime(),
-    /** Where it was added from: the project folder (absolute, this machine) and the Work id there. */
-    source: z.object({ project: z.string().min(1), work_id: z.string().min(1) }).strict(),
-    identity: ShelfIdentitySchema,
-    bibliography: ShelfBibliographySchema,
-    /** In the Work's order: the first is the one that was primary in the source project. */
-    docs: z.array(ShelfDocSchema),
-    argument_graph: ShelfFileRecordSchema.nullable(),
-    note: ShelfFileRecordSchema.nullable(),
+    name: z.string().refine((n) => isShelfRelativePath(n) && !n.includes("/"), "a plain file name"),
+    bytes: ByteCount,
+    sha256: Sha256,
   })
   .strict();
-export type ShelfManifest = z.infer<typeof ShelfManifestSchema>;
+
+/**
+ * The Work's graph in the shared schema as an entry carries it (format 2): the three parts of its argument-library folder
+ * and the cite key it had in the source project (kept for display; the file's `paper.id` is rewritten to the key the target
+ * project assigns when the entry is taken). Cross-paper links, the library's Audit Notes, Shorts and calibration are not
+ * part of it.
+ */
+export const ShelfArgumentSchema = z
+  .object({
+    key: z.string().min(1),
+    argument: ShelfFileRecordSchema,
+    reading: ShelfFileRecordSchema.nullable(),
+    figures: z.array(ShelfArgumentFigureSchema),
+  })
+  .strict()
+  .refine((a) => new Set(a.figures.map((f) => f.name)).size === a.figures.length, "figure twice");
+export type ShelfArgument = z.infer<typeof ShelfArgumentSchema>;
+
+const manifestCommon = {
+  entry_id: z.string().regex(SHELF_ENTRY_ID_RE),
+  /** 1 when created, +1 at each replacement; also in the directory name. */
+  rev: z.number().int().min(1),
+  /** When this content was added (a replacement is a new addition). */
+  added_at: z.iso.datetime(),
+  /** Where it was added from: the project folder (absolute, this machine) and the Work id there. */
+  source: z.object({ project: z.string().min(1), work_id: z.string().min(1) }).strict(),
+  identity: ShelfIdentitySchema,
+  bibliography: ShelfBibliographySchema,
+  /** In the Work's order: the first is the one that was primary in the source project. */
+  docs: z.array(ShelfDocSchema),
+  note: ShelfFileRecordSchema.nullable(),
+};
+
+/** Format 1 as written: the old-format graph file, or null. */
+const ShelfManifestV1Schema = z
+  .object({
+    format: z.literal(1),
+    ...manifestCommon,
+    argument_graph: ShelfFileRecordSchema.nullable(),
+  })
+  .strict();
+/** Format 2 as written: the shared-schema graph, or null. */
+const ShelfManifestV2Schema = z
+  .object({
+    format: z.literal(2),
+    ...manifestCommon,
+    argument: ShelfArgumentSchema.nullable(),
+  })
+  .strict();
+
+/**
+ * The manifest as this build holds it, whichever format it was read from: `argument_graph` is the old-format graph (only a
+ * format 1 entry has one), `argument` the shared-schema graph (only a format 2 entry has one); the other is null.
+ */
+export type ShelfManifest = Omit<z.infer<typeof ShelfManifestV1Schema>, "format"> & {
+  format: 1 | 2;
+  argument: ShelfArgument | null;
+};
+
+/** Reads a manifest of either known format (strictly: an unknown field is not understood); `success: false` otherwise. */
+export const ShelfManifestSchema = {
+  safeParse(json: unknown): { success: true; data: ShelfManifest } | { success: false } {
+    const v1 = ShelfManifestV1Schema.safeParse(json);
+    if (v1.success) return { success: true, data: { ...v1.data, argument: null } };
+    const v2 = ShelfManifestV2Schema.safeParse(json);
+    if (v2.success) {
+      const { argument, ...rest } = v2.data;
+      return { success: true, data: { ...rest, argument_graph: null, argument } };
+    }
+    return { success: false };
+  },
+  /** For the manifests this build writes: throws when `json` is not a manifest of a known format. */
+  parse(json: unknown): ShelfManifest {
+    const r = ShelfManifestSchema.safeParse(json);
+    if (!r.success) throw new Error("not a Shelf manifest");
+    return r.data;
+  },
+};
+
+/** The JSON of a manifest in the form of its own format (`argument_graph` only in format 1, `argument` only in format 2). */
+export function shelfManifestJson(m: ShelfManifest): Record<string, unknown> {
+  const { argument, argument_graph, format, ...rest } = m;
+  return format === 2 ? { format, ...rest, argument } : { format, ...rest, argument_graph };
+}
 
 /** Number of annotations an entry carries, over all its Docs. */
 export function shelfAnnotationCount(manifest: ShelfManifest): number {

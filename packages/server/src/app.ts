@@ -71,6 +71,7 @@ import {
   AnnotationsError,
   ArgumentGraphFileError,
   ArgumentLibraryFileError,
+  ArgumentLibraryUnreadableError,
   argumentFolderPath,
   buildWriterExport,
   DocumentAssetError,
@@ -495,7 +496,12 @@ export function mountWebDist(
 // --------------------------------------------------------------------------- //
 
 export function createApp(deps: AppDeps): Hono {
-  const { paths, runner } = deps;
+  const { runner } = deps;
+  // The Project folder rides on the paths: a Work merge counts the references to an absorbed Work's cards there.
+  const paths: LibraryPaths =
+    deps.paths.projectRoot !== undefined
+      ? deps.paths
+      : { ...deps.paths, projectRoot: deps.projectRoot ?? process.cwd() };
   const log = deps.log ?? silentLog;
   // What the Writer's compile reports of the programs it runs (undefined without a log), and the record of job
   // transitions for a runner that was built without one (createServer builds its runner with it).
@@ -850,8 +856,8 @@ export function createApp(deps: AppDeps): Hono {
     annotationLock,
     docMutations,
     libraryChanged,
-    // not a PUT: a Work merge moved the file; a pending Copilot card on either Work is rechecked like after a PUT
-    argumentGraphChanged: (workId) => argumentGraphChanged(workId, "external"),
+    // not a PUT: a Work merge gave the survivor a graph; the page and a pending Copilot card on that Work follow
+    argumentChanged: (workId, key) => argumentChanged(workId, key, "external"),
     lockedRebuild: createLockedRebuild(libraryLock, log),
     pipelines: deps.pipelines,
     pipelinesForJob: deps.pipelinesForJob,
@@ -871,10 +877,12 @@ export function createApp(deps: AppDeps): Hono {
     paths,
     store: () => deps.shelf ?? shelfStoreOf(deps.configPath),
     libraryLock,
+    argumentLibraryLock,
     argumentGraphLock,
     docMutations,
     libraryChanged: () => libraryChanged("add"),
     argumentGraphChanged: (workId: string) => argumentGraphChanged(workId),
+    argumentChanged: (workId: string, key: string) => argumentChanged(workId, key, "put"),
   };
   const shelfTake = createShelfTake(shelfTakeDeps);
   mountShelfRoutes(app, shelfTakeDeps, shelfTake);
@@ -2552,6 +2560,18 @@ export function createApp(deps: AppDeps): Hono {
       // The merge is saved but a later step failed: a fixed message and the notes (relative paths), no raw error.
       if (error instanceof ImportAfterMergeError)
         return c.json({ detail: error.message, argument_graph_merges: error.notes }, 500);
+      // A synthetic cite key was needed and argument-library/ could not be listed: said as it is, with the relative
+      // directory and the errno category only (never the data directory's absolute path); nothing was saved.
+      if (error instanceof ArgumentLibraryUnreadableError)
+        return c.json(
+          {
+            detail: `${error.relativeDir}/ cannot be listed (${error.errno}); no cite key was chosen and nothing was added`,
+            error: "argument_graph_unreadable",
+            errno: error.errno,
+            path: error.relativeDir,
+          },
+          500
+        );
       throw error;
     }
     const { results, argumentGraphMerges = [] } = imported;

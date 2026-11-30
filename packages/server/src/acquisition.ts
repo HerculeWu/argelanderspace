@@ -99,8 +99,11 @@ export interface AcquisitionDeps {
   libraryChanged: (cause: "refresh" | "add" | "upload" | "ingest") => void;
   /** rebuild through the libraryLock (`createLockedRebuild`). */
   lockedRebuild: LockedRebuild;
-  /** `argument-graph.changed` for a Work, right after a Work merge moved a graph (no waiting for the file poller). */
-  argumentGraphChanged?: ((workId: string) => void) | undefined;
+  /**
+   * `argument.changed` for a Work and its cite key, right after a Work merge gave the survivor a graph (`inherited`,
+   * `adopted`; no waiting for the file poller).
+   */
+  argumentChanged?: ((workId: string, key: string) => void) | undefined;
   pipelines: IngestPipelines;
   /**
    * The pipelines for one job: the same, except that a failed compile keeps its complete log beside that job's record
@@ -169,13 +172,27 @@ function mergesOf(error: unknown): ArgumentGraphMergeNote[] {
   return Array.isArray(notes) ? (notes as ArgumentGraphMergeNote[]) : [];
 }
 
-const MERGE_OUTCOMES = ["moved", "kept_survivor", "transfer_failed"] as const;
-const MERGE_ERRORS = ["absorbed_unreadable", "survivor_name_unusable", "write_failed"] as const;
+const MERGE_OUTCOMES = [
+  "moved",
+  "kept_survivor",
+  "transfer_failed",
+  "inherited",
+  "adopted",
+  "left_in_place",
+  "legacy_left",
+] as const;
+const MERGE_ERRORS = [
+  "absorbed_unreadable",
+  "survivor_name_unusable",
+  "write_failed",
+  "name_collision",
+  "survivor_folder_exists",
+] as const;
 const YES_NO = ["yes", "no"] as const;
 
 /**
  * The log keeps every note, since a background task may discard its summary: what happened, and to which two Works.
- * Not where the files are — a graph file is named after its Work's id, which may be made from the Work's title.
+ * Not where the files are, nor the cite keys that name them — a graph folder is named after its Work's cite key, and an old-format file after its Work's id, which may be made from the Work's title.
  */
 function logMerges(log: ServerLog, notes: readonly ArgumentGraphMergeNote[]): void {
   for (const note of notes) {
@@ -293,20 +310,21 @@ export function createAcquisition(deps: AcquisitionDeps): Acquisition {
     autoIngestArxiv,
     pdfOwners,
   } = deps;
-  /** A merge that moved a graph changed the survivor's and the absorbed Work's graph; say so now. */
+  /** A merge that gave the survivor a graph (its folder, by its cite key) changed what its page shows; say so now. */
   const announceMerges = (notes: readonly ArgumentGraphMergeNote[]): void => {
-    if (deps.argumentGraphChanged === undefined) return;
-    const ids = new Set<string>();
-    for (const n of notes)
-      if (n.outcome === "moved") {
-        ids.add(n.survivor_id);
-        ids.add(n.absorbed_id);
-      }
-    for (const id of ids) {
+    if (deps.argumentChanged === undefined) return;
+    const seen = new Set<string>();
+    for (const n of notes) {
+      if ((n.outcome !== "adopted" && n.outcome !== "inherited") || !n.survivor_key) continue;
+      if (seen.has(n.survivor_id)) continue;
+      seen.add(n.survivor_id);
       try {
-        deps.argumentGraphChanged(id);
+        deps.argumentChanged(n.survivor_id, n.survivor_key);
       } catch (e) {
-        log.error("argument_graph.broadcast_failed", { work: f.workId(id), error: f.error(e) });
+        log.error("argument_graph.broadcast_failed", {
+          work: f.workId(n.survivor_id),
+          error: f.error(e),
+        });
       }
     }
   };

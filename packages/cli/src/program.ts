@@ -120,7 +120,7 @@ async function runAddDoiStub(
   if (ignored.length > 0) {
     console.error(`note: ${ignored.join(" ")} ignored — a DOI entry has no ingest output`);
   }
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const r = await addDoiWork(paths, doi, (await realSources(paths, false)).crossref);
   if (r === null) throw new Error(`invalid DOI: ${doi}`);
   if (!r.created) {
@@ -161,7 +161,7 @@ function printAdsWarning(status: string): void {
 }
 
 async function runLibraryBuild(opts: { offline?: boolean; bib?: string }, dataDir: string) {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const summary = await rebuild(paths, {
     sources: await realSources(paths, opts.offline ?? false),
     bibPath: opts.bib ?? null,
@@ -191,7 +191,7 @@ function printPlanTable(works: readonly Work[]): void {
 }
 
 async function runAcquire(bib: string, opts: AcquireOpts, dataDir: string): Promise<void> {
-  const paths = libraryPaths(dataDir);
+  const paths = libraryPaths(dataDir, process.cwd());
   const offline = opts.offline ?? false;
   const limit = opts.limit !== undefined ? Number.parseInt(opts.limit, 10) : null;
   const sources = await realSources(paths, offline);

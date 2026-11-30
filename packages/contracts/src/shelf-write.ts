@@ -114,6 +114,23 @@ export const ShelfAddResponseSchema = z.strictObject({
       })
     ),
     argumentGraph: z.boolean(),
+    /**
+     * The Work has a graph only in the OLD format (read only, never converted): it was not carried. Absent when the Work has
+     * no graph, or a shared-schema one (carried when chosen).
+     */
+    argumentGraphLegacyLeftOut: z.boolean().optional(),
+    /**
+     * Entries of the graph's `figures/` that were left out of the entry: names starting with a dot (`.DS_Store`) and anything
+     * that is not a plain file (a link, a folder, a FIFO). The Work's own folder is not changed. Absent when none.
+     */
+    argumentFiguresLeftOut: z.number().int().positive().optional(),
+    /** The names of those entries (sorted), with `argumentFiguresLeftOut` present. */
+    argumentFiguresLeftOutNames: z.array(z.string()).optional(),
+    /**
+     * Those of them that the graph itself cites: a `figures` entry's `file`, or a Grounds source of a card naming that figure (by
+     * its id or the file name). The entry will lack the file the card refers to. Absent when none is cited.
+     */
+    argumentFiguresLeftOutCited: z.array(z.string()).optional(),
     note: z.boolean(),
   }),
   /**
@@ -192,6 +209,8 @@ export const SHELF_ITEM_PROBLEMS = [
   "not_a_regular_file",
   /** A file could not be read (permissions, I/O). */
   "unreadable",
+  /** A file of the argument graph's `figures/` has a name the Shelf does not carry (a backslash, more than 255 bytes): `path` names it. */
+  "bad_file_name",
   /** The stored reading text, metadata or source is damaged or of a later version. */
   "invalid",
   /** An image or other asset the Doc declares is missing or does not match its recorded hash. */
@@ -225,7 +244,7 @@ export const ShelfItemSchema = z.discriminatedUnion("kind", [
     docId: z.string(),
     path: z.string().optional(),
   }),
-  z.strictObject({ kind: z.literal("argument_graph") }),
+  z.strictObject({ kind: z.literal("argument_graph"), path: z.string().optional() }),
   z.strictObject({ kind: z.literal("library") }),
 ]);
 export type ShelfItem = z.infer<typeof ShelfItemSchema>;

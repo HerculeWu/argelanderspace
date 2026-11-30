@@ -364,7 +364,8 @@ function mergeFixture() {
   const root = mkdtempSync(join(tmpdir(), "aspace-cli-argmerge-"));
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "library"), { recursive: true });
-  mkdirSync(join(dataDir, "argument-graphs"), { recursive: true });
+  const cFolder = join(dataDir, "argument-library", "c2001");
+  mkdirSync(cFolder, { recursive: true });
   const work = (id: string, title: string, doi: string, key: string) => ({
     id,
     title,
@@ -384,29 +385,34 @@ function mergeFixture() {
       ],
     })
   );
-  const cFile = join(dataDir, "argument-graphs", "doi%3A10%2E1%2Fc.json");
+  // the Work's graph in the shared schema, in the folder named after its cite key
   const graph = {
     version: 1,
-    rev: 3,
-    work_id: "doi:10.1/c",
+    paper: { id: "c2001", title: "Gamma" },
     arguments: [
       {
-        id: "a1",
+        id: "e-main",
+        kind: "end",
         title: "t",
-        claim: "",
-        grounds: "",
-        warrant: "",
+        claim: "c",
+        grounds: [{ text: "g", source: "Sect. 1" }],
+        warrant: "w",
+        warrant_implicit: false,
         backing: "",
         qualifier: "",
         rebuttal: "",
-        warrant_implicit: false,
-        kind: "end",
         sources: [],
+        cites: [],
+        rank: "main",
+        sentence: "s",
+        reader: "r",
       },
     ],
+    figures: [],
     edges: [],
   };
-  writeFileSync(cFile, JSON.stringify(graph, null, 2));
+  const cFile = join(cFolder, "argument.json");
+  writeFileSync(cFile, `${JSON.stringify(graph, null, 2)}\n`);
   const bib = join(root, "bridge.bib");
   writeFileSync(
     bib,
@@ -415,8 +421,8 @@ function mergeFixture() {
   return { root, dataDir, cFile, graph, bib };
 }
 
-describe("library build folds Works that have argument graphs (ticket 06)", () => {
-  test("a bridging --bib entry moves the absorbed Work's graph and says so in the summary JSON", () => {
+describe("library build folds Works that have argument graphs (ticket 06, 07)", () => {
+  test("a bridging --bib entry gives the survivor a COPY of the absorbed Work's graph, leaves the original, and says so in the summary JSON", () => {
     const { root, dataDir, cFile, bib } = mergeFixture();
     const r = runCli(
       ["library", "build", "--data-dir", dataDir, "--offline", "--bib", bib],
@@ -425,20 +431,25 @@ describe("library build folds Works that have argument graphs (ticket 06)", () =
     expect(r.status).toBe(0);
     const json = JSON.parse(r.stdout.slice(0, r.stdout.indexOf("\n}\n") + 3)) as {
       works: number;
-      argument_graph_merges?: { outcome: string; absorbed_file: string }[];
+      argument_graph_merges?: { outcome: string; absorbed_file: string; impact?: unknown }[];
     };
     expect(json.works).toBe(1);
     expect(json.argument_graph_merges).toHaveLength(1);
-    // the command line is local: absolute locations
+    // the command line is local: absolute locations (the absorbed Work's folder)
     expect(json.argument_graph_merges?.[0]).toMatchObject({
-      outcome: "moved",
-      absorbed_file: cFile,
+      outcome: "adopted",
+      absorbed_file: join(dataDir, "argument-library", "c2001"),
+      survivor_file: join(dataDir, "argument-library", "a2001"),
     });
-    const moved = JSON.parse(
-      readFileSync(join(dataDir, "argument-graphs", "doi%3A10%2E1%2Fa.json"), "utf8")
-    ) as { work_id: string; rev: number };
-    expect(moved).toMatchObject({ work_id: "doi:10.1/a", rev: 3 });
-    expect(existsSync(cFile)).toBe(false); // a real move: one graph on disk
+    // the references to the absorbed key are counted (the CLI's project folder is its working directory)
+    // (no proposal, Paper or link list names it in this fixture: not a member, nothing broken, nothing unreadable)
+    expect(json.argument_graph_merges?.[0]?.impact).toEqual({ state: "not_member" });
+    const copy = JSON.parse(
+      readFileSync(join(dataDir, "argument-library", "a2001", "argument.json"), "utf8")
+    ) as { paper: { id: string } };
+    expect(copy.paper.id).toBe("a2001");
+    expect(existsSync(cFile)).toBe(true); // the original stays, byte for byte
+    expect(existsSync(join(dataDir, "argument-graphs"))).toBe(false); // nothing is written under the old store
   }, 60_000);
 
   test.each([[[]], [["--fetch"]], [["--fetch-remaining"]]] as string[][][])(
@@ -456,7 +467,7 @@ describe("library build folds Works that have argument graphs (ticket 06)", () =
       };
       expect(json.argument_graph_merges).toHaveLength(1);
       expect(json.argument_graph_merges?.[0]).toMatchObject({
-        outcome: "moved",
+        outcome: "adopted",
         survivor_id: "doi:10.1/a",
       });
     },

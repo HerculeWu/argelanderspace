@@ -79,7 +79,8 @@ export function shelfAddDigest(
  */
 export function shelfDeleteDigest(row: ShelfListRow): string {
   if (row.status !== "ok") return digest({ row });
-  const { argumentCount: _count, ...bound } = row;
+  // `argumentFormat` is a function of the manifest, which the rev binds: leaving it out keeps the digests of before.
+  const { argumentCount: _count, argumentFormat: _format, ...bound } = row;
   return digest({ row: bound });
 }
 /** What a delete card shows of an entry of this build's format (the shape of a replacement's impact row). */
@@ -234,6 +235,7 @@ async function list(
           docs: row.docs,
           annotations: row.annotations,
           argumentGraph: row.argumentGraph,
+          argumentFormat: row.argumentFormat,
           argumentCount: row.argumentCount,
           note: row.note,
           bytes: row.bytes,

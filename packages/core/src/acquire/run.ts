@@ -16,6 +16,7 @@
  */
 
 import { pyOr } from "../documents/pyregex.js";
+import { citeKeyPool } from "../library/cite-key-pool.js";
 import { assignCiteKey } from "../library/graph.js";
 import type { MetadataSources } from "../library/sources.js";
 import {
@@ -100,15 +101,17 @@ export function bibExtrasOf(f: AdsBibFields): BibExtras {
 /** Resolve metadata + compute the source plan for every saved work. */
 export async function enrichAndPlan(
   store: LibraryStore,
-  sources: MetadataSources
+  sources: MetadataSources,
+  dataDir?: string
 ): Promise<LibraryStore> {
   // cite_key is assign-only (Stage 7 MS1): an existing user-visible key is
   // never rewritten; new works are assigned keys that avoid every key
   // already in the store.
-  const usedKeys = new Set<string>();
-  for (const w of store.works) {
-    if (w.cite_key) usedKeys.add(w.cite_key);
-  }
+  // (a key that would name a folder already standing in the argument library is avoided too, when the data directory is known)
+  const usedKeys =
+    dataDir === undefined
+      ? new Set(store.works.map((w) => w.cite_key).filter((k): k is string => !!k))
+      : citeKeyPool(dataDir, store.works);
   for (const w of store.works) {
     await resolveWork(w, sources);
     // backfill the short journal label now that resolution may have found a

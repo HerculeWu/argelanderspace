@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../src/i18n";
 import type { LibraryRef } from "../src/library/types";
-import { AddToShelfDialog } from "../src/shelf/AddToShelf";
+import { AddToShelfDialog, addedText, addedWithGaps } from "../src/shelf/AddToShelf";
 import { bodiesOf, IMPACT, json, must, type Route, stubFetch } from "./shelf-fixtures";
 
 vi.mock("../src/api/ws-instance", async () => {
@@ -41,7 +41,19 @@ const ANN = (id: string, quote: string) => ({
   updated_at: "2026-01-01T00:00:00.000Z",
 });
 
-function routes(opts: { impact?: typeof IMPACT | null; sourcePdf?: string; add?: Route; latexState?: "current" | "stale" } = {}): Route {
+const SHARED = {
+  version: 1,
+  paper: { id: "meingast2019", title: "Hyades" },
+  arguments: [
+    { id: "e-main", kind: "end", title: "A", claim: "c", grounds: [{ text: "g", source: "Sect. 1" }], warrant: "w", warrant_implicit: false, backing: "", qualifier: "", rebuttal: "", sources: [], cites: [], rank: "main", sentence: "s", reader: "r" },
+    { id: "n-law", kind: "native", title: "B", claim: "c", grounds: [{ text: "g", source: "Sect. 1" }], warrant: "w", warrant_implicit: false, backing: "", qualifier: "", rebuttal: "", sources: [], cites: [] },
+  ],
+  figures: [],
+  edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+};
+const LEGACY = { version: 1, rev: 3, work_id: WORK.id, arguments: [{ id: "x1", title: "A", claim: "", grounds: "", warrant: "", backing: "", qualifier: "", rebuttal: "", warrant_implicit: false, kind: "normal", sources: [] }], edges: [] };
+
+function routes(opts: { impact?: typeof IMPACT | null; sourcePdf?: string; add?: Route; latexState?: "current" | "stale"; graph?: "shared" | "legacy" | "none" | "unreadable" | "legacy_unreadable" } = {}): Route {
   return (url, init) => {
     if (url === "/api/shelf/entries/preview") return json({ impact: opts.impact ?? null, carried: { docs: [], argumentGraph: false, note: false }, notCarried: [] });
     if (url === `/api/shelf/add-candidates/${encodeURIComponent(WORK.id)}`)
@@ -61,7 +73,17 @@ function routes(opts: { impact?: typeof IMPACT | null; sourcePdf?: string; add?:
         })),
       });
     if (url === "/api/shelf/entries" && init?.method === "POST") return opts.add?.(url, init);
-    if (url.endsWith("/argument-graph")) return json({ version: 1, rev: 3, work_id: WORK.id, arguments: [{ id: "x1", title: "A", claim: "", grounds: "", warrant: "", backing: "", qualifier: "", rebuttal: "", warrant_implicit: false, kind: "normal", sources: [] }], edges: [] });
+    // the Work's graph in the shared schema, then (when it has none) the old-format one
+    if (url.endsWith("/argument")) {
+      const g = opts.graph ?? "shared";
+      if (g === "unreadable") return json({ detail: "argument folder could not be read (corrupt)" }, 500);
+      return json({ work_id: WORK.id, key: "meingast2019", folder: "meingast2019", argument: g === "shared" ? SHARED : null, fingerprint: g === "shared" ? "f".repeat(64) : null, reading: { state: "absent" }, reading_fingerprint: null, figures: [] });
+    }
+    if (url.endsWith("/argument-graph")) {
+      const g = opts.graph ?? "shared";
+      if (g === "legacy_unreadable") return json({ detail: "argument graph could not be read" }, 500);
+      return g === "legacy" ? json(LEGACY) : json({ detail: "not found" }, 404);
+    }
     const m = /^\/api\/paper\/([^/]+)\/(description|annotations|pdf\/snapshot)$/.exec(url);
     if (!m) return undefined;
     const docId = decodeURIComponent(m[1]);
@@ -129,6 +151,52 @@ describe("add to Shelf dialog", () => {
         note: false,
       },
     ]);
+  });
+
+  it("a Work with only an old-format graph: the graph row says so and cannot be checked; the request never asks for it", async () => {
+    const onAdded = vi.fn();
+    const fetchMock = stubFetch(routes({ graph: "legacy", add: () => okAnswer() }));
+    render(<AddToShelfDialog work={WORK} onClose={() => {}} onAdded={onAdded} />);
+    await screen.findByText("“two tidal tails”");
+    const state = () => document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent ?? "";
+    await waitFor(() => expect(state()).toContain("旧格式"));
+    const graph = within(document.querySelector('[data-ui="add-to-shelf-argument-graph"]') as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    expect(graph.disabled).toBe(true);
+    fireEvent.click(document.querySelector('[data-ui="submit-add-to-shelf"]') as HTMLButtonElement);
+    await waitFor(() => expect(onAdded).toHaveBeenCalled());
+    expect((bodiesOf(fetchMock, "/api/shelf/entries")[0] as { argumentGraph: boolean }).argumentGraph).toBe(false);
+  });
+
+  it("a graph that cannot be read is said so and is never taken for 'no graph' (either format)", async () => {
+    stubFetch(routes({ graph: "unreadable" }));
+    render(<AddToShelfDialog work={WORK} onClose={() => {}} onAdded={() => {}} />);
+    await screen.findByText("“two tidal tails”");
+    await waitFor(() => expect(document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent).toContain("读不出来"));
+    expect((within(document.querySelector('[data-ui="add-to-shelf-argument-graph"]') as HTMLElement).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+    cleanup();
+    stubFetch(routes({ graph: "legacy_unreadable" }));
+    render(<AddToShelfDialog work={WORK} onClose={() => {}} onAdded={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent).toContain("读不出来"));
+    expect(document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent).not.toContain("没有论证图");
+  });
+
+  it("a Work with no graph says so; the answer's note about a left-out old-format graph is shown", async () => {
+    stubFetch(routes({ graph: "none" }));
+    render(<AddToShelfDialog work={WORK} onClose={() => {}} onAdded={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent).toContain("没有论证图"));
+  });
+
+  it("a shared-schema graph shows its argument count and can be checked; the request then carries it", async () => {
+    const onAdded = vi.fn();
+    const fetchMock = stubFetch(routes({ add: () => okAnswer() }));
+    render(<AddToShelfDialog work={WORK} onClose={() => {}} onAdded={onAdded} />);
+    await screen.findByText("“two tidal tails”");
+    await waitFor(() => expect(document.querySelector('[data-ui="add-to-shelf-graph-state"]')?.textContent).toContain("2"));
+    const graph = within(document.querySelector('[data-ui="add-to-shelf-argument-graph"]') as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    fireEvent.click(graph);
+    fireEvent.click(document.querySelector('[data-ui="submit-add-to-shelf"]') as HTMLButtonElement);
+    await waitFor(() => expect(onAdded).toHaveBeenCalled());
+    expect((bodiesOf(fetchMock, "/api/shelf/entries")[0] as { argumentGraph: boolean }).argumentGraph).toBe(true);
   });
 
   it("checking a text Doc checks its source PDF too (which can be unchecked); an unchecked Doc's annotations cannot be chosen", async () => {
@@ -337,4 +405,26 @@ describe("add to Shelf dialog", () => {
     fireEvent.click(docBox("pdf-7c1e52d0"));
     await waitFor(() => expect(summary()).toContain("将加入：1 个 Doc · 0 条标注 · "));
   });
+
+describe("what the add says about files of figures/ it left out", () => {
+  const carried = { docs: [], argumentGraph: true, note: false };
+  const answer = (over: Record<string, unknown>) => ({ entry: { entryId: "e", rev: 1 }, replaced: [], carried: { ...carried, ...over }, notCarried: [], archived: [] }) as never;
+
+  it("names the files and says which ones a card cites; the page marks it as a notice, not the plain success", async () => {
+    const result = answer({ argumentFiguresLeftOut: 2, argumentFiguresLeftOutNames: [".DS_Store", "link.png"], argumentFiguresLeftOutCited: ["link.png"] });
+    expect(addedWithGaps(result)).toBe(true);
+    const zh = addedText(result, i18n.t.bind(i18n));
+    expect(zh).toContain(".DS_Store, link.png");
+    expect(zh).toContain("link.png：这张图被卡片引用，条目里会缺它");
+    await i18n.changeLanguage("en");
+    expect(addedText(result, i18n.t.bind(i18n))).toContain("referred to by a card");
+  });
+
+  it("nothing left out: the plain success line", () => {
+    const result = answer({});
+    expect(addedWithGaps(result)).toBe(false);
+    expect(addedText(result, i18n.t.bind(i18n))).not.toContain("条目里会缺它");
+  });
+});
+
 });

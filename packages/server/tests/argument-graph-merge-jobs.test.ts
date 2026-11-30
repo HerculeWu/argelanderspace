@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArgumentGraphMergeNote, RefreshResponse } from "@argelanderspace/contracts";
-import { argumentGraphPath, type LibraryPaths, libraryPaths } from "@argelanderspace/core";
+import { argumentFolderPath, type LibraryPaths, libraryPaths } from "@argelanderspace/core";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createAcquisition } from "../src/acquisition.js";
 import { DocMutationRegistry } from "../src/doc-mutations.js";
@@ -56,8 +56,11 @@ beforeEach(() => {
     outcome: "kept_survivor",
     absorbed_id: GONE,
     survivor_id: W,
-    absorbed_file: argumentGraphPath(paths.dataDir, GONE),
-    survivor_file: argumentGraphPath(paths.dataDir, W),
+    absorbed_file: argumentFolderPath(paths.dataDir, "gone2001"),
+    survivor_file: argumentFolderPath(paths.dataDir, "w"),
+    absorbed_key: "gone2001",
+    survivor_key: "w",
+    impact: { state: "not_member", broken: 2 },
   };
   reportMerge = true;
   failAfterMerge = false;
@@ -70,7 +73,7 @@ beforeEach(() => {
     annotationLock: new AsyncLock(),
     docMutations: new DocMutationRegistry(),
     libraryChanged: () => {},
-    argumentGraphChanged: (id) => announced.push(id),
+    argumentChanged: (id, key) => announced.push(`${id}|${key}`),
     lockedRebuild: async () => {
       if (failAfterMerge)
         throw Object.assign(new Error("graph cache could not be written"), {
@@ -107,7 +110,7 @@ test("the zip upload job result carries the notes with relative locations", asyn
   const merges = (done.result as { argument_graph_merges?: ArgumentGraphMergeNote[] })
     .argument_graph_merges;
   expect(merges).toHaveLength(1);
-  expect(merges?.[0]?.absorbed_file).toMatch(/^argument-graphs\/[^/]+\.json$/);
+  expect(merges?.[0]?.absorbed_file).toMatch(/^argument-library\/[^/]+$/);
   expect(merges?.[0]?.absorbed_file.startsWith("/")).toBe(false);
   expect(JSON.stringify(done)).not.toContain(root);
 });
@@ -124,7 +127,7 @@ test("?sync=1 answers with the notes next to the ref", async () => {
   const out = await acquisition.attachZipSync({ workId: W, doi: null, arxiv: null }, UPLOAD_ZIP);
   if (out.kind !== "attached") throw new Error(JSON.stringify(out));
   expect(out.argument_graph_merges).toHaveLength(1);
-  expect(out.argument_graph_merges[0]?.absorbed_file.startsWith("argument-graphs/")).toBe(true);
+  expect(out.argument_graph_merges[0]?.absorbed_file.startsWith("argument-library/")).toBe(true);
 });
 
 test("the arXiv LaTeX fetch job result carries the notes, and the Copilot's job view too", async () => {
@@ -178,17 +181,22 @@ test("a failed task that merged nothing keeps result null", async () => {
   expect(done.result).toBeNull();
 });
 
-test("a merge that moved a graph is announced for both Works at once; one that did not move is not", async () => {
-  note = { ...note, outcome: "moved" };
+test("a merge that gave the survivor a graph is announced for the survivor's key once; one that did not is not", async () => {
+  note = { ...note, outcome: "adopted" };
   const a = acquisition.startSource(W);
   if (a.kind !== "queued") throw new Error(JSON.stringify(a));
   await runner.waitFor(a.job.id);
-  expect(announced.sort()).toEqual([GONE, W].sort());
+  expect(announced).toEqual([`${W}|w`]);
   announced.length = 0;
   note = { ...note, outcome: "kept_survivor" };
   const b = acquisition.startSource(W);
   if (b.kind !== "queued") throw new Error(JSON.stringify(b));
   await runner.waitFor(b.job.id);
+  expect(announced).toEqual([]);
+  note = { ...note, outcome: "legacy_left" };
+  const c = acquisition.startSource(W);
+  if (c.kind !== "queued") throw new Error(JSON.stringify(c));
+  await runner.waitFor(c.job.id);
   expect(announced).toEqual([]);
 });
 
@@ -197,7 +205,7 @@ test("a successful refresh keeps relative locations in the task record, not just
   if (out.kind !== "done") throw new Error(JSON.stringify(out));
   const merges = out.summary.argument_graph_merges ?? [];
   expect(merges).toHaveLength(1);
-  expect(merges[0]?.absorbed_file).toMatch(/^argument-graphs\/[^/]+\.json$/);
+  expect(merges[0]?.absorbed_file).toMatch(/^argument-library\/[^/]+$/);
   const refresh = runner.list().find((j) => j.kind === "refresh");
   expect(refresh).toBeDefined();
   expect(JSON.stringify(refresh)).not.toContain(root);
@@ -212,7 +220,7 @@ test("?sync=1 whose ingest fails after the merge still reports the notes, relati
   const out = await acquisition.attachZipSync({ workId: W, doi: null, arxiv: null }, UPLOAD_ZIP);
   if (out.kind !== "failed") throw new Error(JSON.stringify(out));
   expect(out.argument_graph_merges).toHaveLength(1);
-  expect(out.argument_graph_merges?.[0]?.absorbed_file).toMatch(/^argument-graphs\//);
+  expect(out.argument_graph_merges?.[0]?.absorbed_file).toMatch(/^argument-library\//);
   expect(JSON.stringify(out)).not.toContain(root);
 });
 
