@@ -267,7 +267,7 @@ export function Shell() {
       otherPanes: panes.filter((pane) => pane.id !== activePane.id).map((pane) => ({ paneId: pane.id, view: pane.view })),
       // Example data (or a Library still loading / replaced by Discovery) is never reported as complete.
       status: page?.status() ?? "unavailable",
-      // plan, library, discovery, argument, reader, pdf, textSource, writer, mail, research (panes/adapter.ts)
+      // plan, library, discovery, argument, argumentLibrary, reader, pdf, textSource, writer, mail, research (panes/adapter.ts)
       ...pageFields(fields),
       workspace: {
         maxPanes: MAX_PANES, activePaneId: activePane.id,

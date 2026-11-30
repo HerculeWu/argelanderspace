@@ -3014,11 +3014,11 @@ describe("an action answers ok once the Shell has rendered its change", () => {
 });
 
 describe("the page fields of the published context", () => {
-  it("are the ten page keys in the order the Shell publishes them, each null unless a page reports it", () => {
-    expect(PAGE_FIELD_KEYS).toEqual(["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"]);
+  it("are the eleven page keys in the order the Shell publishes them, each null unless a page reports it", () => {
+    expect(PAGE_FIELD_KEYS).toEqual(["plan", "library", "discovery", "argument", "argumentLibrary", "reader", "pdf", "textSource", "writer", "mail", "research"]);
     const filled = pageFields({ mail: null, plan: { selectedPlanId: null } as never });
-    expect(Object.keys(filled)).toEqual(["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"]);
-    expect(filled).toEqual({ plan: { selectedPlanId: null }, library: null, discovery: null, argument: null, reader: null, pdf: null, textSource: null, writer: null, mail: null, research: null });
+    expect(Object.keys(filled)).toEqual(["plan", "library", "discovery", "argument", "argumentLibrary", "reader", "pdf", "textSource", "writer", "mail", "research"]);
+    expect(filled).toEqual({ plan: { selectedPlanId: null }, library: null, discovery: null, argument: null, argumentLibrary: null, reader: null, pdf: null, textSource: null, writer: null, mail: null, research: null });
   });
 });
 

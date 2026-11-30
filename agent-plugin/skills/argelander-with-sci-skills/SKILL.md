@@ -7,7 +7,7 @@ description: How the sci-skills research skills (find-papers, read-a-paper, buil
 
 ArgelanderSpace is a workbench for a research Project. When you run the **sci-skills** research skills in a Project folder, the workbench is the user's board for what they write: it reads the same files and refreshes when they change. This guide says where those files are, which of them you may write directly, and what the workbench protects and what it does not. The method itself is in the skills; sci-skills is installed from its own repository (https://github.com/HerculeWu/sci-skills), it is not part of this plugin.
 
-The `argelanderspace` command (the same version as the workbench) is on `PATH`; run it **from the Project root** (the folder that holds `literatures/`) and do not pass `--data-dir` unless the layout is unusual. Its default data directory is `./literatures`, with no search upwards.
+The `argelanderspace` command (the same version as the workbench) is on `PATH`; run it **from the Project root** (the folder that holds `literatures/`) and do not pass `--data-dir` unless the layout is unusual. Its default data directory is `./literatures` (below, `literatures/` stands for the data directory), with no search upwards.
 
 ## Where things are
 
@@ -39,7 +39,7 @@ A Work that has only a PDF Doc is read as that PDF: `argelanderspace pdf-path <d
 
 `read-a-paper` writes `literatures/argument-library/<key>/argument.json` (and `reading.json`). Two ways to put the graph there:
 
-- **Write the folder directly**, as the skill says. This is like the user editing the file on disk: the workbench notices the change and shows it, and nothing checks it on the way in. No schema check, no fingerprint comparison, no confirmation card applies to your write; a file the workbench cannot take (unreadable, not the shared schema, a version it does not know) is reported by its kind on its pages, never repaired or reset. Two processes writing the same graph at once is not supported.
+- **Write the folder directly**, as the skill says. This is like the user editing the file on disk: the workbench notices the change and shows it, and nothing checks it on the way in. No schema check, no fingerprint comparison, no confirmation card applies to your write; a file the workbench cannot take (unreadable, not the shared schema, a version it does not know) is not repaired or reset, and the workbench's own writes to it are refused instead of overwriting it. Two processes writing the same graph at once is not supported.
 - **`argelanderspace argument replace`** (the operation `argument.replace`; likewise `create`, `update`, `add-edge` and the other `argument` commands). The workbench validates the whole file against the shared schema and refuses what does not fit, writing nothing; the write names the fingerprint of the file you read (`argument read`), and a different one is refused as a `conflict`; replacing a graph that already exists, or clearing one, shows a confirmation card to the user in the running workbench (no workbench: `workbench_required`, nothing written). This is the way when the Work already has a graph the user may care about. `argument check` runs the skill's own checker through the workbench.
 
 ```bash
@@ -52,7 +52,7 @@ argelanderspace argument check --work-id <workId>             # findings; graphR
 
 ## Proposals and Papers: write the files
 
-The files under `proposals/` and `papers/` are the authority; the workbench keeps no copy. Write them as the skills say. The workbench reads and watches them (a file it cannot take is reported by its kind, never repaired), and **never rewrites** `round-N.json`, `table.md`, `paper.md`, a Version (`vN/`) or `final/`. A Paper's graph, `papers/<paper>/argument.json`, may be written directly or through the same `argument` commands with `--paper <folder name>` in place of `--work-id`; the differences above apply (schema check, fingerprint, and a card to replace or clear a graph that exists).
+The files under `proposals/` and `papers/` are the authority; the workbench keeps no copy. Write them as the skills say. The workbench reads and watches them (a file it cannot take, such as an unreadable or unknown-version one, is reported by its kind and never repaired or reset), and **never rewrites** `round-N.json`, `table.md`, `paper.md`, a Version (`vN/`) or `final/`. A Paper's graph, `papers/<paper>/argument.json`, may be written directly or through the same `argument` commands with `--paper <folder name>` in place of `--work-id`; the differences above apply (schema check, fingerprint, and a card to replace or clear a graph that exists).
 
 ## Judgements, decisions and go are the user's
 
