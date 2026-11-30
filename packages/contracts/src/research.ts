@@ -215,6 +215,11 @@ export const ProgressRecordSchema = z
     log: z.array(z.string()),
     /** Every `### C<n>` heading reads held, failed or not done (and there is at least one). */
     handedOver: z.boolean(),
+    /**
+     * The content fingerprint of the file's bytes as they were read (ticket 13): a write of the user's decision names it and is
+     * refused when the file is not that any more. Absent on a record that was parsed from text rather than read from the file.
+     */
+    fingerprint: z.string().optional(),
   })
   .strict();
 export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;

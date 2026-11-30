@@ -583,8 +583,9 @@ const seen = [];
 // ticket 03: offered because the installed package carries the bundled research skills, and only while the file and command
 // permission is not "off": it follows that switch, so the permission-off list below has no `sci`; `subsession`,
 // sci-skills-alignment ticket 10: offered wherever the conversation has its tools, whatever the permission;
-// `argument_library`, ticket 08: offered wherever the workbench gives the argument library; `proposal`, ticket 12:
-// offered wherever the workbench gives the Project folder, read only).
+// `argument_library`, ticket 08: offered wherever the workbench gives the argument library; `proposal`, tickets 12 and 13:
+// offered wherever the workbench gives the Project folder; it reads, and asks for judge / decide / go, each of which waits
+// on the user's confirmation card).
 const APP_TOOLS = [
   "argument",
   "argument_library",

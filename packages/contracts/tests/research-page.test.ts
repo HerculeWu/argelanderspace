@@ -98,10 +98,13 @@ describe("the research page context", () => {
 });
 
 describe("the proposal operations", () => {
-  test("are two read operations with no card, and they are in the catalog", () => {
+  test("are two read operations with no card and three writes that wait for one, all in the catalog", () => {
     expect(PROPOSAL_OPERATIONS.map((op) => `${op.id}:${op.effect}:${op.confirm}`)).toEqual([
       "proposal.list:read:none",
       "proposal.read:read:none",
+      "proposal.judge:write:card",
+      "proposal.decide:write:card",
+      "proposal.go:write:card",
     ]);
     for (const op of PROPOSAL_OPERATIONS) expect(OPERATION_CATALOG).toContain(op);
   });

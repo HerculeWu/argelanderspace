@@ -57,6 +57,7 @@ import {
   proposalRead,
   type ResearchOpDeps,
 } from "./research-operations.js";
+import { PROPOSAL_WRITE_HANDLERS } from "./research-write-operations.js";
 import { runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
 import type { NavigationPort } from "./workbench-windows.js";
 
@@ -193,6 +194,7 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     return runTextReadSource(runtime.text, params);
   },
   ...ARGUMENT_LIBRARY_HANDLERS,
+  ...PROPOSAL_WRITE_HANDLERS,
   "proposal.list": async (runtime, params) =>
     runtime.research ? proposalList(runtime.research, params) : NO_RESEARCH,
   "proposal.read": async (runtime, params) =>

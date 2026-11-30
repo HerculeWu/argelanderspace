@@ -1814,7 +1814,32 @@
       "removeLibraryMemberConfirm": "移出",
       "expiredArgumentLibrary": "你做决定前链接清单或引用该成员的文件已变化，未移出任何内容。",
       "failedArgumentLibrary": "你的决定没有保存成功，未改动任何内容，请重试。",
-      "unreadableArgumentLibrary": "你确认时的检查没能读取链接清单或文献库。这不是你做的改动，未移出任何内容。请重试。"
+      "unreadableArgumentLibrary": "你确认时的检查没能读取链接清单或文献库。这不是你做的改动，未移出任何内容。请重试。",
+      "proposalJudge": "记下你对 {{target}} 的判定：{{judgement}}",
+      "proposalDecide": "记下你对 {{target}} 一项的决定",
+      "proposalGo": "记下你对 {{target}} 的 go",
+      "proposalMeta": "{{proposal}} · 第 {{round}} 轮 · {{record}}",
+      "proposalClaim": "Claim",
+      "proposalCriterion": "判据",
+      "proposalResult": "记录里的 Result",
+      "proposalItem": "项目",
+      "proposalAlso_one": "这一行还会让另外 {{count}} 条文字相同的项目离开等待列表。",
+      "proposalAlso_other": "这一行还会让另外 {{count}} 条文字相同的项目离开等待列表。",
+      "proposalWordsTitle": "作为你的话给出的内容",
+      "proposalWordsNone": "没有给出原话。",
+      "proposalWordsCaution": "这是 Copilot 或命令行调用方填的，不是你自己写的：确认前请核对是不是你说的。",
+      "proposalUndecided_one": "{{target}} 里还有 {{count}} 项在等你；这个 go 会在它们未决定的情况下写入：",
+      "proposalUndecided_other": "{{target}} 里还有 {{count}} 项在等你；这个 go 会在它们未决定的情况下写入：",
+      "proposalUndecidedNone": "{{target}} 里没有别的事在等你。",
+      "proposalGoRefused": "这些话读起来像拒绝（先别、等等……）。确认前请先看一眼。",
+      "proposalJudgeConfirm": "写入判定",
+      "proposalDecideConfirm": "写入决定",
+      "proposalGoConfirm": "写入 go",
+      "expiredProposal": "进度记录在你决定之前变了。什么都没有写入。",
+      "failedProposal": "你的决定没能保存。什么都没有写入；请重试。",
+      "unreadableProposal": "你确认时做的检查读不了进度记录。这不是你造成的改变，也没有写入任何东西。请重试。",
+      "proposalExisting": "这份记录原本就有 {{count}} 条检查发现（见下），本次写入没有新增任何发现。",
+      "proposalDateNote": "写入的这一行带的是你点确认当天的日期；上面显示的是今天的日期。"
     },
     "thinkingLevels": {
       "off": "关闭",
@@ -3247,7 +3272,15 @@
     "doneBodyLibraryMember": "结果已返回命令行。library.json 没有重建。",
     "deniedBodyLibraryMember": "命令收到错误码 denied；成员没有移出。",
     "withdrawnBodyLibraryMember": "成员没有移出。",
-    "notDoneTitleLibraryMember": "未移出任何内容"
+    "notDoneTitleLibraryMember": "未移出任何内容",
+    "summaryProposalJudge": "记下你对 {{target}} 的判定：{{judgement}}",
+    "summaryProposalDecide": "记下你对 {{target}} 一项的决定",
+    "summaryProposalGo": "记下你对 {{target}} 的 go",
+    "doneTitleProposal": "已写入记录",
+    "doneBodyProposal": "结果已返回命令行。",
+    "deniedBodyProposal": "命令收到错误码 denied；什么都没有写入。",
+    "withdrawnBodyProposal": "什么都没有写入。",
+    "notDoneTitleProposal": "什么都没有写入"
   },
   "tutorial": {
     "ui": {
@@ -4220,6 +4253,103 @@
       "checks": "检查",
       "record": "记录"
     },
+    "write": {
+      "linesTitle": "将写入",
+      "lineNo": "第 {{n}} 行",
+      "replaces": "替换",
+      "added": "新增的行",
+      "replacedBy": "新行",
+      "review": "查看将写入的行…",
+      "commit": "写入记录",
+      "back": "返回",
+      "cancel": "取消",
+      "done": "已写入记录，页面已重新读取。",
+      "wordsLabel": "你的原话（按你输入的原样写入记录）",
+      "wordsOptional": "你的原话（可不填）",
+      "also_one": "这一行还会让另外 {{count}} 条文字相同的项目离开等待列表。",
+      "also_other": "这一行还会让另外 {{count}} 条文字相同的项目离开等待列表。",
+      "readOnlyNote": "这是第 {{round}} 轮，而第 {{n}} 轮的提案已存在：更早一轮的记录不再改动，因为下一轮从它出发。要写入请打开第 {{n}} 轮。",
+      "readOnlyProblem": "这一轮只读：第 {{n}} 轮的提案已存在，更早一轮的记录不再改动。",
+      "dateNote": "写入的日期是你点击写入按钮的当天。",
+      "status": {
+        "held": "held",
+        "failed": "failed",
+        "notDone": "not done"
+      },
+      "judge": {
+        "title": "你对 {{id}} 的判定",
+        "changeTitle": "更改你的判定",
+        "choose": "你的判定",
+        "onlyNotDone": "它还没有结果，所以只能记为 not done。",
+        "noEvidence": "记录里没有这个 Conjecture 的 claim + criterion 指纹和 Result 行（held 与 failed 需要保留它们），所以只能记为 not done。",
+        "wordsPlaceholder": "用你自己的话，例如你为何这样判定"
+      },
+      "decide": {
+        "open": "决定…",
+        "label": "你对这一项的决定"
+      },
+      "go": {
+        "open": "给出 go…",
+        "costlyOnly": "go 只用于 costly 的 Verification；{{id}} 不是 costly。请像别的项一样决定这一行。",
+        "likeNote": "这一行以“go”开头，但不是恰好的“go → open”，工作台不改写它。请在记录文件里手工编辑（例如改成普通的待决项，或删掉）。",
+        "likeLeft": "写入 go 不会改动这一行：它原样留在记录里。",
+        "title": "给出 {{id}} 的 go",
+        "none": "{{id}} 里没有别的事在等你。",
+        "undecided_one": "{{id}} 里还有 {{count}} 项在等你决定。方法的规定是它们决定之前不投入资源；怎么做由你定。",
+        "undecided_other": "{{id}} 里还有 {{count}} 项在等你决定。方法的规定是它们决定之前不投入资源；怎么做由你定。",
+        "ack": "我知道它们还没决定，仍然给出 go。",
+        "commit": "写入 go",
+        "refused": "你的话读起来像拒绝（先别、等等……）。写入 go 之前请先看一眼。",
+        "unknown": "这个 Verification 里还有什么在等你，现在不知道，所以不能从这里写入 go。"
+      },
+      "blocked": {
+        "no_record": "这一轮还没有进度记录。工作会话开始时由 agent 建立（implement-proposal）；在那之前这里不写任何东西。",
+        "record_problem": "进度记录读不了（见「检查」和「记录」标签页），所以这里不往里写。",
+        "proposal_problem": "这一轮的提案读不了，所以这里不往它的记录里写。",
+        "unknown": "提案文件夹里的文件多得列不完，不知道这一轮是不是最高一轮：不写入。"
+      },
+      "problem": {
+        "changed": "记录在你读过之后变了（可能是 agent 写了它）。什么都没有写入，你输入的文字还在；页面已重新读取记录。看过之后请重新查看将写入的行。",
+        "item_changed": "这一项已不是你看到的样子（提案或记录变了）。什么都没有写入；页面已重新读取。",
+        "read_only": "这一轮只读。",
+        "no_record": "这一轮没有进度记录：它由 agent 建立（implement-proposal），不由这个页面建立。什么都没有写入。",
+        "unreadable": "这份记录不能写入。什么都没有写入。",
+        "not_allowed": "这样记不了。什么都没有写入。",
+        "invalid": "这样写不了。什么都没有写入。",
+        "already_given": "记录里已经有这个 go。什么都没有写入。",
+        "check_failed": "随包的 progress 检查不接受新的记录。什么都没有写入：",
+        "self_check_failed": "这一行不会被读成预期的意思。什么都没有写入。",
+        "undecided": "这个 Verification 里还有项目在等你。什么都没有写入。",
+        "not_found": "记录里没有这个。什么都没有写入。",
+        "bad_name": "这不是本项目的提案。什么都没有写入。",
+        "unavailable": "这个版本不能写记录。什么都没有写入。",
+        "error": "记录没有写成，仍是原样。",
+        "unreachable": "工作台没有回答。记录有没有变不清楚：请重新读取。"
+      },
+      "reason": {
+        "not_a_decision": "这样写进记录后会被读成“还没决定”（决定以“{{trigger}}”开头或结尾，记录的读取方把它当作没有决定），这一项仍会等在清单里。什么都没有写入，你输入的文字还在：请换个说法。只是后面才出现这类词的句子没有问题。",
+        "forbidden_character": "文字里有写不进记录行的字符（控制符、双向控制符或零宽字符）。什么都没有写入，你输入的文字还在：去掉后再试。",
+        "line_break": "记录的一行就是一行，而文字里有换行。什么都没有写入，你输入的文字还在：请写成一行。",
+        "user_note_continuation": "记录里已有的判定下面还有文字（User 行下的补充说明）。替换它会丢掉这些文字，所以什么都没有写入；请手工编辑记录。",
+        "open_tail": "记录里这条 open 行在“→ open”后面的内容不是恰好一个括号附注（括号里不能再有括号）或一个反引号路径，或含控制符、制表符、双向符、零宽字符，或里面有署名。无法确定它是说明还是内容，也不会被默默丢掉或挪动，所以什么都没有写入；请手工编辑记录。",
+        "reads_as_open": "按这样的写法（决定、原话或随它保留的附注），记录行会被读成 open 项（记录把“→ open…”和“: open”无论出现在哪里都当作 open 标记），这一项会继续留在清单里。什么都没有写入，你输入的文字还在：请换个说法。",
+        "unbalanced_quotes": "决定里的引号没有成对（\"的个数是奇数，或 “ 与 ” 个数不同），记录的读取方会找不到署名，这一项会继续留在清单里。什么都没有写入，你输入的文字还在：请补全或去掉引号。",
+        "already_decided": "这一项在记录里已经有你的决定了（第 {{line}} 行）。再写一条会让记录自相矛盾，所以什么都没有写入。要改请手工编辑记录。",
+        "check_unavailable": "检查没有跑成，所以不知道新记录能否通过。什么都没有写入；稍后再试。",
+        "open_twice": "记录里出现了两条同样的 open 行（这一项的，或 go 的“go → open”），不清楚该替换哪一条，另一条会留着。什么都没有写入；请手工编辑记录。",
+        "open_continuation": "那条 open 行下面还有续行，没有被读取。什么都没有写入；请手工编辑记录。",
+        "open_go": "这一行以 go 开头，读取方把它当作请你给 go 的行；写成决定后这一行就不再是它，go 又会被列出，所以工作台不改写它：请手工编辑记录（例如改成普通的待决项，或删掉）。给出 go 不会改动这一行。什么都没有写入。",
+        "empty_note": "记录里这一行 open 项的括号附注里没有内容。工作台不改写附注：请手工编辑记录（删掉这个空附注）。什么都没有写入。",
+        "note_not_a_decision": "这一行的附注（是 agent 写的，不是你输入的）会让整行读成“还没决定”（附注以“{{trigger}}”开头或结尾，记录的读取方把它当作没有决定）。工作台不改写附注：请手工编辑记录（改掉或删掉附注）。什么都没有写入。",
+        "note_reads_as_open": "这一行的附注（是 agent 写的，不是你输入的）会让整行读成未决。工作台不改写附注：请手工编辑记录。什么都没有写入。",
+        "read_only_file": "记录文件是只读的（没有写权限）。什么都没有写入，权限也没有改动；若要这次写入，请自己先把它改成可写。"
+      },
+      "existing": "这份记录原本就有 {{count}} 条检查发现（见下，由 agent 处理）；本次写入没有新增任何发现。"
+    },
+    "session": {
+      "start": "开始本次工作会话",
+      "next": "写下一轮提案"
+    },
     "waiting": {
       "count": "{{n}} 项在等你",
       "countMaybe": "{{open}} 项在等你，另有 {{maybe}} 项标注「记录里可能已决定」",
@@ -4277,6 +4407,7 @@
       }
     },
     "problem": {
+      "multiple_links": "这个文件有多个硬链接，所以不往里写",
       "symbolic_link": "符号链接，没有跟随",
       "changed_while_reading": "这个文件在读取时被替换了，再试一次",
       "not_regular_file": "不是普通文件，没有打开",

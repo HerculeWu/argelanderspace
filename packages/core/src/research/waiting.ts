@@ -18,7 +18,9 @@
  *    - every item of the card's `for_user` and every Need with `met: false`, ALWAYS, unless one **Decided** line corresponds
  *      to it LETTER FOR LETTER ({@link correspondsTo}). Only that moves an item out of the list. Whitespace at the ends and
  *      runs of whitespace are folded and the text is NFC-normalised; nothing else (no case folding, no substring, no word
- *      matching). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>`, and after the
+ *      matching; the ONE exception, ticket 13's: a record line's leading `✗ ` is the mark upstream writes before a Need
+ *      (`- ✗ <Need> → open`), so a line is read as written first and, when it corresponds to no item, without that mark; an
+ *      item's own text is never stripped). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>`, and after the
  *      date nothing, or `: "<the user's words>"` and then pointers (the shapes of `progress-format.md`'s examples); the date
  *      is a real calendar date; the decision is not empty and does not say "undecided" (`UNDECIDED_WORDS`, `?`);
  *      the line has no open marker, is not the go and has no continuation line. The signature is the first
@@ -53,12 +55,19 @@
  *
  * Within a group the order is the proposal's own (cards as written).
  */
-import type {
-  ProgressRecord,
-  ProposalRound,
-  VerificationProgress,
-  WaitingItem,
+import {
+  afterSignatureOk,
+  isNonDecision,
+  OPEN_GO_LIKE,
+  type ProgressRecord,
+  type ProposalRound,
+  splitCross,
+  UNDECIDED_WORDS,
+  type VerificationProgress,
+  type WaitingItem,
 } from "@argelanderspace/contracts";
+
+export { isNonDecision, UNDECIDED_WORDS };
 
 /** The record of a round whose record file is not made yet: no card has an entry, nothing is decided. */
 export const EMPTY_RECORD: ProgressRecord = {
@@ -113,67 +122,8 @@ export function validDate(year: number, month: number, day: number): boolean {
 }
 const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
-/**
- * What is allowed after the signature (the shapes of `progress-format.md`): nothing, or `: "<the user's words>"` and then
- * pointers (`` `notes/phidbl.md` `` or a plain path, with an optional "See"). Anything else is a tail the reader has not
- * understood (`— revoked, ask again`, `; not decided yet`): the line is no letter-for-letter decision.
- */
-const POINTER = "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+)[.,;]?";
-const AFTER_SIGNATURE = new RegExp(
-  `^(?::\\s*(?:"[^"\\n]*"|“[^”\\n]*”)(?:\\s+(?:[Ss]ee\\s+)?${POINTER}(?:\\s+${POINTER})*)?)?$`,
-  "u"
-);
-
-/**
- * A decision that says nothing is decided: after folding away brackets, emphasis and quotes it is, or begins with, one
- * of these (as whole words), or it is a question. Written as a table so that a new way of saying "not yet" is one line.
- */
-export const UNDECIDED_WORDS: readonly string[] = [
-  "open",
-  "opened",
-  "still open",
-  "leave it open",
-  "leave open",
-  "keep open",
-  "left open",
-  "undecided",
-  "not decided",
-  "tbd",
-  "tba",
-  "tbc",
-  "not yet",
-  "pending",
-  "unknown",
-  "unsure",
-  "unclear",
-  "to be decided",
-  "to be determined",
-  "待定",
-  "未定",
-  "未决",
-  "尚未决定",
-  "还没决定",
-  "还没定",
-  "暂未",
-];
-const undecidedDecision = (decision: string): boolean => {
-  const bare = decision
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(/[()[\]{}*_~`"'“”‘’「」《》<>]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (bare === "" || /^[?？!.…,;:\s-]*$/.test(bare)) return true;
-  if (/[?？]$/.test(bare) || bare.startsWith("?") || bare.startsWith("？")) return true;
-  return UNDECIDED_WORDS.some((w) => {
-    if (!bare.startsWith(w)) return false;
-    const next = bare.slice(w.length)[0];
-    return next === undefined || !/[\p{L}\p{N}]/u.test(next) || /[\p{Script=Han}]/u.test(w);
-  });
-};
-
 /** Quotation marks balanced: a signature inside a quotation is no signature. */
-const balanced = (text: string): boolean =>
+export const quotesBalanced = (text: string): boolean =>
   (text.match(/"/g)?.length ?? 0) % 2 === 0 &&
   (text.match(/“/g)?.length ?? 0) === (text.match(/”/g)?.length ?? 0);
 
@@ -184,8 +134,25 @@ const balanced = (text: string): boolean =>
  * takes an item out of the list.
  */
 export function correspondsTo(line: string, item: string): boolean {
-  const key = exactText(item);
-  const text = exactText(line);
+  return correspondingItems(line, [item]).length > 0;
+}
+
+/**
+ * The indexes of the `items` a **Decided** line corresponds to: those it corresponds to as written; only when there are none,
+ * those it corresponds to without its leading `✗ ` mark (a line `✗ storage → …` is the one for the item `✗ storage` when the
+ * round has it, and for `storage` otherwise). The items' own texts are never stripped.
+ */
+export function correspondingItems(line: string, items: readonly string[]): number[] {
+  const raw = exactText(line);
+  const direct = items.flatMap((item, i) => (readsAs(raw, exactText(item)) ? [i] : []));
+  if (direct.length > 0) return direct;
+  const { cross, rest } = splitCross(raw);
+  if (cross === "") return [];
+  const bare = exactText(rest);
+  return items.flatMap((item, i) => (readsAs(bare, exactText(item)) ? [i] : []));
+}
+
+function readsAs(text: string, key: string): boolean {
   if (key === "" || !text.startsWith(key)) return false;
   const rest = text.slice(key.length);
   const sep = SEPARATOR.exec(rest);
@@ -194,10 +161,10 @@ export function correspondsTo(line: string, item: string): boolean {
   const sig = SIGNATURE.exec(body);
   if (sig === null) return false;
   const decision = body.slice(0, sig.index).trim();
-  if (decision === "" || !balanced(body.slice(0, sig.index + sig[0].length))) return false;
+  if (decision === "" || !quotesBalanced(body.slice(0, sig.index + sig[0].length))) return false;
   if (!validDate(Number(sig[1]), Number(sig[2]), Number(sig[3]))) return false;
-  if (undecidedDecision(decision)) return false;
-  return AFTER_SIGNATURE.test(body.slice(sig.index + sig[0].length).trim());
+  if (isNonDecision(decision)) return false;
+  return afterSignatureOk(body.slice(sig.index + sig[0].length).trim());
 }
 
 /** Words in a go line's own text that read like a refusal rather than a go: a prompt for the user to check, nothing more. */
@@ -326,7 +293,10 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
       const hidden = new Set<number>();
       progress.decided.forEach((d, at) => {
         if (d.go || d.open) return;
-        const hits = candidates.flatMap((c, i) => (correspondsTo(d.text, c.text) ? [i] : []));
+        const hits = correspondingItems(
+          d.text,
+          candidates.map((c) => c.text)
+        );
         if (hits.length === 0) return;
         if (d.continuation && d.continuation.length > 0) {
           for (const i of hits) if (!noted.has(i)) noted.set(i, at);
@@ -366,7 +336,7 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
         ["not started", "in progress", "waiting"].includes(progress.status) &&
         !progress.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) &&
         // an item the record already wrote as `go → open` is that very go, listed above as it was written
-        !progress.decided.some((d) => d.open && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(d.text))
+        !progress.decided.some((d) => d.open && OPEN_GO_LIKE.test(d.text))
       )
         decisions.push({ type: "go", group: 1, verification: card.id });
       const goAt = progress.decided.findIndex((d) => d.go);

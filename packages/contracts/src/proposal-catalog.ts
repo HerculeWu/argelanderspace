@@ -18,7 +18,7 @@ import {
   WaitingItemSchema,
 } from "./research.js";
 
-export const PROPOSAL_TOOL_ACTIONS = ["list", "read"] as const;
+export const PROPOSAL_TOOL_ACTIONS = ["list", "read", "judge", "decide", "go"] as const;
 
 /** What an answer holds at most, and how much of one text. */
 export const PROPOSAL_OP_LIMITS = {
@@ -167,6 +167,11 @@ export const ProposalOpReadResultSchema = z.union([
       /** The lists that were not read to their end, and where each goes on (from what this answer holds). */
       next: z.array(z.object({ list: z.string(), from: z.number().int() }).strict()),
       fingerprint: z.string(),
+      /**
+       * The content fingerprint of the progress record file (null: no record, or one that cannot be read): the value a `judge`,
+       * `decide` or `go` names as `expectedFingerprint` to say it was written against this record.
+       */
+      recordFingerprint: z.string().nullable(),
       proposal: FileState,
       record: FileState,
       handedOver: z.boolean(),
@@ -319,4 +324,287 @@ export const PROPOSAL_READ_OPERATION = defineOperation({
   result: ProposalOpReadResultSchema,
 });
 
-export const PROPOSAL_OPERATIONS = [PROPOSAL_LIST_OPERATION, PROPOSAL_READ_OPERATION] as const;
+// ---- ticket 13: the user's three decisions, written into the progress record -------------------------------------- //
+
+/**
+ * The three writes (contracts「与 sci-skills 对齐」第四、五款): a JUDGEMENT on a Conjecture (held / failed / not done with the
+ * user's words), a DECISION on one item the Verification card leaves to the user (a `for_user` item, an unmet Need, or a record
+ * line still `→ open`), and the GO of a costly Verification. Each is written into `round-N.progress.md` in the shape
+ * `progress-format.md` shows, and only after the real user approved the card that shows the very lines (`confirm: "card"`:
+ * the model cannot approve, and the words on the card are what the CALLER says the user said). The page writes the same lines
+ * itself when the user clicks (no card: the user is the one acting), through `/api/research/...`.
+ */
+const WriteBase = {
+  /** The proposal's folder name under `proposals/`. */
+  name: z.string().min(1).max(200),
+  /** The round; only the highest round of the proposal is written (an earlier round is read-only once the next proposal exists). */
+  round: z.number().int().min(0).max(1_000_000),
+  /**
+   * The `recordFingerprint` `proposal read` gave for the record (the content fingerprint of the file). When given and the file is
+   * not that any more, nothing is asked and nothing is written (`changed`).
+   */
+  expectedFingerprint: z.string().min(1).max(80).optional(),
+};
+
+export const ProposalJudgeParamsSchema = z
+  .object({
+    action: z.literal("judge"),
+    ...WriteBase,
+    /** A Conjecture of the round (`C3`). */
+    conjecture: z
+      .string()
+      .regex(/^C\d+$/)
+      .max(40),
+    judgement: z.enum(["held", "failed", "not done"]),
+    /** The user's own words, one line; written as `**User**: <date>: "<words>"`. */
+    words: z.string().min(1).max(2000),
+  })
+  .strict();
+export const ProposalDecideParamsSchema = z
+  .object({
+    action: z.literal("decide"),
+    ...WriteBase,
+    /** A Verification of the round (`V2`). */
+    verification: z
+      .string()
+      .regex(/^V\d+$/)
+      .max(40),
+    /** The item's `field` as `proposal read` lists it in `waiting`: `for_user.0`, `needs.1.text` or `progress.decided.2`. */
+    field: z
+      .string()
+      .regex(/^(?:for_user\.\d+|needs\.\d+\.text|progress\.decided\.\d+)$/)
+      .max(60),
+    /** The item's text as listed: it must still be what the proposal or the record holds. */
+    item: z.string().min(1).max(4000),
+    decision: z.string().min(1).max(2000),
+    /** The user's words, one line, no straight double quote (they are written between two). */
+    words: z.string().max(2000).optional(),
+  })
+  .strict();
+export const ProposalGoParamsSchema = z
+  .object({
+    action: z.literal("go"),
+    ...WriteBase,
+    verification: z
+      .string()
+      .regex(/^V\d+$/)
+      .max(40),
+    words: z.string().max(2000).optional(),
+  })
+  .strict();
+
+const WriteChange = z
+  .object({
+    /** The line's number in the new record. */
+    line: z.number().int().min(1),
+    /** The line it replaces (null: an added line). */
+    before: z.string().nullable(),
+    /** The line as it is written, verbatim. */
+    after: z.string(),
+  })
+  .strict();
+export type ProposalWriteChange = z.infer<typeof WriteChange>;
+export const ProposalWriteChangeSchema = WriteChange;
+
+export const PROPOSAL_WRITE_FAILURE_STATUSES = [
+  "bad_name",
+  "not_found",
+  "no_record",
+  "read_only",
+  "unreadable",
+  "changed",
+  "not_allowed",
+  "invalid",
+  "item_changed",
+  "already_given",
+  "check_failed",
+  "self_check_failed",
+  "undecided",
+  "unavailable",
+  "error",
+  "rejected",
+  "denied",
+  "interrupted",
+  "workbench_required",
+] as const;
+
+/**
+ * Why a write was refused, as a code the page words itself (the English `detail` says the same). One list for the planner, the
+ * schema, the server and the page's wording (a test pins that every code has both languages).
+ */
+export const PROPOSAL_WRITE_REASONS = [
+  "not_a_decision",
+  "reads_as_open",
+  "unbalanced_quotes",
+  "forbidden_character",
+  "line_break",
+  "user_note_continuation",
+  "open_tail",
+  "open_twice",
+  "open_continuation",
+  "open_go",
+  "empty_note",
+  "note_not_a_decision",
+  "note_reads_as_open",
+  "already_decided",
+  "read_only_file",
+  "check_unavailable",
+] as const;
+export type ProposalWriteReason = (typeof PROPOSAL_WRITE_REASONS)[number];
+
+export const ProposalWriteFailureSchema = z
+  .object({
+    ok: z.literal(false),
+    status: z.enum(PROPOSAL_WRITE_FAILURE_STATUSES),
+    detail: z.string(),
+    /** `changed`: what the record's fingerprint is now (read it again). */
+    fingerprint: z.string().optional(),
+    /** `unreadable`: which category the file is in (`symbolic_link`, `not_regular_file`, `multiple_links`, `not_utf8`, ...). */
+    kind: z.string().optional(),
+    /** `check_failed`: what the bundled `progress check` said of the new record. */
+    findings: z.array(z.string()).optional(),
+    /** `undecided` (the page's go): the items of the Verification that still wait on the user. */
+    undecided: z
+      .array(z.object({ field: z.string().optional(), text: z.string() }).strict())
+      .optional(),
+    /** `read_only`: the highest round of the proposal. */
+    latest: z.number().int().optional(),
+    /** `already_decided`: the line of the record (1-based) that already holds the user's decision on the item. */
+    line: z.number().int().optional(),
+    /** `not_a_decision`: the word or mark the reader takes for "not decided yet" (`TBD`, `?`). */
+    trigger: z.string().optional(),
+    /** Why the write was refused, as a code (see {@link PROPOSAL_WRITE_REASONS}); `detail` says the same in English. */
+    reason: z.enum(PROPOSAL_WRITE_REASONS).optional(),
+  })
+  .strict();
+export type ProposalWriteFailure = z.infer<typeof ProposalWriteFailureSchema>;
+
+export const ProposalWriteResultSchema = z.union([
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("written"),
+      name: z.string(),
+      round: z.number().int(),
+      /** The file written, `round-N.progress.md`. */
+      record: z.string(),
+      /** The card the lines are about (`C1`, `V2`). */
+      target: z.string(),
+      /** The lines now in the file, as written. Every other byte of the file is as it was. */
+      changes: z.array(WriteChange),
+      /** The record's fingerprint now. */
+      fingerprint: z.string(),
+      /**
+       * The findings of the bundled `progress check` the record already had before this write (an agent's, say): listed, not a
+       * reason to refuse. This write added none (`newFindings` is 0: a write that would add one is refused as `check_failed`).
+       */
+      existingFindings: z.array(z.string()),
+      newFindings: z.literal(0),
+      /** A decision: how many more items of the same text this line took out of the list. */
+      alsoDecided: z.number().int().optional(),
+    })
+    .strict(),
+  ProposalWriteFailureSchema,
+]);
+export type ProposalWriteResult = z.infer<typeof ProposalWriteResultSchema>;
+
+/**
+ * The Research page's own write (`POST /api/research/proposals/:name/rounds/:n/write`; the user is the one clicking, so there is
+ * no confirmation card). `preview: true` plans and checks the lines and writes nothing: the page shows `changes` verbatim and
+ * the user's second click writes them, naming the `fingerprint` of the record they were made against and their `digest`.
+ * A go with items still waiting is refused as `undecided` (with the list) unless `acknowledgeUndecided` says the user saw it.
+ */
+export const ProposalPageWriteBodySchema = z.discriminatedUnion("action", [
+  ProposalJudgeParamsSchema,
+  ProposalDecideParamsSchema,
+  ProposalGoParamsSchema,
+]);
+export const ProposalPageWriteRequestSchema = z
+  .object({
+    write: ProposalPageWriteBodySchema,
+    preview: z.boolean().optional(),
+    expectedDigest: z.string().min(1).max(80).optional(),
+    acknowledgeUndecided: z.boolean().optional(),
+  })
+  .strict();
+export type ProposalPageWriteRequest = z.infer<typeof ProposalPageWriteRequestSchema>;
+
+export const ProposalWritePreviewSchema = z
+  .object({
+    ok: z.literal(true),
+    status: z.literal("preview"),
+    name: z.string(),
+    round: z.number().int(),
+    record: z.string(),
+    target: z.string(),
+    /** The lines as they would be written; nothing has been. */
+    changes: z.array(WriteChange),
+    /** The record's fingerprint these lines were made against: the write names it. */
+    fingerprint: z.string(),
+    digest: z.string(),
+    alsoDecided: z.number().int(),
+    goLooksRefused: z.boolean(),
+    /** What the record already had as findings of the bundled check (the write adds none). */
+    existingFindings: z.array(z.string()),
+    /** Go: what of the Verification still waits on the user (a line that may have decided it is `maybeDecided`). */
+    undecided: z.array(
+      z
+        .object({
+          field: z.string().optional(),
+          text: z.string(),
+          maybeDecided: z.string().optional(),
+        })
+        .strict()
+    ),
+  })
+  .strict();
+export type ProposalWritePreview = z.infer<typeof ProposalWritePreviewSchema>;
+export const ProposalPageWriteResultSchema = z.union([
+  ProposalWritePreviewSchema,
+  ...ProposalWriteResultSchema.options,
+]);
+export type ProposalPageWriteResult = z.infer<typeof ProposalPageWriteResultSchema>;
+
+export const PROPOSAL_JUDGE_OPERATION = defineOperation({
+  domain: DOMAIN,
+  name: "judge",
+  summary:
+    "Record the user's judgement of a Conjecture (held, failed or not done, with the user's own words) in the round's progress record; waits for the user's confirmation card, which shows the lines to be written and the words you give as the user's. Only the user judges: never invent the words",
+  effect: "write",
+  confirm: "card",
+  navigates: false,
+  params: ProposalJudgeParamsSchema.omit({ action: true }),
+  result: ProposalWriteResultSchema,
+});
+
+export const PROPOSAL_DECIDE_OPERATION = defineOperation({
+  domain: DOMAIN,
+  name: "decide",
+  summary:
+    "Record the user's decision on one item the Verification leaves to the user (a for_user item, an unmet Need, or a record line still → open), in the shape that takes it out of 'waiting'; waits for the user's confirmation card showing the line. Never decide for the user",
+  effect: "write",
+  confirm: "card",
+  navigates: false,
+  params: ProposalDecideParamsSchema.omit({ action: true }),
+  result: ProposalWriteResultSchema,
+});
+
+export const PROPOSAL_GO_OPERATION = defineOperation({
+  domain: DOMAIN,
+  name: "go",
+  summary:
+    "Record the user's go for a costly Verification (go — user, <date>); waits for the user's confirmation card, which lists what still waits on the user in that Verification. Never give a go for the user",
+  effect: "write",
+  confirm: "card",
+  navigates: false,
+  params: ProposalGoParamsSchema.omit({ action: true }),
+  result: ProposalWriteResultSchema,
+});
+
+export const PROPOSAL_OPERATIONS = [
+  PROPOSAL_LIST_OPERATION,
+  PROPOSAL_READ_OPERATION,
+  PROPOSAL_JUDGE_OPERATION,
+  PROPOSAL_DECIDE_OPERATION,
+  PROPOSAL_GO_OPERATION,
+] as const;

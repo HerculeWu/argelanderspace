@@ -154,3 +154,8 @@ export function useWorkspace(): Workspace {
   if (!w) throw new Error("useWorkspace outside provider");
   return w;
 }
+
+/** The workspace when there is one (a view that only offers a button through it renders without the shell in a test). */
+export function useOptionalWorkspace(): Workspace | null {
+  return useContext(Ctx);
+}

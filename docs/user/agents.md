@@ -31,9 +31,18 @@ When an outside agent (Codex, Claude Code) works with the sci-skills research
 skills, it writes plain files in the Project folder: `proposals/<name>/round-N.json`
 (a proposal), `round-N.progress.md` (its progress record) and `table.md`. The
 **Research** view (between Document and Write in the left rail) shows them and
-refreshes by itself when they change, about every second and a half. It is
-read-only: nothing in `proposals/` is written from the workbench in this
-release, and the files stay the authority.
+refreshes by itself when they change, about every second and a half. The files stay
+the authority, and the workbench writes into one of them only when you ask it to:
+your **judgement** of a Conjecture (inside its card), your **decision** on an item
+waiting on you, and the **go** of a costly Verification (a dialog that lists what
+still waits on you) go into `round-N.progress.md`, each as a line in the shape the
+research skills use, shown to you before it is written; the rest of the file is
+kept byte for byte, and an earlier round is read-only. An agent (the Copilot, or a
+command-line caller) can ask for the same three writes, but only through a
+confirmation card that shows the exact line and the words it gives as yours, and
+nothing is written until you confirm it. The workbench does not create a record that
+is not there: the **Start this work session** button starts one, and the **Write the
+next proposal** button starts the proposal skill.
 
 It lists the proposals with how far the highest round has come (no record yet, *k* of *M*
 judged, handed over) and what is waiting on you; draws a round's five layers

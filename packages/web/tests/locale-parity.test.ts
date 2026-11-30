@@ -77,6 +77,10 @@ const SAME_IN_BOTH: Record<string, string> = {
   "library.detail.tabs.bib": "format name BibTeX",
   "library.importDialog.bibcodeLabel": "ADS term bibcode",
   // Glossary terms of the research method (CONTEXT.md), kept in English in both interface languages
+  "research.write.status.held": "upstream status word of a Conjecture, kept as written in the record",
+  "research.write.status.failed": "upstream status word of a Conjecture, kept as written in the record",
+  "research.write.status.notDone": "upstream status word of a Conjecture, kept as written in the record",
+  "copilot.confirmation.proposalClaim": "glossary term Claim",
   "argumentLibrary.audit.title": "glossary term Audit Note",
   "argumentLibrary.terms.auditNote": "glossary term Audit Note",
   "argumentLibrary.terms.short": "glossary term Short",

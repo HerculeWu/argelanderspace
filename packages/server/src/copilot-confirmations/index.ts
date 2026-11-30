@@ -16,6 +16,7 @@ import type {
   ConfirmationRecordFields,
 } from "./kind.js";
 import { deleteMailKind, moveMailKind } from "./mail-message.js";
+import { proposalWriteKind } from "./proposal-write.js";
 import { refreshArxivSourceKind } from "./refresh-arxiv-source.js";
 import { replaceArgumentGraphKind } from "./replace-argument-graph.js";
 import { replaceTextReadingKind } from "./replace-text-reading.js";
@@ -46,6 +47,9 @@ export function createConfirmationKinds(workbench: Workbench | undefined) {
     refresh_arxiv_source: refreshArxivSourceKind(workbench),
     replace_argument_graph: replaceArgumentGraphKind(workbench),
     argument_library_remove_member: argumentLibraryRemoveKind(workbench),
+    proposal_judge: proposalWriteKind("proposal_judge", workbench),
+    proposal_decide: proposalWriteKind("proposal_decide", workbench),
+    proposal_go: proposalWriteKind("proposal_go", workbench),
     shelf_add: shelfAddKind(workbench),
     shelf_take: shelfTakeKind(workbench),
     shelf_delete: shelfDeleteKind(workbench),

@@ -181,6 +181,14 @@ button.cmp-chip:hover{background:var(--hover);color:var(--text)}
 .copilot-subsession summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .copilot-subsession-paths{margin:0 0 4px;padding-left:18px;font-size:var(--fs-sm,12px);overflow-wrap:anywhere}
 .copilot-confirmation-scope{font-size:var(--fs-sm,12px);color:var(--text-dim);margin:6px 0 0;line-height:1.5}
+/* the user's decisions written into a progress record (sci-skills-alignment ticket 13) */
+.copilot-confirmation-field{margin:8px 0 0}
+.copilot-confirmation-field-label,.copilot-confirmation-words-title{font-size:var(--fs-xs,11px);color:var(--text-faint);margin-bottom:2px}
+.copilot-confirmation-field-text{font-size:var(--fs-sm,12px);line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
+.copilot-confirmation-words{margin:8px 0 0}
+.copilot-confirmation-quote{margin:0;padding:4px 8px;border-left:3px solid var(--border);color:var(--text);font-size:var(--fs-sm,12px);overflow-wrap:anywhere}
+.copilot-confirmation-caution{margin:6px 0 10px;padding:6px 8px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--text);font-size:var(--fs-sm,12px);line-height:1.5}
+.copilot-confirmation-undecided ul{margin:4px 0 0;padding-left:18px;font-size:var(--fs-sm,12px);line-height:1.5;overflow-wrap:anywhere}
 
 /* Research-skill entry (sci-skills-alignment ticket 11; approved prototype decision 9): a menu beside the input in two groups, a chip once one is chosen, and the mark on the message that started a skill. */
 .copilot-skill-wrap{position:relative;display:inline-flex}

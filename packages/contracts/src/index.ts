@@ -57,6 +57,7 @@ export * from "./reader-catalog.js";
 export * from "./reader-coherence.js";
 export * from "./reader-ops.js";
 export * from "./research.js";
+export * from "./research-lines.js";
 export * from "./research-pointers.js";
 export * from "./sci-catalog.js";
 export * from "./sci-scripts.js";

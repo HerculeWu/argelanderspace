@@ -32,6 +32,18 @@ const CARD_OPERATIONS: Readonly<Record<string, { what: string; nothing: string }
     what: "removing a member of the argument library",
     nothing: "removed",
   },
+  "proposal.judge": {
+    what: "recording a judgement in a progress record",
+    nothing: "written",
+  },
+  "proposal.decide": {
+    what: "recording a decision in a progress record",
+    nothing: "written",
+  },
+  "proposal.go": {
+    what: "recording a go in a progress record",
+    nothing: "written",
+  },
 };
 
 /** The refusal of a `confirm: "card"` operation when no workbench runs (the CLI's, and the handler's own). */

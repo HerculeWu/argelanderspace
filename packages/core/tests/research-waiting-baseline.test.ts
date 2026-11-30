@@ -1,0 +1,505 @@
+/**
+ * The read side of "waiting on you" is ticket 12's (contracts 第四款的读取部分), with ONE change from ticket 13: the leading `✗ `
+ * of a record line is a mark. This table pins that, as written down from the baseline `c6003cf` (every row's expectation is what
+ * ticket 12's `waitingItems` answered, found by running it; the only row that differs is marked). A fixed list: it does not
+ * follow the code. Four classes found by the independent review of ticket 13: signed lines whose decision SAYS "not decided",
+ * text after the signature that is not one of `progress-format.md`'s shapes, the `✗` mark on a record line, a Need that
+ * itself begins with `✗`.
+ *
+ * Each row: [label, Decided lines, for_user items, unmet Needs, the decision items still LISTED (texts, in order), is the go listed].
+ */
+import { describe, expect, it } from "vitest";
+import { parseProgressRecord } from "../src/research/record.js";
+import { waitingItems } from "../src/research/waiting.js";
+
+type Row = [string, string[], string[], string[], string[], boolean];
+
+const ROWS: Row[] = [
+  [
+    "wording undecided: leave it open for now",
+    ["the seeds k → leave it open for now — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: TBD, ask the PI",
+    ["the seeds k → TBD, ask the PI — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: not yet, waiting for data",
+    ["the seeds k → not yet, waiting for data — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: k=10?",
+    ["the seeds k → k=10? — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: maybe 10 or 20?",
+    ["the seeds k → maybe 10 or 20? — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: ?",
+    ["the seeds k → ? — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: pending review",
+    ["the seeds k → pending review — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: unknown yet",
+    ["the seeds k → unknown yet — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: 待定，下周再说",
+    ["the seeds k → 待定，下周再说 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: 还没决定吧",
+    ["the seeds k → 还没决定吧 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: open-ended, ask",
+    ["the seeds k → open-ended, ask — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: open the second run",
+    ["the seeds k → open the second run — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k → open the second run — user, 2026-11-20", "the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: opened?",
+    ["the seeds k → opened? — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: still open.",
+    ["the seeds k → still open. — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: 待定系数法",
+    ["the seeds k → 待定系数法 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: not yet 8",
+    ["the seeds k → not yet 8 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: pending the C1 run, use 8",
+    ["the seeds k → pending the C1 run, use 8 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "wording undecided: Open-source the code first",
+    ["the seeds k → Open-source the code first — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  ["wording decided: 10", ["the seeds k → 10 — user, 2026-11-20"], ["the seeds k"], [], [], true],
+  [
+    "wording decided: (10)",
+    ["the seeds k → (10) — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: use 2 TB",
+    ["the seeds k → use 2 TB — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: openly 8 seeds",
+    ["the seeds k → openly 8 seeds — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: unknowns are fine",
+    ["the seeds k → unknowns are fine — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: 8, not yet 10",
+    ["the seeds k → 8, not yet 10 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: keep it open",
+    ["the seeds k → keep it open — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "wording decided: k = 8",
+    ["the seeds k → k = 8 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "after signature listed:  (revoked, ask again)",
+    ["the seeds k → 10 — user, 2026-11-20 (revoked, ask again)"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  (not decided yet)",
+    ["the seeds k → 10 — user, 2026-11-20 (not decided yet)"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    'after signature listed:  : "ok" (withdrawn later)',
+    ['the seeds k → 10 — user, 2026-11-20 : "ok" (withdrawn later)'],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    'after signature listed: : "ok" (withdrawn later)',
+    ['the seeds k → 10 — user, 2026-11-20: "ok" (withdrawn later)'],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  (see notes/x.md)",
+    ["the seeds k → 10 — user, 2026-11-20 (see notes/x.md)"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  notes/x.md",
+    ["the seeds k → 10 — user, 2026-11-20 notes/x.md"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  `notes/x.md`",
+    ["the seeds k → 10 — user, 2026-11-20 `notes/x.md`"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  See notes/x.md",
+    ["the seeds k → 10 — user, 2026-11-20 See notes/x.md"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  — revoked",
+    ["the seeds k → 10 — user, 2026-11-20 — revoked"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed: ; not decided yet",
+    ["the seeds k → 10 — user, 2026-11-20; not decided yet"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature listed:  (a) (b)",
+    ["the seeds k → 10 — user, 2026-11-20 (a) (b)"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  [
+    "after signature accepted: (nothing)",
+    ["the seeds k → 10 — user, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    'after signature accepted: : "ok"',
+    ['the seeds k → 10 — user, 2026-11-20: "ok"'],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    'after signature accepted: : "ok" notes/x.md',
+    ['the seeds k → 10 — user, 2026-11-20: "ok" notes/x.md'],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    'after signature accepted: : "ok" `notes/x.md`',
+    ['the seeds k → 10 — user, 2026-11-20: "ok" `notes/x.md`'],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    'after signature accepted: : "ok" See notes/x.md',
+    ['the seeds k → 10 — user, 2026-11-20: "ok" See notes/x.md'],
+    ["the seeds k"],
+    [],
+    [],
+    true,
+  ],
+  [
+    "✗ line with signature (the ONE change from the baseline: the mark is not a word)",
+    ["✗ storage → 2 TB — user, 2026-11-20"],
+    [],
+    ["storage"],
+    [],
+    true,
+  ],
+  ["✗ line without signature", ["✗ storage → 2 TB"], [], ["storage"], ["storage"], true],
+  [
+    "✗ line, agent signature",
+    ["✗ storage → 2 TB — agent, 2026-11-20"],
+    [],
+    ["storage"],
+    ["storage"],
+    true,
+  ],
+  ["✗ line, bad date", ["✗ storage → 2 TB — user, 2026-02-30"], [], ["storage"], ["storage"], true],
+  [
+    "✗ line, undecided wording",
+    ["✗ storage → TBD — user, 2026-11-20"],
+    [],
+    ["storage"],
+    ["storage"],
+    true,
+  ],
+  [
+    "✗ line, tail after signature",
+    ["✗ storage → 2 TB — user, 2026-11-20 (revoked)"],
+    [],
+    ["storage"],
+    ["storage"],
+    true,
+  ],
+  ["✗ twice", ["✗ ✗ storage → 2 TB — user, 2026-11-20"], [], ["storage"], ["storage"], true],
+  ["✗ in the middle", ["storage ✗ → 2 TB — user, 2026-11-20"], [], ["storage"], ["storage"], true],
+  ["✗ without a space", ["✗storage → 2 TB — user, 2026-11-20"], [], ["storage"], ["storage"], true],
+  [
+    "Need begins with ✗, line without",
+    ["storage → 2 TB — user, 2026-11-20"],
+    [],
+    ["✗ storage"],
+    ["✗ storage"],
+    true,
+  ],
+  [
+    "Need begins with ✗, line with",
+    ["✗ storage → 2 TB — user, 2026-11-20"],
+    [],
+    ["✗ storage"],
+    [],
+    true,
+  ],
+  [
+    "Needs [storage, ✗ storage], line without mark (moves storage)",
+    ["storage → 2 TB — user, 2026-11-20"],
+    [],
+    ["storage", "✗ storage"],
+    ["✗ storage"],
+    true,
+  ],
+  [
+    "Needs [storage, ✗ storage], line with mark (moves ✗ storage)",
+    ["✗ storage → 2 TB — user, 2026-11-20"],
+    [],
+    ["storage", "✗ storage"],
+    ["storage"],
+    true,
+  ],
+  ["nested: a and a → b", ["a → b → c — user, 2026-11-20"], ["a", "a → b"], [], ["a"], true],
+  ["go → open costly", ["go → open"], [], [], ["go → open"], false],
+  [
+    "go: which → open costly",
+    ["go: which cluster → open"],
+    [],
+    [],
+    ["go: which cluster → open"],
+    false,
+  ],
+  ["✗ go → open costly", ["✗ go → open"], [], [], ["✗ go → open"], true],
+  [
+    "agent signature",
+    ["the seeds k → 10 — agent, 2026-11-20"],
+    ["the seeds k"],
+    [],
+    ["the seeds k"],
+    true,
+  ],
+  ["en dash signature", ["the seeds k → 10 – user, 2026-11-20"], ["the seeds k"], [], [], true],
+];
+
+function listed(
+  decided: string[],
+  forUser: string[],
+  needs: string[]
+): { decisions: string[]; go: boolean } {
+  const round = {
+    goal: { question: "q" },
+    edges: [],
+    cards: [
+      {
+        id: "V1",
+        kind: "verification",
+        cost: "costly",
+        for_user: forUser,
+        needs: needs.map((text) => ({ text, met: false })),
+      },
+    ],
+  };
+  const text = [
+    "# Progress · t · round 1",
+    "",
+    "Proposal: `round-1.json` · started 2026-10-15 · written by the agent; the user may edit it, the file wins over memory.",
+    "",
+    "## Verifications",
+    "",
+    "### V1 · waiting",
+    "**on**: `x.json`",
+    "**design**: sha256:12345678 (at in progress, 2026-10-16)",
+    "**Decided**",
+    ...decided.map((d) => `- ${d}`),
+    "**Results**",
+    "- (none yet)",
+    "",
+    "## Conjectures",
+    "",
+    "## Log",
+    "",
+    "- 2026-10-15 · Record created.",
+    "",
+  ].join("\n");
+  const parsed = parseProgressRecord(text);
+  if (!parsed.ok) throw new Error(parsed.messages.join(";"));
+  const items = waitingItems(round as never, parsed.record);
+  return {
+    decisions: items.flatMap((i) => (i.type === "decision" ? [i.text] : [])),
+    go: items.some((i) => i.type === "go"),
+  };
+}
+
+describe("waiting on you: ticket 12's read side, plus the record line's `✗` mark and nothing else", () => {
+  for (const [label, decided, forUser, needs, expected, go] of ROWS) {
+    it(label, () => {
+      const got = listed(decided, forUser, needs);
+      expect(got.decisions).toEqual(expected);
+      expect(got.go).toBe(go);
+    });
+  }
+  it("the table covers the four classes of the review", () => {
+    const labels = ROWS.map((r) => r[0]).join("\n");
+    for (const part of [
+      "wording undecided",
+      "after signature listed",
+      "✗ line",
+      "Need begins with ✗",
+    ])
+      expect(labels).toContain(part);
+  });
+});

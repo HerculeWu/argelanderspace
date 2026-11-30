@@ -18,6 +18,9 @@ import { Icon } from "../lib/icons";
 import { Badge, Button, Dialog, InlineMessage, Tabs } from "../ui";
 import { DEFAULT_GRAPH_MODE, type GraphMode, ProposalGraph } from "./ProposalGraph";
 import { CardDetail, ChecksPanel, ProblemText, RecordPanel, WaitingList } from "./RoundPanels";
+import { useGoDialog, type WriteContext } from "./WriteControls";
+import { launchLabel } from "../copilot/skill-launch";
+import { useOptionalWorkspace } from "../argelander/workspace";
 import { judgedCounts, plainQuestion } from "./research-model";
 import "./research.css";
 
@@ -147,6 +150,26 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     setCardId(id);
     setTab("card");
   };
+  // where the user's own writes can go from this page (ticket 13): only the highest round, its record read and its proposal taken
+  const baseCtx: Omit<WriteContext, "openGo"> | null =
+    body && selection
+      ? {
+          name: selection.name,
+          round: body.round,
+          fingerprint: record?.fingerprint ?? null,
+          latest: body.latest,
+          whyNot: body.truncated ? "unknown" : body.round !== body.latest ? "read_only" : body.record.state === "absent" ? "no_record" : body.record.state === "problem" ? "record_problem" : body.proposal.state !== "ok" ? "proposal_problem" : null,
+          refresh: () => {
+            void loadRound(selection);
+            void loadChecks(selection);
+            void loadList();
+          },
+          costly: (id) => proposal?.cards.some((c) => c.id === id && c.kind === "verification" && c.cost === "costly") ?? false,
+          goGiven: (id) => record?.verifications.find((v) => v.id === id)?.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) ?? false,
+        }
+      : null;
+  // the go dialog is hosted here, above the lists: it survives the item that opened it going away when the go is written
+  const { ctx: writeCtx, dialog: goDialog } = useGoDialog(baseCtx);
 
   // what the Copilot is told of this page: the open round and the selected card, no file text (the `proposal` tool reads that)
   const published = useMemo<ResearchPage>(() => {
@@ -259,7 +282,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                   )}
                   {proposal && <ProposalGraph round={proposal} record={record} selected={cardId} onSelect={setCardId} dangling={dangling} mode={mode} />}
                 </div>
-                <aside className="rs-right" aria-label={t("research.right.label")} data-ui="research-right">
+                <aside className="rs-right" aria-label={t("research.right.label")} data-ui="research-right" tabIndex={-1}>
                   <Tabs<RightTab>
                     ariaLabel={t("research.right.label")}
                     value={tab}
@@ -292,14 +315,14 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                   >
                     {tab === "card" &&
                       (proposal && cardId ? (
-                        <CardDetail round={proposal} record={record} id={cardId} library={body?.library ?? { state: "absent", cards: {} }} onSelect={goTo} onOpen={setFile} />
+                        <CardDetail round={proposal} record={record} id={cardId} library={body?.library ?? { state: "absent", cards: {} }} onSelect={goTo} onOpen={setFile} write={writeCtx} />
                       ) : (
                         <p className="rs-muted rs-pad">{proposal ? t("research.pickCard") : t("research.noCards")}</p>
                       ))}
                     {tab === "waiting" && (
                       <>
                         {body && !body.truncated && body.round !== body.latest && <p className="rs-muted rs-pad">{t("research.waiting.olderRound", { n: body.latest })}</p>}
-                        <WaitingList items={waiting} state={waitingState} onSelect={goTo} />
+                        <WaitingList items={waiting} state={waitingState} onSelect={goTo} write={writeCtx} />
                       </>
                     )}
                     {tab === "checks" && <ChecksPanel checks={checks} loading={checksLoading} onReload={() => selection && void loadChecks(selection)} />}
@@ -313,6 +336,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
         )}
       </main>
       {file !== null && <FileDialog path={file} round={selection} onClose={() => setFile(null)} />}
+      {goDialog}
     </div>
   );
 }
@@ -433,6 +457,12 @@ function RoundHeader({
   onOpen: (path: string) => void;
 }) {
   const { t } = useTranslation();
+  const ws = useOptionalWorkspace();
+  // the work sessions are the agent's (ticket 11): the page starts them with the open proposal and round
+  const launchObjects = [
+    { kind: "proposal", id: selection.name, label: launchLabel(selection.name) },
+    { kind: "round", id: String(selection.round), label: launchLabel(t("research.roundN", { n: selection.round })) },
+  ];
   const counts = body && body.record.state === "ok" ? judgedCounts(body.record.value) : null;
   const rounds = entry?.rounds ?? body?.rounds ?? [];
   // hundreds of rounds do not fit: the bar scrolls, and the open round is brought into view (centred) when it changes
@@ -470,6 +500,12 @@ function RoundHeader({
           </Badge>
         )}
         <span className="rs-spacer" />
+        <Button data-ui="research-start-session" disabled={!ws?.startSkill} onClick={() => ws?.startSkill?.("implement-proposal", launchObjects)}>
+          {t("research.session.start")}
+        </Button>
+        <Button data-ui="research-write-next" disabled={!ws?.startSkill} onClick={() => ws?.startSkill?.("research-proposal", launchObjects)}>
+          {t("research.session.next")}
+        </Button>
         {body && body.table.state === "present" && (
           <Button onClick={() => onOpen(`proposals/${selection.name}/table.md`)} data-ui="research-open-table">
             {t("research.openTable")}
