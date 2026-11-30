@@ -181,6 +181,7 @@ import { mountMailWatchRoutes } from "./mail-watch-routes.js";
 import { mountOperationRoutes } from "./operation-routes.js";
 import { mountPageErrorRoute, type PageErrorOptions } from "./page-errors.js";
 import { PaperCache } from "./paper-cache.js";
+import { mountPaperRoutes } from "./paper-routes.js";
 import { createPdfAccess } from "./pdf-access.js";
 import { normalizePdfFilename } from "./pdf-filename.js";
 import { mountPdfFontRoutes } from "./pdf-fonts.js";
@@ -2114,6 +2115,9 @@ export function createApp(deps: AppDeps): Hono {
     researchSkillsDir: deps.researchSkillsDir,
     sci: sciRunner,
   });
+
+  // ---- /api/research/papers/... (a Paper's graph, `paper.md`, the checks; its one write is the graph; ticket 14) ---- //
+  mountPaperRoutes(app, { projectRoot, dataDir: paths.dataDir, sci: sciRunner });
 
   app.get("/api/works/:workId/argument/legacy", (c) => {
     c.header("Cache-Control", "no-store");

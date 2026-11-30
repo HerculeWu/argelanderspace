@@ -109,6 +109,17 @@ export function onProposalsChanged(cb: (names: readonly string[]) => void, onRes
 }
 
 /**
+ * A Paper's graph, `paper.md`, `final/` or a Version under the Project's `papers/` changed (an external agent wrote it, a hand
+ * edit, or this workbench's own save); the message names the Paper folders. `onResync` fires on every (re)connect.
+ */
+export function onPapersChanged(cb: (names: readonly string[]) => void, onResync?: () => void): () => void {
+  const offs = [bus.on("papers.changed", (msg) => cb(msg.names)), ...(onResync ? [bus.onResync(onResync)] : [])];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
+/**
  * config.toml changed (a key changed through the settings endpoint, or the file changed on disk). `onResync` fires on
  * every (re)connect, when a change may have been missed.
  */

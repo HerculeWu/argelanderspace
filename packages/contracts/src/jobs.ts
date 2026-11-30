@@ -28,6 +28,7 @@ import { WsHostSwitchConfirmationSchema, WsHostTutorialResultSchema } from "./ho
 import { WsIntakeChangedSchema } from "./intake.js";
 import { JobKindSchema, JobStatusSchema } from "./job-status.js";
 import { WsMailChangedSchema } from "./mail-events.js";
+import { WsPapersChangedSchema } from "./papers.js";
 import { WsPdfReadingPositionChangedSchema } from "./pdf-doc.js";
 import { WsPlanChangedSchema } from "./plans.js";
 import { WsProposalsChangedSchema } from "./research.js";
@@ -124,6 +125,7 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
   WsArgumentChangedSchema,
   WsArgumentLibraryChangedSchema,
   WsProposalsChangedSchema,
+  WsPapersChangedSchema,
   WsAnnotationChangedSchema,
   WsWriterChangedSchema,
   WsPdfReadingPositionChangedSchema,

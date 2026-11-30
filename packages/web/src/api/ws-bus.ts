@@ -115,6 +115,8 @@ function createRouter(send: (frame: object) => void) {
     "argument-library.changed": emit,
     // A file under the Project's proposals/ changed: an external agent wrote a round, a record or table.md (ticket 12).
     "proposals.changed": emit,
+    // A Paper's graph, paper.md, final/ or a Version under the Project's papers/ changed (ticket 14): the Paper view reads again.
+    "papers.changed": emit,
     "writer.changed": emit,
     "text-source.changed": emit,
     "text-doc.published": emit,

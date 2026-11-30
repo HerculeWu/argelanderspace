@@ -45,6 +45,7 @@ import {
   FIGURES_DIR,
   LIBRARY_FILE,
   listArgumentGraphWorkIds,
+  papersFingerprint,
   plansPath,
   proposalsFingerprint,
   READING_FILE,
@@ -96,6 +97,13 @@ export interface WatcherOptions {
    * stamps only, bounded and never following a link (core `proposalsFingerprint`).
    */
   onProposalsChange?: (names: string[]) => void;
+  /**
+   * The same for the Project's `papers/` (ticket 14): called once per poll in which a Paper's `argument.json`, `paper.md`,
+   * `final/` or a Version folder changed (an external agent wrote it, a hand edit, or this workbench's own save), with the
+   * Paper folders that changed (empty when `papers/` itself appeared, vanished or changed shape). Needs `projectRoot`;
+   * stamps only, bounded, never following a link (core `papersFingerprint`).
+   */
+  onPapersChange?: (names: string[]) => void;
 }
 
 export interface Watcher {
@@ -116,6 +124,9 @@ export function startWatcher(opts: WatcherOptions): Watcher {
   const proposalsRoot = opts.onProposalsChange ? opts.projectRoot : undefined;
   let lastProposals =
     proposalsRoot === undefined ? new Map<string, string>() : proposalsFingerprint(proposalsRoot);
+  const papersRoot = opts.onPapersChange ? opts.projectRoot : undefined;
+  let lastPapers =
+    papersRoot === undefined ? new Map<string, string>() : papersFingerprint(papersRoot);
   const timer = setInterval(() => {
     const nextLibrary = libraryFingerprint(opts.dataDir);
     if (nextLibrary !== lastLibrary) {
@@ -163,6 +174,14 @@ export function startWatcher(opts: WatcherOptions): Watcher {
       if (changedProposals.length > 0) {
         lastProposals = nextProposals;
         opts.onProposalsChange?.(changedProposals.filter((name) => name !== ""));
+      }
+    }
+    if (papersRoot !== undefined) {
+      const nextPapers = papersFingerprint(papersRoot);
+      const changedPapers = changedKeys(lastPapers, nextPapers);
+      if (changedPapers.length > 0) {
+        lastPapers = nextPapers;
+        opts.onPapersChange?.(changedPapers.filter((name) => name !== ""));
       }
     }
     if (intakeRoot !== undefined) {

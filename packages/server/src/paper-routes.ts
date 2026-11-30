@@ -1,0 +1,174 @@
+/**
+ * The HTTP side of the Research page's Paper view (sci-skills-alignment ticket 14; contracts「与 sci-skills 对齐」第四款):
+ *
+ * - `GET /api/research/papers`: the Papers under `papers/`, bounded, each with what its folder holds;
+ * - `GET /api/research/papers/:name`: one Paper (its graph with the content fingerprint, `paper.md` as text, the Versions);
+ * - `GET /api/research/papers/:name/check` and `/shape`: the bundled `paper-argument.mjs` check and shape;
+ * - `PUT /api/research/papers/:name/argument`: the page's edit of the Paper's graph — the ONLY write of `papers/` this
+ *   workbench makes besides the user's decisions of ticket 13. It is a guarded write route; the body is
+ *   `{ value, expectedFingerprint }` (`null`: the writer saw no file) and the answer is `saved`, `unchanged`, a conflict that
+ *   carries the current graph (never a broken one), or the category of why the folder or the file cannot be used.
+ *
+ * Answers are never cached. What a Paper holds is a file's content: the page shows it as text.
+ */
+import { validPaperName } from "@argelanderspace/contracts";
+import { readPaper } from "@argelanderspace/core";
+import {
+  type PaperOpDeps,
+  paperCheck,
+  paperList,
+  paperRead,
+  paperShape,
+  paperWrite,
+} from "./paper-operations.js";
+import type { ProtectedRoutes } from "./protected-app.js";
+
+const badName = {
+  ok: false,
+  status: "bad_name",
+  detail: "not a Paper name (one folder name under papers/)",
+} as const;
+
+const statusOf = (status: string): 400 | 404 | 409 | 503 =>
+  status === "not_found" ? 404 : status === "bad_name" ? 400 : status === "unavailable" ? 503 : 409;
+
+export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): void {
+  const app = routes.withDefaults({ noStore: true });
+
+  app.get("/api/research/papers", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(paperList(deps));
+  });
+
+  app.get("/api/research/papers/:name", (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const read = paperRead(deps, name);
+    if (read.ok) return c.json(read);
+    return c.json(
+      read,
+      read.status === "problem" || read.status === "error" ? 500 : statusOf(read.status)
+    );
+  });
+
+  app.get("/api/research/papers/:name/check", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const result = await paperCheck(deps, name, c.req.raw.signal);
+    if (result.ok) return c.json(result);
+    return c.json(result, statusOf(result.status));
+  });
+
+  app.get("/api/research/papers/:name/shape", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    const result = await paperShape(deps, name, c.req.raw.signal);
+    if (result.ok) return c.json(result);
+    return c.json(result, statusOf(result.status));
+  });
+
+  app.put("/api/research/papers/:name/argument", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ ok: false, status: "bad_request", detail: "the body is not JSON" }, 400);
+    }
+    const expected = (body as { expectedFingerprint?: unknown } | null)?.expectedFingerprint;
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      !("value" in body) ||
+      !(expected === null || (typeof expected === "string" && /^[0-9a-f]{64}$/.test(expected)))
+    )
+      return c.json(
+        {
+          ok: false,
+          status: "bad_request",
+          detail: "send { value, expectedFingerprint } (a sha-256 hex string, or null for none)",
+        },
+        400
+      );
+    let outcome: ReturnType<typeof paperWrite>;
+    try {
+      outcome = paperWrite(deps, name, (body as { value: unknown }).value, expected);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return c.json(
+        {
+          ok: false,
+          status: "error",
+          detail: `the file could not be written (${typeof code === "string" ? code : "UNKNOWN"}); the Paper's argument.json is as it was, and no temporary file is left`,
+        },
+        500
+      );
+    }
+    if ("saved" in outcome)
+      return c.json({ ok: true, status: "saved", fingerprint: outcome.saved.fingerprint });
+    if ("unchanged" in outcome)
+      return c.json({ ok: true, status: "unchanged", fingerprint: outcome.unchanged.fingerprint });
+    if ("invalid" in outcome)
+      return c.json(
+        {
+          ok: false,
+          status: "invalid",
+          detail: "the graph does not fit the shared schema; nothing was written",
+          problems: outcome.invalid,
+          more: outcome.more,
+        },
+        422
+      );
+    if ("paper_id" in outcome)
+      return c.json(
+        {
+          ok: false,
+          status: "paper_id",
+          detail: `paper.id must be the Paper's folder name "${outcome.paper_id.expected}"; nothing was written`,
+        },
+        422
+      );
+    if ("folder_changed" in outcome)
+      return c.json(
+        {
+          ok: false,
+          status: "folder_changed",
+          detail: "the Paper's folder changed while it was written; nothing was written",
+        },
+        409
+      );
+    if ("refused" in outcome) {
+      const refused = outcome.refused;
+      return c.json(
+        {
+          ok: false,
+          status: "refused",
+          reason: refused.reason,
+          detail:
+            refused.reason === "folder"
+              ? `${refused.detail}; nothing was written`
+              : `argument.json cannot be used (${refused.problem.kind}); it is not overwritten, whatever was read before. Fix or remove it outside the workbench`,
+          ...(refused.problem ? { problem: refused.problem } : {}),
+        },
+        refused.reason === "folder" && refused.status === "not_found" ? 404 : 409
+      );
+    }
+    // a conflict: hand back the CURRENT graph so the page can show what changed (it was read just now, whole)
+    const current = readPaper(deps.projectRoot, name);
+    return c.json(
+      {
+        ok: false,
+        status: "conflict",
+        detail: "argument.json is not what you read; nothing was written",
+        fingerprint: outcome.conflict.fingerprint,
+        current: current.ok && current.argument.state === "ok" ? current.argument.file : null,
+      },
+      409
+    );
+  });
+}
