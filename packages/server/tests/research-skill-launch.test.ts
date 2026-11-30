@@ -5,7 +5,7 @@
  * `argument` operation into the new store.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ConversationSnapshot, ResearchSkillListing } from "@argelanderspace/contracts";
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fileToolsDefault } from "../src/file-tools-default.js";
 import {
   argumentFilePath,
+  choice,
   disk,
   fileOfIds,
   H,
@@ -32,6 +33,8 @@ const RESEARCH = bundledResearchSkillsDir(
   join(here, "..", "..", "app", "dist", "bin.js")
 ) as string;
 let configPath: string;
+/** The bundled copy the host uses: a test moves it to another place to look like an installed program that moved. */
+let skillsDir = RESEARCH;
 
 const setPermission = (value: string) =>
   writeFileSync(
@@ -40,13 +43,14 @@ const setPermission = (value: string) =>
   );
 
 beforeEach(async () => {
+  skillsDir = RESEARCH;
   await setup({
     dataDir: (base) => join(base, "project", "literatures"),
     appOptions: (_host, f) => ({
       configPath: join(f.root, "cfg", "config.toml"),
       projectRoot: join(f.root, "project"),
     }),
-    setupHost: (host) => host.useResearchSkillsDir(RESEARCH),
+    setupHost: (host) => host.useResearchSkillsDir(skillsDir),
   });
   configPath = join(H.root, "cfg", "config.toml");
   for (const dir of [join(H.root, "cfg"), join(H.root, "global"), join(H.root, "cache-global")])
@@ -72,9 +76,11 @@ const historyText = () => {
 const envelopes = (context: TranscriptContext) =>
   context.messages
     .filter((m) => m.role === "user")
-    .map((m) => {
-      const part =
-        typeof m.content === "string" ? m.content : (m.content[0] as { text: string }).text;
+    .map((m) =>
+      typeof m.content === "string" ? m.content : (m.content[0] as { text: string }).text
+    )
+    .filter((part) => part.startsWith("{"))
+    .map((part) => {
       return JSON.parse(part) as {
         launch?: {
           skill: string;
@@ -395,7 +401,22 @@ const sendPlain = async (id: string, text: string, extra: object = {}) => {
   });
 };
 
-test("every skill that can be started carries its folder, and the model reads a file beside its SKILL.md by it", async () => {
+const BLOCK = "launched_research_skills";
+/** The folder block a request opens with (what the application says every turn), or "" when it has none. */
+const blockOf = (context: unknown): string => {
+  for (const m of (context as TranscriptContext).messages) {
+    if (m.role !== "user") continue;
+    const text =
+      typeof m.content === "string" ? m.content : (m.content[0] as { text: string }).text;
+    if (text.startsWith(`<${BLOCK}>`)) return text;
+  }
+  return "";
+};
+/** The folder a block names for a skill: the rest of its line. */
+const folderIn = (context: unknown, name: string): string =>
+  new RegExp(`^- ${name}: (.+)$`, "m").exec(blockOf(context))?.[1] ?? "NO-FOLDER";
+
+test("every skill that can be started is given its folder every turn, and the model reads a file beside its SKILL.md by it", async () => {
   const listing = (await (
     await H.app.request("/api/copilot/research-skills")
   ).json()) as ResearchSkillListing;
@@ -415,24 +436,24 @@ test("every skill that can be started carries its folder, and the model reads a 
       join("scripts", readdirSync(join(RESEARCH, "skills", name, "scripts"))[0] as string);
     H.seen = [];
     H.script = [
-      (context) => {
-        const folder = envelopes(context)[0]?.launch as { skillFolder?: string } | undefined;
-        return {
-          tool: "read",
-          call: { path: join(folder?.skillFolder ?? "NO-FOLDER", reference) },
-        };
-      },
+      (context) => ({
+        tool: "read",
+        call: { path: join(folderIn(context, name), reference) },
+      }),
       () => ({ text: "read it" }),
     ];
     const { id, res } = await launch(name, undefined, `Start ${name}.`);
     expect(res.status, name).toBe(202);
     await settled(id);
+    // the envelope no longer carries a path; it points at the block, which names the folder of the copy as it is now
     const first = envelopes(H.seen[0] as TranscriptContext)[0]?.launch as unknown as {
-      skillFolder: string;
+      skillFolder?: string;
       note: string;
     };
-    expect(first.skillFolder, name).toBe(join(RESEARCH, "skills", name));
-    expect(first.note).toContain("skillFolder");
+    expect(first.skillFolder, name).toBeUndefined();
+    expect(first.note).toContain(`<${BLOCK}>`);
+    expect(folderIn(H.seen[0], name), name).toBe(join(RESEARCH, "skills", name));
+    expect(folderIn(H.seen[1], name), name).toBe(join(RESEARCH, "skills", name));
     // the file was read, not refused, and it is the file's own text
     const result = resultsOf(H.seen[1]);
     expect(result, name).not.toContain("only the user starts");
@@ -441,9 +462,122 @@ test("every skill that can be started carries its folder, and the model reads a 
       "\n"
     )[0] as string;
     expect(result, name).toContain(JSON.stringify(firstLine).slice(1, -1).slice(0, 30));
-    // the folder is for the model, not for the panel: the mark carries no path
+    // the folder is for the model, not for the panel or the history: the mark carries no path
     expect(JSON.stringify((await snapshot(id)).messages[0])).not.toContain(RESEARCH);
+    expect(historyText(), name).not.toContain("skillFolder");
   }
+});
+
+test("a conversation that started no skill has no folder block", async () => {
+  H.script = [() => ({ text: "hello back" })];
+  const id = await newConversation();
+  expect((await sendPlain(id, "hello")).status).toBe(202);
+  await settled(id);
+  for (const context of H.seen) expect(JSON.stringify(context)).not.toContain(BLOCK);
+});
+
+test("after a compaction the folder of a skill only the user starts is still given, and read by", async () => {
+  const filler = (tag: string) => `${tag} ${"lorem ipsum ".repeat(4000)}`;
+  H.script = [
+    () => ({ text: "started" }),
+    () => ({ text: "two" }),
+    () => ({ text: "three" }),
+    () => ({ text: "four" }),
+    // the summary request
+    () => ({ text: "SUMMARY of the earlier conversation." }),
+    (context) => ({
+      tool: "read",
+      call: { path: join(folderIn(context, "implement-proposal"), "SKILL.md") },
+    }),
+    (context) => ({
+      tool: "read",
+      call: { path: join(folderIn(context, "implement-proposal"), "progress-format.md") },
+    }),
+    () => ({ text: "done" }),
+  ];
+  const { id } = await launch("implement-proposal", undefined, "Start implement-proposal.");
+  await settled(id);
+  for (const tag of ["B", "C", "D"]) {
+    expect((await sendPlain(id, filler(tag))).status).toBe(202);
+    await settled(id);
+  }
+  expect(
+    (await H.app.request(`/api/copilot/conversations/${id}/compact`, { method: "POST" })).status
+  ).toBe(200);
+  expect((await sendPlain(id, "read the skill's files")).status).toBe(202);
+  await settled(id);
+  // after the compaction the text is gone from the history (only the summary's one-line mark), but the block is there
+  const after = H.seen[5];
+  expect(JSON.stringify(after)).not.toContain("Toulmin");
+  expect(folderIn(after, "implement-proposal")).toBe(
+    join(RESEARCH, "skills", "implement-proposal")
+  );
+  expect(resultsOf(H.seen[6])).toContain("implement-proposal");
+  expect(resultsOf(H.seen[6])).not.toContain("only the user starts");
+  expect(resultsOf(H.seen[7])).toContain("# Progress record");
+});
+
+test("the program moved: the model is given the new folder only, an older conversation still loads, and a changed commit is said", async () => {
+  const moved = join(H.root, "installed-elsewhere", "sci-skills");
+  H.script = [() => ({ text: "started" })];
+  const { id } = await launch("implement-proposal", undefined, "Start implement-proposal.");
+  await settled(id);
+  // a conversation an older version stored: its envelope carries the folder it had then
+  const sessions = join(H.dataDir, "copilot", "sessions");
+  for (const name of readdirSync(sessions)) {
+    const file = join(sessions, name);
+    const text = readFileSync(file, "utf8");
+    if (!text.includes('\\"adaptation\\":')) continue;
+    writeFileSync(
+      file,
+      text.replace(
+        '\\"adaptation\\":',
+        '\\"skillFolder\\":\\"/old/place/skills/implement-proposal\\",\\"adaptation\\":'
+      )
+    );
+  }
+  cpSync(RESEARCH, moved, { recursive: true });
+  skillsDir = moved;
+  H.restart();
+  H.seen = [];
+  H.script = [
+    (context) => ({
+      tool: "read",
+      call: { path: join(folderIn(context, "implement-proposal"), "progress-format.md") },
+    }),
+    () => ({ text: "read" }),
+  ];
+  // it loads (the stored field still parses), and shows the same messages
+  expect((await snapshot(id)).messages[0]?.launch?.skill).toBe("implement-proposal");
+  expect((await sendPlain(id, "go on")).status).toBe(202);
+  await settled(id);
+  // (the system entry the session stored when the conversation began still lists the two model-invocable skills where they
+  // were then: the ticket 02 listing, not a started skill; the messages are what a started skill is given in)
+  for (const context of H.seen) {
+    const text = JSON.stringify((context as TranscriptContext).messages);
+    expect(text).not.toContain("/old/place");
+    expect(text).not.toContain(join(RESEARCH, "skills", "implement-proposal"));
+    expect(text.split("- implement-proposal: ").length - 1).toBe(1);
+  }
+  expect(folderIn(H.seen[0], "implement-proposal")).toBe(
+    join(moved, "skills", "implement-proposal")
+  );
+  expect(resultsOf(H.seen[1])).toContain("# Progress record");
+  expect(blockOf(H.seen[0])).not.toContain("has changed since");
+  // the copy moved again and is a later commit: the place is the current one, and the text's change is said
+  const pinned = join(moved, "PINNED.json");
+  writeFileSync(
+    pinned,
+    readFileSync(pinned, "utf8").replace(/("commit":\s*")[0-9a-f]{40}/, `$1${"a".repeat(40)}`)
+  );
+  H.script = [() => ({ text: "again" })];
+  H.seen = [];
+  expect((await sendPlain(id, "once more")).status).toBe(202);
+  await settled(id);
+  expect(blockOf(H.seen[0])).toContain("has changed since it was started");
+  expect(folderIn(H.seen[0], "implement-proposal")).toBe(
+    join(moved, "skills", "implement-proposal")
+  );
 });
 
 test("a start never steers a running conversation (busy) and never joins a conversation that already has messages", async () => {
@@ -537,6 +671,10 @@ test("a sub-session shares the launching conversation's started skills: it reads
   const { id } = await launch("build-paper-argument", undefined, "Start build-paper-argument.");
   await settled(id);
   const subRequests = H.seen.slice(1, 4);
+  // the sub-session is given the folder of the skill its conversation started, as the conversation is
+  expect(folderIn(subRequests[0], "build-paper-argument")).toBe(
+    join(RESEARCH, "skills", "build-paper-argument")
+  );
   expect(resultsOf(subRequests[1])).toContain("# build-paper-argument");
   const refused = resultsOf(subRequests[2]);
   expect(refused).toContain("only the user starts");
@@ -608,4 +746,90 @@ test("a label of 120 astral characters is accepted (counted in code points), a b
   expect(JSON.stringify((await snapshot(hostile.id)).messages[0]?.launch)).toContain(
     '"label":"a b c d"'
   );
+});
+
+/** The two files a conversation is made of, by the host's own folders. */
+const stored = () => ({
+  records: readdirSync(join(H.dataDir, "copilot", "conversations")),
+  sessions: readdirSync(join(H.dataDir, "copilot", "sessions")),
+});
+const publishView = async () => {
+  const view = viewing();
+  await H.app.request(`/api/copilot/views/${view.viewId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(view),
+  });
+  return view;
+};
+const code = (promise: Promise<unknown>) =>
+  promise.then(
+    () => "ok",
+    (error: { code?: string }) => error?.code ?? "threw"
+  );
+
+test("an operation queued behind a discard of the same empty conversation finds it gone and writes nothing", async () => {
+  H.script = [() => ({ text: "never" })];
+  const view = await publishView();
+  // discard, then a send that already holds the conversation and waits for the lock
+  const first = await newConversation();
+  const discarding = code(H.host.discardEmpty(first));
+  const sending = code(
+    H.host.send(first, {
+      clientMessageId: randomUUID(),
+      text: "typed in another window",
+      viewId: view.viewId,
+      contextRevision: view.revision,
+    } as never)
+  );
+  expect([await discarding, await sending]).toEqual(["ok", "not_found"]);
+  // and a model choice queued the same way
+  const second = await newConversation();
+  const discardingToo = code(H.host.discardEmpty(second));
+  const selecting = code(H.host.selectModel(second, { ...choice } as never));
+  expect([await discardingToo, await selecting]).toEqual(["ok", "not_found"]);
+  // nothing was left behind: no record, no history, no request, and the id answers "not found", not "storage"
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(stored()).toEqual({ records: [], sessions: [] });
+  expect(H.seen).toHaveLength(0);
+  for (const id of [first, second]) {
+    expect((await H.app.request(`/api/copilot/conversations/${id}`)).status).toBe(404);
+    expect(
+      (await H.app.request(`/api/copilot/conversations/${id}/discard-empty`, { method: "POST" }))
+        .status
+    ).toBe(404);
+  }
+  H.restart();
+  expect(stored()).toEqual({ records: [], sessions: [] });
+});
+
+test("a send that got the lock first keeps the conversation: the discard queued behind it is refused as busy", async () => {
+  H.script = [() => ({ text: "answer" })];
+  const view = await publishView();
+  const id = await newConversation();
+  const sending = code(
+    H.host.send(id, {
+      clientMessageId: randomUUID(),
+      text: "hello",
+      viewId: view.viewId,
+      contextRevision: view.revision,
+    } as never)
+  );
+  const discarding = code(H.host.discardEmpty(id));
+  expect([await sending, await discarding]).toEqual(["ok", "busy"]);
+  await settled(id);
+  expect((await snapshot(id)).messages.map((m) => m.text)).toEqual(["hello", "answer"]);
+  expect(stored().records).toHaveLength(1);
+});
+
+test("a label with nothing visible left is no label: nothing empty is stored, the panel shows the id", async () => {
+  H.script = [() => ({ text: "ok" })];
+  const tags = String.fromCodePoint(0xe0041, 0xe0042);
+  const { id, res } = await launch("read-a-paper", [{ kind: "work", id: WORK, label: `​‮${tags}` }]);
+  expect(res.status).toBe(202);
+  await settled(id);
+  expect(envelopes(H.seen[0] as TranscriptContext)[0]?.launch?.objects).toEqual([
+    { kind: "work", id: WORK },
+  ]);
+  expect((await snapshot(id)).messages[0]?.launch?.objects).toEqual([{ kind: "work", id: WORK }]);
 });

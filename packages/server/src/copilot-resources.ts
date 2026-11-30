@@ -68,10 +68,31 @@ export { RESEARCH_GLOSSARY_FILE };
  * skill reads it with the same function, `readResearchGlossary`, under the same size limit.
  */
 export function researchGlossaryBlock(root: string | null | undefined): string | null {
-  if (!root) return null;
+  const state = researchGlossaryState(root);
+  return "block" in state ? state.block : null;
+}
+
+/**
+ * The same, with the reason when the program has a copy and its vocabulary was not usable: `none` (no copy: nothing to say),
+ * `block`, or `missing` (a sentence: the check against `PINNED.json` failed, the file cannot be read, or it is empty), which a
+ * sub-session's brief and its result say instead of leaving the vocabulary out silently.
+ */
+export function researchGlossaryState(
+  root: string | null | undefined
+): { none: true } | { block: string } | { missing: string } {
+  if (!root) return { none: true };
   const read = readResearchGlossary(root);
-  if ("problem" in read || !read.text.trim()) return null;
-  return `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${read.text}\n</research_glossary>`;
+  if ("problem" in read)
+    return {
+      missing:
+        read.problem === "altered"
+          ? "its file differs from the pinned copy"
+          : `its file cannot be read${read.code ? ` (${read.code})` : ""}`,
+    };
+  if (!read.text.trim()) return { missing: "its file is empty" };
+  return {
+    block: `<research_glossary source="sci-skills/${RESEARCH_GLOSSARY_FILE}">\n${read.text}\n</research_glossary>`,
+  };
 }
 
 const escapeXml = (text: string) =>

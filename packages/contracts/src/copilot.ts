@@ -188,15 +188,30 @@ export type PageContext = z.infer<typeof PageContextSchema>;
  * their `label` is page text (a title), shown to the user and handed to the model as data, never as an instruction.
  */
 export const SKILL_LAUNCH_LABEL_MAX = 120;
+// Everything invisible or controlling goes: control characters (Cc), line and paragraph separators, and every format
+// character (Cf: bidirectional controls, U+061C, zero-width and word-joiner characters, the Unicode Tag characters
+// U+E0000-E007F that can hide a whole instruction behind a title), plus the variation selectors of the supplement. Two
+// format characters are real parts of text and stay: ZWJ (emoji sequences such as a family) and ZWNJ (Persian and others).
 const SKILL_LABEL_UNSAFE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is removed
-  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]+/g;
+  // biome-ignore lint/suspicious/noMisleadingCharacterClass: the variation selectors of the supplement (Mn) are removed on purpose, as characters of their own
+  /(?!\u200c|\u200d|\u00ad)[\p{Cc}\p{Zl}\p{Zp}\p{Cf}\u2065\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]+/gu;
+const SOFT_HYPHEN = /\u00ad/g;
+const JOINER_RUN = /(?:\u200c|\u200d){2,}/g;
+const JOINER_EDGE = /^(?:\u200c|\u200d)+|(?:\u200c|\u200d)+$/g;
 /**
- * A page label as the host keeps it and the panel shows it: control characters, bidirectional controls, zero-width
- * characters and line or paragraph separators become a space (the panel's mark and the model's data never carry them), trimmed.
+ * A page label as the host keeps it and the panel shows it: control characters, bidirectional controls, zero-width characters,
+ * tag characters, every other format character and line or paragraph separators become a space (the panel's mark and the
+ * model's data never carry them), the soft hyphen is dropped, trimmed. ZWJ and ZWNJ stay between characters (an emoji
+ * sequence, a Persian word is not taken apart); a run of two or more of them (a way to hide bits in a title), or one at an edge,
+ * does not stay. A label that comes out empty is no label (callers keep none, the panel shows the object's id).
  */
 export const cleanSkillLabel = (text: string): string =>
-  text.replace(SKILL_LABEL_UNSAFE, " ").trim();
+  text
+    .replace(SKILL_LABEL_UNSAFE, " ")
+    .replace(SOFT_HYPHEN, "")
+    .replace(JOINER_RUN, " ")
+    .replace(JOINER_EDGE, "")
+    .trim();
 /** `cleanSkillLabel`, cut to at most `SKILL_LAUNCH_LABEL_MAX` code points (the unit the schema counts in), never through a surrogate pair. */
 export const shortenSkillLabel = (text: string): string =>
   [...cleanSkillLabel(text)].slice(0, SKILL_LAUNCH_LABEL_MAX).join("");
@@ -971,7 +986,7 @@ export const SkillLaunchEnvelopeSchema = z
     objects: z.array(SkillLaunchObjectSchema).max(SKILL_LAUNCH_OBJECTS_MAX).optional(),
     note: z.string().max(4000),
     adaptation: z.string().max(20_000),
-    /** The skill's folder on this machine: the skill text's relative paths resolve against it (a local path, given to the model; never shown in the panel's mark). */
+    /** Older versions stored the skill's folder here. No longer written (a path is not a durable fact; the application gives the model the folder every turn from the current copy), still accepted so an older conversation loads, and taken out of what the model reads. */
     skillFolder: z.string().max(4096).optional(),
     skillText: z.string().max(400_000),
     glossary: z.string().max(400_000).nullable(),
@@ -1132,6 +1147,8 @@ export interface ResearchSkillEntry {
   /** Bytes of the text a start puts into the conversation (the skill, the vocabulary and the adaptation); 0 when unavailable. */
   bytes: number;
   unavailable?: SkillUnavailableReason;
+  /** With `unavailable: "unreadable"`: the system error class that stopped the read (`EACCES`, `EISDIR`, `ETOOBIG`, ...), for the entry to show beside the word. */
+  cause?: string;
 }
 export interface ResearchSkillListing {
   version: 1;

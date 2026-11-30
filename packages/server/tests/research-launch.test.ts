@@ -18,7 +18,6 @@ import {
   RESEARCH_SKILL_TABLE,
   RESEARCH_TABLE_COMMIT,
   readResearchGlossary,
-  skillFolderOf,
   userOnlySkillReadRefusal,
 } from "../src/research-launch.js";
 import { copyOfSciSkills, editCopy, REPO_SCI_SKILLS } from "./sci-fixture.js";
@@ -104,7 +103,8 @@ test("a start carries the skill text and the vocabulary as shipped, byte for byt
   );
   // byte for byte: nothing trimmed
   expect(launch.glossary).toBe(readFileSync(join(REPO_SCI_SKILLS, "GLOSSARY.md"), "utf8"));
-  expect(launch.skillFolder).toBe(skillFolderOf(REPO_SCI_SKILLS, "read-a-paper"));
+  // the folder is not stored (a path is not a durable fact): the application gives it every turn
+  expect(launch.skillFolder).toBeUndefined();
   expect(launch.commit).toBe(RESEARCH_TABLE_COMMIT);
   expect(launch.adaptation).toBe(RESEARCH_ADAPTATION);
   // the adaptation says how each thing is done here
@@ -333,24 +333,40 @@ test("the read tool refuses the variants of a user-only SKILL.md name: relative 
     expect((await run(path)).details.status, path).toBe("rejected");
 });
 
-test("the file tools hand the guard the platform they run for", async () => {
+test("the file tools hand the guard the platform they are given, and the guard's answer follows it", async () => {
+  // A platform that is NOT the one this test runs on, so a tool that used the runtime's own platform would fail here.
+  const given: NodeJS.Platform = process.platform === "win32" ? "linux" : "win32";
   const seen: NodeJS.Platform[] = [];
-  const { tools } = createFileTools({
-    cwd: REPO_SCI_SKILLS,
-    permission: () => "ask",
-    protectedFolders: () => [],
-    allowed: () => false,
-    admitting: () => true,
-    platform: "linux",
-    readRefusal: (_t, platform) => {
-      seen.push(platform);
-      return null;
-    },
-  });
-  const read = tools.find((tool) => tool.name === "read");
-  // biome-ignore lint/suspicious/noExplicitAny: the tool's own call shape
-  await (read as any).execute("c1", { path: "README.md" }, undefined, undefined, {});
-  expect(seen).toEqual(["linux"]);
+  const toolsFor = (platform: NodeJS.Platform) =>
+    createFileTools({
+      cwd: REPO_SCI_SKILLS,
+      permission: () => "ask",
+      protectedFolders: () => [],
+      allowed: () => false,
+      admitting: () => true,
+      platform,
+      readRefusal: (target, passed) => {
+        seen.push(passed);
+        return userOnlySkillReadRefusal(REPO_SCI_SKILLS, target, () => new Set<string>(), passed);
+      },
+    }).tools.find((tool) => tool.name === "read");
+  const status = async (platform: NodeJS.Platform, path: string) =>
+    (
+      (await // biome-ignore lint/suspicious/noExplicitAny: the tool's own call shape
+      (toolsFor(platform) as any).execute("c1", { path }, undefined, undefined, {})) as {
+        details: { status: string };
+      }
+    ).details.status;
+  // a lower-case spelling of a user-only skill's file: the same file only where names fold case (Windows), another name elsewhere
+  const spelled = join(REPO_SCI_SKILLS, "skills/write-paper/skill.md");
+  expect(await status("win32", spelled)).toBe("rejected");
+  expect(await status("linux", spelled)).not.toBe("rejected");
+  expect(seen).toEqual(["win32", "linux"]);
+  // and the platform it is handed is the one it was given, whatever this machine is
+  seen.length = 0;
+  await status(given, join(REPO_SCI_SKILLS, "README.md"));
+  expect(seen).toEqual([given]);
+  expect(given).not.toBe(process.platform);
 });
 
 test("the vocabulary has one reader: checked, byte for byte, under one limit (and a skill start and a sub-session get the same text)", async () => {
@@ -377,14 +393,28 @@ test("a vocabulary that is not a regular file is not read (and not waited on), a
   const gone = copy();
   rmSync(join(gone, "GLOSSARY.md"));
   expect(readResearchGlossary(gone)).toMatchObject({ problem: "unreadable" });
+  // the entry and the refusal carry that class, so the panel says why (not just that it cannot be read)
+  const listed = listResearchSkills(swapped, "ask").skills.find((s) => s.name === "read-a-paper");
+  expect(listed).toMatchObject({ unavailable: "unreadable", cause: "EISDIR" });
+  expect(buildLaunch(swapped, "ask", "read-a-paper", undefined)).toEqual({
+    refused: "unavailable",
+    reason: "unreadable",
+    cause: "EISDIR",
+  });
+  // a skill that is only altered has no system error to name
+  const edited = copy();
+  editCopy(edited, "GLOSSARY.md", "changed\n", { keepRecord: true });
+  expect(
+    listResearchSkills(edited, "ask").skills.find((s) => s.name === "read-a-paper")?.cause
+  ).toBeUndefined();
 });
 
-test("what a start puts into the message includes where the skill's folder is, and the listing counts it", () => {
+test("what a start puts into the message points at the per-turn folder block, and the listing counts it", () => {
   for (const name of ["read-a-paper", "write-paper", "implement-proposal"]) {
     const built = buildLaunch(REPO_SCI_SKILLS, "ask", name, undefined);
     if (!("launch" in built)) throw new Error("refused");
-    expect(built.launch.skillFolder).toBe(join(REPO_SCI_SKILLS, "skills", name));
-    expect(built.launch.note).toContain("skillFolder");
+    expect(built.launch.skillFolder).toBeUndefined();
+    expect(built.launch.note).toContain("<launched_research_skills>");
     expect(built.launch.note).toContain("sci tool");
     const bytes = Buffer.byteLength(JSON.stringify(built.launch));
     const listed = listResearchSkills(REPO_SCI_SKILLS, "ask").skills.find((s) => s.name === name);

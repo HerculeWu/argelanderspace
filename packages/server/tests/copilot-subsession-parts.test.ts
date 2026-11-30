@@ -14,7 +14,7 @@ import {
   subsessionOfCall,
 } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { researchGlossaryBlock } from "../src/copilot-resources.js";
+import { researchGlossaryBlock, researchGlossaryState } from "../src/copilot-resources.js";
 import {
   BRIEF_MAX_CHARS,
   briefText,
@@ -145,4 +145,22 @@ test("the vocabulary block is the shipped file, byte for byte, named; nothing wh
   mkdirSync(join(dir, "folder", "GLOSSARY.md"), { recursive: true });
   pin(join(dir, "folder"), { "GLOSSARY.md": text });
   expect(researchGlossaryBlock(join(dir, "folder"))).toBeNull();
+});
+
+test("the vocabulary state says why it is not usable: nothing to say without a copy, a sentence otherwise", () => {
+  expect(researchGlossaryState(null)).toEqual({ none: true });
+  const text = "# Words\n";
+  mkdirSync(join(dir, "state"), { recursive: true });
+  writeFileSync(join(dir, "state", "GLOSSARY.md"), text);
+  pin(join(dir, "state"), { "GLOSSARY.md": text });
+  expect(researchGlossaryState(join(dir, "state"))).toHaveProperty("block");
+  writeFileSync(join(dir, "state", "GLOSSARY.md"), `${text}changed\n`);
+  expect(researchGlossaryState(join(dir, "state"))).toEqual({
+    missing: "its file differs from the pinned copy",
+  });
+  mkdirSync(join(dir, "dirstate", "GLOSSARY.md"), { recursive: true });
+  pin(join(dir, "dirstate"), { "GLOSSARY.md": text });
+  expect(researchGlossaryState(join(dir, "dirstate"))).toEqual({
+    missing: "its file cannot be read (EISDIR)",
+  });
 });

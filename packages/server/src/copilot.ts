@@ -139,7 +139,7 @@ import {
   formatResearchSkillsForPrompt,
   loadBundledSkills,
   loadResearchSkills,
-  researchGlossaryBlock,
+  researchGlossaryState,
 } from "./copilot-resources.js";
 import type { ShelfOpDeps } from "./copilot-shelf-tool.js";
 import {
@@ -180,7 +180,14 @@ import { accountsOf, type MailOpDeps } from "./mail-copilot.js";
 import type { PlanOpDeps } from "./plans-actions.js";
 import { TaskUndoRegistry, type UndoResult } from "./plans-undo.js";
 import { ProviderSettings, ProviderSettingsError } from "./providers.js";
-import { buildLaunch, launchedSkillsOf, listResearchSkills } from "./research-launch.js";
+import {
+  buildLaunch,
+  launchedSkillRecords,
+  launchedSkillsBlock,
+  launchedSkillsOf,
+  listResearchSkills,
+  withoutStoredFolders,
+} from "./research-launch.js";
 import type { ResearchOpDeps } from "./research-operations.js";
 import type { SciScriptRunner } from "./sci-scripts.js";
 import type { TextDocService } from "./text-docs.js";
@@ -211,7 +218,9 @@ export class CopilotError extends Error {
     /** With `capacity`: the request did not fit, and the compaction that was tried to make room did not finish. */
     readonly compactionFailed = false,
     /** With `skill_unavailable`: why the skill cannot start (the file tools are off, the copy is altered, ...), the entry's own word; nothing was written. */
-    readonly reason?: SkillUnavailableReason
+    readonly reason?: SkillUnavailableReason,
+    /** With `reason: "unreadable"`: the system error class (`EACCES`, ...). */
+    readonly cause?: string
   ) {
     super(code);
   }
@@ -257,6 +266,8 @@ type HistoryOwner = Loaded | SubHistory;
 interface SubHistory {
   manager: SessionManager;
   subsession: true;
+  /** The research skills the sub-session's conversation started (name -> pinned commit): a sub-session shares them. */
+  launched: () => ReadonlyMap<string, string>;
 }
 /** The one sub-session a conversation's run has going (at most one), and what the host keeps of it. */
 interface SubRun {
@@ -298,6 +309,8 @@ interface Loaded {
   sub?: SubRun;
   /** What tells a conversation's own history from a sub-session's (see {@link HistoryOwner}). */
   subsession?: undefined;
+  /** Set (under the lock) when `discardEmpty` removed the conversation: an operation that queued for the lock before it must not write. */
+  discarded?: true;
   /** The operations of this conversation's sub-sessions that may still be undone, by sub-session (kept as each one ends). */
   subUndo: Map<string, CopilotOperation[]>;
 }
@@ -1018,9 +1031,16 @@ export class CopilotHost {
    * Removes a conversation that has no message and never ran: the empty one a refused research-skill start left behind.
    * Anything else (a message, a run) is refused as `busy` and kept: a conversation with history is never removed here.
    */
+  /** Runs `fn` under the conversation's lock; a conversation discarded while this waited is gone: not found, nothing written. */
+  private exclusive<T>(loaded: Loaded, fn: () => Promise<T> | T): Promise<T> {
+    return loaded.lock.run(() => {
+      if (loaded.discarded) throw new CopilotError("not_found");
+      return fn();
+    });
+  }
   async discardEmpty(id: string): Promise<void> {
     const loaded = await this.get(id);
-    await loaded.lock.run(async () => {
+    await this.exclusive(loaded, async () => {
       if (
         loaded.record.run !== null ||
         loaded.manager.getEntries().some((entry) => entry.type === "message")
@@ -1032,6 +1052,7 @@ export class CopilotHost {
       } catch {
         throw new CopilotError("storage");
       }
+      loaded.discarded = true;
       this.loaded.delete(id);
     });
   }
@@ -1409,7 +1430,7 @@ export class CopilotHost {
   }
   async selectModel(id: string, choice: ConversationModel): Promise<ConversationSnapshot> {
     const loaded = await this.get(id);
-    await loaded.lock.run(async () => {
+    await this.exclusive(loaded, async () => {
       const changed =
         loaded.record.model?.model !== choice.model ||
         loaded.record.model?.provider !== choice.provider;
@@ -1548,36 +1569,34 @@ export class CopilotHost {
     request: CopilotMessageRequest
   ): Promise<{ messageId: string; runId: string }> {
     const loaded = await this.get(id);
-    return loaded.lock
-      .run(async () => {
-        const duplicate = this.known(loaded, request.clientMessageId);
-        if (duplicate) return duplicate;
-        if (this.closed) throw new CopilotError("busy");
-        const status = loaded.record.run?.status;
-        // While the context is compacted by hand nothing is sent: the summary is made from the history as it is now.
-        if (loaded.compaction && !loaded.run) throw new CopilotError("busy");
-        // A research skill starts a run of its own: it is not steering (a message that arrives while the run works is the
-        // user adding to the task, and carries no skill text), and it is only ever the first message of a new
-        // conversation (a second skill, or a skill after a conversation, is a new conversation too).
-        if (request.launch && (isLive(status) || status === "stopping"))
-          throw new CopilotError("busy");
-        if (
-          request.launch &&
-          (loaded.record.run !== null ||
-            loaded.manager.getEntries().some((entry) => entry.type === "message"))
-        )
-          throw new CopilotError("launch_not_first");
+    return this.exclusive(loaded, async () => {
+      const duplicate = this.known(loaded, request.clientMessageId);
+      if (duplicate) return duplicate;
+      if (this.closed) throw new CopilotError("busy");
+      const status = loaded.record.run?.status;
+      // While the context is compacted by hand nothing is sent: the summary is made from the history as it is now.
+      if (loaded.compaction && !loaded.run) throw new CopilotError("busy");
+      // A research skill starts a run of its own: it is not steering (a message that arrives while the run works is the
+      // user adding to the task, and carries no skill text), and it is only ever the first message of a new
+      // conversation (a second skill, or a skill after a conversation, is a new conversation too).
+      if (request.launch && (isLive(status) || status === "stopping"))
+        throw new CopilotError("busy");
+      if (
+        request.launch &&
+        (loaded.record.run !== null ||
+          loaded.manager.getEntries().some((entry) => entry.type === "message"))
+      )
+        throw new CopilotError("launch_not_first");
 
-        // A skill that cannot start is refused here, before anything is written, with the entry's own reason.
-        const launch = request.launch ? this.prepareLaunch(request.launch) : undefined;
-        // A message sent while the run is working steers it; it carries its own context.
-        if (isLive(status)) return this.steer(loaded, request);
-        if (status === "stopping") throw new CopilotError("busy");
-        return this.start(loaded, request, request.text, undefined, launch);
-      })
-      .catch((error: unknown) => {
-        throw this.failure(error);
-      });
+      // A skill that cannot start is refused here, before anything is written, with the entry's own reason.
+      const launch = request.launch ? this.prepareLaunch(request.launch) : undefined;
+      // A message sent while the run is working steers it; it carries its own context.
+      if (isLive(status)) return this.steer(loaded, request);
+      if (status === "stopping") throw new CopilotError("busy");
+      return this.start(loaded, request, request.text, undefined, launch);
+    }).catch((error: unknown) => {
+      throw this.failure(error);
+    });
   }
   /**
    * The research skills of the pinned copy as the skill entry lists them now (the file permission is read afresh): the
@@ -1594,7 +1613,7 @@ export class CopilotHost {
     const built = buildLaunch(this.researchSkillsDir, permission, request.skill, request.objects);
     if ("launch" in built) return built.launch;
     if (built.refused === "unknown_skill") throw new CopilotError("invalid_input");
-    throw new CopilotError("skill_unavailable", false, built.reason);
+    throw new CopilotError("skill_unavailable", false, built.reason, built.cause);
   }
   /** Explicit continue after Stop, a failure or a restart. Never automatic, never replays a write. */
   async resume(
@@ -1602,19 +1621,17 @@ export class CopilotHost {
     request: CopilotResumeRequest
   ): Promise<{ messageId: string; runId: string }> {
     const loaded = await this.get(id);
-    return loaded.lock
-      .run(async () => {
-        const duplicate = this.known(loaded, request.clientMessageId);
-        if (duplicate) return duplicate;
-        const status = loaded.record.run?.status;
-        if (this.closed || !status || !(RESUMABLE as readonly string[]).includes(status))
-          throw new CopilotError("busy");
-        if (loaded.compaction) throw new CopilotError("busy");
-        return this.start(loaded, request, this.resumeText(loaded), "resume");
-      })
-      .catch((error: unknown) => {
-        throw this.failure(error);
-      });
+    return this.exclusive(loaded, async () => {
+      const duplicate = this.known(loaded, request.clientMessageId);
+      if (duplicate) return duplicate;
+      const status = loaded.record.run?.status;
+      if (this.closed || !status || !(RESUMABLE as readonly string[]).includes(status))
+        throw new CopilotError("busy");
+      if (loaded.compaction) throw new CopilotError("busy");
+      return this.start(loaded, request, this.resumeText(loaded), "resume");
+    }).catch((error: unknown) => {
+      throw this.failure(error);
+    });
   }
   /** Idempotent. Closes admission first, then aborts; the terminal state arrives once everything settled. */
   async stop(id: string): Promise<ConversationSnapshot> {
@@ -2117,7 +2134,32 @@ export class CopilotHost {
     const projected = projectEntries(state.raw, state.gone, state.deliveries, state.ledger);
     // After a compaction the window holds its summary and what it kept; the entries before the cut are history only.
     const active = activeEntries(projected, this.assumed.get(loaded));
-    return { ...state, stats: measureForWindow([loaded.manager.getHeader(), ...active]) };
+    const stats = measureForWindow([loaded.manager.getHeader(), ...active]);
+    // The folder block every turn opens with is part of the window too (none unless a research skill was started).
+    const block = this.launchedMessages(loaded);
+    if (block.length) stats.size += measureForWindow(block).size;
+    return { ...state, stats };
+  }
+  /**
+   * The message every turn of a conversation that started research skills opens with: where each started skill's folder is,
+   * from the pinned copy as it is now (`launchedSkillsBlock`). Built by the application for each request, so it is there
+   * after a compaction and after the program moved; it is not stored in the history. A sub-session has its conversation's.
+   */
+  private launchedMessages(owner: HistoryOwner) {
+    const records = owner.subsession
+      ? owner.launched()
+      : launchedSkillRecords(owner.manager.getEntries());
+    const text = launchedSkillsBlock(this.researchSkillsDir, records);
+    return text
+      ? [{ role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 0 }]
+      : [];
+  }
+  /** What a request is made from: the folder block first, and no stored folder path left in an older envelope. */
+  private withLaunchedBlock<T extends { role: string; content?: unknown }>(
+    owner: HistoryOwner,
+    messages: readonly T[]
+  ): T[] {
+    return [...this.launchedMessages(owner), ...withoutStoredFolders(messages)] as unknown as T[];
   }
   /** `size` as the window budget counts it, `imageBytes` the decoded bytes of every image in the history. */
   private historyStats(loaded: HistoryOwner): { size: number; imageBytes: number } {
@@ -2453,30 +2495,20 @@ export class CopilotHost {
   ): Promise<{ status: "compacted" | "stopped"; snapshot: ConversationSnapshot }> {
     const loaded = await this.get(id);
     const abort = new AbortController();
-    const current = await loaded.lock
-      .run(async () => {
-        const status = loaded.record.run?.status;
-        if (
-          this.closed ||
-          loaded.compaction ||
-          loaded.run ||
-          isLive(status) ||
-          status === "stopping"
-        )
-          throw new CopilotError("busy");
-        if (!loaded.record.model) throw new CopilotError("capabilities");
-        const captured = await this.settingsHost().captureConversation(loaded.record.model, true);
-        if (!captured.auth) throw new CopilotError("credentials");
-        if (
-          !canCompact(loaded.manager.getBranch(), compactionSettings(captured.model.contextWindow))
-        )
-          throw new CopilotError("too_short");
-        loaded.compaction = { origin: "manual", startedAt: Date.now(), abort };
-        return captured;
-      })
-      .catch((error: unknown) => {
-        throw this.failure(error);
-      });
+    const current = await this.exclusive(loaded, async () => {
+      const status = loaded.record.run?.status;
+      if (this.closed || loaded.compaction || loaded.run || isLive(status) || status === "stopping")
+        throw new CopilotError("busy");
+      if (!loaded.record.model) throw new CopilotError("capabilities");
+      const captured = await this.settingsHost().captureConversation(loaded.record.model, true);
+      if (!captured.auth) throw new CopilotError("credentials");
+      if (!canCompact(loaded.manager.getBranch(), compactionSettings(captured.model.contextWindow)))
+        throw new CopilotError("too_short");
+      loaded.compaction = { origin: "manual", startedAt: Date.now(), abort };
+      return captured;
+    }).catch((error: unknown) => {
+      throw this.failure(error);
+    });
     this.emit(loaded);
     let status: "compacted" | "stopped" = "compacted";
     try {
@@ -2836,7 +2868,11 @@ export class CopilotHost {
       id,
       toolCallId: input.toolCallId,
       runId: state.runId,
-      owner: { manager: SessionManager.inMemory(this.cwd, { id: randomUUID() }), subsession: true },
+      owner: {
+        manager: SessionManager.inMemory(this.cwd, { id: randomUUID() }),
+        subsession: true,
+        launched: () => launchedSkillRecords(loaded.manager.getEntries()),
+      },
       summary: {
         version: 1,
         id,
@@ -2941,7 +2977,10 @@ export class CopilotHost {
               );
               return {
                 ...transcript,
-                messages: shrinkLastRead ? withoutRoomForRead(projected) : projected,
+                messages: this.withLaunchedBlock(
+                  sub.owner,
+                  shrinkLastRead ? withoutRoomForRead(projected) : projected
+                ),
               };
             },
           });
@@ -3023,9 +3062,17 @@ export class CopilotHost {
       const onAbort = () => void session.abort().catch(() => {});
       if (input.signal?.aborted) onAbort();
       else input.signal?.addEventListener("abort", onAbort, { once: true });
-      const glossary = researchGlossaryBlock(this.researchSkillsDir);
+      // The vocabulary is checked against its record; one that does not pass is said, not left out silently: the brief says it
+      // and the result the main conversation reads says it too.
+      const glossary = researchGlossaryState(this.researchSkillsDir);
+      const glossaryMissing = "missing" in glossary ? glossary.missing : null;
       const brief = briefText(input.brief, input.paths);
-      const text = glossary ? `${brief}\n\n${glossary}` : brief;
+      const text =
+        "block" in glossary
+          ? `${brief}\n\n${glossary.block}`
+          : glossaryMissing
+            ? `${brief}\n\n[The research method's vocabulary was not added: ${glossaryMissing}.]`
+            : brief;
       let failure: CopilotRunErrorCode | null = null;
       try {
         if (!(state.stopRequested || this.closed)) {
@@ -3079,6 +3126,9 @@ export class CopilotHost {
                 ? `The sub-session ended without finishing: its own context window was full (capacity), and nothing was compacted for it. Give it a smaller brief, or split the work.${partial}`
                 : `The sub-session ended without finishing: a model request failed (${code}).${partial}`;
       const writes = status === "completed" ? undefined : this.subsessionWrites(loaded, sub);
+      const vocabularyNote = glossaryMissing
+        ? `\n\n(The sub-session did not get the research method's vocabulary: ${glossaryMissing}.)`
+        : "";
       session.dispose();
       sub.summary = {
         ...sub.summary,
@@ -3104,7 +3154,7 @@ export class CopilotHost {
         id,
         status,
         ...(code ? { code } : {}),
-        report,
+        report: `${report}${vocabularyNote}`,
         ...(writes ? { writes } : {}),
       };
     } finally {
@@ -3458,6 +3508,7 @@ export class CopilotHost {
               ledger.ledger
             );
             if (shrinkLastRead) messages = withoutRoomForRead(messages);
+            messages = this.withLaunchedBlock(loaded, messages);
             return {
               ...transcript,
               messages: observation

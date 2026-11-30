@@ -63,6 +63,7 @@ export function mountCopilotRoutes(host: ProtectedRoutes, copilot: CopilotHost):
           : {}),
         // A research skill that cannot start says why, with the entry's own word.
         ...(error instanceof CopilotError && error.reason ? { reason: error.reason } : {}),
+        ...(error instanceof CopilotError && error.cause ? { cause: error.cause } : {}),
       },
       status
     );
