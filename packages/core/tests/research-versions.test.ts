@@ -228,7 +228,7 @@ describe("the listing", () => {
     expect(result.final?.files["REPORT.md"].state).toBe("present");
   });
 
-  it("lists a Version that is a link or a file WITH its problem and never enters it", () => {
+  it("lists a Version that is a link or a file WITH its problem and never enters it", async () => {
     const root = project();
     tree(root);
     const outside = mkdtempSync(join(tmpdir(), "aspace-outside-"));
@@ -245,7 +245,7 @@ describe("the listing", () => {
       problem: { kind: "symbolic_link" },
     });
     expect(result.versions.find((v) => v.name === "v6")?.problem?.kind).toBe("not_regular_file");
-    const read = readVersion(root, "alpha", "v5");
+    const read = await readVersion(root, "alpha", "v5");
     expect(read.ok && read.problem?.kind).toBe("symbolic_link");
     expect(JSON.stringify(read)).not.toContain("secret");
   });
@@ -270,10 +270,10 @@ describe("the listing", () => {
 });
 
 describe("reading one Version", () => {
-  it("reads the six files, parses the outline and the classification, and lists the PDFs", () => {
+  it("reads the six files, parses the outline and the classification, and lists the PDFs", async () => {
     const root = project();
     tree(root);
-    const read = readVersion(root, "alpha", "v1");
+    const read = await readVersion(root, "alpha", "v1");
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     expect(read.files["outline.md"].state).toBe("ok");
@@ -289,17 +289,17 @@ describe("reading one Version", () => {
     ]);
     expect(read.referee?.state).toBe("parsed");
     expect(read.pdfs.map((p) => p.path)).toEqual(["build/main.pdf", "extra.pdf"]);
-    expect(readVersion(root, "alpha", "v3")).toMatchObject({
+    expect(await readVersion(root, "alpha", "v3")).toMatchObject({
       ok: true,
       outline: null,
       referee: null,
     });
-    expect(readVersion(root, "alpha", "v99")).toMatchObject({ ok: false, status: "not_found" });
-    expect(readVersion(root, "alpha", "v1/..")).toMatchObject({ ok: false, status: "bad_version" });
-    expect(readVersion(root, "alpha", "final")).toMatchObject({ ok: true, version: "final" });
+    expect(await readVersion(root, "alpha", "v99")).toMatchObject({ ok: false, status: "not_found" });
+    expect(await readVersion(root, "alpha", "v1/..")).toMatchObject({ ok: false, status: "bad_version" });
+    expect(await readVersion(root, "alpha", "final")).toMatchObject({ ok: true, version: "final" });
   });
 
-  it("reports each bad file by its category, and only ENOENT is absent", () => {
+  it("reports each bad file by its category, and only ENOENT is absent", async () => {
     const root = project();
     tree(root);
     const v = join(ALPHA(root), "v2");
@@ -316,7 +316,7 @@ describe("reading one Version", () => {
     );
     writeFileSync(join(v, "REPORT.md"), "has a second name\n");
     linkSync(join(v, "REPORT.md"), join(outside, "second-name.md"));
-    const read = readVersion(root, "alpha", "v2");
+    const read = await readVersion(root, "alpha", "v2");
     if (!read.ok) throw new Error("read");
     expect(read.files["outline.md"]).toEqual({
       state: "problem",
@@ -345,12 +345,12 @@ describe("reading one Version", () => {
 
   it.skipIf(isRoot)(
     "a file the system will not give is unreadable with its code, not absent",
-    () => {
+    async () => {
       const root = project();
       tree(root);
       const file = join(ALPHA(root), "v2", "REVIEW.md");
       chmodSync(file, 0o000);
-      const read = readVersion(root, "alpha", "v2");
+      const read = await readVersion(root, "alpha", "v2");
       chmodSync(file, 0o644);
       if (!read.ok) throw new Error("read");
       expect(read.files["REVIEW.md"]).toEqual({
@@ -362,12 +362,12 @@ describe("reading one Version", () => {
 
   it.skipIf(spawnSync("mkfifo", ["--version"]).error !== undefined)(
     "does not open a pipe in a file's place",
-    () => {
+    async () => {
       const root = project();
       tree(root);
       const made = spawnSync("mkfifo", [join(ALPHA(root), "v2", "CALIBRATION.md")]);
       expect(made.status).toBe(0);
-      const read = readVersion(root, "alpha", "v2");
+      const read = await readVersion(root, "alpha", "v2");
       if (!read.ok) throw new Error("read");
       expect(read.files["CALIBRATION.md"]).toEqual({
         state: "problem",
@@ -376,14 +376,14 @@ describe("reading one Version", () => {
     }
   );
 
-  it("a Paper folder that is a link is not entered", () => {
+  it("a Paper folder that is a link is not entered", async () => {
     const root = project();
     const other = mkdtempSync(join(tmpdir(), "aspace-other-"));
     tmp.push(other);
     mkdirSync(join(other, "v1"));
     writeFileSync(join(other, "v1", "REPORT.md"), "elsewhere\n");
     symlinkSync(other, join(root, "papers", "beta"));
-    expect(readVersion(root, "beta", "v1")).toMatchObject({ ok: false, status: "problem" });
+    expect(await readVersion(root, "beta", "v1")).toMatchObject({ ok: false, status: "problem" });
     expect(listVersions(root, "beta")).toMatchObject({ ok: false, status: "problem" });
   });
 });
@@ -454,7 +454,7 @@ describe("the PDF", () => {
 });
 
 describe("a read changes nothing", () => {
-  it("leaves every byte and time under papers/ as it was, whatever is asked", () => {
+  it("leaves every byte and time under papers/ as it was, whatever is asked", async () => {
     const root = project();
     tree(root);
     writeFileSync(join(ALPHA(root), "v1", "CALIBRATION.md"), Buffer.from([0xff, 0xfe]));
@@ -462,7 +462,7 @@ describe("a read changes nothing", () => {
     const before = snapshot(join(root, "papers"));
     const rootFiles = readdirSync(root).sort();
     listVersions(root, "alpha");
-    for (const v of ["v1", "v2", "v3", "v10", "final", "v99"]) readVersion(root, "alpha", v);
+    for (const v of ["v1", "v2", "v3", "v10", "final", "v99"]) await readVersion(root, "alpha", v);
     readVersionPdf(root, "alpha", "v1", "build/main.pdf");
     readVersionPdf(root, "alpha", "v1", "nope.pdf");
     papersFingerprint(root);
@@ -546,7 +546,7 @@ describe("a Paper with more Versions than are listed", () => {
 });
 
 describe("a build/ that is not a folder", () => {
-  it("is reported by its category, not as 'this Version has no PDF'", () => {
+  it("is reported by its category, not as 'this Version has no PDF'", async () => {
     const root = project();
     const v1 = join(ALPHA(root), "v1");
     mkdirSync(v1, { recursive: true });
@@ -558,7 +558,7 @@ describe("a build/ that is not a folder", () => {
     expect(listed.versions[0]?.pdfs).toEqual([
       { path: "build", problem: { kind: "symbolic_link" } },
     ]);
-    const read = readVersion(root, "alpha", "v1");
+    const read = await readVersion(root, "alpha", "v1");
     if (!read.ok) throw new Error("expected ok");
     expect(read.pdfs).toEqual([{ path: "build", problem: { kind: "symbolic_link" } }]);
     // a file named build
@@ -733,13 +733,13 @@ describe("the paragraphs of a Version's text are upstream's", () => {
     expect(ours.map((p) => p.source)).toEqual(["copy", "imitate", "written", null]);
   });
 
-  it("is read from sections/ in name order; no count when a file cannot be taken or there are too many", () => {
+  it("is read from sections/ in name order; no count when a file cannot be taken or there are too many", async () => {
     const root = project();
     tree(root);
     const sections = join(ALPHA(root), "v2", "sections");
     mkdirSync(sections);
     for (const [name, text] of Object.entries(TEX)) writeFileSync(join(sections, name), text);
-    const ok = readVersion(root, "alpha", "v2");
+    const ok = await readVersion(root, "alpha", "v2");
     if (!ok.ok) throw new Error("read");
     expect(ok.text).toMatchObject({ state: "ok" });
     if (ok.text?.state === "ok")
@@ -750,25 +750,25 @@ describe("the paragraphs of a Version's text are upstream's", () => {
         "results.x",
       ]);
     // no sections/ at all
-    const none = readVersion(root, "alpha", "v1");
+    const none = await readVersion(root, "alpha", "v1");
     if (!none.ok) throw new Error("read");
     expect(none.text).toEqual({ state: "absent" });
     // a file that is not UTF-8: no counts, said so
     writeFileSync(join(sections, "03-bad.tex"), Buffer.from([0xff, 0xfe, 0x41]));
-    const bad = readVersion(root, "alpha", "v2");
+    const bad = await readVersion(root, "alpha", "v2");
     if (!bad.ok) throw new Error("read");
     expect(bad.text).toMatchObject({ state: "incomplete" });
     rmSync(join(sections, "03-bad.tex"));
     // a link in a file's place
     symlinkSync(join(sections, "01-intro.tex"), join(sections, "04-link.tex"));
-    const linked = readVersion(root, "alpha", "v2");
+    const linked = await readVersion(root, "alpha", "v2");
     if (!linked.ok) throw new Error("read");
     expect(linked.text).toMatchObject({ state: "incomplete" });
     rmSync(join(sections, "04-link.tex"));
     // too many files
     for (let i = 0; i <= PAPER_LIMITS.maxSectionFiles; i++)
       writeFileSync(join(sections, `x${String(i).padStart(3, "0")}.tex`), "");
-    const many = readVersion(root, "alpha", "v2");
+    const many = await readVersion(root, "alpha", "v2");
     if (!many.ok) throw new Error("read");
     expect(many.text).toMatchObject({ state: "incomplete" });
   });

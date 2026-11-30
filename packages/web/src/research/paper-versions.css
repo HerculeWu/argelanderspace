@@ -82,5 +82,6 @@ button.rs-pv-card:hover { border-color: var(--accent); background: var(--accent-
 .rs-pv-bar .m { background: var(--text-dim); opacity: 0.7; }
 .rs-pv-bar .w { background: var(--warn); }
 .rs-pv-budget { font-size: var(--fs-xs); font-family: var(--font-mono); color: var(--text-dim); }
-.rs-pv-budget.under, .rs-pv-budget.over { color: var(--warn); font-weight: 600; }
+.rs-pv-budget.under, .rs-pv-budget.over, .rs-pv-budget.many { color: var(--warn); font-weight: 600; }
+.rs-pv-budget.unwritten { color: var(--text-faint); font-style: italic; }
 [data-ui="paper-version-checks-stale"] { margin: 0 0 8px; }

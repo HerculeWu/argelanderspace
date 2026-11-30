@@ -293,6 +293,45 @@ describe("a finding is an error: line", () => {
   });
 });
 
+describe("a script that is refused says so without the Project's path", () => {
+  test("the runner's detail loses the Project's absolute path", () => {
+    const run = versionRun(
+      "check",
+      { ok: false, status: "rejected", detail: `cannot start ${root}/papers/versioned/v1: no` } as never,
+      [`${root}/`]
+    );
+    expect(run.state).toBe("not_run");
+    expect(run.note).toContain("papers/versioned/v1");
+    expect(run.note).not.toContain(root);
+  });
+});
+
+describe("a pathological text does not hold the workbench up", () => {
+  test("the Version is answered within the time limit with the counts not given, while another request is answered at once", async () => {
+    const sections = join(root, "papers", "versioned", "v1", "sections");
+    mkdirSync(sections, { recursive: true });
+    writeFileSync(join(sections, "a.tex"), `% outline: results.width\n${"\\cite[".repeat(80_000)}`);
+    const t0 = performance.now();
+    const slow = get(`${BASE}/versions/v1`);
+    // the event loop is free: a request made meanwhile is answered without waiting for the counts
+    await new Promise((r) => setTimeout(r, 100));
+    const t1 = performance.now();
+    const other = await get(`${BASE}/versions`);
+    const otherMs = performance.now() - t1;
+    const { status, body } = await slow;
+    const slowMs = performance.now() - t0;
+    expect(other.status).toBe(200);
+    expect(otherMs).toBeLessThan(1500);
+    expect(status).toBe(200);
+    expect(PaperVersionReadSchema.safeParse(body).success).toBe(true);
+    expect(body.text).toMatchObject({ state: "incomplete", cause: "too_slow" });
+    // the rest of the Version is there as ever
+    expect(body.files["REPORT.md"].state).toBe("ok");
+    expect(body.outline.entries.length).toBeGreaterThan(0);
+    expect(slowMs).toBeLessThan(6000);
+  });
+});
+
 describe("one status code per kind of failure", () => {
   test("a Version name that is not one is bad_version (400) on every route, the PDF route included", async () => {
     for (const path of ["", "/check", "/pdf?file=main.pdf"]) {

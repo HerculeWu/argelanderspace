@@ -26,17 +26,19 @@ type Load = { phase: "loading" } | { phase: "error"; status: number; detail: str
 type View = { page: number; zoom: number | string | null };
 
 /**
- * `generation` goes up each time the server said this Paper's folder changed: the file is fetched again (the same path may now
+ * `generation` goes up each time the shown Version changed (its stamp): the file is fetched again (the same path may now
  * hold other bytes, with another number of pages). The document on screen stays while the new bytes come; the new document
  * opens on the page the user was on (the last page when it has fewer) and at their zoom.
  */
-export function VersionPdfViewer({ paper, version, file, generation }: { paper: string; version: string; file: string; generation: number }) {
+export function VersionPdfViewer({ paper, version, file, generation, gone = false }: { paper: string; version: string; file: string; generation: number; gone?: boolean }) {
   const { t } = useTranslation();
   const [state, setState] = useState<Load>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
   const view = useRef<View>({ page: 1, zoom: null });
   const shownFor = useRef<string>("");
   useEffect(() => {
+    // the file is not there now (being rebuilt, deleted): nothing is fetched, and where the user was is kept for when it is back
+    if (gone) return;
     const abort = new AbortController();
     const key = `${paper}/${version}/${file}`;
     const sameFile = shownFor.current === key;
@@ -52,7 +54,14 @@ export function VersionPdfViewer({ paper, version, file, generation }: { paper: 
       })
       .catch(() => undefined);
     return () => abort.abort();
-  }, [paper, version, file, attempt, generation]);
+  }, [paper, version, file, attempt, generation, gone]);
+
+  if (gone)
+    return (
+      <div className="pdf-reader-state" data-ui="paper-version-pdf-gone" role="status">
+        {t("research.paper.version.pdfGone", { file })}
+      </div>
+    );
 
   if (state.phase === "loading")
     return (

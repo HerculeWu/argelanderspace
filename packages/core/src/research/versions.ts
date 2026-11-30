@@ -38,8 +38,8 @@ import { type BytesUnderRootResult, pinRoot, readBytesUnderRoot } from "./file.j
 import { entriesOf } from "./folder-entries.js";
 import { resolvePaperFolder } from "./papers.js";
 import { code, decode, problemOf } from "./proposals.js";
-import { isPdfName } from "./version-stamp.js";
 import { readVersionText } from "./version-text.js";
+import { isPdfName, versionStampDigest } from "./version-stamp.js";
 
 type FileStatus = PaperVersionSummary["files"][PaperVersionFile];
 type TextOutcomes = Extract<PaperVersionRead, { ok: true }>["files"];
@@ -148,7 +148,11 @@ export function parseVersionOutline(text: string): PaperOutline {
 // the referee's classification
 
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
-const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/;
+const LIST_ITEM = /^(\s{0,3})(?:[-*+]|\d+[.)])\s+(.*)$/;
+/** A line that is itself a list item at any depth: inside an item's continuation it is a nested list. */
+const ANY_LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
+/** What follows an item's one marker: a second marker (`(a) (b)`) leaves the item without a single class. */
+const SECOND_MARKER = /^[*_\s:.,;-]*\(([abcdABCD])\)/;
 /** The marker leads the item (`- (a) …`, `- **(a)** …`): a `(a)` inside a sentence ("panel (a)") is not one. */
 const LEADING_MARKER = /^[*_\s]*\(([abcdABCD])\)/;
 /** A heading that IS the word: `## Classification`, `## 3. Classification`, `### Classification:`; not "Classification of galaxies". */
@@ -157,19 +161,19 @@ const CLASSIFICATION_TITLE = /^(?:\d+[.)]?\s*)?classification\s*:?$/i;
 /**
  * The classification in a `REFEREE.md` (see `RefereeClassificationSchema`; the rule is written in `docs/research.md`). The
  * heading is the single word "Classification" (any case, an optional number before and a colon after), the section runs to
- * the next heading of the same or a higher level, and each list item (its continuation lines included, indented or lazy)
- * must BEGIN with one `(a)`..`(d)` marker. Nothing is inferred from the words of an item: a section that does not fit is
- * `unparsed`, a report without one is `none`.
+ * the next heading of ANY level (a deeper heading ends it too: what follows is not folded into the last item), and each list
+ * item (its continuation lines included, indented or lazy) must BEGIN with exactly one `(a)`..`(d)` marker: two markers at the
+ * start (`- (a) (b) …`) are not guessed to be (a), and a list inside an item is not read (its items are not this report's own
+ * classes). Nothing is inferred from the words of an item: a section that does not fit is `unparsed`, a report without one is
+ * `none`.
  */
 export function classifyReferee(text: string): RefereeClassification {
   const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
   let start = -1;
-  let level = 0;
   for (const [i, line] of lines.entries()) {
     const h = HEADING.exec(line);
     if (h && CLASSIFICATION_TITLE.test((h[2] as string).replace(/[*_`]/g, "").trim())) {
       start = i;
-      level = (h[1] as string).length;
       break;
     }
   }
@@ -179,21 +183,33 @@ export function classifyReferee(text: string): RefereeClassification {
     .trim();
   const body: string[] = [];
   for (const line of lines.slice(start + 1)) {
-    const h = HEADING.exec(line);
-    if (h && (h[1] as string).length <= level) break;
+    if (HEADING.test(line)) break;
     body.push(line);
   }
   const items: string[] = [];
   let open = false;
   let afterBlank = false;
+  let baseIndent: number | null = null;
   for (const line of body) {
     const m = LIST_ITEM.exec(line);
     if (m) {
-      items.push(m[1] as string);
+      const indent = (m[1] as string).length;
+      baseIndent ??= indent;
+      if (indent > baseIndent)
+        return {
+          state: "unparsed",
+          reason: `item ${items.length} holds a nested list: only a flat list of classes is read`,
+        };
+      items.push(m[2] as string);
       open = true;
       afterBlank = false;
     } else if (line.trim() === "") {
       afterBlank = true;
+    } else if (open && ANY_LIST_ITEM.test(line)) {
+      return {
+        state: "unparsed",
+        reason: `item ${items.length} holds a nested list: only a flat list of classes is read`,
+      };
     } else if (open && (!afterBlank || /^\s+\S/.test(line))) {
       // a continuation line: indented, or lazy (a paragraph line right under the item without a blank line)
       items[items.length - 1] = `${items[items.length - 1]}\n${line.trim()}`;
@@ -211,6 +227,11 @@ export function classifyReferee(text: string): RefereeClassification {
       return {
         state: "unparsed",
         reason: `item ${i + 1} does not begin with an (a)-(d) marker`,
+      };
+    if (SECOND_MARKER.test(item.slice(lead[0].length)))
+      return {
+        state: "unparsed",
+        reason: `item ${i + 1} begins with two markers: it is not guessed to be one class`,
       };
     const cls = (lead[1] as string).toLowerCase() as RefereeClass;
     groups.set(cls, [...(groups.get(cls) ?? []), item]);
@@ -323,6 +344,7 @@ function summarize(dir: string, name: string): PaperVersionSummary {
     number: numberOf(name),
     ...(found.unlisted !== undefined ? { unlisted: found.unlisted } : {}),
     ...(found.truncated ? { truncated: true } : {}),
+    stamp: versionStampDigest(dir),
     files: Object.fromEntries(
       PAPER_VERSION_FILES.map((f) => [f, fileStatus(join(dir, f))])
     ) as PaperVersionSummary["files"],
@@ -392,9 +414,28 @@ function textOutcome(read: BytesUnderRootResult): TextOutcomes[PaperVersionFile]
 
 /**
  * One Version: its six text files (each its content or why not), `outline.md` parsed, the referee's classification parsed,
- * and the PDFs listed. Only the six whitelisted names are opened.
+ * the PDFs listed and the paragraphs of its text (`text`, worked out in a worker thread within a time limit, so this is
+ * asynchronous). Only the six whitelisted names and `sections/*.tex` are opened.
  */
-export function readVersion(projectRoot: string, paper: string, version: string): PaperVersionRead {
+export async function readVersion(
+  projectRoot: string,
+  paper: string,
+  version: string
+): Promise<PaperVersionRead> {
+  const read = readVersionFiles(projectRoot, paper, version);
+  if (!read.ok || read.problem) return read;
+  const folder = resolvePaperFolder(projectRoot, paper);
+  const pinned = pinRoot(projectRoot);
+  if (!folder.ok || pinned === null) return read;
+  return { ...read, text: await readVersionText(pinned, paper, version, join(folder.dir, version)) };
+}
+
+/** `readVersion` without the text: everything that is read at once (nothing here waits on a worker). */
+export function readVersionFiles(
+  projectRoot: string,
+  paper: string,
+  version: string
+): PaperVersionRead {
   if (!validVersionName(version))
     return { ok: false, status: "bad_version", detail: "not a Version name (v<N> or final)" };
   const folder = resolvePaperFolder(projectRoot, paper);
@@ -446,7 +487,6 @@ export function readVersion(projectRoot: string, paper: string, version: string)
     files,
     outline: outline.state === "ok" ? parseVersionOutline(outline.text) : null,
     referee: referee.state === "ok" ? classifyReferee(referee.text) : null,
-    text: readVersionText(pinned, paper, version, dir),
     pdfs: found.pdfs,
     ...(found.unlisted !== undefined ? { unlisted: found.unlisted } : {}),
     ...(found.truncated ? { truncated: true } : {}),

@@ -36,8 +36,8 @@ vi.mock("../src/api/argument-library", () => ({
 }));
 // the PDF engine cannot run in happy-dom: the viewer is a stand-in that shows which file it was asked for
 vi.mock("../src/research/VersionPdfViewer", () => ({
-  VersionPdfViewer: ({ paper, version, file, generation }: { paper: string; version: string; file: string; generation: number }) => (
-    <div data-ui="paper-version-pdf" data-file={`${paper}/${version}/${file}`} data-generation={generation}>
+  VersionPdfViewer: ({ paper, version, file, generation, gone }: { paper: string; version: string; file: string; generation: number; gone?: boolean }) => (
+    <div data-ui="paper-version-pdf" data-file={`${paper}/${version}/${file}`} data-generation={generation} data-gone={gone ? "true" : "false"}>
       pdf viewer
     </div>
   ),
@@ -86,8 +86,11 @@ const summary = (name: string, over: Record<string, unknown> = {}) => ({
   number: name === "final" ? null : Number(name.slice(1)),
   files: { "outline.md": present(), "OUTLINE-REPORT.md": absent, "REPORT.md": present(), "CALIBRATION.md": absent, "REVIEW.md": absent, "REFEREE.md": absent },
   pdfs: [{ path: "build/main.pdf" }],
+  stamp: `${name}-0`,
   ...over,
 });
+/** The listing as the server answers it when Version `v1` and `v2` carry these stamps (what the page watches). */
+const stamped = (v1: string, v2: string) => listOf({ versions: [summary("v1", { stamp: v1 }), summary("v2", { stamp: v2, pdfs: [] })] });
 const listOf = (over: Record<string, unknown> = {}) => ({
   ok: true,
   data: { ok: true, name: "alpha", versions: [summary("v1"), summary("v2", { pdfs: [] })], final: null, ...over },
@@ -233,38 +236,84 @@ describe("the list", () => {
   });
 });
 
-describe("an outside change shows at once", () => {
-  it("reads the shown Version again when papers.changed names the Paper, though the list's answer is the same (a report rewritten in place at the same size)", async () => {
+describe("an outside change shows at once, and only when the shown Version changed", () => {
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  it("reads the shown Version again when ITS stamp changed (a report rewritten in place at the same size), once", async () => {
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b"));
     renderView();
     await openVersions();
     await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(1));
     fetchPaperVersion.mockImplementation(async (_n: string, version: string) =>
       readOf(version, { files: { ...(readOf(version).data.files as object), "REPORT.md": text("# Report\n\nREWRITTEN") } })
     );
+    // another Paper changed: nothing is asked
     changed(["other"]);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(fetchPaperVersion).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(fetchPaperVersions).toHaveBeenCalledTimes(1);
+    // this Paper changed but the shown Version's stamp did not (another Version's did): the view is not touched
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b"));
     changed(["alpha"]);
-    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchPaperVersions).toHaveBeenCalledTimes(2));
+    await settle(150);
+    expect(fetchPaperVersion).toHaveBeenCalledTimes(1);
+    // the shown one (v2) changed
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b2"));
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    await settle(150);
+    expect(fetchPaperVersion).toHaveBeenCalledTimes(2);
     fireEvent.click(tab("Report"));
     await waitFor(() => expect(ui("paper-version-report")[0]?.textContent).toContain("REWRITTEN"));
   });
 
-  it("gives the PDF viewer a new generation when the Paper changed (a PDF rebuilt at the same path), and no more than once per change", async () => {
+  it("gives the PDF viewer a new generation only when the shown Version's stamp changed, once per change", async () => {
     window.matchMedia = matchMedia(true) as never;
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b"));
     renderView();
     await openVersions();
     await waitFor(() => expect(ui("paper-version-pdf").length).toBe(1));
-    const g0 = ui("paper-version-pdf")[0]?.getAttribute("data-generation");
+    const gen = () => ui("paper-version-pdf")[0]?.getAttribute("data-generation");
+    const g0 = gen();
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b"));
     changed(["alpha"]);
-    await waitFor(() => expect(ui("paper-version-pdf")[0]?.getAttribute("data-generation")).not.toBe(g0));
-    const g1 = ui("paper-version-pdf")[0]?.getAttribute("data-generation");
+    await settle(150);
+    expect(gen()).toBe(g0);
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b2"));
+    changed(["alpha"]);
+    await waitFor(() => expect(gen()).not.toBe(g0), { timeout: 4000 });
+    const g1 = gen();
+    changed(["alpha"]);
     changed(["other"]);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(ui("paper-version-pdf")[0]?.getAttribute("data-generation")).toBe(g1);
+    await settle(150);
+    expect(gen()).toBe(g1);
   });
 
-  it("marks the shown check stale after a change and does not run it again by itself; running again clears the mark", async () => {
+  it("merges a storm of changes: the content is read at most once per refresh period, and the last stamp is never lost", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fetchPaperVersions.mockResolvedValue(stamped("a", "b0"));
+      renderView();
+      await openVersions();
+      await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(1));
+      for (let i = 1; i <= 6; i++) {
+        fetchPaperVersions.mockResolvedValue(stamped("a", `b${i}`));
+        changed(["alpha"]);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+      // 1.5 s of changes: the first one was taken at once at most, the rest merged
+      expect(fetchPaperVersion.mock.calls.length).toBeLessThanOrEqual(3);
+      await vi.advanceTimersByTimeAsync(2000);
+      const calls = fetchPaperVersion.mock.calls.length;
+      expect(calls).toBeLessThanOrEqual(4);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchPaperVersion.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks the shown check stale after the shown Version changed, not after another one; it is not run again by itself; running again clears the mark", async () => {
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b"));
     renderView();
     await openVersions();
     await waitFor(() => expect(tab("Checks")).toBeTruthy());
@@ -272,8 +321,13 @@ describe("an outside change shows at once", () => {
     await waitFor(() => expect(ui("paper-version-run").length).toBe(2));
     expect(ui("paper-version-checks-stale").length).toBe(0);
     const runs = fetchPaperVersionCheck.mock.calls.length;
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b"));
     changed(["alpha"]);
-    await waitFor(() => expect(ui("paper-version-checks-stale").length).toBe(1));
+    await settle(150);
+    expect(ui("paper-version-checks-stale").length).toBe(0);
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b2"));
+    changed(["alpha"]);
+    await waitFor(() => expect(ui("paper-version-checks-stale").length).toBe(1), { timeout: 4000 });
     expect(fetchPaperVersionCheck.mock.calls.length).toBe(runs);
     expect(ui("paper-version-run").length).toBe(2);
     fireEvent.click(ui("paper-version-check-again")[0] as HTMLElement);
@@ -281,15 +335,17 @@ describe("an outside change shows at once", () => {
     await waitFor(() => expect(ui("paper-version-checks-stale").length).toBe(0));
   });
 
-  it("keeps the tab and the chosen Version through a change", async () => {
+  it("keeps the tab and the chosen Version through a change of that Version", async () => {
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b"));
     renderView();
     await openVersions();
     await waitFor(() => expect(ui("paper-version-row").length).toBe(2));
     fireEvent.click(byKey("paper-version-row", "v1") as HTMLElement);
     fireEvent.click(tab("Review"));
     await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledWith("alpha", "v1"));
+    fetchPaperVersions.mockResolvedValue(stamped("a2", "b"));
     changed(["alpha"]);
-    await waitFor(() => expect(fetchPaperVersion.mock.calls.filter((c) => c[1] === "v1").length).toBeGreaterThan(1));
+    await waitFor(() => expect(fetchPaperVersion.mock.calls.filter((c) => c[1] === "v1").length).toBeGreaterThan(1), { timeout: 4000 });
     expect(tab("Review").getAttribute("aria-selected")).toBe("true");
     expect(byKey("paper-version-row", "v1")?.getAttribute("aria-current")).toBe("true");
   });
@@ -432,7 +488,7 @@ describe("what the text and the report say, where upstream gives a definite sour
   });
 
   it("shows no count and no budget when the text was not read (absent or incomplete), never zeros", async () => {
-    for (const text of [{ state: "absent" }, { state: "incomplete", reason: "sections/x.tex is not UTF-8" }, undefined]) {
+    for (const text of [{ state: "absent" }, { state: "incomplete", cause: "not_utf8", file: "x.tex", reason: "sections/x.tex is not UTF-8" }, undefined]) {
       cleanup();
       arrange(text);
       renderView();
@@ -451,6 +507,113 @@ describe("what the text and the report say, where upstream gives a definite sour
     await openVersions();
     await waitFor(() => expect(ui("paper-version-metrics").length).toBe(1));
     expect(ui("paper-version-metrics")[0]?.textContent).toContain("1 without a source line");
+  });
+});
+
+describe("a paragraph left unwritten, an entry with several paragraphs, and why no count is given", () => {
+  const budgeted = {
+    entries: OUTLINE.entries.map((e) => ({ ...e, fields: [...e.fields, { name: "budget", value: "30–50" }] })),
+  };
+  const para = (id: string, over: Record<string, unknown> = {}) => ({ id, file: "01.tex", source: "written", notWritten: false, words: 40, ...over });
+  const arrange = (text: unknown, outline: unknown = budgeted) => fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { text, outline }));
+  const budgetOf = (id: string) => byKey("paper-version-entry", id)?.querySelector('[data-ui="paper-version-budget"]') as HTMLElement | null;
+
+  it("shows a `% not written` paragraph as unwritten, never as under its budget (upstream does not report it)", async () => {
+    arrange({ state: "ok", paragraphs: [para("intro.stake", { notWritten: true, words: 0 }), para("results.width"), para("results.again")] });
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    const intro = budgetOf("intro.stake") as HTMLElement;
+    expect(intro.getAttribute("data-state")).toBe("unwritten");
+    expect(intro.textContent).toBe("not written");
+    expect(intro.textContent).not.toContain("under");
+  });
+
+  it("says an entry carried by several paragraphs has several, with no words against the budget", async () => {
+    arrange({ state: "ok", paragraphs: [para("intro.stake", { words: 1 }), para("intro.stake", { file: "02.tex", words: 99 }), para("results.width")] });
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    const intro = budgetOf("intro.stake") as HTMLElement;
+    expect(intro.getAttribute("data-state")).toBe("many");
+    expect(intro.textContent).toBe("2 paragraphs carry this entry");
+    expect(intro.textContent).not.toMatch(/\d+ \//);
+  });
+
+  it("gives each reason a count is not given in its own words, and tells 'no sections/' from 'cannot be used'", async () => {
+    const reasons: [unknown, string, string][] = [
+      [{ state: "absent" }, "paper-version-metrics-none", "No sections/ text in this Version"],
+      [{ state: "incomplete", cause: "sections_link", reason: "x" }, "paper-version-metrics-missing", "symbolic link"],
+      [{ state: "incomplete", cause: "sections_not_folder", reason: "x" }, "paper-version-metrics-missing", "is a file, not a folder"],
+      [{ state: "incomplete", cause: "too_large", file: "big.tex", reason: "x" }, "paper-version-metrics-missing", "big.tex is too large"],
+      [{ state: "incomplete", cause: "too_many_files", reason: "x" }, "paper-version-metrics-missing", "more than 40 .tex files"],
+      [{ state: "incomplete", cause: "too_slow", reason: "x" }, "paper-version-metrics-missing", "took longer than 2000 ms"],
+    ];
+    for (const [text, ui_, words] of reasons) {
+      cleanup();
+      arrange(text);
+      renderView();
+      await openVersions();
+      await waitFor(() => expect(ui(ui_).length).toBe(1));
+      expect(ui(ui_)[0]?.textContent).toContain(words);
+      expect(ui("paper-version-budget").length).toBe(0);
+    }
+  });
+});
+
+describe("a PDF that goes away while it is rebuilt", () => {
+  it("keeps the chosen PDF (it does not switch to build/main.pdf and back) and says it is not there", async () => {
+    window.matchMedia = matchMedia(true) as never;
+    const both = (stamp: string, pdfs: { path: string }[]) => listOf({ versions: [summary("v2", { stamp, pdfs })] });
+    fetchPaperVersions.mockResolvedValue(both("a", [{ path: "main.pdf" }, { path: "build/main.pdf" }]));
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { pdfs: [{ path: "main.pdf" }, { path: "build/main.pdf" }] }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-pdf")[0]?.getAttribute("data-file")).toBe("alpha/v2/main.pdf"));
+    // main.pdf is deleted while the build runs
+    fetchPaperVersions.mockResolvedValue(both("b", [{ path: "build/main.pdf" }]));
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { pdfs: [{ path: "build/main.pdf" }] }));
+    changed(["alpha"]);
+    await waitFor(() => expect(ui("paper-version-pdf")[0]?.getAttribute("data-gone")).toBe("true"), { timeout: 4000 });
+    expect(ui("paper-version-pdf")[0]?.getAttribute("data-file")).toBe("alpha/v2/main.pdf");
+    // it is back
+    fetchPaperVersions.mockResolvedValue(both("c", [{ path: "main.pdf" }, { path: "build/main.pdf" }]));
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { pdfs: [{ path: "main.pdf" }, { path: "build/main.pdf" }] }));
+    changed(["alpha"]);
+    await waitFor(() => expect(ui("paper-version-pdf")[0]?.getAttribute("data-gone")).toBe("false"), { timeout: 4000 });
+    expect(ui("paper-version-pdf")[0]?.getAttribute("data-file")).toBe("alpha/v2/main.pdf");
+  });
+});
+
+describe("the list and its count", () => {
+  it("puts final first and then the Versions from the newest to the oldest, and shows the chosen row", async () => {
+    fetchPaperVersions.mockResolvedValue(listOf({ final: summary("final"), versions: [summary("v1"), summary("v2"), summary("v3")] }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-row").length).toBe(4));
+    expect(ui("paper-version-row").map((r) => r.getAttribute("data-ui-key"))).toEqual(["final", "v3", "v2", "v1"]);
+    expect(byKey("paper-version-row", "v3")?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("says 'at least' in the list's count line when the Versions are cut, as the header does", async () => {
+    fetchPaperVersions.mockResolvedValue(listOf({ olderOmitted: 50, versions: [summary("v51"), summary("v52")] }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-count").length).toBe(1));
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("at least 2 Version folders");
+  });
+});
+
+describe("a cut outline", () => {
+  it("says the listed count and the unlisted cards are 'at least' / 'maybe not whole' when the outline was cut", async () => {
+    const FILE4 = { ...FILE, arguments: [...FILE.arguments, card("r-orphan")] };
+    fetchPaper.mockResolvedValue({ ...paperRead(), data: { ...paperRead().data, argument: { state: "ok", file: FILE4, fingerprint: FP, bytes: 10 } } });
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { outline: { ...OUTLINE, truncated: true } }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-outline-count").length).toBe(1));
+    expect(ui("paper-version-outline-count")[0]?.textContent).toContain("At least");
+    expect(ui("paper-version-unlisted")[0]?.textContent).toContain("no entry read lists");
   });
 });
 

@@ -4590,7 +4590,10 @@
           "notInGraph": "This id is not a card of this Paper's graph (lint-outline reports it).",
           "notInGraphShort": "not in the graph",
           "unlisted": "{{count}} argument cards no entry lists",
-          "figureCard": "This graph card is a figure: the canvas shows arguments only."
+          "figureCard": "This graph card is a figure: the canvas shows arguments only.",
+          "listedAtLeast": "At least {{listed}} of the graph's {{total}} cards are listed: the outline is cut, so entries after the cut may list more.",
+          "unlistedMaybe_one": "{{count}} argument card no entry read lists (entries after the cut may list it)",
+          "unlistedMaybe_other": "{{count}} argument cards no entry read lists (entries after the cut may list them)"
         },
         "referee": {
           "group": {
@@ -4628,14 +4631,36 @@
           "words_other": "{{count}} words",
           "sources": "copied {{copy}} · imitated {{imitate}} · written {{written}}",
           "withoutSource": "{{count}} without a source line",
-          "barLabel": "copied {{copy}}, imitated {{imitate}}, written {{written}}"
+          "barLabel": "copied {{copy}}, imitated {{imitate}}, written {{written}}",
+          "noSections": "No sections/ text in this Version: no counts",
+          "notGiven": "Counts not given",
+          "cause": {
+            "sections_link": "sections/ is a symbolic link, which is not followed",
+            "sections_not_folder": "sections is a file, not a folder",
+            "unlisted": "sections/ cannot be listed",
+            "too_many_files": "more than {{n}} .tex files in sections/",
+            "too_many_entries": "more than {{entries}} entries in sections/, so it is not listed whole",
+            "file_problem": "{{file}} is a link or not a regular file",
+            "too_large": "{{file}} is too large to read",
+            "too_large_total": "the .tex files together are too large to read",
+            "not_utf8": "{{file}} is not UTF-8",
+            "unreadable": "{{file}} cannot be read",
+            "too_slow": "it took longer than {{ms}} ms to work out, so it was stopped"
+          }
         },
         "budget": {
           "words": "words",
           "title": "{{words}} words in the paragraph; the entry's budget is {{lo}}–{{hi}}",
           "under": "under",
-          "over": "over"
-        }
+          "over": "over",
+          "unwritten": "not written",
+          "unwrittenTitle": "The paragraph is marked `% not written`: it is not held to the budget",
+          "many": "{{count}} paragraphs carry this entry",
+          "manyTitle": "More than one paragraph carries this id (the check says: exactly one does), so no words are set against the budget"
+        },
+        "pdfGone": "{{file}} is not there now; it is shown again where you left off when it is back.",
+        "countAtLeast_one": "at least {{count}} Version folder",
+        "countAtLeast_other": "at least {{count}} Version folders"
       },
       "gone": {
         "bad_name": "Not a Paper name",

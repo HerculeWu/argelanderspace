@@ -11,7 +11,7 @@
  * the file the draft would make fits the schema, and says which item does not. Linking (a picker, a drag on the canvas),
  * removing a link and delete are their own writes, not part of the draft.
  */
-import { ENTRIES_SHOWN_IN_PANEL, type OutlineUse } from "../research/versions-model";
+import { ENTRIES_SHOWN_IN_PANEL, type OutlineUse } from "./outline-marks";
 import type { ParseKeys } from "i18next";
 import { SHARED_ARGUMENT_TITLE_MAX, type SharedArgument, type SharedArgumentFile, type SharedArgumentKind, type SharedEdge, type SharedEdgeRole } from "@argelanderspace/contracts";
 import { useId, useMemo, useState } from "react";

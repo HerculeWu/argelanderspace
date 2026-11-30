@@ -93,11 +93,11 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     return result.ok ? c.json(result) : c.json(result, versionStatus(result.status));
   });
 
-  app.get("/api/research/papers/:name/versions/:version", (c) => {
+  app.get("/api/research/papers/:name/versions/:version", async (c) => {
     c.header("Cache-Control", "no-store");
     const name = c.req.param("name");
     if (!validPaperName(name)) return c.json(badName, 400);
-    const result = versionRead(deps, name, c.req.param("version"));
+    const result = await versionRead(deps, name, c.req.param("version"));
     return result.ok ? c.json(result) : c.json(result, versionStatus(result.status));
   });
 

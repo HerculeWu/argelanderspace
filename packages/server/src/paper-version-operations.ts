@@ -31,7 +31,7 @@ import { runSciOperation, type SciRunResult } from "./sci-scripts.js";
 
 export const versionList = (deps: PaperOpDeps, name: string): PaperVersionsResult =>
   listVersions(deps.projectRoot, name);
-export const versionRead = (deps: PaperOpDeps, name: string, version: string): PaperVersionRead =>
+export const versionRead = (deps: PaperOpDeps, name: string, version: string): Promise<PaperVersionRead> =>
   readVersion(deps.projectRoot, name, version);
 
 /** Why `lint-outline` was not run: the same categories the reading of `outline.md` reports (no path of the Project in the text). */
@@ -60,7 +60,8 @@ export function versionRun(
       command,
       state: "not_run",
       lines: [],
-      note: `the script did not run (${ran.status}): ${ran.detail}. This is not a pass.`,
+      // the runner's detail may carry the Project's own path; the page is told without it
+      note: `the script did not run (${ran.status}): ${cleanLines(ran.detail, strip).join(" ")}. This is not a pass.`,
     };
   const done = ran as Extract<SciRunResult, { stdout: string }>;
   const cut = done.stdoutTruncated || done.stderrTruncated;

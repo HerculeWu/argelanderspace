@@ -37,10 +37,16 @@ export const PAPER_LIMITS = {
   versionTextMaxBytes: 1024 * 1024,
   /** A Version's PDF read at most this big. */
   versionPdfMaxBytes: 64 * 1024 * 1024,
-  /** Section files (`sections/*.tex`) read for the paragraph counts of one Version; more and the counts are not given. */
+  /** `.tex` files of `sections/` read for the paragraph counts of one Version; more and the counts are not given. */
   maxSectionFiles: 40,
+  /** Entries of any name examined in `sections/` (a folder holding more is not listed whole, so no count is given). */
+  maxSectionEntries: 200,
   /** One section file read at most this big. */
   sectionFileMaxBytes: 512 * 1024,
+  /** All the section files of one Version together, at most this big (more and the counts are not given). */
+  sectionsTotalMaxBytes: 4 * 1024 * 1024,
+  /** How long the counts of one Version may take to work out, in milliseconds (past it the worker is ended and no count is given). */
+  textComputeMs: 2000,
   /** PDFs named for one Version. */
   maxVersionPdfs: 10,
   /** Outline entries returned for one Version (more is `truncated`). */
@@ -358,6 +364,11 @@ export const PaperVersionSummarySchema = z
     unlisted: z.string().optional(),
     /** The folder holds more entries than are examined: a file or PDF not listed may still be there. */
     truncated: z.boolean().optional(),
+    /**
+     * A short stamp of what the page shows of this Version (the six files, the PDFs, `sections/`; `lstat` only, nothing opened):
+     * it changes when any of it changes, so the page reads this Version again only then. Absent from an older server.
+     */
+    stamp: z.string().optional(),
     files: versionFiles(VersionFileStatusSchema),
     pdfs: z.array(VersionPdfSchema),
   })
@@ -470,10 +481,45 @@ export type VersionParagraph = z.infer<typeof VersionParagraphSchema>;
  * The paragraphs of `sections/*.tex` (name order), the only deterministic source of copied / imitated / written counts and of
  * a paragraph's words against its entry's budget. `incomplete`: a file was not taken or there were too many, so NO count is given.
  */
+export const VERSION_TEXT_CAUSES = [
+  /** `sections/` is a symbolic link: it is not followed. */
+  "sections_link",
+  /** `sections/` exists and is not a folder. */
+  "sections_not_folder",
+  /** `sections/` cannot be listed (the system's code in `reason`). */
+  "unlisted",
+  /** More `.tex` files than `maxSectionFiles`. */
+  "too_many_files",
+  /** More entries than `maxSectionEntries`: the listing is not whole. */
+  "too_many_entries",
+  /** A `.tex` entry is a link or not a regular file (`file` names it). */
+  "file_problem",
+  /** A `.tex` file is over `sectionFileMaxBytes` (`file` names it). */
+  "too_large",
+  /** The `.tex` files together are over `sectionsTotalMaxBytes`. */
+  "too_large_total",
+  /** A `.tex` file is not UTF-8 (`file` names it). */
+  "not_utf8",
+  /** A `.tex` file the system refuses to read (`file` names it; the code is in `reason`). */
+  "unreadable",
+  /** The counts took longer than `textComputeMs`: the worker was ended. */
+  "too_slow",
+] as const;
+export type VersionTextCause = (typeof VERSION_TEXT_CAUSES)[number];
+
 export const VersionTextSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("ok"), paragraphs: z.array(VersionParagraphSchema) }).strict(),
+  /** There is no `sections/` (or no `.tex` in it): there is nothing to count, which is not "cannot be read". */
   z.object({ state: z.literal("absent") }).strict(),
-  z.object({ state: z.literal("incomplete"), reason: z.string() }).strict(),
+  z
+    .object({
+      state: z.literal("incomplete"),
+      cause: z.enum(VERSION_TEXT_CAUSES),
+      /** A `.tex` file's name (a plain name inside `sections/`), where the cause is about one file. */
+      file: z.string().optional(),
+      reason: z.string(),
+    })
+    .strict(),
 ]);
 export type VersionText = z.infer<typeof VersionTextSchema>;
 

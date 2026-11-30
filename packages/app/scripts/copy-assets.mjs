@@ -14,6 +14,11 @@
 //    server is inlined into bin.js; the file is self-contained (Node
 //    built-ins and the @embedpdf/* runtime dependencies only). Missing, every
 //    PDF upload, page and text read fails;
+//  - packages/core/dist/research/version-text-worker.js is copied to dist/ next to the
+//    bundle — a Version's word/paragraph counts are worked out in a worker thread with a time limit
+//    (sci-skills-alignment ticket 15) whose file version-text.ts finds by
+//    `new URL("./version-text-worker.js", import.meta.url)`; the file is self-contained (node:worker_threads only).
+//    Missing, no Version's counts can be given (the page says they were not);
 //  - the repository's skills/ is copied to dist/skills (the folder bundledSkillsDir finds in the npm layout,
 //    project-intake ticket 12), without test files;
 //  - the repository's sci-skills/ (the pinned upstream research skills, CC BY-NC-SA 4.0; sci-skills-alignment ticket 02)
@@ -68,6 +73,14 @@ if (!existsSync(pdfiumWorkerSrc)) {
   );
 }
 copyFileSync(pdfiumWorkerSrc, join(appRoot, "dist", "pdfium-worker.js"));
+
+const versionTextWorkerSrc = join(repoRoot, "packages", "core", "dist", "research", "version-text-worker.js");
+if (!existsSync(versionTextWorkerSrc)) {
+  throw new Error(
+    "packages/core/dist/research/version-text-worker.js is missing — build @argelanderspace/core first"
+  );
+}
+copyFileSync(versionTextWorkerSrc, join(appRoot, "dist", "version-text-worker.js"));
 
 // The tutorial sample (in-app-tutorial ticket 16): the frozen sample project at the repository root goes to
 // dist/tutorial, where infra's bundledTutorialDir finds it in the npm and development layouts (the desktop package

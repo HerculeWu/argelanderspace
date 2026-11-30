@@ -2,6 +2,7 @@
  * What the Versions view works out from what the server read (ticket 15): which Version is shown by default, and which entries
  * of a Version's outline list each card of the Paper's graph. Pure functions, no I/O.
  */
+import type { OutlineUse } from "../argument/outline-marks";
 import type { PaperOutline, PaperVersionRead, PaperVersionSummary, RefereeClass, VersionParagraph } from "@argelanderspace/contracts";
 
 /** The Version shown first: the highest `vN`, else `final`, else none. The caller keeps the user's own choice while it is still listed. */
@@ -11,11 +12,6 @@ export function defaultVersion(versions: readonly PaperVersionSummary[], final: 
   return last ? last.name : final ? final.name : null;
 }
 
-/** One outline entry that lists a card: its id and the title of the section it sits in (null: before any section). */
-export interface OutlineUse {
-  id: string;
-  section: string | null;
-}
 
 /**
  * Card id → the entries of the outline that list it (in outline order, each entry once per card). Only cards of `cardIds` are
@@ -41,26 +37,34 @@ export const listedCount = (uses: ReadonlyMap<string, readonly OutlineUse[]>, ar
 /** The argument cards no entry of the outline lists, in the graph's order. */
 export const unlistedCards = (uses: ReadonlyMap<string, readonly OutlineUse[]>, argumentIds: Iterable<string>): string[] => [...argumentIds].filter((id) => !uses.has(id));
 
-/** How many entries a tooltip or a panel names before saying how many more there are. */
-export const ENTRIES_SHOWN_IN_MARK = 5;
-export const ENTRIES_SHOWN_IN_PANEL = 12;
-
 /** An entry's `budget: lo–hi` as upstream's `lint-outline` reads it (`/^(\d+)\s*[–-]\s*(\d+)$/`); null where it is not one. */
 export function budgetOf(value: string | undefined): { lo: number; hi: number } | null {
   const m = /^(\d+)\s*[–-]\s*(\d+)$/.exec(value ?? "");
   return m ? { lo: Number(m[1]), hi: Number(m[2]) } : null;
 }
 
+/** What the text says of one outline entry, as upstream's `check` reads it (`paper.mjs`: `count` per id, `!u.notWritten` for the budget). */
+export type EntryWords =
+  /** Exactly one paragraph, written, with a budget: its words against it. */
+  | { state: "within" | "under" | "over"; words: number; lo: number; hi: number }
+  /** Exactly one paragraph and it is left `% not written`: upstream does not hold it to the budget, so neither is it "under". */
+  | { state: "unwritten" }
+  /** More than one paragraph carries this id (upstream reports "executed by n paragraphs; exactly one does"): no words against the budget. */
+  | { state: "many"; count: number };
+
 /**
- * The paragraph that carries an entry, when exactly one does (upstream `check` demands exactly one): its words against the
- * entry's budget. Null where there is no budget, no paragraph, or more than one (nothing is guessed, nothing is shown as 0).
+ * The paragraph that carries an entry, when there is one. Null where nothing is to be said: no paragraph (or the text was not
+ * read), or a written paragraph and no budget. Never a 0 for "not known".
  */
-export function entryWords(paragraphs: readonly VersionParagraph[] | null, entryId: string, budgetField: string | undefined): { words: number; lo: number; hi: number; state: "within" | "under" | "over" } | null {
-  const budget = budgetOf(budgetField);
+export function entryWords(paragraphs: readonly VersionParagraph[] | null, entryId: string, budgetField: string | undefined): EntryWords | null {
   const mine = (paragraphs ?? []).filter((p) => p.id === entryId);
-  if (!budget || mine.length !== 1) return null;
-  const words = (mine[0] as VersionParagraph).words;
-  return { words, ...budget, state: words < budget.lo ? "under" : words > budget.hi ? "over" : "within" };
+  if (mine.length > 1) return { state: "many", count: mine.length };
+  const only = mine[0];
+  if (!only) return null;
+  if (only.notWritten) return { state: "unwritten" };
+  const budget = budgetOf(budgetField);
+  if (!budget) return null;
+  return { words: only.words, ...budget, state: only.words < budget.lo ? "under" : only.words > budget.hi ? "over" : "within" };
 }
 
 export interface VersionMetricsView {

@@ -13,7 +13,7 @@
  * own prompt). Every in-app question is the app's Dialog. Deleting a card is not confirmed and is undoable for a few seconds.
  * A Work with only an old-format graph is shown read only, marked as such (spec Q9).
  */
-import type { OutlineUse } from "../research/versions-model";
+import type { OutlineUse } from "./outline-marks";
 import { type CardEditResult, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

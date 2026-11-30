@@ -3,7 +3,7 @@
  * Everything about what a card is lives here and in `canvasModel.ts`: kind colours, role colours and line styles, the
  * marks, tooltip content and the bilingual legend. The canvas itself does not know the word "argument".
  */
-import { ENTRIES_SHOWN_IN_MARK } from "../research/versions-model";
+import { ENTRIES_SHOWN_IN_MARK } from "./outline-marks";
 import type { SharedArgumentFile, SharedArgumentKind, SharedEdgeRole } from "@argelanderspace/contracts";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";

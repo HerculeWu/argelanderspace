@@ -7,6 +7,7 @@
  * is never a Doc (no annotations, no reading position).
  */
 import {
+  PAPER_LIMITS,
   PAPER_VERSION_FILES,
   type PaperVersionCheck,
   type PaperVersionFile,
@@ -68,11 +69,31 @@ const SHORT = {
   "REFEREE.md": "referee",
 } as const;
 
+/**
+ * Why no count of the text is given, in one category each: no `sections/` at all (not an error) is told apart from `sections/`
+ * that cannot be used (a link, a file, too big, not UTF-8, too many files, too slow to count...).
+ */
+function textNote(t: TFunction, text: Extract<PaperVersionRead, { ok: true }>["text"]) {
+  if (!text || text.state === "ok") return null;
+  if (text.state === "absent")
+    return (
+      <span className="rs-muted" data-ui="paper-version-metrics-none" data-state="absent">
+        {t("research.paper.version.metrics.noSections")}
+      </span>
+    );
+  return (
+    <span className="warn" data-ui="paper-version-metrics-missing" data-state="incomplete" data-cause={text.cause} title={text.reason}>
+      {t("research.paper.version.metrics.notGiven")}: {t(`research.paper.version.metrics.cause.${text.cause}`, { file: text.file ?? "", n: PAPER_LIMITS.maxSectionFiles, entries: PAPER_LIMITS.maxSectionEntries, ms: PAPER_LIMITS.textComputeMs })}
+    </span>
+  );
+}
+
 /** What the shown Version's row adds (from its own read): words, how its paragraphs were sourced and the referee's classes. */
 function RowMetrics({ read }: { read: Extract<PaperVersionRead, { ok: true }> }) {
   const { t } = useTranslation();
   const m = versionMetrics(read);
-  if (!m.text && !m.referee) return <span className="rs-pv-metrics" data-ui="paper-version-metrics" />;
+  const note = textNote(t, read.text);
+  if (!m.text && !m.referee && !note) return <span className="rs-pv-metrics" data-ui="paper-version-metrics" />;
   const total = m.text ? m.text.copy + m.text.imitate + m.text.written : 0;
   return (
     <span className="rs-pv-metrics" data-ui="paper-version-metrics">
@@ -90,6 +111,7 @@ function RowMetrics({ read }: { read: Extract<PaperVersionRead, { ok: true }> })
           {m.text.withoutSource > 0 && <span className="warn">{t("research.paper.version.metrics.withoutSource", { count: m.text.withoutSource })}</span>}
         </>
       )}
+      {note}
       {m.referee && <span>{m.referee.map((g) => `(${g.class}) ${g.items}`).join(" · ")}</span>}
     </span>
   );
@@ -193,13 +215,13 @@ function OutlinePanel({
   }
   return (
     <div className="rs-pv-outline" data-ui="paper-version-outline">
-      <p className="rs-muted rs-pad" data-ui="paper-version-outline-count">
-        {t("research.paper.version.outline.listed", { listed: listedCount(uses, argumentIds), total: argumentIds.size })}
+      <p className="rs-muted rs-pad" data-ui="paper-version-outline-count" data-cut={outline.truncated ? "true" : undefined}>
+        {t(outline.truncated ? "research.paper.version.outline.listedAtLeast" : "research.paper.version.outline.listed", { listed: listedCount(uses, argumentIds), total: argumentIds.size })}
       </p>
       {outline.truncated && <p className="rs-muted rs-pad">{t("research.paper.version.outline.cut", { n: outline.entries.length })}</p>}
       {unlisted.length > 0 && (
         <div className="rs-pv-unlisted rs-pad" data-ui="paper-version-unlisted">
-          <span className="rs-pv-field-name">{t("research.paper.version.outline.unlisted", { count: unlisted.length })}</span>
+          <span className="rs-pv-field-name">{t(outline.truncated ? "research.paper.version.outline.unlistedMaybe" : "research.paper.version.outline.unlisted", { count: unlisted.length })}</span>
           {unlisted.map((id) => (
             <button key={id} type="button" className="rs-pv-card" data-ui="paper-version-unlisted-card" data-ui-key={id} title={t("research.paper.version.outline.jump")} onClick={() => onJump(id)}>
               {id}
@@ -226,12 +248,25 @@ function OutlinePanel({
                 {entry.subsection && <span className="rs-muted">{entry.subsection}</span>}
                 {(() => {
                   const w = entryWords(paragraphs, entry.id, entry.fields.find((f) => f.name === "budget")?.value);
-                  return w ? (
+                  if (!w) return null;
+                  if (w.state === "unwritten")
+                    return (
+                      <span className="rs-pv-budget unwritten" data-ui="paper-version-budget" data-state="unwritten" title={t("research.paper.version.budget.unwrittenTitle")}>
+                        {t("research.paper.version.budget.unwritten")}
+                      </span>
+                    );
+                  if (w.state === "many")
+                    return (
+                      <span className="rs-pv-budget many" data-ui="paper-version-budget" data-state="many" title={t("research.paper.version.budget.manyTitle")}>
+                        {t("research.paper.version.budget.many", { count: w.count })}
+                      </span>
+                    );
+                  return (
                     <span className={`rs-pv-budget ${w.state}`} data-ui="paper-version-budget" data-state={w.state} title={t("research.paper.version.budget.title", { words: w.words, lo: w.lo, hi: w.hi })}>
                       {w.words} / {w.lo}–{w.hi} {t("research.paper.version.budget.words")}
                       {w.state !== "within" ? ` · ${t(`research.paper.version.budget.${w.state}`)}` : ""}
                     </span>
-                  ) : null;
+                  );
                 })()}
               </header>
               <div className="rs-pv-cards" data-ui="paper-version-entry-cards">
@@ -443,6 +478,20 @@ export function VersionsPane({
   const [pdfFile, setPdfFile] = useResetOnChange<string | null, string | null>(chosen, null);
   const shown = read?.ok && read.data.ok && read.data.version === chosen ? read.data : null;
   const effectiveTab: TabValue = wide && tab === "pdf" ? "outline" : tab;
+  const firstPdf = shown?.pdfs.find((p) => !p.problem)?.path ?? null;
+  useEffect(() => {
+    if (pdfFile === null && firstPdf !== null) setPdfFile(firstPdf);
+  }, [pdfFile, firstPdf]);
+  // the shown row is in view of the fixed-height list (130 Versions, the newest chosen at open: it must not be below the fold)
+  const listRef = useRef<HTMLUListElement | null>(null);
+  useEffect(() => {
+    const ul = listRef.current;
+    const row = ul?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!ul || !row) return;
+    const top = row.offsetTop - ul.offsetTop;
+    if (top < ul.scrollTop) ul.scrollTop = top;
+    else if (top + row.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = top + row.offsetHeight - ul.clientHeight;
+  }, [chosen, list]);
   // an entry asked for from the graph: its Version, and the outline tab
   useEffect(() => {
     if (!focusEntry) return;
@@ -468,7 +517,8 @@ export function VersionsPane({
       </div>
     );
   const data = list.data;
-  const all = [...data.versions, ...(data.final ? [data.final] : [])];
+  // `final` on top (it is the one the author settled on), then the Versions from the newest to the oldest
+  const all = [...(data.final ? [data.final] : []), ...[...data.versions].reverse()];
   const summary = all.find((v) => v.name === chosen) ?? null;
   // the page header counts the real `vN` folders; the list also shows a `vN` that is a link or a file (with its problem), so the
   // count line says both
@@ -496,19 +546,24 @@ export function VersionsPane({
 
   const pdfs = shown?.pdfs ?? summary?.pdfs ?? [];
   const usable = pdfs.filter((p) => !p.problem);
-  const activePdf = pdfFile && usable.some((p) => p.path === pdfFile) ? pdfFile : (usable[0]?.path ?? null);
+  // the PDF shown is remembered by its path: while it is not there (deleted, being rebuilt) the choice is KEPT and the pane says so,
+  // instead of switching to another PDF and back (which would lose the page and the zoom); the first one found is the choice
+  // until the user picks another
+  const pdfsKnown = shown !== null;
+  const activePdf = pdfFile ?? firstPdf;
+  const activeGone = pdfFile !== null && pdfsKnown && !usable.some((p) => p.path === pdfFile);
   const pdfPane =
     shown === null ? (
       <p className="rs-muted rs-pad">{t("research.loading")}</p>
     ) : (
       <div className="rs-pv-pdfpane" data-ui="paper-version-pdfpane">
-        {usable.length > 1 && (
+        {(usable.length > 1 || (activeGone && usable.length > 0)) && (
           <div className="rs-pv-pdfchoose">
             <Select
               data-ui="paper-version-pdf-file"
               aria-label={t("research.paper.version.pdfFile")}
               value={activePdf ?? ""}
-              options={usable.map((p) => ({ value: p.path, label: p.path }))}
+              options={[...(activeGone && activePdf ? [{ value: activePdf, label: activePdf }] : []), ...usable.map((p) => ({ value: p.path, label: p.path }))]}
               onChange={(value) => setPdfFile(value)}
             />
           </div>
@@ -521,7 +576,7 @@ export function VersionsPane({
           </div>
         ))}
         {activePdf !== null && chosen !== null ? (
-          <VersionPdfViewer paper={name} version={chosen} file={activePdf} generation={generation} />
+          <VersionPdfViewer paper={name} version={chosen} file={activePdf} generation={generation} gone={activeGone} />
         ) : (
           <p className="rs-muted rs-pad" data-ui="paper-version-no-pdf">
             {shown?.unlisted !== undefined ? t("research.paper.version.pdfUnknown", { code: shown.unlisted }) : shown?.truncated ? t("research.paper.version.pdfMaybe") : t("research.paper.version.noPdf")}
@@ -601,7 +656,7 @@ export function VersionsPane({
                   : t("research.paper.version.none")}
             </p>
           ) : (
-            <ul className="rs-pv-list" data-ui="paper-version-list" aria-label={t("research.paper.version.list")}>
+            <ul ref={listRef} className="rs-pv-list" data-ui="paper-version-list" aria-label={t("research.paper.version.list")}>
               {all.map((v) => (
                 <VersionRow key={v.name} summary={v} on={v.name === chosen} onChoose={onChoose} {...(v.name === chosen && shown ? { metrics: <RowMetrics read={shown} /> } : {})} />
               ))}
@@ -609,7 +664,7 @@ export function VersionsPane({
           )}
           {all.length > 0 && (
             <p className="rs-muted rs-pad" data-ui="paper-versions-count">
-              {t("research.paper.version.count", { count: folderCount })}
+              {t(data.olderOmitted !== undefined || data.truncated ? "research.paper.version.countAtLeast" : "research.paper.version.count", { count: folderCount })}
               {oddCount > 0 ? ` ${t("research.paper.version.countOdd", { count: oddCount })}` : ""}
             </p>
           )}

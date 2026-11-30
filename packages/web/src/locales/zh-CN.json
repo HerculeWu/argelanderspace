@@ -4589,7 +4589,10 @@
           "notInGraph": "这个 id 不是这篇 Paper 的论证图里的卡片（lint-outline 会报告）。",
           "notInGraphShort": "不在图中",
           "unlisted": "没有任何条目列出的论证卡（{{count}} 张）",
-          "figureCard": "这是图卡：画布只显示论证卡。"
+          "figureCard": "这是图卡：画布只显示论证卡。",
+          "listedAtLeast": "图里 {{total}} 张卡中至少 {{listed}} 张被列出：大纲被截断了，截断之后的条目可能还列出更多。",
+          "unlistedMaybe_other": "{{count}} 张论证卡在已读到的条目里没有被列出（截断之后的条目可能列出它们）",
+          "unlistedMaybe_one": "{{count}} 张论证卡在已读到的条目里没有被列出（截断之后的条目可能列出它们）"
         },
         "referee": {
           "group": {
@@ -4627,14 +4630,36 @@
           "words_other": "{{count}} 词",
           "sources": "照搬 {{copy}} · 仿写 {{imitate}} · 新写 {{written}}",
           "withoutSource": "{{count}} 段没有来源行",
-          "barLabel": "照搬 {{copy}}，仿写 {{imitate}}，新写 {{written}}"
+          "barLabel": "照搬 {{copy}}，仿写 {{imitate}}，新写 {{written}}",
+          "noSections": "这个版本没有 sections/ 文本，所以没有词数与来源统计",
+          "notGiven": "没有给出统计",
+          "cause": {
+            "sections_link": "sections/ 是符号链接，不跟随",
+            "sections_not_folder": "sections 是文件，不是文件夹",
+            "unlisted": "sections/ 无法列出",
+            "too_many_files": "sections/ 里的 .tex 超过 {{n}} 个",
+            "too_many_entries": "sections/ 里的条目超过 {{entries}} 个，没有列全",
+            "file_problem": "{{file}} 是链接或不是普通文件",
+            "too_large": "{{file}} 太大，没有读取",
+            "too_large_total": "所有 .tex 加起来太大，没有读取",
+            "not_utf8": "{{file}} 不是 UTF-8",
+            "unreadable": "{{file}} 读不了",
+            "too_slow": "算得太久（超过 {{ms}} 毫秒），已停止，没有给出"
+          }
         },
         "budget": {
           "words": "词",
           "title": "该段 {{words}} 词；条目预算 {{lo}}–{{hi}}",
           "under": "不足",
-          "over": "超出"
-        }
+          "over": "超出",
+          "unwritten": "未写",
+          "unwrittenTitle": "这一段标了 `% not written`：不按预算判断",
+          "many": "同一条目有 {{count}} 段",
+          "manyTitle": "不止一段带这个 id（检查要求恰好一段），所以不拿词数对预算"
+        },
+        "pdfGone": "{{file}} 现在不在；它回来后会回到您原来看的位置。",
+        "countAtLeast_other": "至少 {{count}} 个版本文件夹",
+        "countAtLeast_one": "至少 {{count}} 个版本文件夹"
       },
       "gone": {
         "bad_name": "不是 Paper 的名字",
