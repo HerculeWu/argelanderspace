@@ -164,6 +164,7 @@ const SAME_IN_BOTH: Record<string, string> = {
   "research.field.user": "upstream record field name (progress-format.md), as written in the file",
   "research.paper.final": "upstream folder name (write-paper: final/)",
   "research.paper.tabMd": "file name",
+  "research.paper.version.tab.pdf": "file format name",
   "research.record.verifications": "upstream section name and domain term (progress-format.md)",
   "research.record.conjectures": "upstream section name and domain term (progress-format.md)",
   // Manuscript content: English-language paper structure written into the output

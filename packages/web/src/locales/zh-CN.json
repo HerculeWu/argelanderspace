@@ -2548,7 +2548,10 @@
       "roleRebuttal": "Rebuttal",
       "note": "自下而上：Native 卡片在底，每个 End 在它自己的推理链闭合处。A → B 表示 B 用到 A 的 Claim。",
       "legendFinding": "有检查发现",
-      "legendDraft": "未保存的草稿"
+      "legendDraft": "未保存的草稿",
+      "outlineMark_one": "被所示版本的 {{count}} 条大纲条目列出",
+      "outlineMark_other": "被所示版本的 {{count}} 条大纲条目列出",
+      "legendOutline": "被所示版本的大纲列出"
     },
     "view": {
       "entry": "论证图",
@@ -4526,6 +4529,86 @@
       "notRepaired": "按原样显示，这里从不修复或改写：请在工作台之外修好或移除它。",
       "crumb": "论证图",
       "tabMd": "paper.md",
+      "tabVersions": "Version",
+      "version": {
+        "list": "这篇 Paper 的各个 Version",
+        "none": "这篇 Paper 还没有 Version 文件夹（v1、v2……由 write-paper 技能写出）。",
+        "unlisted": "这篇 Paper 的文件夹列不出来（{{code}}），所以不知道它有哪些 Version。",
+        "unlistedShort": "文件夹列不出",
+        "truncated": "这篇 Paper 的文件夹里的条目多于读取上限：可能还有没列出的 Version。",
+        "truncatedShort": "文件多于读取上限",
+        "pdfProblem": "PDF 异常",
+        "pdfProblemTitle": "{{file}} 无法显示",
+        "short": {
+          "outline": "大纲",
+          "outlineReport": "大纲报告",
+          "report": "报告",
+          "calibration": "校准",
+          "review": "审阅",
+          "referee": "审稿"
+        },
+        "cannotRead": "这个 Version 读不了",
+        "folderProblem": "{{version}} 不能当作文件夹打开",
+        "multiLink": "有多个硬链接，不打开",
+        "fileAbsent": "这个 Version 没有 {{file}}。",
+        "fileProblem": "{{file}} 无法显示",
+        "tabs": "{{version}}：PDF、大纲与各报告",
+        "tab": {
+          "pdf": "PDF",
+          "outline": "大纲",
+          "outlineReport": "大纲报告",
+          "report": "报告",
+          "calibration": "校准",
+          "review": "审阅",
+          "referee": "审稿",
+          "checks": "检查"
+        },
+        "pdfFile": "PDF 文件",
+        "pdfFailed": "PDF 读不了（HTTP {{status}}）。",
+        "noPdf": "这个 Version 没有 PDF。",
+        "pdfUnknown": "不知道这个 Version 有没有 PDF：它的文件夹列不出来（{{code}}）。",
+        "pdfMaybe": "没有看到 PDF，但文件夹里的条目多于读取上限，可能有一个没读到。",
+        "write": "再写一版",
+        "writeHint": "在新会话里启动 write-paper 技能：按论证图写出下一个 Version",
+        "calibrate": "对照文献库校准",
+        "calibrateHint": "在新会话里启动 calibrate-to-library 技能",
+        "check": "检查",
+        "finalOnlyCheck": "final/ 已存在：那里的文本归作者所有，所以只提供检查。",
+        "finalUnknown": "不知道 final/ 是否存在，所以不提供新的 Version。",
+        "markNote": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{listed}} 张）。",
+        "outline": {
+          "none": "这份大纲里没有找到 `#### id` 条目。",
+          "listed": "图里 {{total}} 张卡片中有 {{listed}} 张被这份大纲列出。",
+          "cut": "只显示前 {{n}} 条。",
+          "noSection": "（在任何章节之前）",
+          "jump": "在图中显示这张卡片",
+          "notInGraph": "这个 id 不是这篇 Paper 的论证图里的卡片（lint-outline 会报告）。",
+          "notInGraphShort": "不在图中"
+        },
+        "referee": {
+          "group": {
+            "a": "图错了",
+            "b": "文字说过头",
+            "c": "需要新分析",
+            "d": "审稿人错了"
+          },
+          "unparsed": "分类解析不成分组，报告按原样显示",
+          "none": "这份报告还没有分类一节，按原样显示。",
+          "cut": "只显示前面的条目。"
+        },
+        "checks": {
+          "running": "正在运行检查……",
+          "again": "再检查一次",
+          "unavailable": "检查跑不了",
+          "state": {
+            "ok": "没有发现",
+            "findings": "有发现",
+            "incomplete": "不完整，不算通过",
+            "not_run": "没有跑成，不算通过",
+            "failed": "失败，不算通过"
+          }
+        }
+      },
       "gone": {
         "bad_name": "不是 Paper 的名字",
         "not_found": "没有这篇 Paper",

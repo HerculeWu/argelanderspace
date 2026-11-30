@@ -1,0 +1,414 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/i18n";
+import i18n from "../src/i18n";
+
+// Versions (ticket 15): the list, one Version's tabs, the outline's jumps and marks, the referee's groups, the checks and the
+// skill buttons — against mocked reads. Nothing here writes: the one write function is asserted never called.
+const fake = vi.hoisted(() => ({
+  bus: null as unknown as import("../src/api/ws-bus").WsBus & { emit: (type: "papers.changed", msg: { names: string[]; at: string }) => void },
+}));
+vi.mock("../src/api/ws-instance", async () => {
+  const { createFakeBus } = await import("../src/api/ws-bus");
+  fake.bus = createFakeBus() as never;
+  return { bus: fake.bus };
+});
+const changed = (names: string[]) => fake.bus.emit("papers.changed", { names, at: "2026-11-30T00:00:00Z" });
+
+const fetchPaper = vi.fn();
+const fetchPaperCheck = vi.fn();
+const putPaperArgument = vi.fn();
+const fetchPaperVersions = vi.fn();
+const fetchPaperVersion = vi.fn();
+const fetchPaperVersionCheck = vi.fn();
+vi.mock("../src/api/papers", () => ({
+  fetchPapers: vi.fn(),
+  fetchPaper: (...a: unknown[]) => fetchPaper(...a),
+  fetchPaperCheck: (...a: unknown[]) => fetchPaperCheck(...a),
+  putPaperArgument: (...a: unknown[]) => putPaperArgument(...a),
+  fetchPaperVersions: (...a: unknown[]) => fetchPaperVersions(...a),
+  fetchPaperVersion: (...a: unknown[]) => fetchPaperVersion(...a),
+  fetchPaperVersionCheck: (...a: unknown[]) => fetchPaperVersionCheck(...a),
+}));
+vi.mock("../src/api/argument-library", () => ({
+  fetchLibraryGraph: async () => ({ ok: true, data: { ok: true, status: "ok", state: "ok", cards: [] } }),
+}));
+// the PDF engine cannot run in happy-dom: the viewer is a stand-in that shows which file it was asked for
+vi.mock("../src/research/VersionPdfViewer", () => ({
+  VersionPdfViewer: ({ paper, version, file }: { paper: string; version: string; file: string }) => (
+    <div data-ui="paper-version-pdf" data-file={`${paper}/${version}/${file}`}>
+      pdf viewer
+    </div>
+  ),
+}));
+class RO {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+const matchMedia = (wide: boolean) =>
+  vi.fn().mockImplementation((query: string) => ({ matches: wide && query.includes("1280"), media: query, addEventListener() {}, removeEventListener() {} }));
+
+const { PaperView } = await import("../src/research/PaperView");
+const { WorkspaceProvider } = await import("../src/argelander/workspace");
+const startSkill = vi.fn();
+const ws = { papers: [], currentDoc: null, setCurrentDoc: () => {}, openDoc: () => {}, pendingAnchor: null, clearPendingAnchor: () => {}, docDeleted: () => {}, startSkill } as never;
+const wsNoSkill = { ...(ws as object), startSkill: undefined } as never;
+
+const card = (id: string) => ({
+  id,
+  kind: id.startsWith("e-") ? "end" : id.startsWith("n-") ? "native" : "result",
+  title: `Title ${id}`,
+  claim: `Claim ${id}`,
+  grounds: [{ text: "a ground", source: "n-law" }],
+  warrant: "w",
+  warrant_implicit: false,
+  backing: "",
+  qualifier: "",
+  rebuttal: "",
+  sources: [],
+  cites: [],
+  ...(id.startsWith("e-") ? { rank: "main", sentence: `Sentence ${id}`, reader: `Reader ${id}` } : {}),
+});
+const FILE = { version: 1, paper: { id: "alpha", title: "A paper" }, arguments: [card("n-law"), card("r-width"), card("e-main")], figures: [], edges: [] };
+const FP = "a".repeat(64);
+const paperRead = (final: unknown = { state: "absent" }) => ({
+  ok: true,
+  data: { ok: true, name: "alpha", argument: { state: "ok", file: FILE, fingerprint: FP, bytes: 10 }, paperMd: { state: "absent" }, versions: ["v1", "v2"], final },
+});
+const checkOf = () => ({ ok: true, data: { ok: true, name: "alpha", fingerprint: FP, state: "pass", errors: [], faults: [], graphRules: "ran", library: "checked", note: "" } });
+
+const absent = { state: "absent" } as const;
+const present = (bytes = 10) => ({ state: "present", bytes }) as const;
+const summary = (name: string, over: Record<string, unknown> = {}) => ({
+  name,
+  number: name === "final" ? null : Number(name.slice(1)),
+  files: { "outline.md": present(), "OUTLINE-REPORT.md": absent, "REPORT.md": present(), "CALIBRATION.md": absent, "REVIEW.md": absent, "REFEREE.md": absent },
+  pdfs: [{ path: "build/main.pdf" }],
+  ...over,
+});
+const listOf = (over: Record<string, unknown> = {}) => ({
+  ok: true,
+  data: { ok: true, name: "alpha", versions: [summary("v1"), summary("v2", { pdfs: [] })], final: null, ...over },
+});
+const OUTLINE = {
+  entries: [
+    { id: "intro.stake", section: "Introduction", group: "Introduction", subsection: "Why", line: 3, fields: [{ name: "cards", value: "e-main (Claim), n-law" }, { name: "kind", value: "STAKE" }, { name: "context", value: "?" }], instructions: ["State the stake."], cards: [{ id: "e-main", parts: ["Claim"] }, { id: "n-law", parts: [] }] },
+    { id: "results.width", section: "Results", group: "simulation", subsection: null, line: 12, fields: [{ name: "cards", value: "r-width, r-ghost" }, { name: "kind", value: "CASE" }], instructions: [], cards: [{ id: "r-width", parts: [] }, { id: "r-ghost", parts: [] }] },
+    { id: "results.again", section: "Results", group: "simulation", subsection: null, line: 20, fields: [{ name: "cards", value: "r-width" }], instructions: [], cards: [{ id: "r-width", parts: [] }] },
+  ],
+};
+const text = (t: string) => ({ state: "ok", text: t, bytes: t.length }) as const;
+const readOf = (version: string, over: Record<string, unknown> = {}) => ({
+  ok: true,
+  data: {
+    ok: true,
+    name: "alpha",
+    version,
+    number: Number(version.slice(1)),
+    files: {
+      "outline.md": text("# outline"),
+      "OUTLINE-REPORT.md": absent,
+      "REPORT.md": text("# Report\n\nBody **bold**\n\n<script>window.__pwned = 1</script>\n\n![remote](https://example.invalid/t.png)\n"),
+      "CALIBRATION.md": absent,
+      "REVIEW.md": { state: "problem", problem: { kind: "not_utf8" } },
+      "REFEREE.md": text("# Referee\n\n## Classification\n\n- M1 (a) graph\n"),
+    },
+    outline: OUTLINE,
+    referee: { state: "parsed", heading: "Classification", groups: [{ class: "a", items: ["M1 (a) the graph lacks the seed card"] }, { class: "d", items: ["M2 (d) the referee misread"] }] },
+    pdfs: [{ path: "build/main.pdf" }],
+    ...over,
+  },
+});
+
+const renderView = (workspace: unknown = ws) =>
+  render(
+    <WorkspaceProvider value={workspace as never}>
+      <PaperView name="alpha" proposals={null} onOpenFile={() => undefined} onOpenJudgement={() => undefined} onExit={() => undefined} />
+    </WorkspaceProvider>
+  );
+const ui = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-ui="${id}"]`)];
+const byKey = (id: string, key: string) => ui(id).find((e) => e.getAttribute("data-ui-key") === key);
+const openVersions = async () => {
+  await waitFor(() => expect(ui("paper-versions-toggle").length).toBe(1));
+  fireEvent.click(ui("paper-versions-toggle")[0] as HTMLElement);
+  await waitFor(() => expect(ui("paper-versions").length).toBe(1));
+};
+const tab = (label: string) => screen.getByRole("tab", { name: label });
+
+beforeEach(() => {
+  void i18n.changeLanguage("en");
+  vi.stubGlobal("ResizeObserver", RO);
+  window.matchMedia = matchMedia(false) as never;
+  startSkill.mockReset();
+  fetchPaper.mockReset().mockResolvedValue(paperRead());
+  fetchPaperCheck.mockReset().mockResolvedValue(checkOf());
+  putPaperArgument.mockReset();
+  fetchPaperVersions.mockReset().mockResolvedValue(listOf());
+  fetchPaperVersion.mockReset().mockImplementation(async (_name: string, version: string) => readOf(version));
+  fetchPaperVersionCheck.mockReset().mockResolvedValue({
+    ok: true,
+    data: {
+      ok: true,
+      name: "alpha",
+      version: "v2",
+      runs: [
+        { command: "lint-outline", state: "findings", lines: ["error: v2/outline.md: entry x names a card that is not in argument.json"], note: "the script's own lines" },
+        { command: "check", state: "incomplete", lines: ["error: partial"], note: "cut by the runner. This is not a pass." },
+      ],
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("the list", () => {
+  it("lists the Versions with what each holds, shows the newest first and reads it", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-row").length).toBe(2));
+    expect(within(byKey("paper-version-row", "v1") as HTMLElement).getByText("PDF")).toBeTruthy();
+    expect(within(byKey("paper-version-row", "v1") as HTMLElement).getByText("outline")).toBeTruthy();
+    expect(within(byKey("paper-version-row", "v2") as HTMLElement).queryByText("PDF")).toBeNull();
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledWith("alpha", "v2"));
+    expect(byKey("paper-version-row", "v2")?.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(byKey("paper-version-row", "v1") as HTMLElement);
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledWith("alpha", "v1"));
+  });
+
+  it("says a folder that cannot be listed is not known, never that there are no Versions", async () => {
+    fetchPaperVersions.mockResolvedValue(listOf({ versions: [], unlisted: "EACCES" }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-empty").length).toBe(1));
+    expect(ui("paper-versions-empty")[0]?.textContent).toContain("EACCES");
+    expect(ui("paper-versions-empty")[0]?.textContent).toContain("not known");
+  });
+
+  it("flags a Version that is a link or whose files cannot be taken, and a cut listing", async () => {
+    fetchPaperVersions.mockResolvedValue(
+      listOf({
+        truncated: true,
+        versions: [summary("v1", { problem: { kind: "symbolic_link" }, pdfs: [], files: { "outline.md": { state: "problem", problem: { kind: "symbolic_link" } }, "OUTLINE-REPORT.md": absent, "REPORT.md": absent, "CALIBRATION.md": absent, "REVIEW.md": absent, "REFEREE.md": absent } })],
+      })
+    );
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-row").length).toBe(1));
+    expect(byKey("paper-version-row", "v1")?.textContent).toContain("symbolic link");
+    expect(ui("paper-versions-truncated").length).toBe(1);
+  });
+
+  it("re-reads when papers.changed names this Paper", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(fetchPaperVersions).toHaveBeenCalledTimes(1));
+    changed(["other"]);
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersions).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("the tabs", () => {
+  it("shows the outline entry by entry, with the cards as jumps and the ones the graph lacks as plain text", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    expect(byKey("paper-version-card", "e-main")?.tagName).toBe("BUTTON");
+    expect(byKey("paper-version-card-missing", "r-ghost")?.tagName).toBe("SPAN");
+    expect(ui("paper-version-outline-count")[0]?.textContent).toContain("3 of the graph's 3 cards");
+    // `context: ?` is made visible
+    expect(document.querySelector(".rs-pv-field dd.warn")?.textContent).toBe("?");
+  });
+
+  it("jumps from an outline card to the card in the graph", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(byKey("paper-version-card", "r-width")).toBeTruthy());
+    fireEvent.click(byKey("paper-version-card", "r-width") as HTMLElement);
+    await waitFor(() => expect(ui("paper-versions").length).toBe(0));
+    expect((ui("paper-graph")[0] as HTMLElement).hidden).toBe(false);
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-detail"]')).toBeTruthy());
+  });
+
+  it("marks on the graph the cards the outline lists, and says so", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    fireEvent.click(ui("paper-versions-toggle")[0] as HTMLElement);
+    await waitFor(() => expect(ui("paper-versions-marknote").length).toBe(1));
+    await waitFor(() => expect(ui("argument-node-mark2").length).toBeGreaterThan(0));
+    const labels = ui("argument-node-mark2").map((m) => m.querySelector("title")?.textContent ?? "");
+    // r-width is listed by two entries, e-main and n-law by one each
+    expect(labels.filter((l) => l.includes("2 outline entries")).length).toBe(1);
+    expect(labels.filter((l) => l.includes("1 outline entry")).length).toBe(2);
+  });
+
+  it("shows a report as safe Markdown: the script and the remote image are text, not elements", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Report")).toBeTruthy());
+    fireEvent.click(tab("Report"));
+    await waitFor(() => expect(ui("paper-version-report").length).toBe(1));
+    const body = ui("paper-version-report")[0] as HTMLElement;
+    expect(body.querySelector("strong")?.textContent).toBe("bold");
+    expect(body.querySelector("script")).toBeNull();
+    expect(body.querySelector("img")).toBeNull();
+    expect(body.textContent).toContain("<script>");
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+  });
+
+  it("names a file that is absent and one that cannot be taken, apart", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Calibration")).toBeTruthy());
+    fireEvent.click(tab("Calibration"));
+    await waitFor(() => expect(ui("paper-version-calibration-absent").length).toBe(1));
+    fireEvent.click(tab("Review"));
+    await waitFor(() => expect(ui("paper-version-problem").length).toBe(1));
+    expect(ui("paper-version-problem")[0]?.textContent).toContain("Not UTF-8");
+  });
+
+  it("groups the referee's points by class and still shows the report", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Referee")).toBeTruthy());
+    fireEvent.click(tab("Referee"));
+    await waitFor(() => expect(ui("paper-version-referee-group").length).toBe(2));
+    expect(byKey("paper-version-referee-group", "a")?.textContent).toContain("The graph is wrong");
+    expect(byKey("paper-version-referee-group", "d")?.textContent).toContain("The referee is wrong");
+    expect(byKey("paper-version-referee-group", "b")).toBeUndefined();
+    expect(ui("paper-version-referee").length).toBe(1);
+  });
+
+  it("shows an unreadable classification as written and says it could not be grouped", async () => {
+    fetchPaperVersion.mockImplementation(async (_n: string, v: string) => readOf(v, { referee: { state: "unparsed", reason: "item 1 has no (a)-(d) marker" } }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Referee")).toBeTruthy());
+    fireEvent.click(tab("Referee"));
+    await waitFor(() => expect(ui("paper-version-referee-unparsed").length).toBe(1));
+    expect(ui("paper-version-referee-unparsed")[0]?.textContent).toContain("item 1 has no (a)-(d) marker");
+    expect(ui("paper-version-referee-group").length).toBe(0);
+    expect(ui("paper-version-referee").length).toBe(1);
+  });
+
+  it("shows the checks' findings, and never an incomplete or unrun check as a pass", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Checks")).toBeTruthy());
+    fireEvent.click(tab("Checks"));
+    await waitFor(() => expect(ui("paper-version-run").length).toBe(2));
+    expect(byKey("paper-version-run", "lint-outline")?.textContent).toContain("error: v2/outline.md");
+    expect(byKey("paper-version-run", "check")?.getAttribute("data-state")).toBe("incomplete");
+    expect(byKey("paper-version-run", "check")?.textContent).toContain("incomplete, not a pass");
+    expect(byKey("paper-version-run", "check")?.textContent).not.toContain("no findings");
+  });
+});
+
+describe("the layout", () => {
+  it("below 1280 px the PDF is a tab; from 1280 px it sits beside the tabs", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("PDF")).toBeTruthy());
+    expect(ui("paper-version-pdfpane").length).toBe(0);
+    fireEvent.click(tab("PDF"));
+    await waitFor(() => expect(ui("paper-version-pdf").length).toBe(1));
+    expect(ui("paper-version-pdf")[0]?.getAttribute("data-file")).toBe("alpha/v2/build/main.pdf");
+    cleanup();
+    window.matchMedia = matchMedia(true) as never;
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-pdfpane").length).toBe(1));
+    expect(screen.queryByRole("tab", { name: "PDF" })).toBeNull();
+    expect(document.querySelector(".rs-pv-body.wide")).toBeTruthy();
+  });
+
+  it("says a Version without a PDF has none", async () => {
+    fetchPaperVersion.mockImplementation(async (_n: string, v: string) => readOf(v, { pdfs: [] }));
+    window.matchMedia = matchMedia(true) as never;
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-no-pdf").length).toBe(1));
+    expect(ui("paper-version-no-pdf")[0]?.textContent).toContain("no PDF");
+  });
+
+  it("says a PDF that is a link cannot be shown, and does not ask the viewer for it", async () => {
+    fetchPaperVersion.mockImplementation(async (_n: string, v: string) => readOf(v, { pdfs: [{ path: "main.pdf", problem: { kind: "symbolic_link" } }] }));
+    window.matchMedia = matchMedia(true) as never;
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-pdf-problem").length).toBe(1));
+    expect(ui("paper-version-pdf").length).toBe(0);
+  });
+});
+
+describe("the buttons", () => {
+  it("offers writing another version and calibrating, each starting its skill in a new conversation, and the check", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-write").length).toBe(1));
+    fireEvent.click(ui("paper-version-write")[0] as HTMLElement);
+    expect(startSkill).toHaveBeenLastCalledWith("write-paper", [{ kind: "paper", id: "alpha", label: "A paper" }]);
+    fireEvent.click(ui("paper-version-calibrate")[0] as HTMLElement);
+    expect(startSkill).toHaveBeenLastCalledWith("calibrate-to-library", [{ kind: "paper", id: "alpha", label: "A paper" }]);
+    fireEvent.click(ui("paper-version-check")[0] as HTMLElement);
+    await waitFor(() => expect(ui("paper-version-checks").length).toBe(1));
+  });
+
+  it("offers only the check when final/ exists", async () => {
+    fetchPaper.mockResolvedValue(paperRead({ state: "dir" }));
+    fetchPaperVersions.mockResolvedValue(listOf({ final: summary("final") }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-check").length).toBe(1));
+    expect(ui("paper-version-write").length).toBe(0);
+    expect(ui("paper-version-calibrate").length).toBe(0);
+    expect(ui("paper-version-final-note")[0]?.textContent).toContain("only the check");
+    expect(byKey("paper-version-row", "final")).toBeTruthy();
+  });
+
+  it("offers no new Version when it is not known whether final/ exists", async () => {
+    fetchPaper.mockResolvedValue(paperRead({ state: "problem", problem: { kind: "symbolic_link" } }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-check").length).toBe(1));
+    expect(ui("paper-version-write").length).toBe(0);
+    expect(ui("paper-version-final-note")[0]?.textContent).toContain("not known");
+  });
+
+  it("offers no skill button where the host cannot start one", async () => {
+    renderView(wsNoSkill);
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-check").length).toBe(1));
+    expect(ui("paper-version-write").length).toBe(0);
+  });
+});
+
+describe("it is read only", () => {
+  it("never writes the graph while Versions are listed, read and checked", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Checks")).toBeTruthy());
+    fireEvent.click(tab("Checks"));
+    await waitFor(() => expect(ui("paper-version-run").length).toBe(2));
+    expect(putPaperArgument).not.toHaveBeenCalled();
+  });
+});
+
+describe("Chinese", () => {
+  it("shows the page in Chinese, with the referee's classes as the ticket words them", async () => {
+    await i18n.changeLanguage("zh-CN");
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(screen.getByRole("tab", { name: "审稿" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("tab", { name: "审稿" }));
+    await waitFor(() => expect(ui("paper-version-referee-group").length).toBe(2));
+    expect(byKey("paper-version-referee-group", "a")?.textContent).toContain("图错了");
+    expect(byKey("paper-version-referee-group", "d")?.textContent).toContain("审稿人错了");
+    expect(ui("paper-version-write")[0]?.textContent).toBe("再写一版");
+  });
+});

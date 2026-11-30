@@ -1,0 +1,154 @@
+/**
+ * A Version's PDF, READ ONLY (sci-skills-alignment ticket 15). The same PDFium/EmbedPDF engine the Reader uses, but none of the
+ * Reader's Doc machinery: the bytes come from the Version route into memory and go to the viewer, and nothing is made of them
+ * — no Doc, no annotation sidecar, no reading position, no Copilot reader page (`PdfReader` publishes one for a Doc; this
+ * viewer is not a Doc). Pages, scrolling and zoom only: no selection layer, no links, no annotation layer.
+ */
+import { createPluginRegistration } from "@embedpdf/core";
+import { EmbedPDF } from "@embedpdf/core/react";
+import { usePdfiumEngine } from "@embedpdf/engines/react";
+import { DocumentContent, DocumentManagerPluginPackage } from "@embedpdf/plugin-document-manager/react";
+import { RenderLayer, RenderPluginPackage } from "@embedpdf/plugin-render/react";
+import { ScrollStrategy, Scroller, ScrollPluginPackage, useScrollCapability } from "@embedpdf/plugin-scroll/react";
+import { Viewport, ViewportPluginPackage } from "@embedpdf/plugin-viewport/react";
+import { ZoomMode, ZoomPluginPackage, useZoomCapability } from "@embedpdf/plugin-zoom/react";
+import pdfiumWasmUrl from "@embedpdf/pdfium/pdfium.wasm?url";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { fetchPaperVersionPdf } from "../api/papers";
+import { pageFontFallback } from "../doc/pdf-font-fallback";
+import { ActionButton } from "../ui";
+import "../doc/pdf-reader.css";
+
+type Load = { phase: "loading" } | { phase: "error"; status: number; detail: string } | { phase: "ready"; bytes: ArrayBuffer };
+
+export function VersionPdfViewer({ paper, version, file }: { paper: string; version: string; file: string }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<Load>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    setState({ phase: "loading" });
+    void fetchPaperVersionPdf(paper, version, file, abort.signal)
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        setState(result.ok ? { phase: "ready", bytes: result.bytes } : { phase: "error", status: result.status, detail: result.detail });
+      })
+      .catch(() => undefined);
+    return () => abort.abort();
+  }, [paper, version, file, attempt]);
+
+  if (state.phase === "loading")
+    return (
+      <div className="pdf-reader-state" data-ui="paper-version-pdf-loading" role="status">
+        {t("pdfReader.loading")}
+      </div>
+    );
+  if (state.phase === "error")
+    return (
+      <div className="pdf-reader-state" data-ui="paper-version-pdf-error" role="alert">
+        <p>{t("research.paper.version.pdfFailed", { status: state.status })}</p>
+        <ActionButton unstyled mode="text" data-ui="paper-version-pdf-retry" label={t("pdfReader.retry")} tooltip={t("pdfReader.retry")} onClick={() => setAttempt((n) => n + 1)}>
+          {t("pdfReader.retry")}
+        </ActionButton>
+      </div>
+    );
+  return <PdfEngine key={`${paper}/${version}/${file}`} id={`${paper}/${version}/${file}`} name={file} bytes={state.bytes} />;
+}
+
+function PdfEngine({ id, name, bytes }: { id: string; name: string; bytes: ArrayBuffer }) {
+  const { t } = useTranslation();
+  const wasmUrl = useMemo(() => new URL(pdfiumWasmUrl, window.location.href).href, []);
+  const fontFallback = useMemo(() => pageFontFallback(window.location.href), []);
+  const { engine, isLoading, error } = usePdfiumEngine({ wasmUrl, worker: true, encoderPoolSize: 1, fontFallback });
+  const plugins = useMemo(
+    () => [
+      createPluginRegistration(DocumentManagerPluginPackage, { initialDocuments: [{ buffer: bytes.slice(0), name, documentId: id, scale: 1 }] }),
+      createPluginRegistration(ViewportPluginPackage, { viewportGap: 12 }),
+      createPluginRegistration(ScrollPluginPackage, { defaultStrategy: ScrollStrategy.Vertical }),
+      createPluginRegistration(ZoomPluginPackage, { defaultZoomLevel: ZoomMode.FitWidth }),
+      createPluginRegistration(RenderPluginPackage),
+    ],
+    [bytes, id, name]
+  );
+  if (error)
+    return (
+      <div className="pdf-reader-state" role="alert">
+        {t("pdfReader.engineFailed")}
+      </div>
+    );
+  if (isLoading || !engine)
+    return (
+      <div className="pdf-reader-state" role="status">
+        {t("pdfReader.engineLoading")}
+      </div>
+    );
+  return (
+    <div className="rs-pv-pdf" data-ui="paper-version-pdf" data-ui-key={id}>
+      <EmbedPDF engine={engine} plugins={plugins}>
+        {({ pluginsReady, activeDocumentId }) =>
+          pluginsReady ? (
+            <DocumentContent documentId={activeDocumentId ?? id}>
+              {({ documentState, isLoaded, isError }) =>
+                isError ? (
+                  <div className="pdf-reader-state" role="alert">
+                    {t("pdfReader.failed")}
+                  </div>
+                ) : !isLoaded ? (
+                  <div className="pdf-reader-state" role="status">
+                    {t("pdfReader.loading")}
+                  </div>
+                ) : (
+                  <Pages id={id} total={documentState.document?.pageCount ?? 0} />
+                )
+              }
+            </DocumentContent>
+          ) : (
+            <div className="pdf-reader-state" role="status">
+              {t("pdfReader.engineLoading")}
+            </div>
+          )
+        }
+      </EmbedPDF>
+    </div>
+  );
+}
+
+function Pages({ id, total }: { id: string; total: number }) {
+  const { t } = useTranslation();
+  const { provides: scroll } = useScrollCapability();
+  const { provides: zoom } = useZoomCapability();
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    if (!scroll) return;
+    const scope = scroll.forDocument(id);
+    setPage(scope.getCurrentPage());
+    return scope.onPageChange((event) => setPage(event.pageNumber));
+  }, [scroll, id]);
+  return (
+    <>
+      <div className="rs-pv-pdf-bar" role="toolbar" aria-label={t("pdfReader.toolbar")}>
+        <ActionButton unstyled mode="icon" iconSize="regular" appearance="quiet" iconName="chevron-left" className="pdf-icon-action" disabled={!scroll || page <= 1} data-ui="previous-pdf-page" label={t("pdfReader.previousPage")} tooltip={t("pdfReader.previousPage")} onClick={() => scroll?.forDocument(id).scrollToPage({ pageNumber: page - 1 })} />
+        <span>{t("pdfReader.pageOf", { page, total })}</span>
+        <ActionButton unstyled mode="icon" iconSize="regular" appearance="quiet" iconName="chevron-right" className="pdf-icon-action" disabled={!scroll || page >= total} data-ui="next-pdf-page" label={t("pdfReader.nextPage")} tooltip={t("pdfReader.nextPage")} onClick={() => scroll?.forDocument(id).scrollToPage({ pageNumber: page + 1 })} />
+        <span className="rs-spacer" />
+        <ActionButton unstyled mode="icon" iconSize="regular" appearance="quiet" iconName="minus" className="pdf-icon-action" disabled={!zoom} data-ui="zoom-out-pdf" label={t("pdfReader.zoomOut")} tooltip={t("pdfReader.zoomOut")} onClick={() => zoom?.forDocument(id).zoomOut()} />
+        <ActionButton unstyled mode="icon" iconSize="regular" appearance="quiet" iconName="fit-width" className="pdf-icon-action" disabled={!zoom} data-ui="fit-pdf-width" label={t("pdfReader.fitWidth")} tooltip={t("pdfReader.fitWidth")} onClick={() => zoom?.forDocument(id).requestZoom(ZoomMode.FitWidth)} />
+        <ActionButton unstyled mode="icon" iconSize="regular" appearance="quiet" iconName="plus" className="pdf-icon-action" disabled={!zoom} data-ui="zoom-in-pdf" label={t("pdfReader.zoomIn")} tooltip={t("pdfReader.zoomIn")} onClick={() => zoom?.forDocument(id).zoomIn()} />
+      </div>
+      <div className="rs-pv-pdf-body">
+        <Viewport className="pdf-viewport" documentId={id}>
+          <Scroller
+            documentId={id}
+            className="pdf-scroller"
+            renderPage={(p) => (
+              <div className="pdf-page-content" data-ui="paper-version-pdf-page" data-ui-key={p.pageIndex} key={p.pageIndex}>
+                <RenderLayer documentId={id} pageIndex={p.pageIndex} />
+              </div>
+            )}
+          />
+        </Viewport>
+      </div>
+    </>
+  );
+}

@@ -23,6 +23,9 @@ import { useWorkspace } from "../argelander/workspace";
 import { launchLabel } from "../copilot/skill-launch";
 import { Badge, Button, InlineMessage } from "../ui";
 import { ProblemText } from "./RoundPanels";
+import { useVersions } from "./useVersions";
+import { VersionsPane } from "./VersionsPane";
+import { outlineUses } from "./versions-model";
 
 // ---- reading ------------------------------------------------------------------------------------------------ //
 
@@ -174,14 +177,25 @@ export function PaperView({
   const { read } = usePaperRead(name);
   const target = useMemo(() => paperTarget(name), [name]);
   const [showMd, setShowMd] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  // the Versions are read from the first time the view is opened; the marks they put on the graph stay while the graph is shown
+  const [versionsOn, setVersionsOn] = useState(false);
   const control = useRef<ArgumentModeControl | null>(null);
 
-  useEffect(() => setShowMd(false), [name]);
+  useEffect(() => {
+    setShowMd(false);
+    setShowVersions(false);
+    setVersionsOn(false);
+  }, [name]);
+  const versions = useVersions(name, versionsOn);
 
   const body = read?.ok && read.data.ok && read.data.name === name ? read.data : null;
   const file = (body?.argument.state === "ok" ? body.argument.file : null) as SharedArgumentFile | null;
   const fingerprint = body?.argument.state === "ok" ? body.argument.fingerprint : null;
   const ids = useMemo(() => new Set(file ? [...file.arguments.map((a) => a.id), ...file.figures.map((f) => f.id)] : []), [file]);
+  // which entries of the shown Version's outline list each card (marks on the canvas); none until a Version's outline was read
+  const shownVersion = versions.read?.ok && versions.read.data.ok ? versions.read.data : null;
+  const uses = useMemo(() => (shownVersion && shownVersion.outline ? outlineUses(shownVersion.outline, ids) : null), [shownVersion, ids]);
 
   // library cards a Ground may name (only those the library lists are links)
   const [libraryIds, setLibraryIds] = useState<ReadonlySet<string> | null>(null);
@@ -239,6 +253,12 @@ export function PaperView({
   );
 
   const startSkill = () => ws.startSkill?.("build-paper-argument", [{ kind: "paper", id: name, label: launchLabel(file?.paper.title ?? name) }]);
+  const startVersionSkill = (skill: "write-paper" | "calibrate-to-library") => () => ws.startSkill?.(skill, [{ kind: "paper", id: name, label: launchLabel(file?.paper.title ?? name) }]);
+  const jumpToCard = (id: string) => {
+    setShowVersions(false);
+    setShowMd(false);
+    control.current?.select(id);
+  };
 
   const renderSource = useCallback(
     (text: string, key: string | number) => (
@@ -289,7 +309,25 @@ export function PaperView({
             <Badge tone="neutral">{t("research.paper.collisionNotRun")}</Badge>
           )}
           <span className="rs-spacer" />
-          <Button onClick={() => setShowMd((v) => !v)} data-ui="paper-md-toggle" aria-pressed={showMd}>
+          <Button
+            onClick={() => {
+              setVersionsOn(true);
+              setShowMd(false);
+              setShowVersions((v) => !v);
+            }}
+            data-ui="paper-versions-toggle"
+            aria-pressed={showVersions}
+          >
+            {t("research.paper.tabVersions")}
+          </Button>
+          <Button
+            onClick={() => {
+              setShowVersions(false);
+              setShowMd((v) => !v);
+            }}
+            data-ui="paper-md-toggle"
+            aria-pressed={showMd}
+          >
             {t("research.paper.tabMd")}
           </Button>
           {ws.startSkill && (
@@ -304,7 +342,28 @@ export function PaperView({
           <PaperMd md={data.paperMd} />
         </div>
       )}
-      <div className="rs-paper-graph" hidden={showMd} data-ui="paper-graph">
+      {showVersions && (
+        <div className="rs-pv-pane" data-ui="paper-versions-pane">
+          <VersionsPane
+            name={name}
+            list={versions.list}
+            chosen={versions.chosen}
+            onChoose={versions.choose}
+            read={versions.read}
+            cardIds={ids}
+            onJump={jumpToCard}
+            finalState={data.final.state === "dir" ? "dir" : data.final.state === "absent" ? "absent" : "unknown"}
+            onWrite={ws.startSkill ? startVersionSkill("write-paper") : undefined}
+            onCalibrate={ws.startSkill ? startVersionSkill("calibrate-to-library") : undefined}
+          />
+        </div>
+      )}
+      {uses && !showVersions && !showMd && shownVersion && (
+        <p className="rs-muted rs-pv-marknote" data-ui="paper-versions-marknote">
+          {t("research.paper.version.markNote", { version: shownVersion.version, listed: uses.size })}
+        </p>
+      )}
+      <div className="rs-paper-graph" hidden={showMd || showVersions} data-ui="paper-graph">
         {data.argument.state === "problem" ? (
           <div className="rs-pad" data-ui="paper-problem" data-ui-key="argument">
             <InlineMessage tone="danger" title={t("research.paper.argumentProblem")}>
@@ -320,6 +379,7 @@ export function PaperView({
             chrome={{ eyebrow: t("research.nav.paper"), crumb: t("research.paper.crumb"), title: file?.paper.title ?? name }}
             renderSource={renderSource}
             figureUrl={() => null}
+            {...(uses ? { outlineUses: uses } : {})}
             onExit={onExit}
             onOpenDoc={() => undefined}
             onPage={(page) => setPageOf(page)}

@@ -36,9 +36,10 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
   const kindName = (kind: SharedArgumentKind) => t(`argument.view.kind.${kind}` as "argument.view.kind.native");
   const findingMark = t("argument.canvas.legendFinding");
   const draftMark = t("argument.canvas.legendDraft");
+  const outlineMark = marks.outline ? (n: number) => t("argument.canvas.outlineMark", { count: n }) : undefined;
   const { nodes, edges } = useMemo(
-    () => buildArgumentCanvas(file, marks, { roleName, kindName, findingMark, draftMark }, labelledEdges),
-    [file, marks, labelledEdges, t]
+    () => buildArgumentCanvas(file, marks, { roleName, kindName, findingMark, draftMark, ...(outlineMark ? { outlineMark } : {}) }, labelledEdges),
+    [file, marks, labelledEdges, t, outlineMark !== undefined]
   );
   const byId = useMemo(() => new Map(file.arguments.map((a) => [a.id, a])), [file]);
 
@@ -73,6 +74,12 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
         <span className="cg-leg-note">{findingMark}</span>
         <span className="ag-leg-mark draft">✎</span>
         <span className="cg-leg-note">{draftMark}</span>
+        {marks.outline && (
+          <>
+            <span className="ag-leg-mark outline">¶</span>
+            <span className="cg-leg-note">{t("argument.canvas.legendOutline")}</span>
+          </>
+        )}
       </div>
     </>
   );
@@ -96,6 +103,7 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
         const a = byId.get(id);
         if (!a) return null;
         const n = marks.findings.get(id) ?? 0;
+        const listed = marks.outline?.get(id) ?? 0;
         return (
           <>
             <strong>{a.title}</strong>
@@ -108,6 +116,7 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
               {kindName(a.kind)}
               {a.rank ? ` · ${a.rank}` : ""}
               {n > 0 && <span className="ag-tip-audit">{` · ! ${n}`}</span>}
+              {listed > 0 && <span>{` · ¶ ${listed}`}</span>}
             </div>
           </>
         );

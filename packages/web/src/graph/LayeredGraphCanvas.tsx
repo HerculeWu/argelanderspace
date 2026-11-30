@@ -45,6 +45,8 @@ export interface LayeredNodeSpec {
   pin?: "first" | "last";
   /** Small badge on the node, with its accessible name; colours are the adapter's (the canvas has a neutral default). */
   mark?: { text: string; label: string; color?: string; textColor?: string };
+  /** A second badge, at the node's other upper corner (the first one's upper right): both can be on at once. */
+  mark2?: { text: string; label: string; color?: string; textColor?: string };
 }
 
 export interface LayeredEdgeSpec {
@@ -407,6 +409,15 @@ export function LayeredGraphCanvas({
                     <circle r={6.2} style={n.mark.color ? { fill: n.mark.color } : undefined} />
                     <text y={3.2} textAnchor="middle" style={n.mark.textColor ? { fill: n.mark.textColor } : undefined}>
                       {n.mark.text}
+                    </text>
+                  </g>
+                )}
+                {n.mark2 && (
+                  <g transform={`translate(${-R * 0.85} ${-R * 0.85})`} className="lg-badge" data-ui={`${ui}-node-mark2`}>
+                    <title>{n.mark2.label}</title>
+                    <circle r={6.2} style={n.mark2.color ? { fill: n.mark2.color } : undefined} />
+                    <text y={3.2} textAnchor="middle" style={n.mark2.textColor ? { fill: n.mark2.textColor } : undefined}>
+                      {n.mark2.text}
                     </text>
                   </g>
                 )}

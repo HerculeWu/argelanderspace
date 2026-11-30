@@ -2548,7 +2548,10 @@
       "roleRebuttal": "Rebuttal",
       "note": "Bottom-up: Native cards at the bottom, each End where its own chain closes. A → B means B uses A’s Claim.",
       "legendFinding": "Has check findings",
-      "legendDraft": "Unsaved draft"
+      "legendDraft": "Unsaved draft",
+      "outlineMark_one": "Listed by {{count}} outline entry of the shown Version",
+      "outlineMark_other": "Listed by {{count}} outline entries of the shown Version",
+      "legendOutline": "Listed by the shown Version’s outline"
     },
     "view": {
       "entry": "Argument graph",
@@ -4527,6 +4530,86 @@
       "notRepaired": "It is shown as it is and is never repaired or rewritten here: fix or remove it outside the workbench.",
       "crumb": "Argument graph",
       "tabMd": "paper.md",
+      "tabVersions": "Versions",
+      "version": {
+        "list": "Versions of this Paper",
+        "none": "This Paper has no Version folders yet (v1, v2, … are written by the write-paper skill).",
+        "unlisted": "The Paper's folder could not be listed ({{code}}), so it is not known what Versions it has.",
+        "unlistedShort": "folder not listed",
+        "truncated": "This Paper's folder holds more entries than are examined: there may be Versions that are not listed.",
+        "truncatedShort": "more files than examined",
+        "pdfProblem": "PDF problem",
+        "pdfProblemTitle": "{{file}} cannot be shown",
+        "short": {
+          "outline": "outline",
+          "outlineReport": "outline report",
+          "report": "report",
+          "calibration": "calibration",
+          "review": "review",
+          "referee": "referee"
+        },
+        "cannotRead": "This Version cannot be read",
+        "folderProblem": "{{version}} cannot be opened as a folder",
+        "multiLink": "has several hard links, not opened",
+        "fileAbsent": "This Version has no {{file}}.",
+        "fileProblem": "{{file}} cannot be shown",
+        "tabs": "{{version}}: PDF, outline and reports",
+        "tab": {
+          "pdf": "PDF",
+          "outline": "Outline",
+          "outlineReport": "Outline report",
+          "report": "Report",
+          "calibration": "Calibration",
+          "review": "Review",
+          "referee": "Referee",
+          "checks": "Checks"
+        },
+        "pdfFile": "PDF file",
+        "pdfFailed": "The PDF could not be read (HTTP {{status}}).",
+        "noPdf": "This Version has no PDF.",
+        "pdfUnknown": "It is not known whether this Version has a PDF: its folder could not be listed ({{code}}).",
+        "pdfMaybe": "No PDF was seen, but the folder holds more entries than are examined, so one may be there.",
+        "write": "Write another version",
+        "writeHint": "Start the write-paper skill in a new conversation: it writes the next Version from the argument graph",
+        "calibrate": "Calibrate to the library",
+        "calibrateHint": "Start the calibrate-to-library skill in a new conversation",
+        "check": "Check",
+        "finalOnlyCheck": "final/ exists: the text there is the author's, so only the check is offered.",
+        "finalUnknown": "Whether final/ exists is not known, so no new Version is offered.",
+        "markNote": "Cards marked ¶ are listed by the outline of {{version}} ({{listed}} cards).",
+        "outline": {
+          "none": "No `#### id` entries were found in this outline.",
+          "listed": "{{listed}} of the graph's {{total}} cards are listed by this outline.",
+          "cut": "Only the first {{n}} entries are shown.",
+          "noSection": "(before any section)",
+          "jump": "Show this card in the graph",
+          "notInGraph": "This id is not a card of this Paper's graph (lint-outline reports it).",
+          "notInGraphShort": "not in the graph"
+        },
+        "referee": {
+          "group": {
+            "a": "The graph is wrong",
+            "b": "The text claims more than its card",
+            "c": "Needs a new analysis",
+            "d": "The referee is wrong"
+          },
+          "unparsed": "The classification could not be read as groups; the report is shown as written",
+          "none": "This report has no classification section yet; it is shown as written.",
+          "cut": "Only the first items are shown."
+        },
+        "checks": {
+          "running": "Running the checks…",
+          "again": "Check again",
+          "unavailable": "The checks cannot run",
+          "state": {
+            "ok": "no findings",
+            "findings": "findings",
+            "incomplete": "incomplete, not a pass",
+            "not_run": "did not run, not a pass",
+            "failed": "failed, not a pass"
+          }
+        }
+      },
       "gone": {
         "bad_name": "Not a Paper name",
         "not_found": "There is no such Paper",
