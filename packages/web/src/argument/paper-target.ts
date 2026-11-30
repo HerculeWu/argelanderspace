@@ -28,7 +28,8 @@ export function checkOfPaper(result: Extract<PaperCheckResult, { ok: true }>, kn
       ...result.errors.map((message) => ({ severity: "error" as const, source: "library_check" as const, message, cards: namedCards(message, known) })),
       ...result.faults.map((message) => ({ severity: "warning" as const, source: "paper_fault" as const, message, cards: namedCards(message, known) })),
     ],
-    graphRules: result.graphRules,
+    // a check whose output was cut is not a whole result: never shown as the graph rules having run clean
+    graphRules: result.truncated && result.graphRules === "ran" ? "partial" : result.graphRules,
     fingerprint: result.fingerprint,
     note: result.note,
     at: Date.now(),

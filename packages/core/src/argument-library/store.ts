@@ -335,7 +335,7 @@ const STALE_TEMP_AGE_MS = 10 * 60 * 1000;
  * staging and the rename), when they are older than ten minutes. Best effort, and only after a write succeeded: a write in
  * flight owns a young temp file, and nothing else is ever touched.
  */
-function sweepStaleTemps(dir: string): void {
+export function sweepStaleTemps(dir: string): void {
   try {
     const now = Date.now();
     for (const name of readdirSync(dir)) {
@@ -353,9 +353,21 @@ function sweepStaleTemps(dir: string): void {
   }
 }
 
-function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
-  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
-  const created = mkdirSync(dir, { recursive: true });
+/**
+ * Replace `file` (in `dir`, which must exist) with `text` through a same-directory temp file renamed over it, keeping the
+ * permission bits of the file it replaces. `beforeRename` runs after the temp file is complete: it may throw (the write fails
+ * and the temp is removed) or return `false` (nothing is renamed, the temp is removed, the answer is `false`) — the Paper
+ * writer re-checks its folder there. The temp file is created exclusively (`wx`): an entry already there, a planted link
+ * included, is never followed, and only a file this call created is ever removed. A temp file a killed process left is swept
+ * after a successful write. The cleanup is best effort and a guard, not a guarantee: a directory swapped for another between
+ * the check and the rename is a window this does not close (contracts: two processes writing the same Doc are not supported).
+ */
+export function replaceFileAtomically(
+  dir: string,
+  file: string,
+  text: string,
+  beforeRename?: (tmp: string) => boolean
+): boolean {
   // A random name taken exclusively (`wx`): an entry that is already there (a planted link included) is never followed
   // or written through, and only a file this call created is ever removed.
   const tmp = join(dir, `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
@@ -370,8 +382,13 @@ function writeAtomically(libraryDir: string, dir: string, file: string, text: st
     } finally {
       closeSync(fd);
     }
+    if (beforeRename && !beforeRename(tmp)) {
+      rmSync(tmp, { force: true });
+      return false;
+    }
     renameSync(tmp, file);
     sweepStaleTemps(dir);
+    return true;
   } catch (err) {
     if (tmpCreated) {
       try {
@@ -380,6 +397,16 @@ function writeAtomically(libraryDir: string, dir: string, file: string, text: st
         /* the original error is the one to report */
       }
     }
+    throw err;
+  }
+}
+
+function writeAtomically(libraryDir: string, dir: string, file: string, text: string): void {
+  // `mkdirSync(recursive)` returns the first directory it had to create (undefined when all existed).
+  const created = mkdirSync(dir, { recursive: true });
+  try {
+    replaceFileAtomically(dir, file, text);
+  } catch (err) {
     if (created !== undefined) {
       for (const made of [dir, libraryDir]) {
         try {

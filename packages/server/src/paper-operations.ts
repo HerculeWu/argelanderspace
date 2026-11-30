@@ -175,10 +175,20 @@ export async function paperCheck(
     };
   const done = ran as Extract<SciRunResult, { stdout: string }>;
   const named = canonicalScriptPath(argPath);
-  const faults = cleanLines(done.stdout, strip)
+  // a stream the runner cut ends in a line that may be half of one: it is not counted as a finding, and what is listed is
+  // "at least" what the script found
+  const cutStream = done.stdoutTruncated || done.stderrTruncated;
+  const dropCut = (text: string, cut: boolean): string => {
+    if (!cut) return text;
+    const lines = text.split("\n").filter((l) => l.trim() !== "");
+    return lines.slice(0, -1).join("\n");
+  };
+  const stderrWhole = dropCut(done.stderr, done.stderrTruncated);
+  const stdoutWhole = dropCut(done.stdout, done.stdoutTruncated);
+  const faults = cleanLines(stdoutWhole, strip)
     .filter((l) => l.startsWith("fault: "))
     .map((l) => l.slice("fault: ".length));
-  const errors = cleanLines(done.stderr, strip)
+  const errors = cleanLines(stderrWhole, strip)
     .filter((l) => l.startsWith("error: "))
     .map((l) => l.slice("error: ".length))
     .map((l) =>
@@ -200,18 +210,22 @@ export async function paperCheck(
       note: `the check ${done.status === "timeout" ? "timed out" : "was interrupted"}; what is listed is what it printed before that and may be incomplete. This is not a pass.`,
     };
   const verdict = paperGraphRules(
-    { status: done.status === "ok" ? "ok" : "failed", stderr: done.stderr },
+    {
+      status: done.status === "ok" ? "ok" : "failed",
+      stderr: done.stderrTruncated ? stderrWhole : done.stderr,
+    },
     named,
     strip
   );
   const state: "pass" | "errors" | "incomplete" =
     errors.length > 0
       ? "errors"
-      : verdict.graphRules === "ran" && done.status === "ok"
+      : verdict.graphRules === "ran" && done.status === "ok" && !cutStream
         ? "pass"
         : "incomplete";
-  const note =
-    verdict.graphRules === "ran"
+  const note = cutStream
+    ? `The check printed more than the runner keeps, so the lists are NOT the whole result: at least ${errors.length} error${errors.length === 1 ? "" : "s"} and ${faults.length} fault${faults.length === 1 ? "" : "s"} (the last, cut line is not counted). ${verdict.graphRules === "ran" ? "The graph rules ran." : verdict.graphRules === "partial" ? `The graph rules did not run: the check stopped at an earlier finding (${verdict.blocker}).` : "It is not known whether the graph rules ran."} This is not a pass.`
+    : verdict.graphRules === "ran"
       ? library === "checked"
         ? "The graph rules ran and the library cards it names were looked up: the lists are the whole result. Faults are cards to put to the element tests again; they never fail the check."
         : `The graph rules ran, but ${library === "absent" ? "there is no library.json" : "library.json cannot be read"}, so a library card a Ground names was not looked up. Faults are cards to put to the element tests again; they never fail the check.`
@@ -227,6 +241,7 @@ export async function paperCheck(
     faults,
     graphRules: verdict.graphRules,
     ...(verdict.graphRules === "partial" ? { blocker: verdict.blocker } : {}),
+    ...(cutStream ? { truncated: true } : {}),
     library,
     note,
   };
@@ -339,7 +354,19 @@ export interface PaperJudgementEntry {
   result: string | null;
 }
 export type PaperJudgementsAnswer =
-  | { ok: true; name: string; judgements: PaperJudgementEntry[]; skipped: string[]; note: string }
+  | {
+      ok: true;
+      name: string;
+      judgements: PaperJudgementEntry[];
+      skipped: string[];
+      /** The Project has no `proposals/` folder: there is nothing to compare with (an answer, not an error). */
+      noProposals?: true;
+      /** Lines of the script's output this build did not recognise (counted, never silently dropped). */
+      unrecognised?: number;
+      /** The runner cut the output: the lists are "at least" what the script found. */
+      truncated?: true;
+      note: string;
+    }
   | { ok: false; status: string; detail: string };
 
 /** `paper-argument judgements <proposals dir> --argument <argument.json>`: which held and failed Conjectures the graph already cites. */
@@ -361,6 +388,31 @@ export async function paperJudgements(
     };
   const folder = resolvePaperFolder(deps.projectRoot, name);
   if (!folder.ok) return { ok: false, status: folder.status, detail: folder.detail };
+  // no proposals/ at all is "no proposal to compare with"; any other way it cannot be looked at is an error, never that answer
+  try {
+    if (!lstatSync(join(deps.projectRoot, "proposals")).isDirectory())
+      return {
+        ok: false,
+        status: "error",
+        detail: "proposals is not a folder; judgements were not read",
+      };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
+    if (code === "ENOENT")
+      return {
+        ok: true,
+        name,
+        judgements: [],
+        skipped: [],
+        noProposals: true,
+        note: "There is no proposals/ folder in this Project, so there is no proposal to compare this Paper with.",
+      };
+    return {
+      ok: false,
+      status: "error",
+      detail: `proposals/ cannot be looked at (${code}); judgements were not read`,
+    };
+  }
   const ran = await runSciOperation(
     deps.sci,
     "run_script",
@@ -382,7 +434,12 @@ export async function paperJudgements(
     };
   const judgements: PaperJudgementEntry[] = [];
   const skipped: string[] = [];
-  for (const line of ran.stdout.split("\n")) {
+  let unrecognised = 0;
+  // a cut output ends in a line that may be half of one: it is not read
+  const outLines = ran.stdout.split("\n");
+  if (ran.stdoutTruncated) outLines.pop();
+  for (const line of outLines) {
+    if (line.trim() === "") continue;
     const skip = /^(.+\/round-\d+) · not handed over · skipped$/.exec(line);
     if (skip) {
       skipped.push(skip[1] as string);
@@ -404,13 +461,16 @@ export async function paperJudgements(
     const result = /^ {2}Result: (.*)$/.exec(line);
     if (last && claim) last.claim = claim[1] as string;
     else if (last && result) last.result = result[1] as string;
+    else unrecognised++;
   }
   return {
     ok: true,
     name,
     judgements,
     skipped,
-    note: `Held and failed Conjectures of the handed-over rounds; inGraph says whether this Paper's graph cites them already. ${PAPER_UNTRUSTED}`,
+    ...(unrecognised > 0 ? { unrecognised } : {}),
+    ...(ran.stdoutTruncated ? { truncated: true as const } : {}),
+    note: `${ran.stdoutTruncated ? "The output was cut by the runner: these are AT LEAST the held and failed Conjectures, not all. " : ""}${unrecognised > 0 ? `${unrecognised} line${unrecognised === 1 ? "" : "s"} of the script's output were not recognised and are not listed. ` : ""}Held and failed Conjectures of the handed-over rounds; inGraph says whether this Paper's graph cites them already. ${PAPER_UNTRUSTED}`,
   };
 }
 

@@ -958,5 +958,61 @@
       "declined": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_member\",\"baseRev\":0,\"outcome\":\"declined\",\"action\":\"argument_library_remove_member\",\"key\":\"Smith2021\"}",
       "expired": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_member\",\"baseRev\":0,\"outcome\":\"expired\",\"action\":\"argument_library_remove_member\",\"key\":\"Smith2021\"}"
     }
+  },
+
+  "paperGraph": {
+    "request": {
+      "toolCallId": "call_paper",
+      "action": "replace_argument_graph",
+      "paper": "tail-width",
+      "label": "tail-width",
+      "mode": "clear",
+      "current": {
+        "arguments": 4,
+        "figures": 1,
+        "edges": 5
+      },
+      "next": {
+        "arguments": 0,
+        "figures": 0,
+        "edges": 0
+      },
+      "versions": 2,
+      "versionsState": "exact",
+      "baseRev": 0,
+      "objectDigest": "paper-digest"
+    },
+    "card": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "runId": "22222222-2222-4222-8222-222222222222",
+      "toolCallId": "call_paper",
+      "baseRev": 0,
+      "action": "replace_argument_graph",
+      "object": {
+        "kind": "paper",
+        "id": "tail-width"
+      },
+      "label": "tail-width",
+      "mode": "clear",
+      "current": {
+        "arguments": 4,
+        "figures": 1,
+        "edges": 5
+      },
+      "next": {
+        "arguments": 0,
+        "figures": 0,
+        "edges": 0
+      },
+      "versions": 2,
+      "versionsState": "exact",
+      "objectDigest": "paper-digest"
+    },
+    "records": {
+      "requested": "{\"version\":1,\"phase\":\"requested\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "approved": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"outcome\":\"approved\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "declined": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"outcome\":\"declined\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "expired": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"outcome\":\"expired\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}"
+    }
   }
 }

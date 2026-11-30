@@ -262,6 +262,8 @@ export const PaperCheckResultSchema = z.discriminatedUnion("ok", [
       faults: z.array(z.string()),
       graphRules: z.enum(["ran", "partial", "not_run"]),
       blocker: z.string().optional(),
+      /** The runner cut the script's output: the lists are "at least" what it found, and the answer is never a pass. */
+      truncated: z.boolean().optional(),
       /** The library check part: `library.json` was given to the script (the `names … is not a card of the library` rule ran). */
       library: z.enum(["checked", "absent", "unreadable"]),
       note: z.string(),

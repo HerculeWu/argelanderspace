@@ -4,9 +4,24 @@
  * is also compared with the page's write (the PUT route) on the same data (ADR 0005): the operation's file and the page's
  * must be the same bytes. `paper.md`, `vN/` and `final/` are asserted byte for byte unchanged.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
-import type { SharedArgumentFile } from "@argelanderspace/contracts";
+import {
+  addCardEdge,
+  createArgumentCard,
+  deleteCard,
+  proposedFile,
+  removeCardEdge,
+  type SharedArgumentFile,
+  updateCard,
+} from "@argelanderspace/contracts";
 import { libraryPaths } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
@@ -138,6 +153,97 @@ describe("the target: a Work or a Paper, exactly one", () => {
       ).toMatchObject({ ok: false, status: "unsupported" });
     }
     expect(readFileSync(argFile(), "utf8")).toBe(before);
+  });
+});
+
+/** A runner that answers every script call with `result` (what a script that printed a lot, or something unknown, looks like). */
+const stubbed = (result: Record<string, unknown>) =>
+  ({
+    research: { projectRoot: root, dataDir, researchSkillsDir: REPO_SCI_SKILLS },
+    sci: { run: async () => result },
+  }) as unknown as OperationRuntime;
+
+describe("a script's output the runner cut, or this build does not recognise", () => {
+  const cut = (over: Record<string, unknown>) => ({
+    ok: false,
+    status: "failed",
+    exitCode: 1,
+    timedOut: false,
+    stdout: "",
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    ...over,
+  });
+  test("check: a cut output is incomplete, at least N, the cut last line is not a finding, never a pass", async () => {
+    const named = realpathSync(join(dirOf(), "argument.json"));
+    const half = `error: ${named}: argument "r-wi`;
+    const out = await runCatalogOperation(
+      stubbed(
+        cut({
+          stderr: `error: ${named}: argument "a": no path to an End Argument\nerror: ${named}: argument "b": no path to an End Argument\n${half}`,
+          stderrTruncated: true,
+        })
+      ),
+      "argument.check" as never,
+      { paper: "tail-width" } as never,
+      {}
+    );
+    expect(out).toMatchObject({ ok: true, state: "errors", truncated: true, graphRules: "ran" });
+    expect((out as Json).errors).toHaveLength(2);
+    expect((out as Json).note).toMatch(/NOT the whole result: at least 2 errors/);
+    expect((out as Json).note).not.toContain("the lists are the whole result");
+  });
+  test("check: a cut output with no error and exit 0 is incomplete, not a pass", async () => {
+    const out = await runCatalogOperation(
+      stubbed({
+        ok: true,
+        status: "ok",
+        exitCode: 0,
+        stdout: "fault: a card\nfault: ano",
+        stderr: "",
+        stdoutTruncated: true,
+        stderrTruncated: false,
+      }),
+      "argument.check" as never,
+      { paper: "tail-width" } as never,
+      {}
+    );
+    expect(out).toMatchObject({ ok: true, state: "incomplete", truncated: true });
+    expect((out as Json).faults).toEqual(["a card"]);
+  });
+  test("judgements: lines this build does not recognise are counted and said; a cut output is at least", async () => {
+    const out = await runCatalogOperation(
+      stubbed({
+        ok: true,
+        status: "ok",
+        exitCode: 0,
+        stdout:
+          "tail-widths/round-1:C1 · held · new\n  Claim: c\nsomething new the script prints\nanother\nhalf a li",
+        stderr: "",
+        stdoutTruncated: true,
+        stderrTruncated: false,
+      }),
+      "argument.judgements" as never,
+      { paper: "tail-width" } as never,
+      {}
+    );
+    expect(out).toMatchObject({ ok: true, unrecognised: 2, truncated: true });
+    expect((out as Json).judgements).toHaveLength(1);
+    expect((out as Json).note).toMatch(/2 lines of the script's output were not recognised/);
+  });
+  test("judgements: a Project with no proposals/ says there is nothing to compare with; another way it cannot be looked at is an error", async () => {
+    rmSync(join(root, "proposals"), { recursive: true, force: true });
+    expect(await run("argument.judgements", { paper: "tail-width" })).toMatchObject({
+      ok: true,
+      noProposals: true,
+      judgements: [],
+    });
+    writeFileSync(join(root, "proposals"), "a file, not a folder");
+    expect(await run("argument.judgements", { paper: "tail-width" })).toMatchObject({
+      ok: false,
+      status: "error",
+    });
   });
 });
 
@@ -349,42 +455,144 @@ describe("writes", () => {
     expect(out).toMatchObject({ ok: false, status: "not_found" });
     expect(() => readdirSync(join(root, "papers", "ghost"))).toThrow();
   });
+});
 
-  test("parity with the page: the same edit through the operation and through the page's PUT writes the same bytes", async () => {
+describe("byte parity with the page: every write through the operation and through the page's route, on the same starting file, writes the same bytes", () => {
+  // the page applies the pure edit (contracts `argument-library-edit`) to the file it read and PUTs the whole result; the
+  // operation applies the same edit itself. Two Projects hold byte-identical starting files, so every byte is comparable.
+  const setupPage = () => {
+    const dataDir2 = makeDataDir();
+    const root2 = dirname(dataDir2);
+    writeSampleProject(root2, { dataDirName: "data" });
+    writePapers(root2, { broken: true });
     const app = createApp({
-      paths: libraryPaths(dataDir),
-      statusDir: statusDirFor(dataDir),
+      paths: libraryPaths(dataDir2),
+      statusDir: statusDirFor(dataDir2),
       makeSources: () => stubSources(),
       pipelines: stubPipelines(),
-      runner: new JobRunner({ dir: join(dataDir, "jobs") }),
+      runner: new JobRunner({ dir: join(dataDir2, "jobs") }),
       broadcast: () => {},
-      projectRoot: root,
+      projectRoot: root2,
       researchSkillsDir: REPO_SCI_SKILLS,
     });
-    // a second Paper with the same graph: one is edited by the operation, the other by the page's PUT with the file the
-    // page would send (the same pure edit applied on the client is stood in for by the operation's own result)
-    mkdirSync(dirOf("twin"), { recursive: true });
-    const twin = { ...CLEAN_PAPER, paper: { ...CLEAN_PAPER.paper, id: "twin" } };
-    writeFileSync(argFile("twin"), `${JSON.stringify(twin, null, 2)}\n`);
-    const readTwin = (await (await app.request("/api/research/papers/twin")).json()) as Json;
-    const viaOp = await run("argument.update", {
-      paper: "tail-width",
-      expectedFingerprint: await fp(),
-      id: "e-main",
-      patch: { reader: "Everybody." },
-    });
-    expect(viaOp.ok).toBe(true);
-    const edited = JSON.parse(JSON.stringify(readTwin.argument.file));
-    edited.arguments.find((a: Json) => a.id === "e-main").reader = "Everybody.";
-    const viaPage = await app.request("/api/research/papers/twin/argument", {
+    return { app, root2 };
+  };
+  const fp = async () =>
+    (await run("argument.read", { paper: "tail-width" })).fingerprint as string;
+  const pageRead = async (app: ReturnType<typeof setupPage>["app"]) =>
+    (await (await app.request("/api/research/papers/tail-width")).json()) as Json;
+  const put = (app: ReturnType<typeof setupPage>["app"], value: unknown, expected: string | null) =>
+    app.request("/api/research/papers/tail-width/argument", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value: edited, expectedFingerprint: readTwin.argument.fingerprint }),
+      body: JSON.stringify({ value, expectedFingerprint: expected }),
     });
-    expect(viaPage.status).toBe(200);
-    const a = JSON.parse(readFileSync(argFile(), "utf8"));
-    const b = JSON.parse(readFileSync(argFile("twin"), "utf8"));
-    b.paper.id = a.paper.id;
-    expect(b).toEqual(a);
+  const draft = {
+    kind: "result",
+    title: "A new result",
+    claim: "The new claim.",
+    grounds: [{ text: "a ground", source: "n-law" }],
+    warrant: "a warrant",
+  };
+  const cases: [string, Record<string, unknown>, (f: SharedArgumentFile) => SharedArgumentFile][] =
+    [
+      [
+        "update",
+        { id: "e-main", patch: { reader: "Everybody." } },
+        (f) =>
+          (updateCard(f, "e-main", { reader: "Everybody." }) as { file: SharedArgumentFile }).file,
+      ],
+      [
+        "create",
+        { argument: draft, id: "r-new" },
+        (f) =>
+          (createArgumentCard(f, draft as never, "r-new") as { file: SharedArgumentFile }).file,
+      ],
+      [
+        "delete",
+        { id: "e-side" },
+        (f) => (deleteCard(f, "e-side") as { file: SharedArgumentFile }).file,
+      ],
+      [
+        "add_edge",
+        { from: "n-law", to: "e-side", role: "grounds" },
+        (f) =>
+          (
+            addCardEdge(f, { from: "n-law", to: "e-side", role: "grounds" }) as {
+              file: SharedArgumentFile;
+            }
+          ).file,
+      ],
+      [
+        "remove_edge",
+        { from: "r-width", to: "e-side", role: "grounds" },
+        (f) =>
+          (
+            removeCardEdge(f, { from: "r-width", to: "e-side", role: "grounds" }) as {
+              file: SharedArgumentFile;
+            }
+          ).file,
+      ],
+    ];
+  for (const [action, params, apply] of cases)
+    test(`${action}: the operation's file and the page's PUT file are the same bytes`, async () => {
+      const { app, root2 } = setupPage();
+      const page = await pageRead(app);
+      const before = readFileSync(argFile(), "utf8");
+      expect(readFileSync(join(root2, "papers", "tail-width", "argument.json"), "utf8")).toBe(
+        before
+      );
+      const viaOp = await run(`argument.${action}`, {
+        paper: "tail-width",
+        expectedFingerprint: await fp(),
+        ...params,
+      });
+      expect(viaOp.ok, JSON.stringify(viaOp)).toBe(true);
+      const viaPage = await put(app, apply(page.argument.file), page.argument.fingerprint);
+      expect(viaPage.status).toBe(200);
+      const op = readFileSync(argFile(), "utf8");
+      expect(op).not.toBe(before);
+      expect(readFileSync(join(root2, "papers", "tail-width", "argument.json"), "utf8")).toBe(op);
+    });
+  test("replace: the operation's file and the page's PUT of the same whole graph are the same bytes", async () => {
+    const { app, root2 } = setupPage();
+    const graph = {
+      arguments: CLEAN_PAPER.arguments.map((a) =>
+        a.id === "n-law" ? { ...a, title: "Replaced" } : a
+      ),
+      edges: CLEAN_PAPER.edges,
+    };
+    // a Paper without a graph takes a replace at once (no card), and its title is then the folder name: both start from none
+    rmSync(argFile());
+    rmSync(join(root2, "papers", "tail-width", "argument.json"));
+    const viaOp = await run("argument.replace", {
+      paper: "tail-width",
+      expectedFingerprint: null,
+      graph,
+    });
+    expect(viaOp.ok, JSON.stringify(viaOp)).toBe(true);
+    const built = proposedFile("tail-width", "tail-width", graph);
+    if (!built.ok) throw new Error("fixture");
+    expect((await put(app, built.file, null)).status).toBe(200);
+    expect(readFileSync(join(root2, "papers", "tail-width", "argument.json"), "utf8")).toBe(
+      readFileSync(argFile(), "utf8")
+    );
+  });
+  test("clear: the operation and the page's DELETE both remove argument.json and nothing else", async () => {
+    const { app, root2 } = setupPage();
+    const page = await pageRead(app);
+    const rest = others();
+    // the operation's clear of a graph that exists waits for a card: the page's DELETE is the same removal after its own dialog,
+    // and a Paper that has no graph answers noop (the operation side is `paper-replace.test.ts`)
+    const del = await app.request(
+      `/api/research/papers/tail-width/argument?expected_fingerprint=${page.argument.fingerprint}`,
+      { method: "DELETE" }
+    );
+    expect(del.status).toBe(200);
+    expect(existsSync(join(root2, "papers", "tail-width", "argument.json"))).toBe(false);
+    expect(
+      await run("argument.clear", { paper: "draft-only", expectedFingerprint: null })
+    ).toMatchObject({ ok: true, status: "noop" });
+    expect(others()).toEqual(rest);
   });
 });

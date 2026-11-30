@@ -1,41 +1,4 @@
-/**
- * Reading and writing `papers/` (sci-skills-alignment ticket 14; contracts「与 sci-skills 对齐」第四款): the Project
- * folder's `papers/<paper>/argument.json`, `paper.md`, `vN/` and `final/`. The files are the authority; the workbench keeps no
- * copy.
- *
- * READING is bounded and honest (the same rules as `proposals.ts`, whose file readers are reused):
- * - depth two: `papers/<paper>/<file>`; a Version folder (`vN/`) and `final/` are only looked at for being there and are
- *   never entered or read (reading a Version is ticket 15);
- * - at most `PAPER_LIMITS.maxPapers` Paper folders read and `maxEntries` entries examined in one; past that the answer says
- *   it was cut (`unread`, `truncated`, `totalIsLowerBound`) and never answers "absent" for what it did not look at;
- * - a symbolic link is never followed (a link where a folder or a file belongs is `symbolic_link`), a thing that is not a
- *   regular file is never opened (`lstat`, then an `O_NOFOLLOW` non-blocking open that asks the handle again), a file over
- *   its limit is `too_large`, an unreadable one is `unreadable` with the system's code; ONLY ENOENT is "absent";
- * - an `argument.json` that is not UTF-8, not JSON, has a `version` this build does not know, or does not fit the shared
- *   schema is reported by category with the checker's messages, and its content is NOT returned.
- *
- * WRITING is `writePaperArgument`: ONLY `argument.json`, never `paper.md`, `vN/` or `final/`. The folder must already exist
- * (a new Paper is the skill's); the file is read again right before the write and must still be what the writer read
- * (content fingerprint); a file this build cannot use (unreadable, not JSON, unknown version, off schema, not a regular file,
- * a link) is never overwritten whatever fingerprint is presented; the write is a same-folder exclusive temporary file renamed
- * over the target, keeping the target's permission bits, and a failure leaves no temporary file. No link is written through:
- * `papers/` and the Paper folder must be real folders, and the folder is checked again between the staging and the rename.
- * Two processes writing the same file are not supported and no lock is taken (contracts 第四款).
- */
-
-import { randomBytes } from "node:crypto";
-import {
-  closeSync,
-  type Dir,
-  fchmodSync,
-  lstatSync,
-  opendirSync,
-  openSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { type Dir, lstatSync, opendirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -59,7 +22,11 @@ import {
   validPaperName,
 } from "@argelanderspace/contracts";
 import { foldFolderName } from "../argument-library/folder-name.js";
-import { argumentFingerprint, serializeArgumentFile } from "../argument-library/store.js";
+import {
+  argumentFingerprint,
+  replaceFileAtomically,
+  serializeArgumentFile,
+} from "../argument-library/store.js";
 import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
 
 const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => ({
@@ -586,42 +553,14 @@ export function writePaperArgument(
   if (held !== null && isDeepStrictEqual(held, value))
     return { unchanged: { fingerprint: currentFingerprint as string } };
   const text = serializeArgumentFile(value);
-  const tmp = join(folder.dir, `.${PAPER_ARGUMENT_FILE}.${randomBytes(8).toString("hex")}.tmp`);
-  let tmpCreated = false;
-  let mode: number | null = null;
-  try {
-    mode = statSync(file).mode & 0o777;
-  } catch {
-    mode = null;
-  }
-  try {
-    const fd = openSync(tmp, "wx", 0o666);
-    tmpCreated = true;
-    try {
-      if (mode !== null) fchmodSync(fd, mode);
-      writeFileSync(fd, text, "utf8");
-    } finally {
-      closeSync(fd);
-    }
+  // the folder is still the folder that was checked (not swapped for a link meanwhile): a guard right before the rename, not a
+  // lock — a directory replaced between this check and the rename by another process is not covered (contracts 第四款)
+  const renamed = replaceFileAtomically(folder.dir, file, text, (tmp) => {
     hooks.beforeRename?.(tmp);
-    // the folder is still the folder that was checked (not swapped for a link meanwhile)
     const now = lstatSync(folder.dir, { bigint: true });
-    if (now.isSymbolicLink() || !now.isDirectory() || identity(now) !== folder.id) {
-      rmSync(tmp, { force: true });
-      return { folder_changed: true };
-    }
-    renameSync(tmp, file);
-    return { saved: { fingerprint: argumentFingerprint(text) } };
-  } catch (err) {
-    if (tmpCreated) {
-      try {
-        rmSync(tmp, { force: true });
-      } catch {
-        /* the original error is the one to report */
-      }
-    }
-    throw err;
-  }
+    return !(now.isSymbolicLink() || !now.isDirectory() || identity(now) !== folder.id);
+  });
+  return renamed ? { saved: { fingerprint: argumentFingerprint(text) } } : { folder_changed: true };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- //
