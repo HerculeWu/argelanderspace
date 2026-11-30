@@ -3,7 +3,9 @@
  * Project), that a `.bak` is not a section, that a pathological text is stopped by the time limit and holds nothing else up,
  * and that the stamp the watcher takes covers `sections/`.
  */
+import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,14 +18,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { PAPER_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { versionStamp } from "../src/research/version-stamp.js";
-import { computeParagraphs } from "../src/research/version-text.js";
+import {
+  computeParagraphs,
+  stopVersionTextWorkers,
+  tuneVersionText,
+} from "../src/research/version-text.js";
 import { readVersion } from "../src/research/versions.js";
 
 const tmp: string[] = [];
 afterEach(() => {
+  stopVersionTextWorkers();
+  tuneVersionText();
   for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function project() {
@@ -241,5 +250,162 @@ describe("the referee's classification: what is not guessed", async () => {
     expect(rest("## Classification\n\n- (a) top\n\n  1. numbered child\n")).toMatchObject({
       state: "unparsed",
     });
+  });
+});
+
+const one = (n: number) => [{ name: "a.tex", text: para("a.b", `word${n} ${"x ".repeat(n)}`) }];
+function workerFile(body: string) {
+  const dir = mkdtempSync(join(tmpdir(), "aspace-vtext-w-"));
+  tmp.push(dir);
+  const f = join(dir, "w.mjs");
+  writeFileSync(f, body);
+  return pathToFileURL(f);
+}
+
+describe("a computation that did not happen is not 'a file cannot be read'", () => {
+  const expectNotComputed = (out: unknown) => {
+    expect(out).toMatchObject({ state: "incomplete", cause: "not_computed" });
+    expect(out).not.toHaveProperty("file");
+    expect(JSON.stringify(out)).not.toContain(tmpdir());
+  };
+
+  it("a worker file that is not there", async () => {
+    tuneVersionText({ workerUrl: pathToFileURL(join(tmpdir(), "aspace-no-such-worker.mjs")) });
+    expectNotComputed(await computeParagraphs(one(1)));
+  });
+
+  it("a worker that throws", async () => {
+    tuneVersionText({ workerUrl: workerFile(`throw new Error("boom at /home/someone/secret");`) });
+    expectNotComputed(await computeParagraphs(one(2)));
+  });
+
+  it("a worker that ends without a message", async () => {
+    tuneVersionText({ workerUrl: workerFile("export {};") });
+    expectNotComputed(await computeParagraphs(one(3)));
+  });
+
+  it("a worker that runs out of memory is not 'too slow'", async () => {
+    tuneVersionText({
+      workerUrl: workerFile(
+        `const keep = []; for (;;) keep.push(new Array(1e6).fill(keep.length));`
+      ),
+    });
+    expectNotComputed(await computeParagraphs(one(4), 20_000));
+  }, 30_000);
+
+  it("is not remembered: the next request works again", async () => {
+    tuneVersionText({ workerUrl: workerFile("export {};") });
+    expect(await computeParagraphs(one(5))).toMatchObject({ cause: "not_computed" });
+    tuneVersionText();
+    expect(await computeParagraphs(one(5))).toMatchObject({ state: "ok" });
+  });
+});
+
+describe("a timeout is remembered for a short time only", () => {
+  it("the same input is worked out again after the time, and answered from memory before it", async () => {
+    let now = 1_000;
+    tuneVersionText({ now: () => now, tooSlowTtlMs: 60_000 });
+    const files = [{ name: "a.tex", text: `% outline: a.b\n${"\\cite[".repeat(110_000)}` }];
+    const first = await computeParagraphs(files, 200);
+    expect(first).toMatchObject({ cause: "too_slow" });
+    now += 59_000;
+    expect(await computeParagraphs(files, 200)).toBe(first);
+    now += 2_000;
+    const again = await computeParagraphs(files, 200);
+    expect(again).toMatchObject({ cause: "too_slow" });
+    expect(again).not.toBe(first);
+  });
+});
+
+describe("how many workers at once", () => {
+  it("20 different inputs never have more than the limit alive, and all get an answer", async () => {
+    // a worker file that records when it starts and ends
+    const dir = mkdtempSync(join(tmpdir(), "aspace-vtext-c-"));
+    tmp.push(dir);
+    const log = join(dir, "log.txt");
+    const url = workerFile(
+      `import { appendFileSync } from "node:fs"; import { parentPort } from "node:worker_threads";
+       appendFileSync(${JSON.stringify(log)}, "+\\n");
+       setTimeout(() => { appendFileSync(${JSON.stringify(log)}, "-\\n"); parentPort.postMessage([]); }, 60);`
+    );
+    tuneVersionText({ workerUrl: url, maxWorkers: 2 });
+    const outs = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => computeParagraphs(one(100 + i)))
+    );
+    expect(outs.filter((o) => o.state !== "ok")).toEqual([]);
+    let now = 0;
+    let peak = 0;
+    for (const c of readFileSync(log, "utf8").trim().split("\n")) {
+      now += c === "+" ? 1 : -1;
+      peak = Math.max(peak, now);
+    }
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(peak).toBeGreaterThan(0);
+  });
+
+  it("waiting for a turn is not part of the compute limit; waiting past the total is not_computed, said as such", async () => {
+    tuneVersionText({
+      maxWorkers: 1,
+      maxQueueMs: 150,
+      workerUrl: workerFile(
+        `import { parentPort } from "node:worker_threads"; setTimeout(() => parentPort.postMessage([]), 300);`
+      ),
+    });
+    const [a, b, c] = await Promise.all([
+      computeParagraphs(one(201), 2000),
+      computeParagraphs(one(202), 2000),
+      computeParagraphs(one(203), 2000),
+    ]);
+    expect(a).toMatchObject({ state: "ok" });
+    // b waited 300 ms for a, which is more than the 150 ms wait allowed
+    expect(b).toMatchObject({ cause: "not_computed", reason: expect.stringContaining("waited") });
+    expect(c).toMatchObject({ cause: "not_computed" });
+  });
+
+  it("a wait shorter than the cap does not count against the limit of its own input", async () => {
+    tuneVersionText({
+      maxWorkers: 1,
+      maxQueueMs: 5_000,
+      workerUrl: workerFile(
+        `import { parentPort } from "node:worker_threads"; setTimeout(() => parentPort.postMessage([]), 250);`
+      ),
+    });
+    const [a, b] = await Promise.all([
+      computeParagraphs(one(211), 400),
+      computeParagraphs(one(212), 400),
+    ]);
+    expect([a.state, b.state]).toEqual(["ok", "ok"]);
+  });
+});
+
+describe("the end of the workbench", () => {
+  // the built module (`tsc` output): a child process that leaves a calculation in flight must end at once, not at the time limit
+  const dist = new URL("../dist/research/version-text.js", import.meta.url);
+  it.skipIf(!existsSync(dist))(
+    "a calculation under way does not keep the process from ending (not at the 20 s limit)",
+    () => {
+      const script = `const vt = await import(${JSON.stringify(dist.href)});
+        void vt.computeParagraphs([{ name: "a.tex", text: "% outline: a.b\\n" + "\\\\cite[".repeat(110000) }], 20000);`;
+      const t0 = performance.now();
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        timeout: 15_000,
+      });
+      expect(r.status).toBe(0);
+      expect(performance.now() - t0).toBeLessThan(5_000);
+    }
+  );
+
+  it("stopping ends the workers at work and releases the ones waiting", async () => {
+    tuneVersionText({
+      maxWorkers: 1,
+      workerUrl: workerFile(`setInterval(() => {}, 1000);`),
+    });
+    const running = computeParagraphs(one(301), 20_000);
+    const queued = computeParagraphs(one(302), 20_000);
+    await new Promise((r) => setTimeout(r, 100));
+    stopVersionTextWorkers();
+    const [a, b] = await Promise.all([running, queued]);
+    expect(a).toMatchObject({ cause: "not_computed" });
+    expect(b).toMatchObject({ cause: "not_computed" });
   });
 });

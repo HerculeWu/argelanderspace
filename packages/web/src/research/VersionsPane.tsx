@@ -28,7 +28,7 @@ import { useResetOnChange } from "../lib/use-reset-on-change";
 import { Badge, Button, InlineMessage, Select, Tabs } from "../ui";
 import { ProblemText } from "./RoundPanels";
 import { VersionPdfViewer } from "./VersionPdfViewer";
-import { entryWords, listedCount, outlineUses, unlistedCards, versionMetrics } from "./versions-model";
+import { entryWords, exactVersionFolders, listedCount, outlineUses, unlistedCards, versionMetrics } from "./versions-model";
 import "./paper-versions.css";
 
 type TextOutcome = Extract<PaperVersionRead, { ok: true }>["files"][PaperVersionFile];
@@ -258,7 +258,7 @@ function OutlinePanel({
                   if (w.state === "many")
                     return (
                       <span className="rs-pv-budget many" data-ui="paper-version-budget" data-state="many" title={t("research.paper.version.budget.manyTitle")}>
-                        {t("research.paper.version.budget.many", { count: w.count })}
+                        {t("research.paper.version.budget.many", { count: w.count, words: w.words.join(" / ") })}
                       </span>
                     );
                   return (
@@ -484,10 +484,14 @@ export function VersionsPane({
   }, [pdfFile, firstPdf]);
   // the shown row is in view of the fixed-height list (130 Versions, the newest chosen at open: it must not be below the fold)
   const listRef = useRef<HTMLUListElement | null>(null);
+  // only when the shown Version changes (or the first time its row exists): an outside change to the list leaves the scroll the user gave it
+  const scrolledFor = useRef<string | null>(null);
   useEffect(() => {
+    if (chosen === null) scrolledFor.current = null;
     const ul = listRef.current;
     const row = ul?.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!ul || !row) return;
+    if (!ul || !row || scrolledFor.current === chosen) return;
+    scrolledFor.current = chosen;
     const top = row.offsetTop - ul.offsetTop;
     if (top < ul.scrollTop) ul.scrollTop = top;
     else if (top + row.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = top + row.offsetHeight - ul.clientHeight;
@@ -524,6 +528,7 @@ export function VersionsPane({
   // count line says both
   const folderCount = data.versions.filter((v) => !v.problem).length;
   const oddCount = data.versions.length - folderCount;
+  const exactTotal = exactVersionFolders(data);
 
   const finalNote = finalState === "dir" ? t("research.paper.version.finalOnlyCheck") : finalState === "unknown" ? t("research.paper.version.finalUnknown") : null;
   const buttons = (
@@ -664,7 +669,9 @@ export function VersionsPane({
           )}
           {all.length > 0 && (
             <p className="rs-muted rs-pad" data-ui="paper-versions-count">
-              {t(data.olderOmitted !== undefined || data.truncated ? "research.paper.version.countAtLeast" : "research.paper.version.count", { count: folderCount })}
+              {exactTotal !== null
+                ? t("research.paper.version.count", { count: exactTotal })
+                : t(data.olderOmitted !== undefined || data.truncated ? "research.paper.version.countAtLeast" : "research.paper.version.count", { count: folderCount + (data.olderOmitted ?? 0) })}
               {oddCount > 0 ? ` ${t("research.paper.version.countOdd", { count: oddCount })}` : ""}
             </p>
           )}

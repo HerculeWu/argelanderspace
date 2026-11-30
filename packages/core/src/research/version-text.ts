@@ -8,8 +8,11 @@
  *    unless there is truly no `sections/` or no `.tex` in it.
  * 2. COMPUTE (`computeParagraphs`): upstream's patterns on the text, NOT on the event loop: in a worker thread with a time
  *    limit (`PAPER_LIMITS.textComputeMs`). Past it the worker is ended and the answer is `too_slow`, an honest "not given" and
- *    nothing else about the Version is held up. The answer is kept in memory by the input's digest (not on disk), and a second
- *    request for the same input waits for the first one's worker instead of starting another.
+ *    nothing else about the Version is held up. At most `maxWorkers` run at once (the rest wait, the waiting is not part of the
+ *    limit but is itself bounded). A computation that fails (no worker file, a crash, no answer, out of memory) is
+ *    `not_computed`, which has nothing to do with any file and is not remembered. An answer is kept in memory by the input's
+ *    digest (not on disk; a `too_slow` for a minute only), and a second request for the same input waits for the first one's
+ *    worker instead of starting another.
  */
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
@@ -144,14 +147,41 @@ const WORKER_URL = new URL(
 
 type Computed = Extract<VersionText, { state: "ok" }> | Incomplete;
 
-const TOO_SLOW: Incomplete = incomplete(
-  "too_slow",
-  `the counts took longer than ${PAPER_LIMITS.textComputeMs} ms to work out and were stopped`
-);
+const tooSlow = (): Incomplete =>
+  incomplete(
+    "too_slow",
+    `the counts took longer than ${PAPER_LIMITS.textComputeMs} ms to work out and were stopped`
+  );
+
+/** The knobs of the computation; tests turn them (a clock, a worker file), nothing else does. */
+export interface VersionTextTuning {
+  /** Workers alive at the same time; the rest of the inputs wait their turn. */
+  maxWorkers: number;
+  /** How long one input may wait for its turn; past it that input is `not_computed` (the waiting is not part of `limitMs`). */
+  maxQueueMs: number;
+  /** How long a `too_slow` answer is remembered; after it the same input is worked out once more. */
+  tooSlowTtlMs: number;
+  now: () => number;
+  workerUrl: URL;
+}
+const DEFAULTS: VersionTextTuning = {
+  maxWorkers: 2,
+  maxQueueMs: 10_000,
+  tooSlowTtlMs: 60_000,
+  now: () => Date.now(),
+  workerUrl: WORKER_URL,
+};
+let tuning: VersionTextTuning = { ...DEFAULTS };
+/** For tests: change some knobs; `undefined` puts all of them back. */
+export function tuneVersionText(next?: Partial<VersionTextTuning>): void {
+  tuning = { ...DEFAULTS, ...next };
+}
 
 const CACHE_LIMIT = 16;
-const settled = new Map<string, Computed>();
+const settled = new Map<string, { value: Computed; at: number }>();
 const running = new Map<string, Promise<Computed>>();
+const live = new Set<Worker>();
+const waiting: { go: () => void; drop: () => void }[] = [];
 
 const digestOf = (files: { name: string; text: string }[]): string => {
   const hash = createHash("sha256");
@@ -160,42 +190,104 @@ const digestOf = (files: { name: string; text: string }[]): string => {
   return hash.digest("hex");
 };
 
+/** End every worker at work and let the ones waiting go as `not_computed` (the workbench is closing). */
+export function stopVersionTextWorkers(): void {
+  for (const w of [...live]) void w.terminate().catch(() => undefined);
+  live.clear();
+  for (const w of waiting.splice(0)) w.drop();
+}
+
+const notComputed = (why: string): Incomplete => incomplete("not_computed", why);
+
+/** A short, path-free name for what went wrong inside the worker. */
+function errorWhy(err: unknown): string {
+  const e = err as { code?: unknown; name?: unknown } | null;
+  if (e?.code === "ERR_WORKER_OUT_OF_MEMORY" || /memory|heap/i.test(String(err)))
+    return "the counts ran out of memory";
+  const tag = typeof e?.code === "string" ? e.code : typeof e?.name === "string" ? e.name : "error";
+  return `the counts failed (${tag.slice(0, 40)})`;
+}
+
 function startWorker(files: { name: string; text: string }[], limitMs: number): Promise<Computed> {
   return new Promise((resolve) => {
     let done = false;
-    let worker: Worker;
+    let worker: Worker | undefined;
     const finish = (value: Computed) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      void worker?.terminate().catch(() => undefined);
+      if (worker) {
+        live.delete(worker);
+        void worker.terminate().catch(() => undefined);
+      }
       resolve(value);
     };
-    const timer = setTimeout(() => finish(TOO_SLOW), limitMs);
+    // unref'd: a calculation under way never keeps the process from ending
+    const timer = setTimeout(() => finish(tooSlow()), limitMs);
+    timer.unref();
     try {
-      worker = new Worker(WORKER_URL, {
+      worker = new Worker(tuning.workerUrl, {
         workerData: { marker: VERSION_TEXT_WORKER_MARKER, files },
         resourceLimits: { maxOldGenerationSizeMb: 512 },
       });
+      live.add(worker);
     } catch (err) {
-      finish(incomplete("unreadable", `the counts could not be started (${code(err)})`));
+      finish(notComputed(`the counts could not be started (${code(err)})`));
       return;
     }
     worker.once("message", (paragraphs: VersionParagraph[]) => finish({ state: "ok", paragraphs }));
-    worker.once("error", (err) =>
-      finish(
-        /memory|heap/i.test(String(err)) ? TOO_SLOW : incomplete("unreadable", "the counts failed")
-      )
-    );
-    worker.once("exit", () =>
-      finish(incomplete("unreadable", "the counts ended without an answer"))
-    );
+    worker.once("error", (err) => finish(notComputed(errorWhy(err))));
+    worker.once("exit", () => finish(notComputed("the counts ended without an answer")));
+    // after the listeners: a 'message' listener takes a hold on the port again, which would keep the process waiting
+    worker.unref();
+  });
+}
+
+let active = 0;
+/** Run `start` when fewer than `maxWorkers` are at work; wait at most `maxQueueMs` for the turn. */
+function inTurn(files: { name: string; text: string }[], limitMs: number): Promise<Computed> {
+  return new Promise((resolve) => {
+    const release = () => {
+      active -= 1;
+      const next = waiting.shift();
+      if (next) next.go();
+    };
+    const run = () => {
+      active += 1;
+      void startWorker(files, limitMs).then((v) => {
+        release();
+        resolve(v);
+      });
+    };
+    if (active < tuning.maxWorkers) return run();
+    const entry = {
+      go: () => {
+        clearTimeout(timer);
+        run();
+      },
+      drop: () => {
+        clearTimeout(timer);
+        resolve(notComputed("the workbench is closing"));
+      },
+    };
+    const timer = setTimeout(() => {
+      const at = waiting.indexOf(entry);
+      if (at >= 0) waiting.splice(at, 1);
+      resolve(
+        notComputed(
+          "the counts waited too long for their turn (other Versions were being worked out)"
+        )
+      );
+    }, tuning.maxQueueMs);
+    timer.unref();
+    waiting.push(entry);
   });
 }
 
 /**
- * The paragraphs of these files, worked out in a worker thread within `limitMs`. The same input asked for again is answered from
- * memory (also a `too_slow`, so a pathological file is not tried again and again) or from the run already under way.
+ * The paragraphs of these files, worked out in a worker thread within `limitMs` (the wait for a turn, at most `maxQueueMs`, is
+ * not part of it). The same input asked for again is answered from memory or from the run already under way. A `too_slow` is
+ * remembered for a minute only, then tried once more; a `not_computed` (the computation itself failed) is never remembered.
  */
 export function computeParagraphs(
   files: { name: string; text: string }[],
@@ -205,16 +297,17 @@ export function computeParagraphs(
   const have = settled.get(key);
   if (have) {
     settled.delete(key);
-    settled.set(key, have);
-    return Promise.resolve(have);
+    if (have.value.state === "ok" || tuning.now() - have.at < tuning.tooSlowTtlMs) {
+      settled.set(key, have);
+      return Promise.resolve(have.value);
+    }
   }
   const going = running.get(key);
   if (going) return going;
-  const run = startWorker(files, limitMs).then((value) => {
+  const run = inTurn(files, limitMs).then((value) => {
     running.delete(key);
-    // a failure to START or an unexpected end is not remembered: only an answer or a timeout is a property of the input
     if (value.state === "ok" || value.cause === "too_slow") {
-      settled.set(key, value);
+      settled.set(key, { value, at: tuning.now() });
       if (settled.size > CACHE_LIMIT) settled.delete(settled.keys().next().value as string);
     }
     return value;

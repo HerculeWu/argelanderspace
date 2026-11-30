@@ -504,6 +504,8 @@ export const VERSION_TEXT_CAUSES = [
   "unreadable",
   /** The counts took longer than `textComputeMs`: the worker was ended. */
   "too_slow",
+  /** The computation itself did not happen (no worker, a crash, no answer, out of memory, waited too long for its turn): nothing to do with any file, no `file`, `reason` is short and has no local path. Not remembered: the next request tries again. */
+  "not_computed",
 ] as const;
 export type VersionTextCause = (typeof VERSION_TEXT_CAUSES)[number];
 

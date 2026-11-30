@@ -4644,7 +4644,8 @@
             "too_large_total": "所有 .tex 加起来太大，没有读取",
             "not_utf8": "{{file}} 不是 UTF-8",
             "unreadable": "{{file}} 读不了",
-            "too_slow": "算得太久（超过 {{ms}} 毫秒），已停止，没有给出"
+            "too_slow": "算得太久（超过 {{ms}} 毫秒），已停止，没有给出（一分钟后会再试）",
+            "not_computed": "统计没能算出（与任何文件无关；再请求一次会重新计算）"
           }
         },
         "budget": {
@@ -4654,7 +4655,7 @@
           "over": "超出",
           "unwritten": "未写",
           "unwrittenTitle": "这一段标了 `% not written`：不按预算判断",
-          "many": "同一条目有 {{count}} 段",
+          "many": "同一条目有 {{count}} 段（各段 {{words}} 词）",
           "manyTitle": "不止一段带这个 id（检查要求恰好一段），所以不拿词数对预算"
         },
         "pdfGone": "{{file}} 现在不在；它回来后会回到您原来看的位置。",

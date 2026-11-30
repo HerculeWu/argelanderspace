@@ -222,8 +222,22 @@ describe("the list", () => {
     await openVersions();
     await waitFor(() => expect(ui("paper-versions-older-omitted").length).toBe(1));
     expect(ui("paper-versions-older-omitted")[0]?.textContent).toContain("Only the newest 2 Versions are shown; 30 older ones are not");
-    expect(ui("paper-versions-count")[0]?.textContent).toContain("1 Version folder");
+    // 1 real folder listed + 30 older ones: the exact number, not "at least"
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("31 Version folders");
+    expect(ui("paper-versions-count")[0]?.textContent).not.toContain("at least");
     expect(ui("paper-versions-count")[0]?.textContent).toContain("1 more named like one but not a folder");
+  });
+
+  it("the header and the list say the same exact number once the list knows it (150 folders: not 'at least 100' beside 150)", async () => {
+    const head = paperRead();
+    fetchPaper.mockResolvedValue({ ...head, data: { ...head.data, versions: Array.from({ length: 100 }, (_, i) => `v${i + 51}`), truncated: true } });
+    fetchPaperVersions.mockResolvedValue(listOf({ olderOmitted: 50, versions: Array.from({ length: 100 }, (_, i) => summary(`v${150 - i}`)) }));
+    renderView();
+    await waitFor(() => expect(document.body.textContent).toContain("at least 100"));
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-count")[0]?.textContent).toContain("150 Version folders"));
+    await waitFor(() => expect(ui("paper-view")[0]?.querySelector("header")?.textContent).toContain("150 Versions"));
+    expect(ui("paper-view")[0]?.querySelector("header")?.textContent).not.toContain("at least");
   });
 
   it("re-reads when papers.changed names this Paper", async () => {
@@ -286,6 +300,21 @@ describe("an outside change shows at once, and only when the shown Version chang
     changed(["other"]);
     await settle(150);
     expect(gen()).toBe(g1);
+  });
+
+  it("with no stamp in the list, every change naming this Paper reads the shown Version again (never 'equal because both are missing')", async () => {
+    const bare = () => listOf({ versions: [summary("v1", { stamp: undefined }), summary("v2", { stamp: undefined, pdfs: [] })] });
+    fetchPaperVersions.mockImplementation(async () => bare());
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(1));
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    changed(["other"]);
+    await settle(150);
+    expect(fetchPaperVersion).toHaveBeenCalledTimes(2);
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(3), { timeout: 4000 });
   });
 
   it("merges a storm of changes: the content is read at most once per refresh period, and the last stamp is never lost", async () => {
@@ -536,8 +565,9 @@ describe("a paragraph left unwritten, an entry with several paragraphs, and why 
     await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
     const intro = budgetOf("intro.stake") as HTMLElement;
     expect(intro.getAttribute("data-state")).toBe("many");
-    expect(intro.textContent).toBe("2 paragraphs carry this entry");
-    expect(intro.textContent).not.toMatch(/\d+ \//);
+    // each paragraph's words are listed; none is set against the budget
+    expect(intro.textContent).toBe("2 paragraphs carry this entry (words: 1 / 99)");
+    expect(intro.textContent).not.toMatch(/\d+–\d+/);
   });
 
   it("gives each reason a count is not given in its own words, and tells 'no sections/' from 'cannot be used'", async () => {
@@ -548,6 +578,7 @@ describe("a paragraph left unwritten, an entry with several paragraphs, and why 
       [{ state: "incomplete", cause: "too_large", file: "big.tex", reason: "x" }, "paper-version-metrics-missing", "big.tex is too large"],
       [{ state: "incomplete", cause: "too_many_files", reason: "x" }, "paper-version-metrics-missing", "more than 40 .tex files"],
       [{ state: "incomplete", cause: "too_slow", reason: "x" }, "paper-version-metrics-missing", "took longer than 2000 ms"],
+      [{ state: "incomplete", cause: "not_computed", reason: "the counts ended without an answer" }, "paper-version-metrics-missing", "could not be worked out"],
     ];
     for (const [text, ui_, words] of reasons) {
       cleanup();
@@ -557,6 +588,42 @@ describe("a paragraph left unwritten, an entry with several paragraphs, and why 
       await waitFor(() => expect(ui(ui_).length).toBe(1));
       expect(ui(ui_)[0]?.textContent).toContain(words);
       expect(ui("paper-version-budget").length).toBe(0);
+    }
+  });
+});
+
+describe("the list keeps the scroll the user gave it", () => {
+  it("an outside change to the list does not move scrollTop; choosing another Version brings its row into view", async () => {
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b"));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-list").length).toBe(1));
+    const ul = ui("paper-version-list")[0] as HTMLElement;
+    let top = 0;
+    Object.defineProperty(ul, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    top = 50; // the user scrolled away from the shown row
+    fetchPaperVersions.mockResolvedValue(stamped("a", "b-outside"));
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersions).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(top).toBe(50);
+    fetchPaperVersions.mockResolvedValue(stamped("a-outside", "b-outside"));
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersions).toHaveBeenCalledTimes(3));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(top).toBe(50);
+  });
+});
+
+describe("every cause has words in both languages", () => {
+  it("each VERSION_TEXT_CAUSES entry resolves in en and zh-CN (no raw key shown)", async () => {
+    const { VERSION_TEXT_CAUSES } = await import("@argelanderspace/contracts");
+    for (const lng of ["en", "zh-CN"]) {
+      const t = i18n.getFixedT(lng) as unknown as (k: string, o?: object) => string;
+      for (const cause of VERSION_TEXT_CAUSES) {
+        const key = `research.paper.version.metrics.cause.${cause}`;
+        expect(t(key, { file: "a.tex", n: 1, entries: 1, ms: 1 }), `${lng} ${cause}`).not.toBe(key);
+      }
     }
   });
 });
@@ -595,12 +662,18 @@ describe("the list and its count", () => {
     expect(byKey("paper-version-row", "v3")?.getAttribute("aria-current")).toBe("true");
   });
 
-  it("says 'at least' in the list's count line when the Versions are cut, as the header does", async () => {
+  it("says 'at least' in the list's count line only when the listing itself was cut; with older ones omitted but counted it is exact", async () => {
     fetchPaperVersions.mockResolvedValue(listOf({ olderOmitted: 50, versions: [summary("v51"), summary("v52")] }));
     renderView();
     await openVersions();
     await waitFor(() => expect(ui("paper-versions-count").length).toBe(1));
-    expect(ui("paper-versions-count")[0]?.textContent).toContain("at least 2 Version folders");
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("52 Version folders");
+    cleanup();
+    fetchPaperVersions.mockResolvedValue(listOf({ olderOmitted: 50, truncated: true, versions: [summary("v51"), summary("v52")] }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-count").length).toBe(1));
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("at least 52 Version folders");
   });
 });
 

@@ -77,7 +77,11 @@ export function useVersions(name: string, enabled: boolean) {
   const stampNow: string | null = list?.ok && list.data.ok && chosen !== null ? ([...list.data.versions, ...(list.data.final ? [list.data.final] : [])].find((v) => v.name === chosen)?.stamp ?? null) : null;
   const listed = names !== null && chosen !== null && names.includes(chosen);
   const stampRef = useRef<string | null>(null);
+  // the list answer the shown Version was last read at (matters only when the list carries no stamp)
+  const appliedList = useRef<unknown>(null);
   stampRef.current = stampNow;
+  const listRef = useRef(list);
+  listRef.current = list;
   useEffect(() => {
     if (!enabled || chosen === null || !listed) return;
     if (applied === null || applied.version !== chosen) {
@@ -85,10 +89,13 @@ export function useVersions(name: string, enabled: boolean) {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       lastApplied.current = Date.now();
+      appliedList.current = list;
       setApplied({ version: chosen, stamp: stampNow });
       return;
     }
-    if (applied.stamp === stampNow) {
+    // no stamp (an older server): "both missing" is not "equal"; every new list answer counts as a change
+    const same = stampNow === null ? appliedList.current === list : applied.stamp === stampNow;
+    if (same) {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       return;
@@ -98,10 +105,11 @@ export function useVersions(name: string, enabled: boolean) {
     timer.current = setTimeout(() => {
       timer.current = null;
       lastApplied.current = Date.now();
+      appliedList.current = listRef.current;
       setApplied({ version: chosen, stamp: stampRef.current });
       setGeneration((g) => g + 1);
     }, wait);
-  }, [enabled, chosen, listed, stampNow, applied]);
+  }, [enabled, chosen, listed, stampNow, applied, list]);
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);

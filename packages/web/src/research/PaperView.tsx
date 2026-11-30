@@ -25,7 +25,7 @@ import { Badge, Button, InlineMessage } from "../ui";
 import { ProblemText } from "./RoundPanels";
 import { useVersions } from "./useVersions";
 import { VersionsPane } from "./VersionsPane";
-import { outlineUses } from "./versions-model";
+import { exactVersionFolders, outlineUses } from "./versions-model";
 
 // ---- reading ------------------------------------------------------------------------------------------------ //
 
@@ -313,7 +313,12 @@ export function PaperView({
         <div className="rs-header-line">
           <h1 className="rs-title">{name}</h1>
           {file && <span className="rs-muted">{file.paper.title}</span>}
-          {versionsWord(t, data) !== null && <Badge tone="neutral">{versionsWord(t, data)}</Badge>}
+          {(() => {
+            // the Versions list knows the exact number once it is read and more than the newest 100 exist (one source with its count line)
+            const exact = versions.list?.ok && versions.list.data.ok ? exactVersionFolders(versions.list.data) : null;
+            const word = exact !== null ? t("research.paper.versionsN", { count: exact }) : versionsWord(t, data);
+            return word !== null ? <Badge tone="neutral">{word}</Badge> : null;
+          })()}
           {data.final.state === "dir" && <Badge tone="neutral">{t("research.paper.final")}</Badge>}
           {data.collisionCheck === "not_run" && (
             <Badge tone="neutral">{t("research.paper.collisionNotRun")}</Badge>

@@ -50,7 +50,7 @@ export type EntryWords =
   /** Exactly one paragraph and it is left `% not written`: upstream does not hold it to the budget, so neither is it "under". */
   | { state: "unwritten" }
   /** More than one paragraph carries this id (upstream reports "executed by n paragraphs; exactly one does"): no words against the budget. */
-  | { state: "many"; count: number };
+  | { state: "many"; count: number; words: number[] };
 
 /**
  * The paragraph that carries an entry, when there is one. Null where nothing is to be said: no paragraph (or the text was not
@@ -58,7 +58,7 @@ export type EntryWords =
  */
 export function entryWords(paragraphs: readonly VersionParagraph[] | null, entryId: string, budgetField: string | undefined): EntryWords | null {
   const mine = (paragraphs ?? []).filter((p) => p.id === entryId);
-  if (mine.length > 1) return { state: "many", count: mine.length };
+  if (mine.length > 1) return { state: "many", count: mine.length, words: mine.map((p) => p.words) };
   const only = mine[0];
   if (!only) return null;
   if (only.notWritten) return { state: "unwritten" };
@@ -84,4 +84,14 @@ export function versionMetrics(read: Extract<PaperVersionRead, { ok: true }>): V
       : null,
     referee: read.referee?.state === "parsed" ? read.referee.groups.map((g) => ({ class: g.class, items: g.items.length })) : null,
   };
+}
+
+/**
+ * The number of real Version folders when the list knows it for certain: more than the listed newest ones exist (`olderOmitted`),
+ * the listing was whole (not cut, no listing error). Otherwise null: the caller says what it knew before ("at least N", or the count).
+ * The list's count line and the Paper header use this one source, so they never say "at least 100" and "150" side by side.
+ */
+export function exactVersionFolders(data: { versions: readonly { problem?: unknown }[]; olderOmitted?: number | undefined; truncated?: boolean | undefined; unlisted?: string | undefined }): number | null {
+  if (data.olderOmitted === undefined || data.truncated || data.unlisted !== undefined) return null;
+  return data.versions.filter((v) => !v.problem).length + data.olderOmitted;
 }

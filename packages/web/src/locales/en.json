@@ -4645,7 +4645,8 @@
             "too_large_total": "the .tex files together are too large to read",
             "not_utf8": "{{file}} is not UTF-8",
             "unreadable": "{{file}} cannot be read",
-            "too_slow": "it took longer than {{ms}} ms to work out, so it was stopped"
+            "too_slow": "it took longer than {{ms}} ms to work out, so it was stopped (tried again after a minute)",
+            "not_computed": "the counts could not be worked out (not a problem with any file; asking again tries again)"
           }
         },
         "budget": {
@@ -4655,7 +4656,7 @@
           "over": "over",
           "unwritten": "not written",
           "unwrittenTitle": "The paragraph is marked `% not written`: it is not held to the budget",
-          "many": "{{count}} paragraphs carry this entry",
+          "many": "{{count}} paragraphs carry this entry (words: {{words}})",
           "manyTitle": "More than one paragraph carries this id (the check says: exactly one does), so no words are set against the budget"
         },
         "pdfGone": "{{file}} is not there now; it is shown again where you left off when it is back.",
