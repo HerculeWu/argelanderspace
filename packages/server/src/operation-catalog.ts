@@ -41,6 +41,16 @@ import {
 } from "./library-actions.js";
 import { runNavigationOperation } from "./navigation-operation.js";
 import {
+  paperOpCheck,
+  paperOpEdit,
+  paperOpJudgements,
+  paperOpList,
+  paperOpRead,
+  paperOpReplace,
+  paperOpShape,
+} from "./paper-catalog-operations.js";
+import { NO_PAPERS } from "./paper-operations.js";
+import {
   CATALOG_PDF_SCOPE,
   runPdfWrite,
   runReaderRead,
@@ -118,6 +128,13 @@ export interface OperationCall {
 }
 
 type ParamsOf<Id extends OperationId> = Extract<CatalogOperation, { id: Id }>["params"]["_output"];
+
+/** The Paper operations' deps: the Project folder (the `research` deps) and the runtime's script runner. */
+const papersOf = (runtime: OperationRuntime) => ({
+  projectRoot: (runtime.research as ResearchOpDeps).projectRoot,
+  dataDir: (runtime.research as ResearchOpDeps).dataDir,
+  sci: runtime.sci,
+});
 
 export type OperationHandlers = {
   [Id in OperationId]: (
@@ -197,6 +214,34 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     runtime.research ? proposalList(runtime.research, params) : NO_RESEARCH,
   "proposal.read": async (runtime, params) =>
     runtime.research ? proposalRead(runtime.research, params) : NO_RESEARCH,
+  "paper.list": async (runtime, params) =>
+    runtime.research ? paperOpList(papersOf(runtime), params) : NO_PAPERS,
+  "paper.read": async (runtime, params) =>
+    runtime.research ? paperOpRead(papersOf(runtime), params) : NO_PAPERS,
+  "paper.check": async (runtime, params, call) =>
+    runtime.research
+      ? paperOpCheck(papersOf(runtime), params, call.signal ?? runtime.signal)
+      : NO_PAPERS,
+  "paper.shape": async (runtime, params, call) =>
+    runtime.research
+      ? paperOpShape(papersOf(runtime), params, call.signal ?? runtime.signal)
+      : NO_PAPERS,
+  "paper.judgements": async (runtime, params, call) =>
+    runtime.research
+      ? paperOpJudgements(papersOf(runtime), params, call.signal ?? runtime.signal)
+      : NO_PAPERS,
+  "paper.create": async (runtime, params) =>
+    runtime.research ? paperOpEdit(papersOf(runtime), "create", params) : NO_PAPERS,
+  "paper.update": async (runtime, params) =>
+    runtime.research ? paperOpEdit(papersOf(runtime), "update", params) : NO_PAPERS,
+  "paper.delete": async (runtime, params) =>
+    runtime.research ? paperOpEdit(papersOf(runtime), "delete", params) : NO_PAPERS,
+  "paper.add_edge": async (runtime, params) =>
+    runtime.research ? paperOpEdit(papersOf(runtime), "add_edge", params) : NO_PAPERS,
+  "paper.remove_edge": async (runtime, params) =>
+    runtime.research ? paperOpEdit(papersOf(runtime), "remove_edge", params) : NO_PAPERS,
+  "paper.replace": async (runtime, params) =>
+    runtime.research ? paperOpReplace(papersOf(runtime), params as never) : NO_PAPERS,
   "sci.run_script": (runtime, params, call) =>
     runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),
   "sci.run_script_write": (runtime, params, call) =>

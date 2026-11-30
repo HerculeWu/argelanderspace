@@ -44,6 +44,7 @@ export * from "./math.js";
 export * from "./navigation-catalog.js";
 export * from "./operation-catalog.js";
 export * from "./operation-def.js";
+export * from "./paper-catalog.js";
 export * from "./papers.js";
 export * from "./pdf-annotation-ops.js";
 export * from "./pdf-doc.js";
