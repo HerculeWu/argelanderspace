@@ -10,6 +10,7 @@
       "packages/**",
       "scripts/**",
       "!**/tests/fixtures/**/*.html",
+      "!packages/infra/tests/shelf/fixtures",
       "!packages/desktop",
       "!packages/contracts/src/sci-skills/argument.schema.json",
       "!packages/contracts/src/sci-skills/json-schema.mjs"
