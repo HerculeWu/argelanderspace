@@ -395,7 +395,8 @@ function fromCommitFailure(
   result: Extract<Awaited<ReturnType<typeof commitRecord>>, { ok: false }>
 ): ProposalWriteFailure {
   const status = result.status as string;
-  const reason = "reason" in result && typeof result.reason === "string" ? result.reason : undefined;
+  const reason =
+    "reason" in result && typeof result.reason === "string" ? result.reason : undefined;
   const known = new Set([
     "changed",
     "no_record",

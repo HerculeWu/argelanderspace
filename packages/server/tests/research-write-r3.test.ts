@@ -25,7 +25,7 @@ import { proposalWriteKind } from "../src/copilot-confirmations/proposal-write.j
 import { createProposalTool } from "../src/copilot-proposal-tool.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
-import { type PreparedWrite, pageWrite, prepareWrite } from "../src/research-write.js";
+import { pageWrite, prepareWrite } from "../src/research-write.js";
 import { PROPOSAL_WRITE_HANDLERS } from "../src/research-write-operations.js";
 import { createSciScriptRunner } from "../src/sci-scripts.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
@@ -154,7 +154,9 @@ describe("B1: the agent wrote `go → open`; the page gives the go, in place", (
     expect(round.waiting.some((w: Json) => w.type === "go" && w.verification === "V1")).toBe(false);
     const texts = (w: Json[]) =>
       w.filter((x) => x.type === "decision" && x.verification === "V1").map((x) => x.text);
-    expect(texts(round.waiting)).toEqual(expect.arrayContaining(listed.filter((t: string) => t !== "go → open")));
+    expect(texts(round.waiting)).toEqual(
+      expect.arrayContaining(listed.filter((t: string) => t !== "go → open"))
+    );
     expect(texts(round.waiting)).not.toContain("go → open");
     expect(texts(round.waiting)).toHaveLength(listed.length);
   });
@@ -192,7 +194,7 @@ describe("S6: the date is the day of the approval", () => {
     });
     expect(written).toMatchObject({ ok: true, status: "written" });
     expect(readFileSync(RECORD2(), "utf8")).toContain('**User**: 2026-12-01: "Holds."');
-    expect(readFileSync(RECORD2(), "utf8")).not.toContain("2026-11-30: \"Holds.\"");
+    expect(readFileSync(RECORD2(), "utf8")).not.toContain('2026-11-30: "Holds."');
   });
 
   test("the digest binds everything but the date: another word changes it, another day does not", async () => {
@@ -206,9 +208,18 @@ describe("S6: the date is the day of the approval", () => {
       decision: "T1",
       words: null,
     } as const;
-    const a = await prepareWrite(deps(() => "2026-11-30"), base);
-    const b = await prepareWrite(deps(() => "2026-12-02"), base);
-    const c = await prepareWrite(deps(() => "2026-11-30"), { ...base, decision: "T2" });
+    const a = await prepareWrite(
+      deps(() => "2026-11-30"),
+      base
+    );
+    const b = await prepareWrite(
+      deps(() => "2026-12-02"),
+      base
+    );
+    const c = await prepareWrite(
+      deps(() => "2026-11-30"),
+      { ...base, decision: "T2" }
+    );
     if (!a.ok || !b.ok || !c.ok) throw new Error("prepare");
     expect(a.prepared.digest).toBe(b.prepared.digest);
     expect(a.prepared.digest).not.toBe(c.prepared.digest);
@@ -230,7 +241,13 @@ describe("S6: the date is the day of the approval", () => {
           },
         },
       } as never,
-      { name: "tail-widths", round: 2, conjecture: "C2", judgement: "failed", words: "Fails." } as never,
+      {
+        name: "tail-widths",
+        round: 2,
+        conjecture: "C2",
+        judgement: "failed",
+        words: "Fails.",
+      } as never,
       {} as never
     )) as Json;
     expect(out).toMatchObject({ ok: true, status: "written" });
@@ -249,7 +266,13 @@ describe("S6: the date is the day of the approval", () => {
 
 describe("NB3: the go card is bound to the items it lists", () => {
   test("the proposal gains an item that waits: same record, same lines, another digest", async () => {
-    const input = { kind: "go", name: "tail-widths", round: 2, verification: "V1", words: "Go." } as const;
+    const input = {
+      kind: "go",
+      name: "tail-widths",
+      round: 2,
+      verification: "V1",
+      words: "Go.",
+    } as const;
     const a = await prepareWrite(deps(), input);
     if (!a.ok) throw new Error(a.detail);
     const proposal = JSON.parse(readFileSync(PROPOSAL2(), "utf8"));
@@ -281,7 +304,14 @@ describe("S7: a record without write permission", () => {
     const names = readdirSync(dirname(RECORD2()));
     for (const preview of [true, false]) {
       const r = await post(2, {
-        write: { action: "judge", name: "tail-widths", round: 2, conjecture: "C1", judgement: "held", words: "Holds." },
+        write: {
+          action: "judge",
+          name: "tail-widths",
+          round: 2,
+          conjecture: "C1",
+          judgement: "held",
+          words: "Holds.",
+        },
         ...(preview ? { preview: true } : {}),
       });
       expect(r.status).toBe(403);
@@ -361,7 +391,11 @@ describe("refusals carry a code the page words (S2, S3, S5, characters) and writ
       2,
       body({ action: "judge", conjecture: "C1", judgement: "failed", words: "No." })
     );
-    expect(note.body).toMatchObject({ ok: false, status: "not_allowed", reason: "user_note_continuation" });
+    expect(note.body).toMatchObject({
+      ok: false,
+      status: "not_allowed",
+      reason: "user_note_continuation",
+    });
     expect(same()).toBe(held);
   });
 
@@ -385,7 +419,10 @@ describe("refusals carry a code the page words (S2, S3, S5, characters) and writ
 // ---- the Copilot's card ---------------------------------------------------------------------------------- //
 
 describe("writeThroughCard: the Copilot tool asks a card, writes only after the click", () => {
-  type Outcome = { outcome: "approved" } | { outcome: "declined" } | { outcome: "expired"; reason: string; detail?: string };
+  type Outcome =
+    | { outcome: "approved" }
+    | { outcome: "declined" }
+    | { outcome: "expired"; reason: string; detail?: string };
   const toolFor = (outcome: Outcome, asked: Json[], onAsk?: () => void, today?: () => string) =>
     createProposalTool({
       admitting: () => true,
@@ -402,18 +439,38 @@ describe("writeThroughCard: the Copilot tool asks a card, writes only after the 
     const result = await (tool as Json).execute("call-1", params);
     return JSON.parse(result.content[0].text) as Json;
   };
-  const judgeCall = { action: "judge", name: "tail-widths", round: 2, conjecture: "C2", judgement: "failed", words: "It fails." };
+  const judgeCall = {
+    action: "judge",
+    name: "tail-widths",
+    round: 2,
+    conjecture: "C2",
+    judgement: "failed",
+    words: "It fails.",
+  };
 
   test("approved: the card named the lines, then they are written with the day of the click", async () => {
     let now = "2026-11-30";
     const asked: Json[] = [];
     const out = await run(
-      toolFor({ outcome: "approved" }, asked, () => { now = "2026-12-01"; }, () => now),
+      toolFor(
+        { outcome: "approved" },
+        asked,
+        () => {
+          now = "2026-12-01";
+        },
+        () => now
+      ),
       judgeCall
     );
     expect(out).toMatchObject({ ok: true, status: "written", target: "C2" });
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ action: "proposal_judge", proposal: "tail-widths", round: 2, target: "C2", words: "It fails." });
+    expect(asked[0]).toMatchObject({
+      action: "proposal_judge",
+      proposal: "tail-widths",
+      round: 2,
+      target: "C2",
+      words: "It fails.",
+    });
     expect(readFileSync(RECORD2(), "utf8")).toContain('**User**: 2026-12-01: "It fails."');
     expect(upstream("check", RECORD2()).status).toBe(0);
   });
@@ -470,7 +527,9 @@ describe("proposalWriteKind.check: gone or changed is `changed`; a system error 
     fingerprint: await fingerprintNow(),
   });
   const kind = () =>
-    proposalWriteKind("proposal_judge", { research: { projectRoot: root } } as never) as unknown as {
+    proposalWriteKind("proposal_judge", {
+      research: { projectRoot: root },
+    } as never) as unknown as {
       check(card: Json): Promise<unknown>;
     };
 
@@ -494,12 +553,17 @@ describe("proposalWriteKind.check: gone or changed is `changed`; a system error 
   });
 
   test("no workbench research deps: changed (nothing to read from)", async () => {
-    const none = proposalWriteKind("proposal_go", undefined) as unknown as { check(c: Json): Promise<unknown> };
+    const none = proposalWriteKind("proposal_go", undefined) as unknown as {
+      check(c: Json): Promise<unknown>;
+    };
     expect(await none.check(await card())).toBe("changed");
   });
 
   const isError = (v: unknown): boolean =>
-    typeof v === "object" && v !== null && "error" in v && typeof (v as { error: unknown }).error === "string";
+    typeof v === "object" &&
+    v !== null &&
+    "error" in v &&
+    typeof (v as { error: unknown }).error === "string";
 
   test("EACCES (a record that cannot be opened)", async () => {
     const c = await card();
@@ -540,6 +604,3 @@ describe("proposalWriteKind.check: gone or changed is `changed`; a system error 
     expect(isError(await kind().check(c))).toBe(true);
   });
 });
-
-// keep the type import used
-export type _Prepared = PreparedWrite;

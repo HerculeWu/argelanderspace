@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProposalRound } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { commitRecord, readRecordForWrite } from "../src/research/record-file.js";
 import { parseProgressRecord } from "../src/research/record.js";
+import { commitRecord, readRecordForWrite } from "../src/research/record-file.js";
 import {
   isPointerTail,
   planRecordWrite,
@@ -137,10 +137,9 @@ describe("B1: `go → open` in the record is the request for the go", () => {
     expect(left.some((i) => i.type === "go")).toBe(false);
     expect(left.some((i) => i.type === "decision" && /^go\b/.test(i.text))).toBe(false);
     // the other items wait exactly as before
-    expect(left.filter((i) => i.type === "decision").map((i) => (i as { text: string }).text)).toEqual([
-      "the number of seeds k",
-      "✗ storage allocation",
-    ]);
+    expect(
+      left.filter((i) => i.type === "decision").map((i) => (i as { text: string }).text)
+    ).toEqual(["the number of seeds k", "✗ storage allocation"]);
   });
 
   it("the `go → open` line cannot be 'decided' as an item: it is the go", () => {
@@ -167,9 +166,10 @@ describe("B1: `go → open` in the record is the request for the go", () => {
 
 describe("S2: an old judgement with more text under it is not replaced", () => {
   it("refuses and writes nothing; the supplement is named", () => {
-    const text = record(["- k = 10 seeds. — user, 2026-10-16"], [
-      "  the user added later: look at the 400 Myr snapshot too",
-    ]);
+    const text = record(
+      ["- k = 10 seeds. — user, 2026-10-16"],
+      ["  the user added later: look at the 400 Myr snapshot too"]
+    );
     const r = refused(text, judge("C3", "failed", "On reflection no."));
     expect(r).toMatchObject({ status: "not_allowed", reason: "user_note_continuation" });
     expect(r.detail).toMatch(/more text under its \*\*User\*\* line/);
@@ -215,7 +215,15 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
       " (#3)",
       " notes/storage.md",
     ]) {
-      const plan = ok(withTail(tail), decide("progress.decided.0", "✗ storage allocation → open".concat(tail), "scratch", "Take scratch."));
+      const plan = ok(
+        withTail(tail),
+        decide(
+          "progress.decided.0",
+          "✗ storage allocation → open".concat(tail),
+          "scratch",
+          "Take scratch."
+        )
+      );
       expect(plan.changes[0]?.after).toBe(
         `- ✗ storage allocation → scratch — user, 2026-11-30: "Take scratch."${tail}`
       );
@@ -383,9 +391,10 @@ describe("characters that cannot be written: refused, never cleaned", () => {
       const forDecision = refused(BASE, decide("for_user.0", "the number of seeds k", bad));
       expect(forDecision.status, name).toBe("invalid");
       expect(forDecision.reason, name).toMatch(/forbidden_character|line_break/);
-      expect(refused(BASE, decide("for_user.0", "the number of seeds k", "k = 8", bad)).reason, name).toMatch(
-        /forbidden_character|line_break/
-      );
+      expect(
+        refused(BASE, decide("for_user.0", "the number of seeds k", "k = 8", bad)).reason,
+        name
+      ).toMatch(/forbidden_character|line_break/);
       expect(refused(BASE, judge("C1", "held", bad)).reason, name).toMatch(
         /forbidden_character|line_break/
       );
@@ -448,7 +457,11 @@ describe("line endings: the new line follows the file's, every untouched line is
         const neighbourEol =
           d.removed.length > 0
             ? eol(d.removed[d.removed.length - 1] as string)
-            : eol(text.split("\n")[text.split("\n").findIndex((l, i) => l !== plan.text.split("\n")[i]) - 1] ?? "");
+            : eol(
+                text.split("\n")[
+                  text.split("\n").findIndex((l, i) => l !== plan.text.split("\n")[i]) - 1
+                ] ?? ""
+              );
         // (a mixed file has no one ending to follow: each new line takes its neighbour's, only the untouched lines are pinned)
         if (!vname.startsWith("mixed"))
           for (const line of d.added.slice(0, -1)) expect(eol(line), line).toBe(neighbourEol);

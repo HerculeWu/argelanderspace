@@ -241,7 +241,9 @@ describe("judgement", () => {
     expect(refused(RECORD, judge("C1", "held", "  ")).status).toBe("invalid");
     expect(refused(RECORD, judge("C1", "held", "bad \u0001 char")).status).toBe("invalid");
     // a line break is refused (one line of the record), never turned into a space; ordinary runs of spaces are one space
-    expect(refused(RECORD, judge("C1", "held", "He said ‘fine’\nand left")).reason).toBe("line_break");
+    expect(refused(RECORD, judge("C1", "held", "He said ‘fine’\nand left")).reason).toBe(
+      "line_break"
+    );
     const plan = ok(RECORD, judge("C1", "held", "He said   ‘fine’\tand left"));
     expect(plan.text).toContain('**User**: 2026-11-30: "He said ‘fine’ and left"');
     expect(upstreamProblems(plan.text)).toEqual([]);

@@ -210,7 +210,9 @@ type Cleaned = { ok: true; text: string } | { ok: false; reason: WriteRefusalRea
  * cleaned away (what the user typed is what is written, or nothing is); runs of ordinary whitespace (spaces, tabs) become one
  * space; null/empty is `empty`.
  */
-export function checkWriteText(text: string): Cleaned | { ok: false; reason: "empty"; why: string } {
+export function checkWriteText(
+  text: string
+): Cleaned | { ok: false; reason: "empty"; why: string } {
   if (LINE_BREAK.test(text))
     return {
       ok: false,
@@ -548,7 +550,8 @@ export const isOpenGoText = (text: string): boolean => OPEN_GO.test(text);
  * PI`, `(ask first)`) is the agent's own words and is not carried over or dropped silently: the write is refused. Anything
  * this cannot tell for sure is refused.
  */
-const REF = "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+|[Ll]ines?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?|[A-Z]\\d+(?:\\.\\d+)?|#\\d+)";
+const REF =
+  "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+|[Ll]ines?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?|[A-Z]\\d+(?:\\.\\d+)?|#\\d+)";
 const REFS = new RegExp(`^${REF}(?:(?:\\s*[,;]\\s*|\\s+and\\s+|\\s+)${REF})*$`, "u");
 export function isPointerTail(tail: string): boolean {
   let t = tail.trim().replace(/[.]$/, "").trim();
@@ -657,7 +660,9 @@ function planDecide(
       );
     const twin = twins[0];
     if (twin !== undefined) {
-      const item = verification.decided[twin] as ProgressRecord["verifications"][number]["decided"][number];
+      const item = verification.decided[
+        twin
+      ] as ProgressRecord["verifications"][number]["decided"][number];
       const at = block?.items[twin];
       if (!at) return refuse("not_found", "the open line of this item cannot be located");
       if (item.continuation && item.continuation.length > 0)
@@ -797,9 +802,7 @@ function planGo(
   const line = `go${signature(request.date, words.words)}`;
   let goLine = line;
   // `go → open` written by the agent is that very go: it becomes the go in place
-  const openGo = verification.decided.findIndex(
-    (d) => d.open && isOpenGoText(d.text)
-  );
+  const openGo = verification.decided.findIndex((d) => d.open && isOpenGoText(d.text));
   let edit: { at: number; remove: number; insert: string[]; before: string[] };
   let replacing: number | null = null;
   if (openGo !== -1) {
