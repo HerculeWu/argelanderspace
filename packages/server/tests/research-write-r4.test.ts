@@ -6,16 +6,7 @@
  * REAL bundled `progress.mjs`, as `research-write.test.ts`.
  */
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  truncateSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { RESEARCH_LIMITS } from "@argelanderspace/contracts";
 import { libraryPaths } from "@argelanderspace/core";
