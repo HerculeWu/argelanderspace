@@ -145,8 +145,9 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `library.acquire_arxiv_pdf` | write | none | 「从 arXiv 获取 PDF」（票 06） |
 | `library.attach_arxiv` | write | conditional | 「从 arXiv 获取 LaTeX 源码」；替换既有 arXiv Doc 正文时要确认卡（票 06） |
 | `library.read_jobs` | read | none | 获取任务状态行（票 06） |
-| `argument.read` / `read_reading` / `read_legacy` / `check` / `create` / `update` / `delete` / `undo_delete` / `add_edge` / `remove_edge` / `write_reading` | read / write | none | 论证图的业务操作（票 08；票 05 改到共享 schema 并新增 `read_reading`、`write_reading`、`check`、`read_legacy`），见下节 |
-| `argument.replace` / `clear` | write | conditional | 整图替换与清空：Work 有 `argument.json` 时经确认卡（票 08；`clear` 在共享 schema 下是删除该文件，票 05） |
+| `argument.read` / `read_reading` / `read_legacy` / `check` / `create` / `update` / `delete` / `undo_delete` / `add_edge` / `remove_edge` / `write_reading` | read / write | none | 论证图的业务操作（票 08；票 05 改到共享 schema 并新增 `read_reading`、`write_reading`、`check`、`read_legacy`），见下节。`read`、`check`、`create`、`update`、`delete`、`add_edge`、`remove_edge` 的目标是一篇 Work（`workId`）**或**一篇 Paper（`paper`），见「Paper 作为目标」 |
+| `argument.replace` / `clear` | write | conditional | 整图替换与清空：Work（或 Paper，`paper` 参数）有 `argument.json` 时经确认卡（票 08；`clear` 在共享 schema 下是删除该文件，票 05；Paper 见「Paper 作为目标」） |
+| `argument.papers` / `shape` / `judgements` | read | none | 只读 `papers/`（票 14）：Paper 列表；一篇 Paper（`paper`）的图形状与论证库中位数并排；判定是否已在它的图里。只接受 Paper，见「Paper 作为目标」 |
 | `reader.read` / `read_image` / `read_svg_image` / `read_page_image` | read | none | 阅读：Doc 全文、插图、页图（票 07），见「阅读与标注」 |
 | `text.read_source` | read | none | 文本 Doc 的 Markdown 源（票 07） |
 | `reader.create_annotation` / `update_annotation` / `delete_annotation` | write | none | LaTeX/文本 Doc 的标注增改删，CLI 在 `annotation create|update|delete`（票 07） |
@@ -156,11 +157,20 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.read` / `references` / `card` / `uses` | read | none | 论证库的读取、引用计数与卡片查询（sci-skills 对齐票 08），见「论证库领域」 |
 | `argument_library.add_member` / `write_links` / `write_notes` / `rebuild` | write | none | 链接清单的成员、连接、Audit Note 与 `library.json` 的重建（票 08） |
 | `argument_library.remove_member` | write | card | 移出成员，卡上写明会有几处引用失效（票 08） |
-| `paper_graph.list` / `read` / `check` / `shape` / `judgements` | read | none | 只读 `papers/`：Paper 列表、一篇的图与指纹、随包 `paper-argument` 的检查（`error:` 与 `fault:` 分开，图规则没跑完不算通过）、与论证库中位数并排的形状、判定是否已在图里（票 14，见 [research](research.md)「Paper」） |
-| `paper_graph.create` / `update` / `delete` / `add_edge` / `remove_edge` | write | none | 写 Paper 的 `argument.json`：目标参数是 `--paper <文件夹名>`（argument 域的 `--work-id` 换成它），写入名 `--expected-fingerprint`；无 undo |
-| `paper_graph.replace` / `clear` | write | conditional | Paper 没有图时 `replace` 直接写、`clear` 答 `noop`；有图时经 `replace_argument_graph` 确认卡（Paper 为目标，见 [research](research.md)「Paper」），无工作台答 `workbench_required`；`clear` 删除 `argument.json`（`paper.md`、`vN/`、`final/` 不动） |
-**域名 `paper_graph`（待用户确认）**：保持，不改为 `paper`。理由：skill 文档里到处有 `paper.id`、`paper.md`，skill-commands 的漂移测试会把 `paper.<x>` 当成操作 id；域名 `paper_graph` 也与 `argument`（Work 的图）并列、一眼看出是 Paper 的图。目录现有 64 个条目，其中 `confirm: "conditional"` 五个（`library.attach_arxiv`、`argument.replace`/`clear`、`paper_graph.replace`/`clear`）。
 | `proposal.list` / `read` | read | none | 只读 `proposals/`：提案列表；一轮的卡片、边、记录状态、等你处理、问题类别（sci-skills 对齐票 12），见「提案领域」 |
+
+## Paper 作为目标（sci-skills 对齐票 14）
+
+**Paper 的论证图不另开操作领域，沿用 `argument` 领域，目标从 Work 扩到 Paper**（用户 2026-11-28 确认，规格「拆票时补定 (a)」；票 14 前两轮另开过一个 `paper_graph` 域，已删除）。Paper 是 Project 的 `papers/<paper>/` 文件夹，图是其中的 `argument.json`（共享 schema），详见 [research](research.md)「Paper」。
+
+- **目标参数**：`read`、`check`、`create`、`update`、`delete`、`add_edge`、`remove_edge`、`replace`、`clear` 多一个可选参数 `paper`（CLI `--paper <文件夹名>`），与 Work 的 `workId`（`--work-id`）**恰给其一**；两个都给或都不给是参数错误（退出 2，`status: "unsupported"`；规则是 `OperationDef.rule`，CLI、操作路由与 Copilot 的目录解析各自在 `params` 之后应用）。`read` 另有：给 `paper` 时多一个 `mdOffset`（`--md-offset`，读 `paper.md` 的文本），不接受 `edgeOffset` 与 `field`；`ids` 至多 20 个。
+- **Paper 没有对应物、不接受 `paper` 的既有操作**：`undo_delete`（Paper 的图没有撤销登记）、`read_reading`、`write_reading`（Paper 没有 `reading.json`）、`read_legacy`（没有旧格式图）、`open`（导航，`open argument-graph` 只开 Work 的图页面）。这些命令没有 `--paper` 选项，给了就是未知选项错误（commander 的一行拒绝，什么都不运行）。
+- **Paper 独有的读**：`argument.papers`（列出 `papers/`；参数 `from`）、`argument.shape`、`argument.judgements`（只接受 `paper`）。
+- **读出来的状态不会比实际好看**：`papers` 的 `argument`/`paperMd` 只有文件不在（ENOENT）才是 `absent`；版本文件夹数是**确数**、**至少 N**（文件夹里的项目多于读取上限，`truncated`）或**不知道**（文件夹列不出来，`versionsUnreadable`，此时 `versions` 为空只是什么都没看到）；`check` 的输出被运行器截断时答 `truncated: true`、状态 `incomplete`、「至少 N 条」，被截断的最后一行不算一条发现，永远不是通过；`judgements` 认不出的输出行计入 `unrecognised`，Project 没有 `proposals/` 答 `noProposals: true`（「没有提案可比」，不是错误；`proposals` 不是文件夹或读不了则是 `error`）。
+- **写入**：只写 `argument.json`；名 `expectedFingerprint`（`null`/`none`：没有文件），文件变了是 `conflict`、什么都不写；`paper.md`、`vN/`、`final/` 逐字节不变；读不了、不合格式的现有文件永不覆盖。逐卡编辑与页面是同一批纯编辑函数（`applyCardEdit`，Work 的 `applyEditRequest` 在它之上加 `undo_delete`），经 `replaceFileAtomically`（与论证库同一写法）落盘。
+- **确认**：`replace`/`clear` 是**条件卡**：Paper 没有图时 `replace` 直接写、`clear` 答 `noop`；有图时经 `replace_argument_graph` 确认卡，`object` 是 `{kind:"paper", id}`，带 `versions` 与 `versionsState`、不带 `citations`；无工作台答 `workbench_required`（CLI 退出 1，零写入）。Paper 文件变了，待决的卡与 Work 的卡一样被重验（`papers/` 的变化也触发 `argument` 重验）。
+- **Copilot**：同一个 `argument` 工具、同一批函数（`copilot-argument-paper.ts` 只是把带 `paper` 的调用与 `papers`/`shape`/`judgements` 分给 Paper 的函数），没有第二个工具；工具说明只多一句。
+- 目录现有 55 个条目，其中 `confirm: "conditional"` 三个（`library.attach_arxiv`、`argument.replace`、`argument.clear`）。
 
 ## 探索领域与 ADS 只读搜索（票 09）
 
@@ -332,7 +342,7 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 ## CLI 命令一览与 Copilot 对照（票 15）
 
-目录现有 52 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
+目录现有 55 个操作，按下表一一对应 CLI 命令与 Copilot 工具动作（命令前都冠 `argelanderspace`；选项由参数 schema 派生，见上文「派生规则」）。「卡」＝ `confirm: "card"`，「条件卡」＝ `conditional`。Copilot 一列写「工具 · 动作」：`discovery.search_ads` 在 Copilot 里是 `library` 工具的 `search_ads` 动作；Plan、Writer、Mail、文献仓工具没有目录操作，也没有 CLI 命令。目录之外、保持原样的 CLI 命令：`ingest`、`library build`、`acquire`、`serve`、`tutorial`、`search`、`read`、`show`、`ref`、`note`、`label`、`list`、`annot`、`pdf-path`（共 14 个，行为与冻结面不变；`argument get` / `argument put` 已于票 05 退役，固定一行错误、exit 1，不在这一类里），以及不属于目录的 `agent-plugin`（票 14）。
 
 | 操作 | CLI 命令 | Copilot（工具 · 动作） | effect | 确认 |
 |---|---|---|---|---|
@@ -364,6 +374,9 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument.replace` | `argument replace` | `argument` · `replace` | write | 条件卡 |
 | `argument.clear` | `argument clear` | `argument` · `clear` | write | 条件卡 |
 | `argument.write_reading` | `argument write-reading` | `argument` · `write_reading` | write | — |
+| `argument.papers` | `argument papers` | `argument` · `papers` | read | — |
+| `argument.shape` | `argument shape` | `argument` · `shape` | read | — |
+| `argument.judgements` | `argument judgements` | `argument` · `judgements` | read | — |
 | `reader.read` | `reader read` | `reader` · `read` | read | — |
 | `reader.read_image` | `reader read-image` | `reader` · `read_image` | read | — |
 | `reader.read_svg_image` | `reader read-svg-image` | `reader` · `read_svg_image` | read | — |
@@ -388,18 +401,6 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.references` | `argument_library references` | `argument_library` · `references` | read | — |
 | `proposal.list` | `proposal list` | `proposal` · `list` | read | — |
 | `proposal.read` | `proposal read` | `proposal` · `read` | read | — |
-| `paper_graph.list` | `paper_graph list` | `paper_graph` · `list` | read | — |
-| `paper_graph.read` | `paper_graph read` | `paper_graph` · `read` | read | — |
-| `paper_graph.check` | `paper_graph check` | `paper_graph` · `check` | read | — |
-| `paper_graph.shape` | `paper_graph shape` | `paper_graph` · `shape` | read | — |
-| `paper_graph.judgements` | `paper_graph judgements` | `paper_graph` · `judgements` | read | — |
-| `paper_graph.create` | `paper_graph create` | `paper_graph` · `create` | write | — |
-| `paper_graph.update` | `paper_graph update` | `paper_graph` · `update` | write | — |
-| `paper_graph.delete` | `paper_graph delete` | `paper_graph` · `delete` | write | — |
-| `paper_graph.add_edge` | `paper_graph add-edge` | `paper_graph` · `add_edge` | write | — |
-| `paper_graph.remove_edge` | `paper_graph remove-edge` | `paper_graph` · `remove_edge` | write | — |
-| `paper_graph.replace` | `paper_graph replace` | `paper_graph` · `replace` | write | — |
-| `paper_graph.clear` | `paper_graph clear` | `paper_graph` · `clear` | write | — |
 
 **`ingest --figure-dpi`**（2026-10-29 用户裁决）：该选项保留接收、说明忽略。`ingest --help` 写「accepted for compatibility and ignored (figures are kept as vector)」，不再带默认值 200；传入不报错、行为不变（[tex-pipeline](tex-pipeline.md) 里已有同一说明）。旧定位：help 写「DPI for rasterising vector figures (default 200)」，与图已改为矢量 SVG 的事实不符；原因：用户选择不接线、不移除，只改说明。
 

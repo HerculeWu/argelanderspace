@@ -1,13 +1,12 @@
 /**
- * The catalog operations of the `paper` domain (contracts `paper-catalog.ts`; sci-skills-alignment ticket 14): the Copilot's
- * `paper` tool and the CLI's `paper` group run these. The reading, the checks and the write are `paper-operations.ts`'s and
- * core's; this file shapes bounded answers and applies the argument domain's pure card edits (`argument-library-edit.ts`) to
- * a Paper's graph. A write names the `expectedFingerprint` it read; a changed file is a conflict and nothing is written; a
+ * What `argument` operations do when they name a Paper (`paper` in place of `workId`; sci-skills-alignment ticket 14): the
+ * Copilot's `argument` tool and the CLI's `argument ... --paper` commands run these. The reading, the checks and the write are
+ * `paper-operations.ts`'s and core's; this file shapes bounded answers and applies the pure card edits a Work's graph takes too
+ * (`applyCardEdit`). A write names the `expectedFingerprint` it read; a changed file is a conflict and nothing is written; a
  * graph that cannot be taken is never overwritten and no fingerprint of it is offered; no write reaches `paper.md`, `vN/` or
  * `final/`. Replacing a graph that exists, and clearing it, wait for the user's card (`paper-replace.ts`).
  */
 import {
-  type ArgumentToolWrite,
   addCardEdge,
   type CardEditResult,
   type CardPatch,
@@ -60,7 +59,7 @@ const failureOf = (read: Extract<PaperReadResult, { ok: false }>) => ({
 const clip = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-/** `paper.list`: the Papers, at most `PAPER_OP_LIMITS.papers` per answer (`from` goes on). */
+/** `argument.papers`: the Papers, at most `PAPER_OP_LIMITS.papers` per answer (`from` goes on). */
 export function paperOpList(deps: PaperOpDeps, params: { from?: number | undefined } = {}) {
   const list = listPapers(deps.projectRoot);
   const from = params.from ?? 0;
@@ -80,7 +79,7 @@ export function paperOpList(deps: PaperOpDeps, params: { from?: number | undefin
   };
 }
 
-/** `paper.read`: one Paper in parts; a graph that cannot be taken is reported by category and no fingerprint is offered. */
+/** `argument.read` with `paper`: one Paper in parts; a graph that cannot be taken is reported by category and no fingerprint is offered. */
 export function paperOpRead(
   deps: PaperOpDeps,
   params: {
@@ -271,7 +270,7 @@ const wrote = (
 
 type EditRequest = { paper: string; expectedFingerprint: string | null } & Record<string, unknown>;
 
-/** `paper.create|update|delete|add_edge|remove_edge`: one pure edit of the stored graph, written with the page's write. */
+/** `argument.create|update|delete|add_edge|remove_edge` with `paper`: one pure edit of the stored graph, written with the page's write. */
 export function paperOpEdit(
   deps: PaperOpDeps,
   action: "create" | "update" | "delete" | "add_edge" | "remove_edge",
@@ -329,4 +328,3 @@ export function paperOpEdit(
   }
 }
 
-export type { ArgumentToolWrite };

@@ -208,7 +208,7 @@ describe("a Chinese graph in a real window", () => {
   // task reads is exact; what it cannot read is an honest gap; the run itself never fails because of a read.
   // the smallest window carries the footprint shift too (ticket 09 fix rounds: +237, footprint 91509 B): 50_000 has no room left at 91509 B
   for (const [kind, unit] of Object.entries(GRAPHS))
-    for (const tokens of [51_499, 60_000, 75_000, 90_000, 110_000, 150_000]) {
+    for (const tokens of [50_542, 60_000, 75_000, 90_000, 110_000, 150_000]) {
       test(`${kind}: ${tokens}-token window: the run completes, every read is ok or an honest gap, what came is exact`, async () => {
         seed(unit);
         const sink = await walkIt(tokens);
@@ -280,8 +280,8 @@ describe("a Chinese graph in a real window", () => {
     // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 50491 -> 50719
     // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 50719 -> 50738
     // ticket 09 (fix rounds): + 237 (footprint 91509 B, +414 B over the 91095 baseline of tickets 12 and 06 merged, x 4/7): 50738 -> 50975
-    // ticket 14: + 1262 (footprint 93717 B, +2208 B over the 91509 baseline, x 4/7): 50975 -> 52237; the smallest window of this file 50237 -> 51499
-    await withWindow(Number(process.env.GAP_WINDOW ?? 52_237), async () => {
+    // ticket 14, cumulative over the c6003cf baseline: footprint 92042 B, +533 B over 91509, x 4/7 = +305; ticket 13 moves the same constants in parallel: add the deltas when merging: 50975 -> 51280; the smallest window of this file 50237 -> 50542
+    await withWindow(Number(process.env.GAP_WINDOW ?? 51_280), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

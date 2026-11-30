@@ -33,13 +33,6 @@ export const PAPER_LIMITS = {
   maxVersions: 100,
 } as const;
 
-/**
- * Why a Paper's file cannot be taken: the research page's categories (`ReadProblemKind`). A folder of `papers/` that
- * differs from the asked name only by case or Unicode form is reported apart (`name_collision`), not as a file problem.
- */
-export const PaperProblemSchema = ReadProblemSchema;
-export type PaperProblem = ReadProblem;
-
 const FileState = z.discriminatedUnion("state", [
   z.object({ state: z.literal("ok"), bytes: z.number().int() }).strict(),
   z.object({ state: z.literal("absent") }).strict(),

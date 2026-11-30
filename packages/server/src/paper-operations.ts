@@ -1,5 +1,5 @@
 /**
- * What the workbench answers about a Paper (sci-skills-alignment ticket 14) for the page's routes, the Copilot's `paper` tool
+ * What the workbench answers about a Paper (sci-skills-alignment ticket 14) for the page's routes, the Copilot's `argument` tool on a Paper
  * and the CLI: the list, one Paper, the upstream checks (`paper-argument.mjs check`, `shape`, `judgements`, run through the
  * same runner as `sci.run_script`) and the write of `argument.json`. The reading and writing are core's (`research/papers.ts`);
  * this file shapes the answers and runs the scripts. All three scripts only read: nothing here writes through them.
@@ -14,7 +14,6 @@ import type {
   PaperCheckResult,
   PaperListResult,
   PaperReadResult,
-  SharedArgumentFile,
 } from "@argelanderspace/contracts";
 import {
   argumentLibraryDir,
@@ -484,4 +483,3 @@ export function paperWrite(
   return writePaperArgument(deps.projectRoot, name, value, expectedFingerprint);
 }
 
-export type { SharedArgumentFile };

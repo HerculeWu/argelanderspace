@@ -1,12 +1,12 @@
 /**
  * ADR 0005's protection for the Paper page (sci-skills-alignment ticket 14, second round): every write the Paper page makes is
- * the write the `paper_graph` operation makes on the same data. The page is the argument page of ticket 06 on the Paper target
+ * the write the `argument` operation (with `paper`) makes on the same data. The page is the argument page of ticket 06 on the Paper target
  * (`argument/paper-target.ts`); its write is a PUT of the whole file, and what the page ACTUALLY SENDS (`putPaperArgument`'s
  * arguments, captured here) is compared with the file the operation's pure edit makes from the same starting file given what
- * the person did (a patch, an edge): the pure edits of contracts `argument-library-edit.ts` are what `paper_graph create | update |
+ * the person did (a patch, an edge): the pure edits of contracts `argument-library-edit.ts` are what `argument create | update |
  * delete | add_edge | remove_edge` apply before they write (server `paper-operations.test.ts` pins that the operation's file and
  * the page's PUT route write the same bytes). Changing the main End and changing a kind have no single operation: they are
- * compared with what `replace` makes. Clearing is the `DELETE` the page sends on the fingerprint it read (= `paper_graph clear`).
+ * compared with what `replace` makes. Clearing is the `DELETE` the page sends on the fingerprint it read (= `argument clear --paper`).
  */
 import { addCardEdge, createArgumentCard, deleteCard, emptyArgumentFile, proposedFile, removeCardEdge, restoreCard, type SharedArgumentFile, updateCard } from "@argelanderspace/contracts";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -97,8 +97,8 @@ const made = (result: { ok: boolean; file?: SharedArgumentFile }) => {
   return result.file;
 };
 
-describe("a Paper page write is the paper_graph operation's write on the same data", () => {
-  it("saving an edited card = paper_graph.update with the card's fields", async () => {
+describe("a Paper page write is the argument operation's write on the same data", () => {
+  it("saving an edited card = argument.update (paper) with the card's fields", async () => {
     const container = await open("r-width");
     fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
     await waitFor(() => expect(q(container, '[data-ui="argument-field-input"][data-ui-key="claim"]')).not.toBeNull());
@@ -111,7 +111,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
     expect(puts[0]!.argument).toEqual(made(updateCard(start, "r-width", { claim: "An edited claim.", backing: "Some backing." })));
   });
 
-  it("saving a new card = paper_graph.create (the page's fresh id is the operation's id)", async () => {
+  it("saving a new card = argument.create (paper) (the page's fresh id is the operation's id)", async () => {
     const container = await open("r-width");
     fireEvent.click(q(container, '[data-ui="create-argument"]')!);
     await waitFor(() => expect(q(container, '[data-ui="argument-detail"][data-ui-key="new"]')).not.toBeNull());
@@ -128,7 +128,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
     expect(sent).toEqual(made(createArgumentCard(sharedFile(), draft, id)));
   });
 
-  it("deleting a card, then undoing = paper_graph.delete, then the page's undo", async () => {
+  it("deleting a card, then undoing = argument.delete (paper), then the page's undo", async () => {
     const container = await open("e-side");
     fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -144,7 +144,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
     expect(puts[1]!.argument).toEqual(start);
   });
 
-  it("removing a link = paper_graph.remove_edge", async () => {
+  it("removing a link = argument.remove_edge (paper)", async () => {
     const container = await open("d-mech");
     // d-mech is fed by r-width as Grounds: remove that relation
     fireEvent.click(byKey(container, "remove-argument-link", "r-width:grounds")!);
@@ -159,7 +159,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
     expect(puts[0]!.expected_fingerprint).toBe(FP0);
   });
 
-  it("adding a relation from the panel = paper_graph.add_edge", async () => {
+  it("adding a relation from the panel = argument.add_edge (paper)", async () => {
     const container = await open("m-sim");
     fireEvent.click(q(container, '[data-ui="edit-argument"]')!);
     await waitFor(() => expect(byKey(container, "argument-field", "backing")).not.toBeUndefined());
@@ -171,7 +171,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
     expect(puts[0]!.argument).toEqual(made(addCardEdge(sharedFile(), { from: "n-prior", to: "m-sim", role: "backing" })));
   });
 
-  it("the first card of a Paper with no argument.json = paper_graph.create on the empty file, and it is the main End", async () => {
+  it("the first card of a Paper with no argument.json = argument.create (paper) on the empty file, and it is the main End", async () => {
     served = null;
     const view = render(<ArgumentGraphMode workId={KEY} work={null} target={paperTarget(KEY)} onExit={() => {}} onOpenDoc={() => {}} />);
     await waitFor(() => expect(q(view.container, '[data-ui="create-first-argument"]')).not.toBeNull());
@@ -227,7 +227,7 @@ describe("a Paper page write is the paper_graph operation's write on the same da
 });
 
 describe("clearing and the first card", () => {
-  it("Clear = paper_graph.clear: after the page's own dialog, a DELETE on the fingerprint the page read", async () => {
+  it("Clear = argument.clear (paper): after the page's own dialog, a DELETE on the fingerprint the page read", async () => {
     const container = await open("e-side");
     fireEvent.click(q(container, '[data-ui="argument-more-menu"]')!);
     fireEvent.click(q(container, '[data-ui="clear-argument-graph"]')!);

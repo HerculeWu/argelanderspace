@@ -4389,14 +4389,10 @@
       },
       "final": "final",
       "lookalike": "differs only by case from: {{names}}",
-      "counts": "{{cards}} cards · {{edges}} edges",
       "startSkill": "Draft with build-paper-argument",
       "skillHint": "Start the research skill that drafts this Paper's argument graph in a new conversation",
-      "noGraph": "This Paper has no argument.json yet. Start the drafting skill, or the Copilot can give it a first graph.",
       "argumentProblem": "argument.json cannot be used",
       "notRepaired": "It is shown as it is and is never repaired or rewritten here: fix or remove it outside the workbench.",
-      "pickCard": "Select a card to see its content.",
-      "theFile": "the file",
       "crumb": "Argument graph",
       "tabMd": "paper.md",
       "gone": {
@@ -4406,75 +4402,11 @@
         "problem": "This Paper cannot be opened",
         "error": "This Paper cannot be read"
       },
-      "field": {
-        "claim": "Claim",
-        "grounds": "Grounds",
-        "warrant": "Warrant",
-        "backing": "Backing",
-        "qualifier": "Qualifier",
-        "rebuttal": "Rebuttal",
-        "sources": "Sources",
-        "cites": "Cites"
-      },
       "source": {
         "node": "Select this card",
         "judgement": "Open this judgement's card in its round",
         "library": "Open this card in the argument library",
         "file": "Open this file"
-      },
-      "end": {
-        "title": "What the paper delivers",
-        "rank": "Rank",
-        "sentence": "Sentence",
-        "reader": "Reader",
-        "rankName": {
-          "main": "main",
-          "secondary": "secondary",
-          "side": "side"
-        },
-        "swap": "Exactly one End is main. Saving makes this End the main and {{other}} secondary, in one save.",
-        "noMain": "Exactly one End must be main: choose another End as main first."
-      },
-      "conflict": {
-        "title": "The file changed",
-        "body": "argument.json is not what this page read; nothing was written. Your input is kept. The page now shows the file as it is; save again to put your input on it."
-      },
-      "save": {
-        "save": "Save",
-        "discard": "Discard changes",
-        "failed": "Not saved",
-        "refused": "argument.json cannot be used and was not overwritten; nothing was written.",
-        "unreachable": "The workbench server cannot be reached; nothing was written.",
-        "error": "The file could not be written; it is as it was."
-      },
-      "check": {
-        "run": "Check",
-        "running": "Checking…",
-        "pass": "Check passed",
-        "passFaults_one": "Passed, {{count}} fault",
-        "passFaults_other": "Passed, {{count}} faults",
-        "errors_one": "{{count}} error",
-        "errors_other": "{{count}} errors",
-        "incomplete": "Check incomplete",
-        "notRun": "Check did not run",
-        "notRunWhy": "The check could not be run.",
-        "unavailable": "This build cannot run the bundled checking script; the Paper was not checked.",
-        "noGraph": "There is no graph to check.",
-        "graphRulesNot": "The graph rules did not run",
-        "partial": "The check stopped at an earlier finding ({{blocker}}) and says nothing of cycles, Ends or paths until it is fixed. This is not a clean result.",
-        "notKnown": "The check ended without a line it could be read from, so it is not known whether the graph rules ran. This is not a result.",
-        "library": {
-          "absent": "There is no library.json, so a library card a Ground names was not looked up.",
-          "unreadable": "library.json cannot be read, so a library card a Ground names was not looked up."
-        },
-        "errorsTitle_one": "{{count}} error",
-        "errorsTitle_other": "{{count}} errors",
-        "noErrors": "No errors.",
-        "noErrorsSeen": "No errors were printed, but the check did not run to the end.",
-        "faultsTitle_one": "{{count}} fault",
-        "faultsTitle_other": "{{count}} faults",
-        "faultsHint": "Faults are cards to put to the element tests again. They never fail the check.",
-        "noFaults": "No faults."
       },
       "md": {
         "absent": "This Paper has no paper.md yet.",
