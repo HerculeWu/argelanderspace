@@ -41,7 +41,7 @@ const FILE_OF: Record<Exclude<TabValue, "pdf" | "checks">, PaperVersionFile> = {
   referee: "REFEREE.md",
 };
 
-/** Whether the window is wide enough for the PDF to sit beside the tabs (spec 「界面原型」第 6 项: 1280 px). */
+/** Whether the window is wide enough for the PDF to sit beside the tabs (spec, prototype item 6: 1280 px). */
 export const WIDE_QUERY = "(min-width: 1280px)";
 function useWide(): boolean {
   const [wide, setWide] = useState(() => (typeof window.matchMedia === "function" ? window.matchMedia(WIDE_QUERY).matches : false));
