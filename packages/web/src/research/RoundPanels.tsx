@@ -446,7 +446,7 @@ export function ConjectureProgressBlock({ progress, onOpen }: { progress: Conjec
 
 const GROUPS = [1, 2, 3] as const;
 
-/** What waits on the user: only listed and located here, nothing is written from this page (ticket 13 adds the controls). */
+/** What waits on the user, with the decision and the go controls under the items the user can act on (`write` is null where nothing can be written). */
 export function WaitingList({ items, state, onSelect, write }: { items: WaitingItem[]; state: WaitingState; onSelect: (id: string) => void; write?: WriteContext | null }) {
   const { t } = useTranslation();
   // "not known" is not "nothing": a record that cannot be read says so instead of an empty list

@@ -983,7 +983,12 @@ describe("the file side", () => {
         commit: true,
       })
     ).toMatchObject({ ok: false, status: "unreadable", kind: "not_utf8" });
-    if (process.getuid?.() !== 0) {
+  });
+
+  // a root process reads a file with mode 000, so this case cannot run there: it is skipped (and reported as skipped), not passed
+  it.skipIf(process.getuid?.() === 0)(
+    "a record with no read permission is unreadable",
+    async () => {
       const u = project();
       chmodSync(u.path, 0o000);
       const r = await commitRecord({
@@ -998,7 +1003,7 @@ describe("the file side", () => {
       chmodSync(u.path, 0o600);
       expect(r).toMatchObject({ ok: false, status: "unreadable" });
     }
-  });
+  );
 
   it("two writes of one file in this process do not interleave: the second sees the first's bytes", async () => {
     const p = project();

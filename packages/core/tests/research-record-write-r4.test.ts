@@ -155,6 +155,12 @@ describe("A1: the `✗ ` of a record line is a mark, not a word of the item", ()
     expect(b.detail).toMatch(/line 12/);
     const c = refused(two, decide("needs.0.text", "storage allocation", "tape"));
     expect(c.reason).toBe("already_decided");
+    // the record route on a line that is already the user's decision (the page asking twice from the same list)
+    const d = refused(
+      two,
+      decide("progress.decided.1", "storage allocation → scratch — user, 2026-11-01", "tape")
+    );
+    expect(d).toMatchObject({ status: "not_allowed", reason: "already_decided", line: 12 });
   });
 
   it("a card item without a user's signed line is never hidden by a `✗` line", () => {

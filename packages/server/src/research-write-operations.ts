@@ -27,13 +27,6 @@ export const NO_RESEARCH_WRITE: ProposalWriteFailure = {
   detail: "this runtime has no Project folder to write a progress record in",
 };
 
-export type ProposalWriteAction = "proposal_judge" | "proposal_decide" | "proposal_go";
-export const WRITE_ACTION: Record<WriteInput["kind"], ProposalWriteAction> = {
-  judge: "proposal_judge",
-  decide: "proposal_decide",
-  go: "proposal_go",
-};
-
 /** What the card names: `<proposal>/round-<n>:<card>`. */
 export const writeObjectId = (name: string, round: number, target: string): string =>
   `${name}/round-${round}:${target}`;

@@ -565,7 +565,8 @@ describe("proposalWriteKind.check: gone or changed is `changed`; a system error 
     "error" in v &&
     typeof (v as { error: unknown }).error === "string";
 
-  test("EACCES (a record that cannot be opened)", async () => {
+  // a root process opens a file with mode 000: skipped there (reported as skipped, never as passed)
+  test.skipIf(process.getuid?.() === 0)("EACCES (a record that cannot be opened)", async () => {
     const c = await card();
     chmodSync(RECORD2(), 0o000);
     const v = await kind().check(c);

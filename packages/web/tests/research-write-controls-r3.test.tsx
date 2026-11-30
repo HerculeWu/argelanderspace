@@ -83,39 +83,51 @@ describe("B2: the go dialog's words field", () => {
   };
 
   it("typing keeps every character, the same element and the focus, while previews are in flight and after they land", async () => {
-    // each preview answers 200 ms after it is asked: the dialog spends a good part of the time 'waiting for a preview'
-    postResearchWrite.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve(answer(goPreview())), 200))
-    );
-    await open();
-    const input = wordsInput();
-    input.focus();
-    expect(document.activeElement).toBe(input);
-    const sleep = (ms: number) =>
-      act(async () => {
-        await new Promise((r) => setTimeout(r, ms));
+    // fake timers pin the two moments: each preview answers 200 ms after it is asked, the page asks 350 ms after the last keystroke
+    vi.useFakeTimers();
+    try {
+      postResearchWrite.mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(answer(goPreview())), 200))
+      );
+      render(<GoHarness base={ctx()} verification="V1" />);
+      await act(async () => {
+        fireEvent.click(document.querySelector("[data-ui=research-go-open]") as Element);
       });
-    let typed = "";
-    for (const ch of "Go V1") {
-      typed += ch;
-      fireEvent.change(input, { target: { value: typed } });
-      // 350 ms debounce, then the preview is in flight (busy) at 450 ms and has landed at 700 ms: check both moments
-      await sleep(450);
-      expect(wordsInput(), `in flight after "${typed}"`).toBe(input);
-      expect(document.activeElement, `in flight after "${typed}"`).toBe(input);
-      expect(input.value).toBe(typed);
-      await sleep(250);
-      expect(wordsInput(), `landed after "${typed}"`).toBe(input);
-      expect(document.activeElement, `landed after "${typed}"`).toBe(input);
-      expect(input.value).toBe(typed);
+      const at = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await at(250); // the first preview (asked at once) has landed
+      expect(wordsInput()).toBeTruthy();
+      const input = wordsInput();
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      let typed = "";
+      for (const ch of "Go V1") {
+        typed += ch;
+        fireEvent.change(input, { target: { value: typed } });
+        const asked = postResearchWrite.mock.calls.length;
+        // 349 ms after the keystroke the page has not asked yet; 351 ms after, the preview is in flight (it answers at 550 ms)
+        await at(349);
+        expect(postResearchWrite.mock.calls.length, `not asked yet after "${typed}"`).toBe(asked);
+        await at(2);
+        expect(postResearchWrite.mock.calls.length, `in flight after "${typed}"`).toBe(asked + 1);
+        expect(wordsInput(), `in flight after "${typed}"`).toBe(input);
+        expect(document.activeElement, `in flight after "${typed}"`).toBe(input);
+        expect(input.value).toBe(typed);
+        await at(200); // the preview has landed
+        expect(wordsInput(), `landed after "${typed}"`).toBe(input);
+        expect(document.activeElement, `landed after "${typed}"`).toBe(input);
+        expect(input.value).toBe(typed);
+      }
+      expect(postResearchWrite.mock.calls[postResearchWrite.mock.calls.length - 1]?.[2]).toMatchObject({
+        preview: true,
+        write: { words: "Go V1" },
+      });
+    } finally {
+      vi.useRealTimers();
     }
-    // a previews was asked for what was typed each time
-    expect(postResearchWrite.mock.calls.length).toBeGreaterThanOrEqual(5);
-    expect(postResearchWrite.mock.calls[postResearchWrite.mock.calls.length - 1]?.[2]).toMatchObject({
-      preview: true,
-      write: { words: "Go V1" },
-    });
-  }, 15000);
+  });
 
   it("a refused preview leaves the field in place with what was typed; correcting it and asking again works", async () => {
     postResearchWrite.mockImplementation((_n: string, _r: number, body: { write: { words?: string } }) =>

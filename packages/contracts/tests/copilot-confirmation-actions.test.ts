@@ -11,8 +11,8 @@ test("a decision names exactly the actions the cards have", () => {
   expect(new Set(decisions)).toEqual(new Set(cards));
   expect(decisions).toHaveLength(cards.length);
   expect(cards).toHaveLength(19);
-  // the sixteen of this version, by name (thirteen business kinds — three of them the Shelf's, shelf ticket 07, and the
-  // argument library's member removal, sci-skills-alignment ticket 08 — and the three file and command tool kinds)
+  // the nineteen of this version, by name: sixteen business kinds (thirteen of the earlier tickets, three of them the Shelf's and one the
+  // argument library's member removal, and the three proposal writes: judge, decide, go) and the three file and command tool kinds
   expect([...cards].sort()).toEqual([
     "argument_library_remove_member",
     "delete_doc",

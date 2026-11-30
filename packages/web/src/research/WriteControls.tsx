@@ -264,7 +264,7 @@ export function DecideControls({ ctx, verification, field, text }: { ctx: WriteC
   const { state, review, commit, reset } = useWriteFlow(ctx);
   const id = useId();
   if (ctx.whyNot !== null) return null;
-  const write: Write = { action: "decide", name: ctx.name, round: ctx.round, verification, field: field as never, item: text, decision: decision.trim(), ...(words.trim() ? { words: words.trim() } : {}) };
+  const write: Write = { action: "decide", name: ctx.name, round: ctx.round, verification, field, item: text, decision: decision.trim(), ...(words.trim() ? { words: words.trim() } : {}) };
   if (!open)
     return (
       <div className="rs-decide-bar">

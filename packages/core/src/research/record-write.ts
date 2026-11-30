@@ -43,7 +43,14 @@ import {
   type WaitingItem,
 } from "@argelanderspace/contracts";
 import { CARD_HEADING, parseProgressRecord } from "./record.js";
-import { correspondsTo, exactText, goLooksRefused, validDate, waitingItems } from "./waiting.js";
+import {
+  correspondsTo,
+  exactText,
+  goLooksRefused,
+  userSigned,
+  validDate,
+  waitingItems,
+} from "./waiting.js";
 
 export { isOpenGoText };
 
@@ -203,9 +210,7 @@ type Cleaned = { ok: true; text: string } | { ok: false; reason: WriteRefusalRea
  * cleaned away (what the user typed is what is written, or nothing is); runs of ordinary whitespace (spaces, tabs) become one
  * space; null/empty is `empty`.
  */
-export function checkWriteText(
-  text: string
-): Cleaned | { ok: false; reason: "empty"; why: string } {
+function checkWriteText(text: string): Cleaned | { ok: false; reason: "empty"; why: string } {
   if (LINE_BREAK.test(text))
     return {
       ok: false,
@@ -228,12 +233,6 @@ export function checkWriteText(
     };
   const one = text.normalize("NFC").replace(/\s+/g, " ").trim();
   return one === "" ? { ok: false, reason: "empty", why: "it is empty" } : { ok: true, text: one };
-}
-
-/** One line: null when there is nothing left or it is not accepted text (kept for callers that only need the text). */
-export function cleanWriteText(text: string): string | null {
-  const c = checkWriteText(text);
-  return c.ok ? c.text : null;
 }
 
 const refuse = (
@@ -713,7 +712,12 @@ function planDecide(
     const at = block?.items[index];
     if (!item || !at)
       return refuse("not_found", `${request.verification} has no Decided item ${index}`);
-    if (!item.open) return refuse("not_allowed", "that line of the record is not an open item");
+    if (!item.open) {
+      // a line the user already signed: the item is decided, and deciding it again is the refusal the card route gives too
+      if (userSigned(item.text))
+        return alreadyDecided(request.verification, { line: at.index + 1, text: item.text });
+      return refuse("not_allowed", "that line of the record is not an open item");
+    }
     if (exactText(item.text) !== exactText(request.item))
       return refuse(
         "item_changed",
