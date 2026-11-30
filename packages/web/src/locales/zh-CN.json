@@ -1876,6 +1876,7 @@
     "version": "版本 {{rev}}",
     "resume": "继续",
     "resumed": "中断后继续",
+    "resumedAfterLimit": "到达输出上限后继续",
     "queued": "已排队，等待当前任务读取",
     "steer": "发送补充指令",
     "steerHint": "为正在进行的任务补充指令…",

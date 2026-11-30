@@ -1118,6 +1118,7 @@ export class CopilotHost {
       role: "user",
       text: input.text,
       ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.after ? { after: input.after } : {}),
       ...(input.launch
         ? {
             launch: {
@@ -1982,7 +1983,13 @@ export class CopilotHost {
       : context;
   }
   private async buildEnvelope(
-    fields: { kind?: "resume"; launch?: SkillLaunchEnvelope; messageId: string; text: string },
+    fields: {
+      kind?: "resume";
+      after?: "truncated";
+      launch?: SkillLaunchEnvelope;
+      messageId: string;
+      text: string;
+    },
     context: PageContext,
     model: { input: readonly string[] },
     loaded: Loaded,
@@ -2005,6 +2012,7 @@ export class CopilotHost {
     const prompt = (material: PdfMaterialEnvelope | undefined) => ({
       version: 1 as const,
       ...(fields.kind ? { kind: fields.kind } : {}),
+      ...(fields.after ? { after: fields.after } : {}),
       ...(fields.launch ? { launch: fields.launch } : {}),
       messageId: fields.messageId,
       text: fields.text,
@@ -2415,7 +2423,13 @@ export class CopilotHost {
    */
   private async admitMessage(
     loaded: Loaded,
-    fields: { kind?: "resume"; launch?: SkillLaunchEnvelope; messageId: string; text: string },
+    fields: {
+      kind?: "resume";
+      after?: "truncated";
+      launch?: SkillLaunchEnvelope;
+      messageId: string;
+      text: string;
+    },
     context: PageContext,
     model: { input: readonly string[] },
     window: { maxTokens: number; contextWindow: number },
@@ -3367,6 +3381,7 @@ export class CopilotHost {
       loaded,
       {
         ...(kind ? { kind } : {}),
+        ...(kind && loaded.record.run?.status === "truncated" ? { after: "truncated" as const } : {}),
         ...(launch ? { launch } : {}),
         messageId,
         text: taskText,

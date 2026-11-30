@@ -96,7 +96,7 @@ cut off mid-sentence (or mid-file). The Copilot no longer shows such a run as do
 the conversation ends with a note, *The reply reached the model's output limit and
 was cut off*, and a **Continue** button. What was written stays; **Continue** asks
 the model to go on from where it stopped (a tool call that was cut off was not run,
-and the model is told to make it again). You can also just type a new message. The
+and the model is told to make it again); the conversation marks the point as *Continued after the output limit*. You can also just type a new message. The
 Copilot never continues by itself.
 
 If the note says the reply reached the limit *while the model was still thinking*,

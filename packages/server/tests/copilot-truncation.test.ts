@@ -123,6 +123,10 @@ test("a reply cut at the output limit with text and no tool call is a truncated 
   expect(asked).toContain("Continue");
   expect(asked).not.toContain("ended as truncated");
   expect((await snapshot(id)).messages.at(-1)?.text).toBe("second and third parts.");
+  // the resume marker says where it came from: the output limit, not an interruption
+  const markers = (await snapshot(id)).messages.filter((m) => m.kind === "resume");
+  expect(markers).toHaveLength(1);
+  expect(markers[0]?.after).toBe("truncated");
 });
 
 test("a reply that is only reasoning when it hits the limit says so (thinkingOnly), and the resume asks for the answer", async () => {

@@ -1876,6 +1876,7 @@
     "version": "v{{rev}}",
     "resume": "Resume",
     "resumed": "Resumed after an interruption",
+    "resumedAfterLimit": "Continued after the output limit",
     "queued": "Queued for the running task",
     "steer": "Send instruction",
     "steerHint": "Add an instruction for the running task…",

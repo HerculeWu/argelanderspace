@@ -20,6 +20,12 @@ export interface WindowModel {
 }
 /** The most one reply may be, whatever the window leaves (tokens). */
 export const REPLY_CEILING_TOKENS = 32_768;
+/**
+ * What a budget-based thinking provider adds on top of the maximum output (tokens): the adapter layer (pi-ai
+ * `anthropic-messages`) sends `max_tokens = min(maxTokens + thinking budget, model limit)`, and its largest budget (the
+ * `high` level) is 16384. Always kept free, whatever the provider, so only a nearly full window lowers the ceiling.
+ */
+export const THINKING_HEADROOM_TOKENS = 16_384;
 /** The budget's reservation for a reply, tokens: the model's limit, at most 4096 and at most a quarter of its window. */
 export const outputReserve = (model: WindowModel): number =>
   Math.min(model.maxTokens, 4096, Math.max(256, Math.floor(model.contextWindow / 4)));
@@ -28,12 +34,13 @@ export const windowBytes = (model: WindowModel): number =>
   Math.max(0, model.contextWindow - outputReserve(model) - 2048) * 2;
 /**
  * The maximum output of one request whose input is `inputBytes` (as the budget measures it): what the window leaves
- * after the input and the framing, at least the reserve (an input within `windowBytes` leaves that much), at most
- * the model's own limit and `REPLY_CEILING_TOKENS`. Input plus this never exceeds the window while the input is
- * within `windowBytes`.
+ * after the input, the framing and the thinking headroom, at least the reserve (an input within `windowBytes` leaves that much), at most
+ * the model's own limit and `REPLY_CEILING_TOKENS`. While the input is within `windowBytes` and the result is above the reserve,
+ * input + this + framing + thinking headroom never exceeds the window; at the reserve it is what it was before.
  */
 export function replyCeiling(model: WindowModel, inputBytes: number): number {
   const reserve = outputReserve(model);
-  const left = model.contextWindow - 2048 - Math.ceil(Math.max(0, inputBytes) / 2);
+  const left =
+    model.contextWindow - 2048 - THINKING_HEADROOM_TOKENS - Math.ceil(Math.max(0, inputBytes) / 2);
   return Math.max(reserve, Math.min(model.maxTokens, REPLY_CEILING_TOKENS, left));
 }

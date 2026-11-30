@@ -77,3 +77,15 @@ test("the conversation list marks a truncated conversation with its own badge", 
   expect(row.getAttribute("data-status")).toBe("truncated");
   expect(row.textContent).toContain("Reached output limit");
 });
+
+test("the marker of a Continue after the output limit says so; the marker of an interruption keeps its own wording", async () => {
+  const base = cut();
+  current = { ...base, conversation: { ...base.conversation, run: { id: RUN, status: "completed", error: null } }, messages: [...base.messages, { id: "r1", role: "user", text: "resume", kind: "resume", after: "truncated" }, { id: "a2", role: "assistant", text: "done" }, { id: "r2", role: "user", text: "resume", kind: "resume" }, { id: "a3", role: "assistant", text: "again" }] };
+  render(<Copilot open context={context} onClose={vi.fn()} />);
+  await screen.findByText("Copilot");
+  await waitFor(() => expect(document.querySelectorAll('[data-ui="copilot-resume-marker"]')).toHaveLength(2));
+  const markers = [...document.querySelectorAll('[data-ui="copilot-resume-marker"]')].map((e) => e.textContent);
+  expect(markers).toEqual(["Continued after the output limit", "Resumed after an interruption"]);
+  await i18n.changeLanguage("zh-CN");
+  await waitFor(() => expect([...document.querySelectorAll('[data-ui="copilot-resume-marker"]')].map((e) => e.textContent)).toEqual(["到达输出上限后继续", "中断后继续"]));
+});
