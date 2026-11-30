@@ -9,7 +9,7 @@ type GoCard = Extract<CopilotConfirmation, { action: "proposal_go" }>;
 type Card = JudgeCard | DecideCard | GoCard;
 
 /**
- * The user's three decisions as a model or a command-line caller asks for them (sci-skills-alignment ticket 13; contracts第五款):
+ * The user's three decisions as a model or a command-line caller asks for them (sci-skills-alignment ticket 13; contracts clause 5):
  * the card shows the VERY LINES that will be written into the progress record, and the words the caller gave as the user's with
  * a note that they are not the user's own typing until the user has checked them. Only the user's click writes them.
  */

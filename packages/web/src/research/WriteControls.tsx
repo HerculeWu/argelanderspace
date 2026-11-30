@@ -7,7 +7,7 @@ import { RecordLines } from "./RecordLines";
 import "./write-lines.css";
 
 /**
- * The user's three decisions, written from the page (sci-skills-alignment ticket 13; contracts第四款): a judgement on a Conjecture
+ * The user's three decisions, written from the page (sci-skills-alignment ticket 13; contracts clause 4): a judgement on a Conjecture
  * (inside its card), a decision on an item that waits on the user (in the waiting list) and the go (a dialog). The user is the
  * one acting, so there is no confirmation card; what is written is shown first, as the very lines of the file, and every write
  * names the record's fingerprint the page last read: a record that moved on is refused and the user's text is kept.
@@ -245,7 +245,7 @@ export function DecideControls({ ctx, verification, field, text }: { ctx: WriteC
   return (
     <div className="rs-decide" data-ui="research-decide" data-ui-key={`${verification}:${field}`}>
       {state.phase === "preview" ? (
-        <Preview preview={state.preview} writeLabel={t("research.write.commit")} onBack={reset} onWrite={() => void commit(write, state.preview, false).then((ok) => ok && (setOpen(false), setDecision(""), setWords("")))} />
+        <Preview preview={state.preview} writeLabel={t("research.write.commit")} onBack={reset} onWrite={() => void commit(write, state.preview, false).then((ok) => { if (ok) { setOpen(false); setDecision(""); setWords(""); } })} />
       ) : (
         <>
           <label className="rs-write-label" htmlFor={`${id}-d`}>
@@ -260,7 +260,7 @@ export function DecideControls({ ctx, verification, field, text }: { ctx: WriteC
             <Button appearance="primary" data-ui="research-decide-review" busy={state.phase === "busy"} disabled={decision.trim() === ""} onClick={() => void review(write)}>
               {t("research.write.review")}
             </Button>
-            <Button data-ui="research-decide-cancel" onClick={() => (reset(), setOpen(false))}>
+            <Button data-ui="research-decide-cancel" onClick={() => { reset(); setOpen(false); }}>
               {t("research.write.cancel")}
             </Button>
           </div>
