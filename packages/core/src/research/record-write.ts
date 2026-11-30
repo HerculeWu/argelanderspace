@@ -1,0 +1,699 @@
+/**
+ * The three writes of the user's decisions into a progress record (sci-skills-alignment ticket 13; contracts「与 sci-skills
+ * 对齐」第四、五款): a JUDGEMENT on a Conjecture (held / failed / not done, with the user's words), a DECISION on one item
+ * the Verification card leaves to the user (a `for_user` item, an unmet Need, or an item the record still has as `→ open`),
+ * and the GO of a costly Verification. This module is PURE: it takes the text of the record and returns the text it would
+ * have (or a refusal that says why); reading and writing the file is `record-file.ts`.
+ *
+ * WHAT IS WRITTEN is exactly the shapes `progress-format.md` shows (the bundled `progress.mjs check` is the judge, and the
+ * server runs it on the candidate before anything is renamed into place):
+ *
+ * - judgement: the heading's status word (`### C1 · result in` becomes `### C1 · held`) and the line
+ *   `**User**: <date>: "<the user's words>"` (replaced when the card already has one, else added after the card's last
+ *   line). `held` / `failed` only from `result in` (or from a judgement that already carries the fingerprint and the Result:
+ *   changing a judgement is allowed until the next round's proposal exists); `not done` from any status.
+ * - decision: one line under the Verification's `**Decided**`: `<the item's own text> → <the decision> — user, <date>`
+ *   and, when the user's words are given, `: "<the user's words>"`. This is the letter-for-letter shape of core
+ *   `waiting.ts` (`correspondsTo`): written, the item leaves the list of what waits on the user. An item that is a record
+ *   line still `→ open` is replaced IN PLACE by `<its text before the marker> → <the decision> — user, <date>…`.
+ * - go: `go — user, <date>` and the words as `: "<the user's words>"` (the line `go → open`, when the record has it,
+ *   becomes that line).
+ *
+ * EVERY OTHER BYTE IS KEPT: the plan splits the text at `\n` only, so a line's `\r` stays with it, the BOM and the final
+ * newline (or its absence) are not touched, and a line the plan does not name is the same string. A new line takes the line
+ * ending of the line it follows. The target is found by its position in the parsed record (the card's id, the item's
+ * `field`), never by how a text looks.
+ *
+ * THE SELF-CHECK: the candidate is parsed again with `record.ts` and must be the old parse with exactly the intended
+ * change (and for a decision or a go, `waitingItems` must lose exactly the targeted items and nothing else). A line that
+ * would also decide another item, or would not decide this one, is refused here and nothing is written.
+ */
+import { isDeepStrictEqual } from "node:util";
+import type {
+  ConjectureStatus,
+  ProgressRecord,
+  ProposalRound,
+  WaitingItem,
+} from "@argelanderspace/contracts";
+import { parseProgressRecord } from "./record.js";
+import { correspondsTo, exactText, goLooksRefused, validDate, waitingItems } from "./waiting.js";
+
+export const JUDGEMENTS = ["held", "failed", "not done"] as const;
+export type Judgement = (typeof JUDGEMENTS)[number];
+
+/** Longest text a decision or the user's words may have (a line of the record, not a document). */
+export const WRITE_TEXT_MAX = 2000;
+
+export type RecordWriteRequest =
+  | { kind: "judge"; conjecture: string; judgement: Judgement; words: string; date: string }
+  | {
+      kind: "decide";
+      verification: string;
+      /** `for_user.0`, `needs.1.text` or `progress.decided.2`, as `waiting` lists it. */
+      field: string;
+      /** The item's text as the page or the caller read it; it must still be what the proposal / the record holds. */
+      item: string;
+      decision: string;
+      words: string | null;
+      date: string;
+    }
+  | { kind: "go"; verification: string; words: string | null; date: string };
+
+/** One line of the new text: its 1-based number there, the line it replaces (none for an added line) and the line itself. */
+export interface PlannedChange {
+  line: number;
+  before: string | null;
+  after: string;
+}
+
+export type RecordWriteRefusal =
+  | { ok: false; status: "invalid"; detail: string }
+  | { ok: false; status: "not_allowed"; detail: string }
+  | { ok: false; status: "not_found"; detail: string }
+  | { ok: false; status: "item_changed"; detail: string }
+  | { ok: false; status: "already_given"; detail: string }
+  | { ok: false; status: "self_check_failed"; detail: string };
+
+export interface RecordWritePlan {
+  ok: true;
+  /** The whole candidate text (the BOM, which is not part of it, is the caller's to put back). */
+  text: string;
+  changes: PlannedChange[];
+  /** The card and what is written about it. */
+  target: { card: string; kind: RecordWriteRequest["kind"] };
+  /** Decision: items of the same Verification whose text is identical and so go out of the list with this line (0 or more). */
+  alsoDecided: number;
+  /** Go: the user's words read like a refusal (`go_check` will ask the user to look at them). */
+  goLooksRefused: boolean;
+}
+
+// ---- the line scanner ------------------------------------------------------------------------------- //
+
+const isHeading = (line: string): boolean => line.startsWith("### ");
+const isSection = (line: string): boolean => line.startsWith("## ");
+const CARD_HEADING = /^### (\S+) · (.*)$/;
+/** An item that is not decided (the same reading as `record.ts`: it is the same pattern). */
+const OPEN_MARKER = /(?:→|->|⇒|=>|=|:|：)\s*open(?![\p{L}\p{N}_-])/iu;
+
+interface CardSpan {
+  /** Index of the heading line. */
+  heading: number;
+  /** The lines `heading + 1 .. end - 1` are the card's body (to the next `##` or `###` line, or the end). */
+  end: number;
+}
+
+function spanOf(lines: readonly string[], id: string): CardSpan | null {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!isHeading(line)) continue;
+    const m = line.trim().match(CARD_HEADING);
+    if (m?.[1] !== id) continue;
+    let end = i + 1;
+    while (
+      end < lines.length &&
+      !isHeading(lines[end] as string) &&
+      !isSection(lines[end] as string)
+    )
+      end++;
+    return { heading: i, end };
+  }
+  return null;
+}
+
+/** The `\r` a line carries, so a new line after it ends the same way. */
+const endingOf = (line: string | undefined): string => (line?.endsWith("\r") ? "\r" : "");
+
+/** The last non-blank line of `from .. end` (exclusive), or `from - 1` when there is none. */
+function lastContent(lines: readonly string[], from: number, end: number): number {
+  for (let i = end - 1; i >= from; i--) if ((lines[i] as string).trim() !== "") return i;
+  return from - 1;
+}
+
+interface DecidedBlock {
+  /** Index of the `**Decided**` line. */
+  header: number;
+  /** Items in order: the index of their `- ` line and how many continuation lines follow it (up to the next item or field). */
+  items: { index: number; text: string }[];
+  /** The last line that belongs to the block (an item or a continuation line), or the header itself. */
+  last: number;
+}
+
+/** `record.ts`'s `decidedItems`, with the lines they are at. */
+function decidedBlock(lines: readonly string[], span: CardSpan): DecidedBlock | null {
+  let header = -1;
+  for (let i = span.heading + 1; i < span.end; i++)
+    if ((lines[i] as string).trim() === "**Decided**") {
+      header = i;
+      break;
+    }
+  if (header === -1) return null;
+  const items: DecidedBlock["items"] = [];
+  let last = header;
+  for (let i = header + 1; i < span.end; i++) {
+    const t = (lines[i] as string).trim();
+    if (t.startsWith("**")) break;
+    if (t.startsWith("- ")) {
+      items.push({ index: i, text: t.slice(2) });
+      last = i;
+    } else if (t !== "" && items.length > 0) last = i;
+  }
+  return { header, items, last };
+}
+
+// ---- cleaning the user's text ------------------------------------------------------------------------- //
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+/** One line: runs of whitespace (a line break among them) become one space; null when there is nothing left or it is not text. */
+export function cleanWriteText(text: string): string | null {
+  if (CONTROL.test(text)) return null;
+  const one = text.normalize("NFC").replace(/\s+/g, " ").trim();
+  return one === "" ? null : one;
+}
+
+const refuse = (
+  status: Exclude<RecordWriteRefusal["status"], never>,
+  detail: string
+): RecordWriteRefusal => ({ ok: false, status, detail }) as RecordWriteRefusal;
+
+function wordsOf(
+  words: string | null,
+  required: boolean,
+  quotesAllowed: boolean
+): { ok: true; words: string | null } | RecordWriteRefusal {
+  if (words === null || words.trim() === "") {
+    return required
+      ? refuse(
+          "invalid",
+          "the user's words are required: a judgement is recorded in the user's own words"
+        )
+      : { ok: true, words: null };
+  }
+  const clean = cleanWriteText(words);
+  if (clean === null) return refuse("invalid", "the user's words contain a control character");
+  if (clean.length > WRITE_TEXT_MAX)
+    return refuse("invalid", `the user's words are longer than ${WRITE_TEXT_MAX} characters`);
+  if (!quotesAllowed && clean.includes('"'))
+    return refuse(
+      "invalid",
+      "the user's words contain a double quote (\"): a decision line holds them between two, so write the words without one (use ' or “ ”)"
+    );
+  return { ok: true, words: clean };
+}
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+function dateOk(date: string): boolean {
+  const m = DATE.exec(date);
+  return m !== null && validDate(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+// ---- the planner ----------------------------------------------------------------------------------------- //
+
+/**
+ * Plan one write against the record's text (without a BOM). `round` is the proposal the record belongs to (needed by the
+ * decision and the go: the item's text and the card's cost); the judgement needs only the record.
+ */
+export function planRecordWrite(
+  text: string,
+  request: RecordWriteRequest,
+  round: ProposalRound | null
+): RecordWritePlan | RecordWriteRefusal {
+  if (!dateOk(request.date))
+    return refuse("invalid", `${request.date} is not a calendar date (YYYY-MM-DD)`);
+  const parsed = parseProgressRecord(text);
+  if (!parsed.ok)
+    return refuse(
+      "not_allowed",
+      `the record is not in upstream's format: ${parsed.messages.slice(0, 3).join("; ")}`
+    );
+  const record = parsed.record;
+  const lines = text.split("\n");
+  const outcome =
+    request.kind === "judge"
+      ? planJudge(lines, record, request)
+      : request.kind === "decide"
+        ? planDecide(lines, record, round, request)
+        : planGo(lines, record, round, request);
+  if (!("lines" in outcome)) return outcome;
+  const candidate = outcome.lines.join("\n");
+  // the self-check: parsed again, the candidate is the old record with exactly the intended change
+  const after = parseProgressRecord(candidate);
+  if (!after.ok)
+    return refuse(
+      "self_check_failed",
+      `the candidate record would not parse: ${after.messages.slice(0, 2).join("; ")}`
+    );
+  const expected = outcome.expect(structuredClone(record));
+  if (!isDeepStrictEqual(after.record, expected))
+    return refuse(
+      "self_check_failed",
+      "the candidate record would not read as the old one with only the intended change; nothing is written"
+    );
+  let alsoDecided = 0;
+  let refusedGo = false;
+  if (request.kind !== "judge") {
+    if (round === null) return refuse("not_allowed", "the round's proposal cannot be read");
+    const verdict = checkWaiting(round, record, after.record, request);
+    if (!verdict.ok) return verdict;
+    alsoDecided = verdict.alsoDecided;
+    if (request.kind === "go")
+      refusedGo = goLooksRefused(outcome.changes.map((c) => c.after).join("\n"));
+  }
+  return {
+    ok: true,
+    text: candidate,
+    changes: outcome.changes,
+    target: {
+      card: request.kind === "judge" ? request.conjecture : request.verification,
+      kind: request.kind,
+    },
+    alsoDecided,
+    goLooksRefused: refusedGo,
+  };
+}
+
+interface Outcome {
+  lines: string[];
+  changes: PlannedChange[];
+  /** The record the candidate must parse as, made from a copy of the old one. */
+  expect(copy: ProgressRecord): ProgressRecord;
+}
+
+// ---- judgement ------------------------------------------------------------------------------------------- //
+
+function planJudge(
+  lines: string[],
+  record: ProgressRecord,
+  request: Extract<RecordWriteRequest, { kind: "judge" }>
+): Outcome | RecordWriteRefusal {
+  if (!JUDGEMENTS.includes(request.judgement))
+    return refuse(
+      "invalid",
+      `${JSON.stringify(request.judgement)} is not held, failed or not done`
+    );
+  const words = wordsOf(request.words, true, true);
+  if (!words.ok) return words;
+  const card = record.conjectures.find((c) => c.id === request.conjecture);
+  if (!card) return refuse("not_found", `the record has no Conjecture ${request.conjecture}`);
+  const span = spanOf(lines, request.conjecture);
+  if (!span) return refuse("not_found", `the record has no heading for ${request.conjecture}`);
+  if (
+    request.judgement !== "not done" &&
+    card.status !== "result in" &&
+    card.status !== "held" &&
+    card.status !== "failed"
+  )
+    return refuse(
+      "not_allowed",
+      `${request.conjecture} is "${card.status}": only a Conjecture whose result is in can be judged held or failed (a Conjecture without a result can be recorded as not done)`
+    );
+  if (request.judgement !== "not done" && (card.fingerprint === null || card.result === null))
+    return refuse(
+      "not_allowed",
+      `${request.conjecture} has no claim + criterion fingerprint and Result line in the record, which a judgement of held or failed keeps`
+    );
+  const out = [...lines];
+  const changes: PlannedChange[] = [];
+  // the heading: only the status word changes
+  const headingLine = out[span.heading] as string;
+  const m = /^(### \S+ · )(.*?)(\s*)$/s.exec(headingLine);
+  if (!m) return refuse("not_allowed", "the heading is not in upstream's shape");
+  const newHeading = `${m[1]}${request.judgement}${m[3]}`;
+  const userLine = `**User**: ${request.date}: "${words.words}"`;
+  // the User field: replaced (its first line and the lines that continue it) or added after the card's last line
+  let userAt = -1;
+  for (let i = span.heading + 1; i < span.end; i++)
+    if ((out[i] as string).trim().startsWith("**User**:")) {
+      userAt = i;
+      break;
+    }
+  const edits: { at: number; remove: number; insert: string[]; before: string[] }[] = [];
+  edits.push({ at: span.heading, remove: 1, insert: [newHeading], before: [headingLine] });
+  if (userAt !== -1) {
+    let stop = userAt + 1;
+    while (stop < span.end) {
+      const t = (out[stop] as string).trim();
+      if (t === "" || t.startsWith("**")) break;
+      stop++;
+    }
+    const first = out[userAt] as string;
+    edits.push({
+      at: userAt,
+      remove: stop - userAt,
+      insert: [`${userLine}${endingOf(first)}`],
+      before: out.slice(userAt, stop),
+    });
+  } else {
+    const anchor = lastContent(out, span.heading + 1, span.end);
+    const after = anchor === -1 || anchor < span.heading + 1 ? span.heading : anchor;
+    edits.push({
+      at: after + 1,
+      remove: 0,
+      insert: [`${userLine}${endingOf(out[after])}`],
+      before: [],
+    });
+  }
+  // apply from the bottom so the earlier indexes stay valid, then number the changed lines in the new text
+  const ordered = [...edits].sort((a, b) => b.at - a.at);
+  for (const e of ordered) out.splice(e.at, e.remove, ...e.insert);
+  let shift = 0;
+  for (const e of [...edits].sort((a, b) => a.at - b.at)) {
+    const line = e.at + shift + 1;
+    changes.push({
+      line,
+      before: e.before.length > 0 ? e.before.join("\n") : null,
+      after: e.insert.join("\n"),
+    });
+    shift += e.insert.length - e.remove;
+  }
+  const status: ConjectureStatus = request.judgement;
+  return {
+    lines: out,
+    changes: stripEnds(changes),
+    expect(copy) {
+      const c = copy.conjectures.find(
+        (x) => x.id === request.conjecture
+      ) as ProgressRecord["conjectures"][number];
+      c.status = status;
+      c.user = `${request.date}: "${words.words}"`;
+      copy.handedOver =
+        copy.conjectures.length > 0 &&
+        copy.conjectures.every((x) => ["held", "failed", "not done"].includes(x.status));
+      return copy;
+    },
+  };
+}
+
+/** A change shows its lines without the `\r` a CRLF file ends them with (it is the line ending, not part of the line). */
+const stripEnds = (changes: PlannedChange[]): PlannedChange[] =>
+  changes.map((c) => ({
+    line: c.line,
+    before: c.before === null ? null : c.before.replace(/\r(?=\n|$)/g, ""),
+    after: c.after.replace(/\r(?=\n|$)/g, ""),
+  }));
+
+// ---- decisions and the go ---------------------------------------------------------------------------------- //
+
+/** Where a new Decided item goes (and the header when the card has none), as an edit of `lines`. */
+function addDecided(
+  out: string[],
+  span: CardSpan,
+  block: DecidedBlock | null,
+  itemLine: string
+): { at: number; remove: number; insert: string[]; before: string[] } {
+  if (block) {
+    const eol = endingOf(out[block.last]);
+    return { at: block.last + 1, remove: 0, insert: [`- ${itemLine}${eol}`], before: [] };
+  }
+  // no **Decided** yet: before **Results** / **Deviations** when the card has them (the layout's order), else at the end
+  let at = -1;
+  for (let i = span.heading + 1; i < span.end; i++) {
+    const t = (out[i] as string).trim();
+    if (t === "**Results**" || t === "**Deviations**") {
+      at = i;
+      break;
+    }
+  }
+  if (at === -1) {
+    const last = lastContent(out, span.heading + 1, span.end);
+    at = (last < span.heading + 1 ? span.heading : last) + 1;
+  }
+  const eol = endingOf(out[Math.max(span.heading, at - 1)]) || endingOf(out[span.heading]);
+  return { at, remove: 0, insert: [`**Decided**${eol}`, `- ${itemLine}${eol}`], before: [] };
+}
+
+function applyEdit(
+  out: string[],
+  edit: { at: number; remove: number; insert: string[]; before: string[] }
+): PlannedChange[] {
+  out.splice(edit.at, edit.remove, ...edit.insert);
+  // a change per inserted line; `before` is the replaced line (a replaced line is one line here)
+  return edit.insert.map((line, i) => ({
+    line: edit.at + i + 1,
+    before: i === 0 && edit.before.length > 0 ? (edit.before[0] as string) : null,
+    after: line,
+  }));
+}
+
+const signature = (date: string, words: string | null): string =>
+  ` — user, ${date}${words === null ? "" : `: "${words}"`}`;
+
+function planDecide(
+  lines: string[],
+  record: ProgressRecord,
+  round: ProposalRound | null,
+  request: Extract<RecordWriteRequest, { kind: "decide" }>
+): Outcome | RecordWriteRefusal {
+  const verification = record.verifications.find((v) => v.id === request.verification);
+  if (!verification)
+    return refuse("not_found", `the record has no Verification ${request.verification}`);
+  if (verification.status === "done" || verification.status === "dropped")
+    return refuse(
+      "not_allowed",
+      `${request.verification} is ${verification.status}: nothing waits on the user there`
+    );
+  const decision = cleanWriteText(request.decision);
+  if (decision === null)
+    return refuse("invalid", "the decision is empty (or has a control character)");
+  if (decision.length > WRITE_TEXT_MAX)
+    return refuse("invalid", `the decision is longer than ${WRITE_TEXT_MAX} characters`);
+  const words = wordsOf(request.words, false, false);
+  if (!words.ok) return words;
+  const span = spanOf(lines, request.verification);
+  if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
+  const block = decidedBlock(lines, span);
+  const out = [...lines];
+  const sign = signature(request.date, words.words);
+  const f = request.field;
+  let edit: { at: number; remove: number; insert: string[]; before: string[] };
+  let expectedText: string;
+  let replacing: number | null = null;
+  const fromCard = /^(for_user)\.(\d+)$/.exec(f) ?? /^(needs)\.(\d+)\.text$/.exec(f);
+  const fromRecord = /^progress\.decided\.(\d+)$/.exec(f);
+  if (fromCard) {
+    if (round === null) return refuse("not_allowed", "the round's proposal cannot be read");
+    const card = round.cards.find((c) => c.id === request.verification);
+    if (!card) return refuse("not_found", `the proposal has no card ${request.verification}`);
+    const index = Number(fromCard[2]);
+    let text: unknown;
+    if (fromCard[1] === "for_user") {
+      text = Array.isArray(card.for_user) ? (card.for_user as unknown[])[index] : undefined;
+    } else {
+      const need = Array.isArray(card.needs)
+        ? (card.needs as { text?: unknown; met?: unknown }[])[index]
+        : undefined;
+      if (need && need.met !== false)
+        return refuse("not_allowed", "that Need is met: it does not wait on the user");
+      text = need?.text;
+    }
+    if (typeof text !== "string")
+      return refuse("not_found", `${request.verification} has no item ${f}`);
+    if (exactText(text) !== exactText(request.item))
+      return refuse(
+        "item_changed",
+        "the item is not what you were shown: the proposal changed; read it again"
+      );
+    const line = `${text.replace(/\s+/g, " ").trim()} → ${decision}${sign}`;
+    if (!correspondsTo(line, text))
+      return refuse(
+        "self_check_failed",
+        "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
+      );
+    expectedText = line;
+    edit = addDecided(out, span, block, line);
+  } else if (fromRecord) {
+    const index = Number(fromRecord[1]);
+    const item = verification.decided[index];
+    const at = block?.items[index];
+    if (!item || !at)
+      return refuse("not_found", `${request.verification} has no Decided item ${index}`);
+    if (!item.open) return refuse("not_allowed", "that line of the record is not an open item");
+    if (exactText(item.text) !== exactText(request.item))
+      return refuse(
+        "item_changed",
+        "the line is not what you were shown: the record changed; read it again"
+      );
+    if (item.continuation && item.continuation.length > 0)
+      return refuse(
+        "not_allowed",
+        "that line has continuation lines, which are not read: edit the record by hand"
+      );
+    const m = OPEN_MARKER.exec(item.text);
+    const prefix = m ? item.text.slice(0, m.index).trim() : "";
+    if (prefix === "")
+      return refuse(
+        "not_allowed",
+        "that open line says nothing before its marker, so there is no item to decide"
+      );
+    const line = `${prefix} → ${decision}${sign}`;
+    expectedText = line;
+    const old = out[at.index] as string;
+    edit = { at: at.index, remove: 1, insert: [`- ${line}${endingOf(old)}`], before: [old] };
+    replacing = index;
+  } else {
+    return refuse(
+      "invalid",
+      `${JSON.stringify(f)} is not a field of an item that waits on the user`
+    );
+  }
+  const changes = applyEdit(out, edit);
+  return {
+    lines: out,
+    changes: stripEnds(changes),
+    expect(copy) {
+      const v = copy.verifications.find(
+        (x) => x.id === request.verification
+      ) as ProgressRecord["verifications"][number];
+      const decided = { text: expectedText, open: false, go: false };
+      if (replacing !== null) v.decided[replacing] = decided;
+      else v.decided.push(decided);
+      return copy;
+    },
+  };
+}
+
+function planGo(
+  lines: string[],
+  record: ProgressRecord,
+  round: ProposalRound | null,
+  request: Extract<RecordWriteRequest, { kind: "go" }>
+): Outcome | RecordWriteRefusal {
+  const verification = record.verifications.find((v) => v.id === request.verification);
+  if (!verification)
+    return refuse("not_found", `the record has no Verification ${request.verification}`);
+  if (round === null) return refuse("not_allowed", "the round's proposal cannot be read");
+  const card = round.cards.find((c) => c.id === request.verification);
+  if (card?.kind !== "verification")
+    return refuse("not_found", `the proposal has no Verification ${request.verification}`);
+  if (card.cost !== "costly")
+    return refuse(
+      "not_allowed",
+      `${request.verification} is not costly: a cheap Verification needs no go`
+    );
+  if (!["not started", "in progress", "waiting"].includes(verification.status))
+    return refuse(
+      "not_allowed",
+      `${request.verification} is ${verification.status}: it commits no more resources`
+    );
+  if (verification.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)))
+    return refuse("already_given", `${request.verification} already has its go in the record`);
+  const words = wordsOf(request.words, false, false);
+  if (!words.ok) return words;
+  const span = spanOf(lines, request.verification);
+  if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
+  const block = decidedBlock(lines, span);
+  const out = [...lines];
+  const line = `go${signature(request.date, words.words)}`;
+  // `go → open` written by the agent is that very go: it becomes the go in place
+  const openGo = verification.decided.findIndex(
+    (d) => d.open && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(d.text)
+  );
+  let edit: { at: number; remove: number; insert: string[]; before: string[] };
+  let replacing: number | null = null;
+  if (openGo !== -1) {
+    const item = verification.decided[
+      openGo
+    ] as ProgressRecord["verifications"][number]["decided"][number];
+    const at = block?.items[openGo];
+    if (!at) return refuse("not_found", "the open go line cannot be located");
+    if (item.continuation && item.continuation.length > 0)
+      return refuse(
+        "not_allowed",
+        "the open go line has continuation lines, which are not read: edit the record by hand"
+      );
+    const old = out[at.index] as string;
+    edit = { at: at.index, remove: 1, insert: [`- ${line}${endingOf(old)}`], before: [old] };
+    replacing = openGo;
+  } else {
+    edit = addDecided(out, span, block, line);
+  }
+  const changes = applyEdit(out, edit);
+  return {
+    lines: out,
+    changes: stripEnds(changes),
+    expect(copy) {
+      const v = copy.verifications.find(
+        (x) => x.id === request.verification
+      ) as ProgressRecord["verifications"][number];
+      const decided = { text: line, open: false, go: true };
+      if (replacing !== null) v.decided[replacing] = decided;
+      else v.decided.push(decided);
+      return copy;
+    },
+  };
+}
+
+// ---- the list of what waits on the user, before and after ------------------------------------------------ //
+
+const keyOf = (item: WaitingItem): string => {
+  if (item.type === "judgement") return `j:${item.conjecture}`;
+  const field = "field" in item && item.field ? item.field : "";
+  const text = item.type === "decision" || item.type === "go_check" ? item.text : "";
+  return `${item.type}:${item.verification}:${field}:${text}`;
+};
+
+/**
+ * The same `waitingItems` function the page and the go dialog use, before and after: the targeted items are gone, every other
+ * item is still there (a note `maybeDecided` may appear or go: it only shows, it moves nothing).
+ */
+function checkWaiting(
+  round: ProposalRound,
+  before: ProgressRecord,
+  after: ProgressRecord,
+  request: Extract<RecordWriteRequest, { kind: "decide" | "go" }>
+): { ok: true; alsoDecided: number } | RecordWriteRefusal {
+  const was = waitingItems(round, before);
+  const now = waitingItems(round, after);
+  const nowKeys = new Set(now.map(keyOf));
+  const wasKeys = new Set(was.map(keyOf));
+  const gone = was.filter((item) => !nowKeys.has(keyOf(item)));
+  const appeared = now.filter((item) => !wasKeys.has(keyOf(item)));
+  const mine = (i: WaitingItem): boolean =>
+    i.type !== "judgement" && i.verification === request.verification;
+  if (request.kind === "go") {
+    const isGo = (i: WaitingItem): boolean => i.type === "go" && mine(i);
+    const isOpenGo = (i: WaitingItem): boolean =>
+      i.type === "decision" && mine(i) && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(i.text);
+    if (
+      now.some(isGo) ||
+      gone.some((i) => !isGo(i) && !isOpenGo(i)) ||
+      appeared.some((i) => i.type !== "go_check")
+    )
+      return refuse(
+        "self_check_failed",
+        "the go line would not give the go, or would change something else that waits on the user"
+      );
+    return { ok: true, alsoDecided: 0 };
+  }
+  if (!was.some((i) => i.type === "decision" && mine(i) && i.field === request.field))
+    return refuse(
+      "not_allowed",
+      "that item is not waiting on the user now (it may have been decided already)"
+    );
+  const targets = gone.filter(
+    (i): i is Extract<WaitingItem, { type: "decision" }> => i.type === "decision" && mine(i)
+  );
+  // A card item: every item that goes out has the chosen item's own text (equal texts are decided together). An open record
+  // line: it goes out, and so may the Need or the for_user item whose text the new line now repeats letter for letter.
+  const sameItem = request.field.startsWith("progress.decided.")
+    ? targets.some((i) => i.field === request.field)
+    : targets.length >= 1 && targets.every((i) => exactText(i.text) === exactText(request.item));
+  if (!sameItem || targets.length !== gone.length || appeared.length > 0)
+    return refuse(
+      "self_check_failed",
+      "the line would not take exactly this item out of the list of what waits on the user (it would take another with it, or none); nothing is written"
+    );
+  return { ok: true, alsoDecided: targets.length - 1 };
+}
+
+/** The items of one Verification that wait on the user, for the go dialog: what is still undecided (the decisions only). */
+export function undecidedOf(
+  items: readonly WaitingItem[],
+  verification: string
+): Extract<WaitingItem, { type: "decision" }>[] {
+  return items.filter(
+    (i): i is Extract<WaitingItem, { type: "decision" }> =>
+      i.type === "decision" && i.verification === verification
+  );
+}

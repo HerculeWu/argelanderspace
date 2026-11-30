@@ -18,6 +18,8 @@ import { join, sep } from "node:path";
 import {
   type CheckRun,
   PROPOSALS_DIR,
+  ProposalPageWriteRequestSchema,
+  type ProposalPageWriteResult,
   pointerPaths,
   type ResearchFileResult,
   type RoundChecksResult,
@@ -34,6 +36,7 @@ import {
   validProposalName,
 } from "@argelanderspace/core";
 import type { ProtectedRoutes } from "./protected-app.js";
+import { pageWrite, prepareWrite, type WriteInput } from "./research-write.js";
 import {
   canonicalScriptPath,
   pinnedProblems,
@@ -197,6 +200,106 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     return c.json(read, read.status === "not_found" ? 404 : read.status === "bad_name" ? 400 : 500);
   });
 
+  /**
+   * `POST /api/research/proposals/:name/rounds/:n/write` (ticket 13): the user's judgement, decision or go, written by the
+   * page after the user's own click (no card). `preview` plans and checks and writes nothing; the second call names the
+   * record's `expectedFingerprint` and the preview's `expectedDigest`. 400 not a valid request, 409 the record or the proposal
+   * is not what the user was shown (`changed`, `item_changed`, `undecided`), 403 refused (read-only round, no record, a file
+   * that is not a regular file, a check that would not pass), 500 a system error. Nothing is written for any of them.
+   */
+  app.post("/api/research/proposals/:name/rounds/:n/write", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const n = roundNumber(c.req.param("n"));
+    const name = c.req.param("name");
+    if (n === null || !validProposalName(name))
+      return c.json(
+        { ok: false, status: "bad_name", detail: "not a proposal name or a round number" },
+        400
+      );
+    const parsed = ProposalPageWriteRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success || parsed.data.write.name !== name || parsed.data.write.round !== n)
+      return c.json(
+        {
+          ok: false,
+          status: "invalid",
+          detail: "the request is not a judgement, a decision or a go of this round",
+        },
+        400
+      );
+    const { write } = parsed.data;
+    const input: WriteInput =
+      write.action === "judge"
+        ? {
+            kind: "judge",
+            name,
+            round: n,
+            conjecture: write.conjecture,
+            judgement: write.judgement,
+            words: write.words,
+          }
+        : write.action === "decide"
+          ? {
+              kind: "decide",
+              name,
+              round: n,
+              verification: write.verification,
+              field: write.field,
+              item: write.item,
+              decision: write.decision,
+              words: write.words ?? null,
+            }
+          : {
+              kind: "go",
+              name,
+              round: n,
+              verification: write.verification,
+              words: write.words ?? null,
+            };
+    const expectedFingerprint = write.expectedFingerprint ?? null;
+    let result: ProposalPageWriteResult;
+    try {
+      if (parsed.data.preview === true) {
+        const prepared = await prepareWrite(deps, input, {
+          expectedFingerprint,
+          signal: c.req.raw.signal,
+        });
+        result = prepared.ok
+          ? {
+              ok: true,
+              status: "preview",
+              name,
+              round: n,
+              record: prepared.prepared.record,
+              target: prepared.prepared.target,
+              changes: prepared.prepared.changes,
+              fingerprint: prepared.prepared.fingerprint,
+              digest: prepared.prepared.digest,
+              alsoDecided: prepared.prepared.alsoDecided,
+              goLooksRefused: prepared.prepared.goLooksRefused,
+              undecided: prepared.prepared.undecided,
+            }
+          : prepared;
+      } else {
+        result = await pageWrite(deps, input, {
+          expectedFingerprint,
+          expectedDigest: parsed.data.expectedDigest ?? null,
+          acknowledgeUndecided: parsed.data.acknowledgeUndecided === true,
+          signal: c.req.raw.signal,
+        });
+      }
+    } catch (err) {
+      return c.json(
+        {
+          ok: false,
+          status: "error",
+          detail: `the write failed unexpectedly (${(err as Error).message}); the record may or may not have changed: read it again`,
+        },
+        500
+      );
+    }
+    return c.json(result, writeStatus(result));
+  });
+
   app.get("/api/research/proposals/:name/rounds/:n/checks", async (c) => {
     c.header("Cache-Control", "no-store");
     const n = roundNumber(c.req.param("n"));
@@ -288,6 +391,31 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
     if (read.ok) return c.json(read);
     return c.json(read, researchFileStatus(read));
   });
+}
+
+/** The HTTP status of a write's answer. */
+export function writeStatus(result: {
+  ok: boolean;
+  status: string;
+}): 200 | 400 | 403 | 404 | 409 | 500 {
+  if (result.ok) return 200;
+  switch (result.status) {
+    case "bad_name":
+    case "invalid":
+      return 400;
+    case "not_found":
+      return 404;
+    case "changed":
+    case "item_changed":
+    case "undecided":
+    case "already_given":
+      return 409;
+    case "error":
+    case "unavailable":
+      return 500;
+    default:
+      return 403;
+  }
 }
 
 /** The HTTP status of a refused file read. */

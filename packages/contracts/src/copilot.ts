@@ -44,6 +44,7 @@ import {
 } from "./pdf-ops.js";
 import { type CopilotOperation, CopilotOperationSchema, PlanViewActionSchema } from "./plan-ops.js";
 import { PlanSchema, TaskSchema } from "./plans.js";
+import { ProposalWriteChangeSchema } from "./proposal-catalog.js";
 import { ThinkingLevelSchema } from "./providers.js";
 import {
   type ReaderContextSummary,
@@ -612,6 +613,71 @@ export type CopilotArgumentLibraryRemoveConfirmation = z.infer<
   typeof CopilotArgumentLibraryRemoveConfirmationSchema
 >;
 /**
+ * The user's three decisions written into a progress record by the model or by a CLI caller (sci-skills-alignment ticket 13;
+ * contracts「与 sci-skills 对齐」第五款): a judgement, a decision on one item, the go. The card shows the very lines that will
+ * be written (`changes`: line number, the line it replaces, the line as written), the card's own words (the Conjecture's claim
+ * and criterion beside the Result for a judgement, the item for a decision, what still waits on the user for a go) and the words
+ * the CALLER gave as the user's (`words`): the page says they are not the user's own until the user has checked them.
+ * `fingerprint` is the content fingerprint of the record the lines were made against, and `objectDigest` binds the card to it
+ * and to the lines: a change to the record (or to the proposal's text of the item) before the click ends the card (`changed`);
+ * a record that cannot be read is an error, never a change.
+ */
+const ProposalWriteCardFields = {
+  ...ConfirmationBase,
+  object: z.object({ kind: z.literal("proposal_record"), id: z.string().min(1) }).strict(),
+  /** The proposal's folder name, the round and the record file the lines go into. */
+  proposal: z.string().min(1),
+  round: z.number().int().nonnegative(),
+  record: z.string().min(1),
+  /** The card the lines are about (`C1`, `V2`). */
+  target: z.string().min(1),
+  changes: z.array(ProposalWriteChangeSchema).min(1),
+  /** The words the caller gives as the user's (null: none given). */
+  words: z.string().nullable(),
+  fingerprint: z.string().min(1),
+  objectDigest: z.string().min(1),
+};
+export const CopilotProposalJudgeConfirmationSchema = z
+  .object({
+    ...ProposalWriteCardFields,
+    action: z.literal("proposal_judge"),
+    judgement: z.enum(["held", "failed", "not done"]),
+    claim: z.string().nullable(),
+    criterion: z.string().nullable(),
+    /** The record's Result line (the measured value against the criterion), beside the judgement. */
+    result: z.string().nullable(),
+  })
+  .strict();
+export const CopilotProposalDecideConfirmationSchema = z
+  .object({
+    ...ProposalWriteCardFields,
+    action: z.literal("proposal_decide"),
+    /** The item's `field` and its text. */
+    field: z.string(),
+    item: z.string(),
+    decision: z.string(),
+    /** More items with the same text that this line also takes out of the list. */
+    alsoDecided: z.number().int().nonnegative(),
+  })
+  .strict();
+export const CopilotProposalGoConfirmationSchema = z
+  .object({
+    ...ProposalWriteCardFields,
+    action: z.literal("proposal_go"),
+    /** What of this Verification still waits on the user (the items the go is given without; the user's click is the knowing). */
+    undecided: z.array(z.object({ field: z.string().optional(), text: z.string() }).strict()),
+    /** The words read like a refusal ("not yet", "wait"): the card says to look at them. */
+    goLooksRefused: z.boolean(),
+  })
+  .strict();
+export type CopilotProposalJudgeConfirmation = z.infer<
+  typeof CopilotProposalJudgeConfirmationSchema
+>;
+export type CopilotProposalDecideConfirmation = z.infer<
+  typeof CopilotProposalDecideConfirmationSchema
+>;
+export type CopilotProposalGoConfirmation = z.infer<typeof CopilotProposalGoConfirmationSchema>;
+/**
  * Adding a Work to the Shelf, or replacing the Shelf's entries of the same paper (shelf ticket 07): the Add dialog the
  * model asked for. `request` is exactly what is sent when the user approves (the chosen Docs, the chosen annotation ids
  * of each, the argument graph and note switches): the service makes it from the model's request before the card exists,
@@ -702,6 +768,9 @@ const CONFIRMATION_CARD_SCHEMAS = [
   CopilotShelfAddConfirmationSchema,
   CopilotShelfTakeConfirmationSchema,
   CopilotShelfDeleteConfirmationSchema,
+  CopilotProposalJudgeConfirmationSchema,
+  CopilotProposalDecideConfirmationSchema,
+  CopilotProposalGoConfirmationSchema,
   CopilotCommandConfirmationSchema,
   CopilotEditFileConfirmationSchema,
   CopilotWriteFileConfirmationSchema,
@@ -829,6 +898,15 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
       ...OperationConfirmationBase,
       action: z.enum(["shelf_take", "shelf_delete"]),
       entryId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      ...OperationConfirmationBase,
+      action: z.enum(["proposal_judge", "proposal_decide", "proposal_go"]),
+      proposal: z.string().min(1),
+      round: z.number().int().nonnegative(),
+      target: z.string().min(1),
     })
     .strict(),
   // A file or command tool call (copilot ticket 57): the record keeps no command and no path.

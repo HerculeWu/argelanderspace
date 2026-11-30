@@ -19,6 +19,7 @@
  * the item as `continuation`, unparsed; upstream's `listField` drops them, and the items themselves are the same as its.
  * Nothing is written: this is a reader.
  */
+import { createHash } from "node:crypto";
 import {
   CONJECTURE_STATUSES,
   type ConjectureProgress,
@@ -30,6 +31,10 @@ import {
   type VerificationProgress,
   type VerificationStatus,
 } from "@argelanderspace/contracts";
+
+/** The content fingerprint of a record file's bytes: what a writer sends back to say "I wrote this against what I read". */
+export const recordFingerprint = (bytes: Uint8Array): string =>
+  `sha256:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`;
 
 const TITLE = /^# Progress · .+ · round \d+$/;
 const CARD_HEADING = /^### (\S+) · (.*)$/;

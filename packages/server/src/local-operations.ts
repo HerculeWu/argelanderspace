@@ -227,6 +227,7 @@ export function createLocalOperationRuntime(
             projectRoot: seams.sciScripts.projectRoot,
             dataDir: paths.dataDir,
             researchSkillsDir: seams.sciScripts.researchSkillsDir,
+            sci,
           },
         }
       : {}),

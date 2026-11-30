@@ -42,7 +42,7 @@ import {
 } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 import { resolveLibraryCards } from "./library.js";
-import { parseProgressRecord } from "./record.js";
+import { parseProgressRecord, recordFingerprint } from "./record.js";
 import { EMPTY_RECORD, waitingCounts, waitingItems } from "./waiting.js";
 
 /**
@@ -154,12 +154,15 @@ export function readRoundFile(
 
 /** A progress record: read, and parsed only when it has upstream's structure. */
 export function readRecordFile(absolute: string): ReadOutcome<ProgressRecord> {
-  const text = readText(absolute);
+  const bytes = readProjectFileBytes(absolute, RESEARCH_LIMITS.fileMaxBytes);
+  if (bytes.state !== "ok") return bytes;
+  const text = decode(bytes.value);
   if (text.state !== "ok") return text;
   const parsed = parseProgressRecord(text.value);
   if (!parsed.ok)
     return { state: "problem", problem: { kind: "bad_format", ...capped(parsed.messages) } };
-  return { state: "ok", value: parsed.record };
+  // the content fingerprint of the very bytes that were parsed: a write names it and is refused when the file moved on
+  return { state: "ok", value: { ...parsed.record, fingerprint: recordFingerprint(bytes.value) } };
 }
 
 // ---- the folder ------------------------------------------------------------------------------------- //

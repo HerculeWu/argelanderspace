@@ -97,6 +97,8 @@ export * from "./research/fingerprint.js";
 export * from "./research/library.js";
 export * from "./research/proposals.js";
 export * from "./research/record.js";
+export * from "./research/record-file.js";
+export * from "./research/record-write.js";
 export * from "./research/waiting.js";
 export * from "./text-assets.js";
 export * from "./text-docs.js";

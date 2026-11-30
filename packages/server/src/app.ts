@@ -954,6 +954,8 @@ export function createApp(deps: AppDeps): Hono {
     projectRoot,
     dataDir: paths.dataDir,
     researchSkillsDir: deps.researchSkillsDir,
+    // the bundled `progress check` the user's decisions are checked with before they are written (ticket 13)
+    sci: sciRunner,
   };
   const argumentLibraryOps: ArgumentLibraryDeps = {
     paths,

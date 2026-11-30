@@ -26,12 +26,18 @@ import {
   waitingCounts,
 } from "@argelanderspace/core";
 import { proposalValidator } from "./research-routes.js";
+import type { SciScriptRunner } from "./sci-scripts.js";
 
 export interface ResearchOpDeps {
   projectRoot: string;
   dataDir: string;
   /** The bundled research skills copy (to validate round files with its schema); none: rounds are `unchecked`. */
   researchSkillsDir: string | null | undefined;
+  /**
+   * Runs the bundled `progress check` on a record a write would produce (ticket 13). Absent: no write is made (the check that
+   * cannot run is a refusal, never a pass); the reads do not need it.
+   */
+  sci?: SciScriptRunner | undefined;
 }
 
 export const PROPOSAL_UNTRUSTED =
@@ -449,6 +455,8 @@ export function proposalRead(
       proposal: stateOf(read.proposal),
       record: stateOf(read.record),
       handedOver: record?.handedOver ?? false,
+      // what a judge / decide / go names as `expectedFingerprint`: the content fingerprint of the record file as read now
+      recordFingerprint: record?.fingerprint ?? null,
       cards: cardPage.map((card) => {
         const v = record?.verifications.find((x) => x.id === card.id);
         const c = record?.conjectures.find((x) => x.id === card.id);
