@@ -56,7 +56,7 @@ protection:
 | `reader`, `text` | `reader read`, `read-image`, `read-svg-image`, `read-page-image`; `text read-source` |
 | `annotation` | `create`, `update`, `delete` (LaTeX / text Docs); `create-pdf`, `update-pdf`, `delete-pdf` (PDF Docs) |
 | `argument` | `read`, `read-reading`, `write-reading`, `check`, `read-legacy`, `create`, `update`, `delete`, `undo-delete`, `add-edge`, `remove-edge`, `replace`, `clear` (`get` and `put` are retired, above) |
-| `proposal` | `list`, `read` — read-only: the proposals under the project's `proposals/` folder, each one's highest round and how far it is judged, and one round's cards, edges, what waits on you and any problem with a file (`read --card <id>` gives one card's full texts) |
+| `proposal` | `list`, `read` — the proposals under the project's `proposals/` folder, each one's highest round and how far it is judged, and one round's cards, edges, what waits on you and any problem with a file (`read --card <id>` gives one card's full texts); `judge`, `decide`, `go` — write YOUR judgement of a Conjecture, your decision on one item a Verification leaves to you, or your go for a costly Verification into the round's progress record, each only after you confirm a card in the running workbench that shows the exact line (without a workbench: `workbench_required`, nothing written; refused: exit 3, nothing written) |
 | `argument_library` | `read`, `add-member`, `remove-member`, `write-links`, `write-notes`, `rebuild`, `card`, `uses`, `references` — the project's argument library: members, links and Audit Notes, and how many places cite a member (`remove-member` shows a card) |
 | `open` | `doc`, `work`, `argument-graph` — ask the running workbench to show a place |
 

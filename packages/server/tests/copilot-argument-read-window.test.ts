@@ -208,7 +208,7 @@ describe("a Chinese graph in a real window", () => {
   // task reads is exact; what it cannot read is an honest gap; the run itself never fails because of a read.
   // the smallest window carries the footprint shift too (ticket 09 fix rounds: +237, footprint 91509 B): 50_000 has no room left at 91509 B
   for (const [kind, unit] of Object.entries(GRAPHS))
-    for (const tokens of [51_399, 60_000, 75_000, 90_000, 110_000, 150_000]) {
+    for (const tokens of [51_383, 60_000, 75_000, 90_000, 110_000, 150_000]) {
       test(`${kind}: ${tokens}-token window: the run completes, every read is ok or an honest gap, what came is exact`, async () => {
         seed(unit);
         const sink = await walkIt(tokens);
@@ -280,8 +280,8 @@ describe("a Chinese graph in a real window", () => {
     // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 50491 -> 50719
     // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 50719 -> 50738
     // ticket 09 (fix rounds): + 237 (footprint 91509 B, +414 B over the 91095 baseline of tickets 12 and 06 merged, x 4/7): 50738 -> 50975
-    // ticket 13 (footprint 93542 B, +2033 B over the 91509 baseline, x 4/7 = +1162; baseline 91509 B): 50975 -> 52137 (the smallest window 50237 -> 51399)|;283s|50_975|52_137|
-    await withWindow(Number(process.env.GAP_WINDOW ?? 52_137), async () => {
+    // ticket 13 (footprint 93515 B, +2006 B over the 91509 baseline, x 4/7 = +1146; baseline 91509 B): 50975 -> 52121 (the smallest window 50237 -> 51383)|;283s|50_975|52_121|
+    await withWindow(Number(process.env.GAP_WINDOW ?? 52_121), async () => {
       const results: Loose[] = [];
       H.script = [
         () => ({ call: { action: "read", workId: WORK } }),

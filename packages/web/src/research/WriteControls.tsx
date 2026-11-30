@@ -34,7 +34,7 @@ type Phase =
   | { phase: "problem"; failure: ProposalWriteFailure | { ok: false; status: "unreachable"; detail: string } };
 
 /** One write: a preview of the lines, then the write itself with what the preview named. */
-function useWriteFlow(ctx: WriteContext) {
+function useWriteFlow(ctx: WriteContext, onWritten?: () => void) {
   const [state, setState] = useState<Phase>({ phase: "idle" });
   const seq = useRef(0);
   const alive = useRef(true);
@@ -77,14 +77,14 @@ function useWriteFlow(ctx: WriteContext) {
       if (!alive.current || mine !== seq.current) return false;
       if (read.ok && read.data.ok && read.data.status === "written") {
         setState({ phase: "done", line: read.data.changes[read.data.changes.length - 1]?.after ?? "" });
-        ctx.refresh();
+        (onWritten ?? ctx.refresh)();
         return true;
       }
       setState(fail(read));
       if (read.ok && !read.data.ok && ["changed", "item_changed", "read_only", "no_record"].includes(read.data.status)) ctx.refresh();
       return false;
     },
-    [ctx]
+    [ctx, onWritten]
   );
   const reset = useCallback(() => {
     seq.current++;
@@ -312,7 +312,15 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
   const { t } = useTranslation();
   const [words, setWords] = useState("");
   const [ack, setAck] = useState(false);
-  const { state, review, commit } = useWriteFlow(ctx);
+  // the page reads the round again only when the dialog is closed: the go no longer waits then, and the button this dialog hangs from goes
+  const readAgain = useRef(false);
+  const { state, review, commit } = useWriteFlow(ctx, () => {
+    readAgain.current = true;
+  });
+  const close = () => {
+    onClose();
+    if (readAgain.current) ctx.refresh();
+  };
   const id = useId();
   const write: Write = { action: "go", name: ctx.name, round: ctx.round, verification, ...(words.trim() ? { words: words.trim() } : {}) };
   const preview = state.phase === "preview" ? state.preview : null;
@@ -336,17 +344,17 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
       title={t("research.write.go.title", { id: verification })}
       uiId="research-go"
       closeLabel={t("research.close")}
-      onClose={onClose}
+      onClose={close}
       width={560}
       busy={state.phase === "busy"}
       footer={
         written ? (
-          <Button appearance="primary" data-ui="research-go-close" onClick={onClose}>
+          <Button appearance="primary" data-ui="research-go-close" onClick={close}>
             {t("research.close")}
           </Button>
         ) : (
           <>
-            <Button onClick={onClose} data-ui="research-go-cancel">
+            <Button onClick={close} data-ui="research-go-cancel">
               {t("research.write.cancel")}
             </Button>
             <Button

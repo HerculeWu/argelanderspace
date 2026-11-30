@@ -553,7 +553,7 @@ test("a PDF image larger than the room left in the window is refused whole with 
   // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 50819 -> 51188
   // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 51188 -> 51416
   // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 51416 -> 51435
-  model.contextWindow = 52_834; // ticket 13 (footprint 93542 B, +2033 B over the 91509 baseline, x 4/7 = +1162; baseline 91509 B); 51_435 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
+  model.contextWindow = 52_818; // ticket 13 (footprint 93515 B, +2006 B over the 91509 baseline, x 4/7 = +1146; baseline 91509 B); 51_435 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
   model.maxTokens = 1024;
   try {
     fx.script = [

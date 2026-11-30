@@ -1,10 +1,10 @@
-# 研究：提案与进度记录的读取、监视与只读看板
+# 研究：提案与进度记录的读取、监视、看板与用户三类决定的写入
 
-sci-skills 对齐票 12。数据保护的权威在 [contracts](contracts.md)「与 sci-skills 对齐」第四、五款；词汇在 [CONTEXT](../CONTEXT.md)「研究流程」；上游格式在随包 `sci-skills/skills/research-proposal/proposal-output.md` 与 `implement-proposal/progress-format.md`。本篇写这一票做了什么、边界在哪。Paper 的读取与页面（票 14、15）、用户的三类写入（判定、决定、go，票 13）落地后补在这里。
+sci-skills 对齐票 12。数据保护的权威在 [contracts](contracts.md)「与 sci-skills 对齐」第四、五款；词汇在 [CONTEXT](../CONTEXT.md)「研究流程」；上游格式在随包 `sci-skills/skills/research-proposal/proposal-output.md` 与 `implement-proposal/progress-format.md`。本篇写这一票做了什么、边界在哪。Paper 的读取与页面（票 14、15）、用户的三类写入（判定、决定、go，票 13）见下面「写入」一节。
 
 ## 范围与保证
 
-- **只读。** 工作台不写 `proposals/` 下任何文件，这一票没有任何写入控件（也没有假按钮）。文件是权威，工作台不另存副本；页面只持有最近一次读取的结果，文件变了就重读。
+- **读取只读；写入只有「写入」一节的三种，且只在用户点击或用户批准确认卡之后。**（票 12 时工作台不写 `proposals/` 下任何文件；票 13 加了用户的判定、决定与 go，别的文件、别的行、别的轮一概不写，工作台也不建进度记录。）文件是权威，工作台不另存副本；页面只持有最近一次读取的结果，文件变了就重读。
 - **读不了就如实报告类别，不解析、不改写、不当成「不存在」。** 类别（contracts `ReadProblemKind`）：`symbolic_link`、`not_regular_file`（目录、管道、设备在文件位置上）、`unreadable`（带系统错误码，如 `EACCES`）、`too_large`、`not_utf8`、`not_json`、`unknown_version`、`schema_invalid`（带校验器的原话）、`unchecked`（没有可用的随包 schema，所以不信任这份文件）、`bad_format`（进度记录不合上游版式，带原因）、`canvas_only`（这一轮还是 Obsidian 画布）、`too_many_entries`、`changed_while_reading`（文件路由：目标文件正在被编辑器「写临时文件再改名」覆盖保存，读取时路径对不上先前打开的那个文件；**它不是链接**：只有真的看到链接〔打开时的 `ELOOP`、或复核时 `lstat` 看到链接〕才报 `symbolic_link`，其余对不上的情形先重读至多 3 次，仍不成才报 `changed_while_reading`，页面写「这个文件在读取时被替换了，再试一次」）。只有 ENOENT 才是「不存在」。类别不合格的文件，内容不返回给页面。
 - **校验用上游的东西。** `round-N.json` 用随包 `proposal.schema.json` 加契约里那份逐字复制的校验器（`json-schema.mjs`）验；schema 在读取时从随包目录取出，并先对着 `PINNED.json` 核对哈希，不是「随包目录原样」就按 `unchecked` 处理。进度记录的结构（标题、三节、`### V<n>|C<n> · 状态` 标题、状态词、各节归属、不重复）由 `core/src/research/record.ts` 按上游 `parseRecord`/`checkRecord` 的同一组规则解析，并由 `core/tests/research-record-parity.test.ts` 与随包 `progress.mjs` 逐项对拍（上游测试里的样例记录、`progress-format.md` 的示例、`initialRecord` 的输出与二十几种畸形变体：每张卡的每个字段、状态词表与 `JUDGED`、已交接的判定都要等于上游函数的结果）；某状态应带哪些字段（如 `waiting` 要有 `**on**`）不是解析条件，由 `progress.mjs check` 报。
 - **提案检查的发现来自随包脚本。** `GET …/rounds/:n/checks` 经 `sci.run_script` 同一个运行器跑 `proposal check round-N.json library.json`、`progress check round-N.progress.md`、`progress align round-N.json round-N.progress.md`，把脚本自己的输出给页面（路径前缀去掉 Project 根）。结果状态：`ok`、`findings`（脚本报了问题，`warning:` 行另列、不算失败）、`not_run`（没有 `library.json`、没有记录、没有随包脚本时，写明原因，**绝不报成通过**）、`failed`（超时或崩溃）。每次读取现算，不保存。
@@ -30,7 +30,7 @@ sci-skills 对齐票 12。数据保护的权威在 [contracts](contracts.md)「�
 
 ## HTTP
 
-只读，`Cache-Control: no-store`，无确认。页面用下面的 HTTP 读取面；Copilot 与 CLI 用同一份读取的两个只读目录条目 `proposal.list` / `proposal.read`（见 [operation-catalog](operation-catalog.md)「提案领域」：有界、文字带不可信标记、长文用 `field`/`offset` 续读；**`shown` 是答复里实际给出的原文字符数**（省略号不算），从 `offset = shown` 续读不丢字符，切口落在字素簇之间：代理对、组合字符、emoji 序列不会被劈开），写入类操作属票 13。`proposal read` 里凡是截断或只取前 N 项的地方都有总数与续读办法：一张卡的文字（含记录的 on / Decided / Results / Deviations / Result，命名为 `progress.…`，深于三层的值以 JSON 为一段文字）有 `fieldsTotal` 与 `from` 翻页；总览的 cards / edges / waiting / rounds 各有 `…Total` 与 `list` + `from` 翻页；被截的等你处理的决定带 `chars`；为适应模型窗口而缩短的列表带 `listed`（各保留几项）。同一个对象（符号链接文件夹、读不了的文件夹、文件夹位置上的普通文件、没有轮次文件的文件夹、文件太多的文件夹、超出 200 个的文件夹、不存在）在 `proposal list`、带轮次的 `proposal read`、不带轮次的 `proposal read`、HTTP 的列表与某一轮五处答复一致，`research-operations-bounds.test.ts` 有对照表测试。
+读取面只读，`Cache-Control: no-store`，无确认（写入的路由见「写入」一节）。页面用下面的 HTTP 读取面；Copilot 与 CLI 用同一份读取的两个只读目录条目 `proposal.list` / `proposal.read`（见 [operation-catalog](operation-catalog.md)「提案领域」：有界、文字带不可信标记、长文用 `field`/`offset` 续读；**`shown` 是答复里实际给出的原文字符数**（省略号不算），从 `offset = shown` 续读不丢字符，切口落在字素簇之间：代理对、组合字符、emoji 序列不会被劈开），写入类操作属票 13。`proposal read` 里凡是截断或只取前 N 项的地方都有总数与续读办法：一张卡的文字（含记录的 on / Decided / Results / Deviations / Result，命名为 `progress.…`，深于三层的值以 JSON 为一段文字）有 `fieldsTotal` 与 `from` 翻页；总览的 cards / edges / waiting / rounds 各有 `…Total` 与 `list` + `from` 翻页；被截的等你处理的决定带 `chars`；为适应模型窗口而缩短的列表带 `listed`（各保留几项）。同一个对象（符号链接文件夹、读不了的文件夹、文件夹位置上的普通文件、没有轮次文件的文件夹、文件太多的文件夹、超出 200 个的文件夹、不存在）在 `proposal list`、带轮次的 `proposal read`、不带轮次的 `proposal read`、HTTP 的列表与某一轮五处答复一致，`research-operations-bounds.test.ts` 有对照表测试。
 
 | 路由 | 答复 |
 |---|---|
@@ -91,9 +91,45 @@ Copilot 的页面上下文（contracts `ResearchPageSchema`，`PageContext.resea
 
 页面的文字：卡片详情与记录面板里的字段标签进词条（`research.field.*`、`research.record.*`）；Toulmin 元素（Claim/Grounds/Warrant/Backing/Qualifier/Rebuttal，CONTEXT 里的术语，大写）与上游字段名（卡片的 `design`、`needs`、`yields`、`scale`、`yardstick`、`criterion`、`holds`、`fails`、`exception`，上游文件里就是小写，原样回显；记录的 `Decided`、`claim + criterion`……）两种语言都原样保留；标签不做 `text-transform: uppercase`（含中文的标签与 Verification、Conjecture 这类术语要保持原样大小写）；文件对话框里服务端的英文 `not found` 不显示，用词条的标题（登记在 `locale-parity` 的 `SAME_IN_BOTH`，各写理由），Status、「For the user to decide」、「Effect size」这类不是术语的给中文。左栏读不了的提案写出类别（`research.problemShort.*`），论证库卡片在 `library.json` 读不了时带类别。正文里反引号写的 `<key>:<card>` 在读一轮时一并对着 `library.json` 解析（与 `library` 卡同一张表），悬空的在页面上标 `⚠ 引用悬空`。
 
+## 写入（票 13）：用户的判定、决定与 go
+
+判定只有用户能作出，用用户的原话。工作台只写这三种，都写进 `round-N.progress.md`，格式照上游 `progress-format.md`，别处一个字节都不动。三个操作是 `proposal.judge` / `decide` / `go`（目录条目、确认卡，见 [operation-catalog](operation-catalog.md)「提案领域」）。代码：core `research/record-write.ts`（纯函数：给记录文本与请求，出新文本与逐行变化，或一个拒绝）、`record-file.ts`（读写文件）；server `research-write.ts`（找目标、检查、串起来）、`research-write-operations.ts`（确认卡操作）、`research-routes.ts`（页面的路由）。
+
+### 三类写入写出什么行
+
+- **判定** `judge {conjecture, judgement: held|failed|not done, words}`：标题行里的状态词（`### C1 · result in` 改成 `### C1 · held`），加一行 `**User**: <日期>: "<原话>"`（卡已有 User 行就整条替换，没有就接在卡的最后一行之后）。`held` / `failed` 只能从 `result in` 来（或改一条已判定、仍带指纹与 Result 行的判定，下一轮提案存在之前允许改）；`not done` 任何状态都可以。没有指纹与 Result 行的卡不能判 held / failed。
+- **决定** `decide {verification, field, item, decision, words?}`：在该 Verification 的 `**Decided**` 下加一行 `<该项自己的文字> → <决定> — user, <日期>`，有原话时再加 `: "<原话>"`。**这个形状与上面「等你处理」的逐字对应规则（core `waiting.ts` 的 `correspondsTo`）一字不差**：写完，这一项就离开「等你处理」。没有 `**Decided**` 就在 `**Results**` / `**Deviations**` 之前新建一个（没有它们则接在卡的末尾）。目标项按 `field` 定位（`for_user.N`、`needs.N.text`、`progress.decided.N`，与 `proposal read` 的 `waiting` 所列同一套），**不按文字相似找**；写之前核对 `item` 仍是提案（或记录）里的原文，否则 `item_changed`。已有 `→ open` 的记录行（agent 为某项写的）按原位替换成 `<标记前的文字> → <决定> — user, <日期>…`。
+- **go** `go {verification, words?}`：只对 `cost: costly` 且状态是 not started / in progress / waiting 的 Verification；加一行 `go — user, <日期>`，有原话时再加 `: "<原话>"`；记录里已有 `go → open` 时，那一行原位变成它。已有 go 行答 `already_given`。
+
+**逐字对应规则的关系。** 写入前后各算一次 `waitingItems`（页面与确认卡用的同一个函数）：写一条决定只许让**它所对应的那一项**离开列表，写一条 go 只许让这个 Verification 的 go 项（以及它的 `go → open` 项）离开，其余项原样还在；否则按 `self_check_failed` 拒绝，什么也不写。两种同文情形如实说出（`alsoDecided`，页面预览与确认卡都显示）：①同一张卡里文字相同的两项按 waiting 的规则一并算决定（同一个问题问了两次）；②agent 为某个未满足的 Need 写的 `<Need 文字> → open` 行被用户决定后，该行改成的那一行也逐字对应同文的 Need，**两项一起移出**（行与 Need 本来就是同一件事，列表里是各列一遍）。若要让后者只移出记录行、Need 留在列表里，须改 `waiting.ts` 的对应规则（票 12 的范围），本票没有这样做，已请用户裁决。
+
+### 日期与原话
+
+- **日期是用户本地日历日**（`YYYY-MM-DD`，机器的本地时区，不是 UTC），在**规划行的那一刻**定下并写进确认卡的内容；卡与点击之间过了午夜不改变写出的行。时区变了，同一时刻按新时区算（测试 `the date is the user's local calendar day` 钉住：同一时刻在上海与洛杉矶是两个日子，跨本地午夜换日）。
+- **原话**：判定必填，决定与 go 可选；换行与连续空白折成一个空格，不含控制字符，至多 2000 字符。**一律不得含直双引号 `"`**（三类同一条规则）：行里原话放在一对直双引号之间，里面再有一个就提前结束，读取方（`waiting.ts` 的 `AFTER_SIGNATURE`）不再把这一行读成这项决定；原话**不被改写**来凑形状，含 `"` 就拒绝并说明，用户改用 ' 或 “ ” 即可（它们原样保留）。上游的检查器对判定行不限制内部引号，但统一规则比各写各的清楚。
+
+### 定位、并发、保字节
+
+- **目标按位置定位**：卡 id（`C1`、`V2`）在解析后的记录里的位置，项按 `field`；不按文字看起来像不像。
+- **保字节**：文本只按 `\n` 切分，行尾的 `\r`、BOM、末尾换行（或没有）都留在原处，没被点名的行是同一个字符串；新行用它所接的那行的行尾。
+- **自检**：候选文本重新解析，必须是旧解析加上恰好那一处意图的变化；决定与 go 还要 `waitingItems` 恰好少了目标项。
+- **并发**：写入是「读 → 规划 → 检查 → 再读 → 改名」。写者带 `expectedFingerprint`（它读到的那版记录的内容指纹，页面带它最近一次读到的，确认卡把它放进 `objectDigest`），文件已不是那一版就拒绝（`changed`，带现在的指纹，要求重读）——agent 随时在写同一个文件，这是常态。临时文件建在同一文件夹，`wx` 独占创建、沿用原文件权限位，写完 fsync，改名之前**再读一次**核对指纹与文件身份（dev:ino）。进程内同一文件的写入串行（每文件一个队列）；**跨进程两个写者不支持**（没有锁，改名前的再读只能缩小窗口，不能关上，与契约同）。失败的任何一步都删掉临时文件、记录原样。
+- **拒绝的文件**：记录或它所在的文件夹是符号链接、不是普通文件（管道、设备、目录）、有多个硬链接（改名会让别的名字与数据脱钩）、不是 UTF-8、超过大小上限、读不了（系统错误码照报），一律拒绝并说明类别，什么也不修、不重置、不写。
+- **只读轮**：下一轮的提案文件存在之后，上一轮的记录只读（`read_only`，带最高轮号）；读目录读不全（文件太多）时不知道这一轮是不是最高，同样不写。
+- **没有记录时**：拒绝（`no_record`），**不代建**：记录由 `implement-proposal` 的 `init` 建（它还要与用户一起核对从上一轮带过来的 Conjecture）。页面说明原因并给出「开始本次工作会话」按钮（经票 11 的启动入口，新会话、带提案与轮次）。
+
+### 检查规则
+
+写入前，候选记录写成临时文件，对**那几个字节**跑随包 `progress check`。规则：**这次写入不得比原记录多出发现**；记录原本就有的发现（agent 留下的）不挡用户的判定，但**如实显示**：写入结果与预览里 `existingFindings` 列出原本就有的发现（去掉路径前缀）、`newFindings` 恒为 0；确认卡上也列出。比较按发现**规范化文本的集合**：去掉 `error:` 与行号（开头的 `line N:` 与文中的 `line N` 都折成 `line N`）、折叠空白后的文本，所以只因写入而换了行号的发现不算新增，而同一发现因写入而措辞变了（别的卡 id、别的数字）算新增，拒绝为 `check_failed` 并给出脚本自己的行。**检查跑不了一律拒绝**：没有随包脚本、超时、被中断、脚本只报失败却没有 `error:` 行、或者原记录没法检查（无从比较），都按 `check_failed` 拒绝，不当作通过。（待用户确认：首轮实施者自定了「不多出发现」而不是「检查不过即零写入」，理由是 agent 留下的既有发现不该挡住用户的判定。）
+
+### 两条入口
+
+- **页面**（用户自己点，不出卡）：`POST /api/research/proposals/:name/rounds/:n/write`，先 `preview: true`（规划并检查，只回将写的行、记录指纹、`digest`，什么也不写），页面把**将写入的原文行**逐行显示出来；用户第二次点击才写，带着预览的 `fingerprint` 与 `digest`，两者不符就 `changed`、整个重读，用户已输入的文字保留在表单里。判定在 Conjecture 卡片里内联（结果与判据并排）；决定在「等你处理」的条目下；go 是对话框：该 Verification 仍有未决项时列出它们，勾选「知道了」才能继续（不替用户拦死，上游的规则管 agent 不管用户）；没有未决项时直说；记录读不了、不知道有没有未决项时说「不知道」并不写。
+- **确认卡**（Copilot 的 `proposal` 工具与 CLI 的 `proposal judge|decide|go`）：先规划与检查，会被拒绝的写不出卡；卡上是将写入的原文行、目标（提案、轮次、卡或项）和调用方当作用户原话给的那段话，并写明「这段原话是调用方填的，确认前请核对是不是你说的」；只有用户的点击写入（对卡所指的那一版记录再规划、再检查、再写），记录变了答 `changed`，读不了答错误，被拒绝零写入。模型没有批准卡的手段；它只在用户在对话里明确说过之后才可以提交，原话必须是用户的原话（见 Copilot 系统提示）。
+
 ## 本票之外
 
-写入 `proposals/`（判定、决定、go 与确认卡，票 13）；各页面上启动研究技能的按钮（票 09、13、14、15 按下节「页面按钮」接入，票 11 只接了旧格式论证图页上的一个）；论证库页面与跳转（票 09）；Paper 的论证图与 Version（票 14、15）。
+（写入 `proposals/` 的判定、决定、go 与确认卡已在票 13 做完，见「写入」。）各页面上启动研究技能的按钮（票 09、13、14、15 按下节「页面按钮」接入，票 11 只接了旧格式论证图页上的一个）；论证库页面与跳转（票 09）；Paper 的论证图与 Version（票 14、15）。
 
 ## 研究技能的启动（sci-skills 对齐票 11）
 

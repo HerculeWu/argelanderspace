@@ -883,6 +883,94 @@ export async function runCliE2E(o) {
         );
       }
 
+      // proposal judge / decide / go (sci-skills-alignment ticket 13): a legal round and the record the bundled `progress init`
+      // makes of it (a copy of the invented sample round without its library cards), one per path. Without a workbench the three
+      // refuse (`workbench_required`) and the record's bytes do not change; with one, each waits on a card.
+      const propW = await (async () => {
+        const { SAMPLE } = await import("../../server/tests/research-fixture.ts");
+        const name = `e2e-w-${mode}`;
+        const dir = join(root, "proposals", name);
+        mkdirSync(dir, { recursive: true });
+        const round = structuredClone(SAMPLE.ROUND_2);
+        const lib = new Set(round.cards.filter((x) => x.kind === "library").map((x) => x.id));
+        round.cards = round.cards.filter((x) => x.kind !== "library");
+        round.edges = round.edges.filter((e) => !lib.has(e.from) && !lib.has(e.to));
+        round.name = name;
+        round.round = 1;
+        writeFileSync(join(dir, "round-1.json"), JSON.stringify(round, null, 2));
+        const init = await c(
+          [
+            "sci",
+            "run-script-write",
+            "--script",
+            "progress",
+            "--command",
+            "init",
+            "--args",
+            JSON.stringify([`proposals/${name}/round-1.json`]),
+          ],
+          "progress init makes the record of the synthetic round",
+          { code: 0, status: "ok" }
+        );
+        const record = join(dir, "round-1.progress.md");
+        check(
+          existsSync(record),
+          tag("the synthetic round has its progress record"),
+          init.stdout.slice(0, 120)
+        );
+        const v1 = round.cards.find((x) => x.id === "V1");
+        return {
+          name,
+          record,
+          bytes: () => readFileSync(record, "utf8"),
+          item: v1.for_user[0],
+          judge: [
+            "proposal",
+            "judge",
+            "--name",
+            name,
+            "--round",
+            "1",
+            "--conjecture",
+            "C1",
+            "--judgement",
+            "not done",
+            "--words",
+            "Not now, the run is not done.",
+          ],
+          decide: [
+            "proposal",
+            "decide",
+            "--name",
+            name,
+            "--round",
+            "1",
+            "--verification",
+            "V1",
+            "--field",
+            "for_user.0",
+            "--item",
+            v1.for_user[0],
+            "--decision",
+            "keep the shift",
+            "--words",
+            "Keep it.",
+          ],
+          go: [
+            "proposal",
+            "go",
+            "--name",
+            name,
+            "--round",
+            "1",
+            "--verification",
+            "V1",
+            "--words",
+            "Go ahead.",
+          ],
+        };
+      })();
+
       // argument_library: the Project's argument library (sci-skills-alignment ticket 08): the Work imported above is the
       // member (its cite key names the folder), its paper folder is the synthetic one; members, links, Audit Notes, the
       // rebuild of library.json by the bundled script, the lookups, the references and the removal (a card)
@@ -1279,6 +1367,20 @@ export async function runCliE2E(o) {
           wbRequired
         );
         check((await sampleFp()) === before, tag("nothing was written to the sample Work's graph"));
+        // proposal judge / decide / go without a workbench: refused, the record is not touched
+        {
+          const before = propW.bytes();
+          for (const [argv, what] of [
+            [propW.judge, "proposal judge"],
+            [propW.decide, "proposal decide"],
+            [propW.go, "proposal go"],
+          ])
+            await c(argv, `${what} without a workbench: workbench_required`, wbRequired);
+          check(
+            propW.bytes() === before,
+            tag("the record's bytes are unchanged after the three refusals")
+          );
+        }
         for (const [argv, what] of [
           [["open", "doc", "--doc-id", DOC, "--anchor", "sec-2"], "open doc"],
           [["open", "work", "--ref-id", WORK], "open work"],
@@ -1431,6 +1533,67 @@ export async function runCliE2E(o) {
           "none",
         tag("the approved clear removed the argument file")
       );
+
+      // proposal judge / decide / go: each waits on a card showing the lines; approved: exit 0, the lines are in the record and
+      // the bundled check passes; denied: exit 3, zero writes
+      {
+        const checkRecord = async (what) =>
+          (
+            await cli(
+              [
+                "sci",
+                "run-script",
+                "--script",
+                "progress",
+                "--command",
+                "check",
+                "--args",
+                JSON.stringify([`proposals/${propW.name}/round-1.progress.md`]),
+              ],
+              { dataDir }
+            )
+          ).json?.status === "ok"
+            ? check(true, tag(what))
+            : check(false, tag(what), "progress check did not pass");
+        for (const [argv, what, expected] of [
+          [propW.judge, "proposal judge", /^### C1 · not done$/m],
+          [
+            propW.decide,
+            "proposal decide",
+            /^- .*keep the shift — user, \d{4}-\d{2}-\d{2}: "Keep it\."$/m,
+          ],
+          [propW.go, "proposal go", /^- go — user, \d{4}-\d{2}-\d{2}: "Go ahead\."$/m],
+        ]) {
+          const before = propW.bytes();
+          pending = start(argv, { dataDir });
+          card = await wb.waitCard();
+          await wb.decide(card.id, "deny");
+          r = await pending.done;
+          r.json = parseJson(r.stdout);
+          mark(mode, argv, r);
+          expect(tag(`${what} denied on the card: exit 3, denied`), r, {
+            code: 3,
+            status: "denied",
+          });
+          check(propW.bytes() === before, tag(`a denied ${what} wrote nothing`));
+          pending = start(argv, { dataDir });
+          card = await wb.waitCard();
+          check(
+            propW.bytes() === before,
+            tag(`the waiting ${what} has written nothing before the click`)
+          );
+          await wb.decide(card.id, "approve");
+          r = await pending.done;
+          r.json = parseJson(r.stdout);
+          mark(mode, argv, r);
+          expect(tag(`${what} approved: exit 0, written`), r, { code: 0, status: "written" });
+          check(
+            expected.test(propW.bytes()),
+            tag(`the approved ${what} wrote the line the card showed`)
+          );
+          await checkRecord(`the bundled progress check passes after ${what}`);
+        }
+      }
 
       // navigation: no window, then a scripted page
       for (const [argv, what] of [
