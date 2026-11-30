@@ -83,17 +83,19 @@ test("opened, it shows the brief, the steps with their operation records and the
   expect(report.textContent).toContain("Report");
 });
 
-test("each state has its own words: running, stopped, failed with its reason, and interrupted by a restart", async () => {
-  for (const [status, label] of [["running", "Running"], ["stopped", "Stopped"], ["failed", "Failed"], ["interrupted", "Interrupted"]] as const) {
+test("each state has its own words: running, stopped, failed with its reason, interrupted by a restart, and cut off at the output limit", async () => {
+  for (const [status, label] of [["running", "Running"], ["stopped", "Stopped"], ["failed", "Failed"], ["interrupted", "Interrupted"], ["truncated", "Cut off"]] as const) {
     cleanup();
     current = snap({ subsessions: [summary({ status, ...(status === "failed" ? { error: "capacity" } : {}), ...(status === "running" ? { report: undefined } : {}) })] });
     await open();
     expect(ui("copilot-subsession")?.getAttribute("data-status")).toBe(status);
     expect(ui("copilot-subsession-status")?.textContent).toBe(label);
-    if (status === "failed" || status === "interrupted") {
+    if (status === "failed" || status === "interrupted" || status === "truncated") {
       fireEvent.click(ui("copilot-subsession")!.querySelector("summary")!);
-      await waitFor(() => expect(ui(status === "failed" ? "copilot-subsession-failure" : "copilot-subsession-interrupted")).not.toBeNull());
+      await waitFor(() => expect(ui(status === "failed" ? "copilot-subsession-failure" : `copilot-subsession-${status}`)).not.toBeNull());
     }
+    // a cut-off report is never presented as the finished one: its heading is what it had written last
+    if (status === "truncated") expect(ui("copilot-subsession-report")?.querySelector("h4")?.textContent).toBe("What it had written last");
   }
 });
 

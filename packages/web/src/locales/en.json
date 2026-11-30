@@ -1439,6 +1439,9 @@
     "thinking": "Thinking level",
     "running": "Replying…",
     "interrupted": "The service restarted during this run. Saved records are kept and nothing was repeated automatically.",
+    "truncated": "The reply reached the model's output limit and was cut off. What it wrote is kept; Continue lets it go on from where it stopped.",
+    "truncatedThinking": "The reply reached the output limit while the model was still thinking, so it wrote no answer. Continue, or choose a lower thinking level first.",
+    "continue": "Continue",
     "disconnected": "Disconnected. Restoring conversation…",
     "newContent": "View new content",
     "copy": "Copy reply",
@@ -1714,7 +1717,8 @@
         "completed": "Done",
         "stopped": "Stopped",
         "failed": "Failed",
-        "interrupted": "Interrupted"
+        "interrupted": "Interrupted",
+        "truncated": "Cut off"
       },
       "steps_one": "{{count}} step",
       "steps_other": "{{count}} steps",
@@ -1727,6 +1731,7 @@
       "fromSubsession": "From the sub-session",
       "failedNote": "The sub-session did not finish: {{reason}}",
       "interruptedNote": "The service ended while it ran, so its result is unknown. It was not run again.",
+      "truncatedNote": "Its last reply reached the model's output limit and was cut off. This is not a complete result, and the conversation that started it was told so.",
       "stoppedNote": "You stopped it before it finished.",
       "lastText": "What it had written last",
       "noReport": "It finished without writing a report.",
@@ -1864,7 +1869,8 @@
       "completed": "Done",
       "failed": "Failed",
       "stopped": "Stopped",
-      "interrupted": "Interrupted"
+      "interrupted": "Interrupted",
+      "truncated": "Reached output limit"
     },
     "objectVersion": "{{name}} · v{{rev}}",
     "version": "v{{rev}}",

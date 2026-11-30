@@ -19,7 +19,7 @@ import type { ViewActionOutcome } from "../argelander/panes";
 import { ActionButton, Badge, Button, Dialog, getConfiguredIcon, Select } from "../ui";
 import { ProviderSettingsDialog } from "./ProviderSettings";
 import type { ConversationRequest, IntakeKind, IntakeRequest } from "./intake";
-import { chosenTooSmall, defaultModel, fitsWindow, intakeModel as pickIntakeModel, modelKey, windowBlocksIntake } from "./model-pick";
+import { chosenTooSmall, defaultModel, fitsWindow, intakeModel as pickIntakeModel, launchModel as pickLaunchModel, modelKey, windowBlocksIntake } from "./model-pick";
 import { LiveRunStatus, ThinkingBlock } from "./LiveStatus";
 import { CompactionMarker, CompactionRunning, SessionMenu } from "./Compaction";
 import { Icon } from "../lib/icons";
@@ -90,7 +90,7 @@ const OPERATION_STATUS_KEYS = {
   confirmation_required: "copilot.operations.status.confirmation_required", declined: "copilot.operations.status.declined", expired: "copilot.operations.status.expired", interrupted: "copilot.operations.status.interrupted", pending: "copilot.operations.status.pending",
 } as const;
 const THINKING_KEYS = { off: "copilot.thinkingLevels.off", minimal: "copilot.thinkingLevels.minimal", low: "copilot.thinkingLevels.low", medium: "copilot.thinkingLevels.medium", high: "copilot.thinkingLevels.high", xhigh: "copilot.thinkingLevels.xhigh", max: "copilot.thinkingLevels.max" } as const;
-const RUN_STATUS_KEYS = { "waiting-for-user": "copilot.status.waiting-for-user", running: "copilot.status.running", stopping: "copilot.status.stopping", completed: "copilot.status.completed", failed: "copilot.status.failed", stopped: "copilot.status.stopped", interrupted: "copilot.status.interrupted" } as const;
+const RUN_STATUS_KEYS = { "waiting-for-user": "copilot.status.waiting-for-user", running: "copilot.status.running", stopping: "copilot.status.stopping", completed: "copilot.status.completed", failed: "copilot.status.failed", stopped: "copilot.status.stopped", interrupted: "copilot.status.interrupted", truncated: "copilot.status.truncated" } as const;
 const STORED_CONVERSATION = "argelander.copilot.conversation";
 // A per-viewer convenience only: the saved conversations are authoritative, this just remembers which one this browser was showing.
 const readStoredConversation = () => { try { return window.localStorage.getItem(STORED_CONVERSATION); } catch { return null; } };
@@ -407,6 +407,9 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   const running = runStatus === "running" || waiting;
   const stopping = runStatus === "stopping";
   const failed = runStatus === "failed";
+  // The last reply reached the model's output limit: the run did not finish (not an error). Continue is the resume request; a message of its own also works.
+  const truncated = runStatus === "truncated";
+  const truncatedInThinking = truncated && !!snapshot?.conversation.run?.thinkingOnly;
   // A compaction under way (the service says so, or this panel's manual request is still out): nothing can be sent, Stop gives it up.
   const compactionRun = snapshot?.compaction ?? null;
   const compacting = !!compactionRun || manualStartedAt !== null;
@@ -477,6 +480,8 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   };
   // The model a move-in starts with (copilot/model-pick.ts): the one on screen when it can run it, else any other that can and whose window holds the conversation; null when none.
   const intakeModel = (list: CopilotProvider[]) => pickIntakeModel(list, snapshot?.conversation.model ?? draftRef.current, autoModel.current);
+  // A skill's start keeps the thinking level the composer shows; the Library's move-in starts on the model's default.
+  const launchModel = (list: CopilotProvider[]) => pickLaunchModel(list, snapshot?.conversation.model ?? draftRef.current, autoModel.current);
   const usableModel = intakeModel(providers) !== null;
   const windowBlocked = !usableModel && windowBlocksIntake(providers, snapshot?.conversation.model ?? draftRef.current, autoModel.current);
   const chosenSmall = windowBlocked && chosenTooSmall(providers, snapshot?.conversation.model ?? draftRef.current, autoModel.current);
@@ -597,7 +602,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       if (!alive.current) return false;
       if (!read) return refuse({ why: "catalog_failed" });
       const current = snapshot?.conversation.model ?? draftRef.current;
-      const wanted = intakeModel(read);
+      const wanted = launchModel(read);
       if (!wanted) return refuse({ why: windowBlocksIntake(read, current, autoModel.current) ? (chosenTooSmall(read, current, autoModel.current) ? "chosen_small" : "window_small") : "no_provider", bytes: entry.bytes });
       const result = await startFixed(wanted, t("copilot.skill.startMessage", { skill }) + (extra.trim() ? `\n\n${extra.trim()}` : ""), { skill, ...(objects?.length ? { objects } : {}) });
       if (result.sent) return true;
@@ -716,6 +721,10 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       <MailSendUndo operations={undoCandidates} />
       {undoables.map((undoable) => <div key={undoable.id} className="copilot-notice" data-ui="copilot-undo" role="status"><span>{t("plan.undo.deleted", { title: undoable.label ?? "" })}</span><Button data-ui="copilot-undo-delete" onClick={() => void undo(undoable)}>{t("plan.undo.action")}</Button><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-dismiss" className="btn icon ghost" onClick={() => setUndone((previous) => new Set(previous).add(undoable.id))} /></div>)}
       {undoResult && <div className={undoResult.kind === "failed" ? "copilot-notice error" : "copilot-notice"} data-ui="copilot-undo-result" data-status={undoResult.kind} role={undoResult.kind === "failed" ? "alert" : "status"}><span>{t(undoResult.kind === "restored" ? "copilot.undo.restored" : "copilot.undo.failed", { title: undoResult.label })}</span><ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("plan.action.dismissUndo")} tooltip={t("plan.action.dismissUndo")} data-ui="copilot-undo-result-dismiss" className="btn icon ghost" onClick={() => setUndoResult(null)} /></div>}
+      {truncated && !running && !stopping && <div className="copilot-notice warning" data-ui="copilot-run-result" role="status" data-status="truncated">
+        <span data-ui="copilot-truncated" data-cut-in={truncatedInThinking ? "thinking" : "text"}>{t(truncatedInThinking ? "copilot.truncatedThinking" : "copilot.truncated")}</span>
+        <Button data-ui="copilot-continue" disabled={busy || (!!id && !connected)} onClick={() => void resume()}>{t("copilot.continue")}</Button>
+      </div>}
       {runStatus === "interrupted" && <div className="copilot-notice" data-ui="copilot-run-result" role="status" data-status="interrupted"><span data-ui="copilot-interrupted">{t("copilot.interrupted")}</span></div>}
       {skillNotice && <div className="copilot-notice" data-ui="copilot-skill-unavailable" data-reason={skillNotice.why} role="alert">
         <span><strong>{t("copilot.skill.unavailableTitle", { skill: skillNotice.skill })}</strong><br />{skillNoticeBody(skillNotice)}</span>

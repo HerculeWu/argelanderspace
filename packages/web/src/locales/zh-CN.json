@@ -1439,6 +1439,9 @@
     "thinking": "思考级别",
     "running": "正在回复…",
     "interrupted": "服务在本次运行中重启。已保存的记录保留，没有自动重复任何操作。",
+    "truncated": "回复到达了模型的输出上限，被截断了。已写出的内容保留，点“继续”让它从断处接着写。",
+    "truncatedThinking": "回复在思考阶段就到了输出上限，没有写出正文。可以点“继续”，或先调低思考档位。",
+    "continue": "继续",
     "disconnected": "连接中断，正在恢复会话…",
     "newContent": "查看新内容",
     "copy": "复制回复",
@@ -1714,7 +1717,8 @@
         "completed": "已完成",
         "stopped": "已停止",
         "failed": "失败",
-        "interrupted": "已中断"
+        "interrupted": "已中断",
+        "truncated": "被截断"
       },
       "steps_one": "{{count}} 步",
       "steps_other": "{{count}} 步",
@@ -1727,6 +1731,7 @@
       "fromSubsession": "来自子会话",
       "failedNote": "子会话没有完成：{{reason}}",
       "interruptedNote": "服务在它运行时结束了，结果未知，没有自动重跑。",
+      "truncatedNote": "它的最后一次回复到了模型的输出上限，被截断了。这不是完整结果，发起它的会话已被告知。",
       "stoppedNote": "你停止了它，它没有做完。",
       "lastText": "它最后写下的文字",
       "noReport": "它做完了，但没有写报告。",
@@ -1864,7 +1869,8 @@
       "completed": "已完成",
       "failed": "失败",
       "stopped": "已停止",
-      "interrupted": "已中断"
+      "interrupted": "已中断",
+      "truncated": "到达输出上限"
     },
     "objectVersion": "{{name}} · 版本 {{rev}}",
     "version": "版本 {{rev}}",
