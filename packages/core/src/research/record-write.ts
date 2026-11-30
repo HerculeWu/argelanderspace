@@ -54,7 +54,6 @@ import {
   exactText,
   goLooksRefused,
   quotesBalanced,
-  userSigned,
   validDate,
   waitingItems,
 } from "./waiting.js";
