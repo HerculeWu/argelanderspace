@@ -281,7 +281,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
                   )}
                   {proposal && <ProposalGraph round={proposal} record={record} selected={cardId} onSelect={setCardId} dangling={dangling} mode={mode} />}
                 </div>
-                <aside className="rs-right" aria-label={t("research.right.label")} data-ui="research-right">
+                <aside className="rs-right" aria-label={t("research.right.label")} data-ui="research-right" tabIndex={-1}>
                   <Tabs<RightTab>
                     ariaLabel={t("research.right.label")}
                     value={tab}

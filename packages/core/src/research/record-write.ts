@@ -15,7 +15,10 @@
  * - decision: one line under the Verification's `**Decided**`: `<the item's own text> → <the decision> — user, <date>`
  *   and, when the user's words are given, `: "<the user's words>"`. This is the letter-for-letter shape of core
  *   `waiting.ts` (`correspondsTo`): written, the item leaves the list of what waits on the user. An item that is a record
- *   line still `→ open` is replaced IN PLACE by `<its text before the marker> → <the decision> — user, <date>…`.
+ *   line still `→ open` is replaced IN PLACE by `<its text before the marker> → <the decision> [<its one note or
+ *   back-quoted path>] — user, <date>…`: the note stays WITH the decision, before the signature, so the reader needs no
+ *   allowance for text after the signature. The reader is ticket 12's (plus the `✗ ` mark): a write the reader would not take
+ *   for a decision on the item is refused before anything is written, saying why.
  * - go: `go — user, <date>` and the words as `: "<the user's words>"` (the line `go → open`, when the record has it,
  *   becomes that line).
  *
@@ -31,15 +34,18 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   type ConjectureStatus,
-  isNonDecision,
   isOpenGoText,
+  OPEN_GO_LIKE,
   OPEN_MARKER,
-  openTailOk,
+  openTailFault,
   type ProgressRecord,
   type ProposalRound,
   type ProposalWriteReason,
   parseOpenLine,
   splitCross,
+  triggerText,
+  type UndecidedTrigger,
+  undecidedTrigger,
   type WaitingItem,
 } from "@argelanderspace/contracts";
 import { CARD_HEADING, parseProgressRecord } from "./record.js";
@@ -47,6 +53,7 @@ import {
   correspondsTo,
   exactText,
   goLooksRefused,
+  quotesBalanced,
   userSigned,
   validDate,
   waitingItems,
@@ -84,12 +91,15 @@ export interface PlannedChange {
 
 /**
  * Why a write was refused, as a code the page can put in its own words (the English `detail` stays for everything else):
- * `not_a_decision` (the whole decision is a word that says nothing is decided), `reads_as_open` (the decision would make the
- * line read as an open item), `forbidden_character`, `line_break`, `user_note_continuation` (the old judgement has more text
- * under it), `open_tail` (text after `→ open` that is not one note in parentheses or one back-quoted path), `open_twice` /
- * `open_continuation` (the open line of this item cannot be replaced as it stands), `open_go` (the line is the go),
- * `already_decided` (the item already has the user's signed decision), `read_only_file` and `check_unavailable` (the server
- * reports those two). The list is `PROPOSAL_WRITE_REASONS` in contracts.
+ * `not_a_decision` (the reader would take the decision, or the note kept with it, for "not decided yet": it is empty, begins
+ * or ends with `?` or begins with one of `UNDECIDED_WORDS`; `trigger` names it), `reads_as_open` (the line would read as an open
+ * item: the decision, the words, the item's own text or the note holds `→ open` / `: open`), `unbalanced_quotes`,
+ * `forbidden_character`, `line_break`, `user_note_continuation` (the old judgement has more text under it), `open_tail` (what
+ * follows `→ open` is not exactly one note in parentheses or one back-quoted path, or has an invisible character or a
+ * signature), `open_twice` / `open_continuation` (the open line of this item, or the go's, cannot be replaced as it stands),
+ * `open_go` (the reader takes the line for the request for the go), `already_decided` (the reader's own list lacks the item
+ * because a signed line decides it), `read_only_file` and `check_unavailable` (the server reports those two). The list is
+ * `PROPOSAL_WRITE_REASONS` in contracts.
  */
 export type WriteRefusalReason = ProposalWriteReason;
 
@@ -106,6 +116,8 @@ export type RecordWriteRefusal = {
   reason?: WriteRefusalReason;
   /** `already_decided`: the line of the record that holds the decision. */
   line?: number;
+  /** `not_a_decision`: the word or mark that makes the reader take the text for "not decided" (`TBD`, `?`). */
+  trigger?: string;
 };
 
 export interface RecordWritePlan {
@@ -239,13 +251,15 @@ const refuse = (
   status: RecordWriteRefusal["status"],
   detail: string,
   reason?: WriteRefusalReason,
-  line?: number
+  line?: number,
+  trigger?: string
 ): RecordWriteRefusal => ({
   ok: false,
   status,
   detail,
   ...(reason ? { reason } : {}),
   ...(line !== undefined ? { line } : {}),
+  ...(trigger !== undefined && trigger !== "" ? { trigger } : {}),
 });
 
 /**
@@ -538,13 +552,72 @@ function applyEdit(
 const signature = (date: string, words: string | null): string =>
   ` — user, ${date}${words === null ? "" : `: "${words}"`}`;
 
-/** The refusal for an open line whose ending the write cannot place after the signature. */
-const openTailRefusal = (what: string, tail: string): RecordWriteRefusal =>
+/** The refusal for an open line whose ending the write cannot place before the signature. */
+const openTailRefusal = (
+  what: string,
+  tail: string,
+  fault: "invisible" | "shape" | "signature" = "shape"
+): RecordWriteRefusal =>
   refuse(
     "not_allowed",
-    `${what} has text after \`→ open\` that is not in parentheses (${JSON.stringify(tail)}): it cannot be told whether it is a note or part of the item, and it is not dropped or moved silently, so nothing is written; edit the record by hand`,
+    fault === "invisible"
+      ? `${what} has a control (tab included), bidirectional or zero-width character after \`→ open\` (${JSON.stringify(tail)}): it is not copied into a new line, so nothing is written; edit the record by hand`
+      : fault === "signature"
+        ? `${what} has a signature (— user, …) inside the note after \`→ open\` (${JSON.stringify(tail)}): the reader would take it for the line's own signature, so it is not copied into a new line and nothing is written; edit the record by hand`
+        : `${what} has text after \`→ open\` that is not exactly ONE note in parentheses (with no parentheses inside it) or ONE back-quoted path (${JSON.stringify(tail)}): it cannot be told whether it is a note or part of the item, and it is not dropped or moved silently, so nothing is written; edit the record by hand`,
     "open_tail"
   );
+
+/** The refusal for a text the reader (`waiting.ts`) would take for "not decided": the item would stay on the list. */
+function notADecision(what: string, text: string, t: UndecidedTrigger): RecordWriteRefusal {
+  const trigger = triggerText(t) || text.slice(0, 20);
+  const why =
+    t.kind === "word"
+      ? `it begins with “${t.word}”`
+      : t.kind === "question"
+        ? `it ${t.mark === "start" ? "begins" : "ends"} with “?”`
+        : "there is nothing in it but punctuation";
+  return refuse(
+    "invalid",
+    `${what} would be read back as “not decided yet” (${why}), so the record's reader would go on listing the item as waiting: say it another way (a sentence that merely has such a word further on is fine); nothing is written`,
+    "not_a_decision",
+    undefined,
+    trigger
+  );
+}
+
+const readsAsOpen = (what: string): RecordWriteRefusal =>
+  refuse(
+    "invalid",
+    `${what} would make the record line read as an open item (the record takes "→ open…" and ": open" as the open marker wherever they stand), so the item would stay on the list: word it without it; nothing is written`,
+    "reads_as_open"
+  );
+
+/**
+ * The decision as it stands before the signature: the user's decision and, when the open line it replaces carried one, that
+ * note or back-quoted path after it (`8 (see notes/shift.md)`), so that the reader needs no allowance for text after the
+ * signature. A note that would make the line read as undecided or as open is refused.
+ */
+function withTail(
+  decision: string,
+  tail: string,
+  what: string
+): { ok: true; content: string } | RecordWriteRefusal {
+  const fault = openTailFault(tail);
+  if (fault !== "") return openTailRefusal(what, tail, fault);
+  if (tail === "") return { ok: true, content: decision };
+  const inner = tail.slice(1, -1).trim();
+  const noted = undecidedTrigger(inner);
+  if (noted)
+    return notADecision(`the note ${JSON.stringify(tail)} kept from ${what}`, inner, noted);
+  if (OPEN_MARKER.test(tail) || OPEN_MARKER.test(`→ ${inner}`))
+    return readsAsOpen(`the note ${JSON.stringify(tail)} kept from ${what}`);
+  const content = `${decision} ${tail}`;
+  const whole = undecidedTrigger(content);
+  if (whole)
+    return notADecision(`the decision with its note ${JSON.stringify(content)}`, content, whole);
+  return { ok: true, content };
+}
 
 /** The line a written decision takes: the old line's indentation and list marker, then the new text (record.ts reads `- `). */
 function keepLead(old: string, line: string): { text: string; expected: string } {
@@ -554,15 +627,19 @@ function keepLead(old: string, line: string): { text: string; expected: string }
   return { text: `${lead}${gap}${line}`, expected: `${gap.slice(1)}${line}` };
 }
 
-/** The line of the record (1-based) that already carries the user's signed decision on `item`, if there is one. */
+/**
+ * The line of the record (1-based) that makes the reader take `item` for decided, if there is one: a signed line that
+ * corresponds to it, has no open marker, is not the go and has no continuation line (the reader reads a continued line as
+ * a note only). Whether the item is out of the list for it is the caller's to confirm with the reader's own list.
+ */
 function signedDecisionOn(
   decided: ProgressRecord["verifications"][number]["decided"],
   block: DecidedBlock | null,
-  item: string,
-  except: number | null
+  item: string
 ): { line: number; text: string } | null {
   for (const [i, d] of decided.entries()) {
-    if (i === except || d.open || d.go || !correspondsTo(d.text, item)) continue;
+    if (d.open || d.go || (d.continuation && d.continuation.length > 0)) continue;
+    if (!correspondsTo(d.text, item)) continue;
     return { line: (block?.items[i]?.index ?? 0) + 1, text: d.text };
   }
   return null;
@@ -575,6 +652,28 @@ const alreadyDecided = (id: string, found: { line: number; text: string }): Reco
     "already_decided",
     found.line
   );
+
+/**
+ * Why the reader would not take `line` for a decision on `item`, in the words of a specific reason; null when it does. The
+ * pieces were checked one by one before, so this is the net under them: whatever still fails is named as far as it can be.
+ */
+function lineProblem(line: string, item: string, words: string | null): RecordWriteRefusal | null {
+  if (OPEN_MARKER.test(line))
+    return readsAsOpen(
+      "the line, as it would stand (the item's own text, the decision or the words),"
+    );
+  if (correspondsTo(line, item)) return null;
+  if (words !== null && !quotesBalanced(line.split(" — user,")[0] ?? ""))
+    return refuse(
+      "invalid",
+      "the line's quotation marks do not pair up before the signature, so the reader would not find the signature; nothing is written",
+      "unbalanced_quotes"
+    );
+  return refuse(
+    "self_check_failed",
+    "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
+  );
+}
 
 function planDecide(
   lines: string[],
@@ -602,22 +701,22 @@ function planDecide(
   const decision = checked.text;
   if (decision.length > WRITE_TEXT_MAX)
     return refuse("invalid", `the decision is longer than ${WRITE_TEXT_MAX} characters`);
-  if (isNonDecision(decision))
+  if (!quotesBalanced(decision))
     return refuse(
       "invalid",
-      `${JSON.stringify(decision)} is not a decision: it says nothing is decided (a question, "open", "TBD", "待定"...), so it would leave the item waiting; nothing is written`,
-      "not_a_decision"
+      `the decision ${JSON.stringify(decision)} has quotation marks that do not pair up (an odd number of ", or “ and ” in different numbers): the reader takes a signature inside an open quotation for no signature, so the item would stay on the list; close them or leave them out; nothing is written`,
+      "unbalanced_quotes"
     );
-  // a decision that begins with the word open (`open the second run`) or holds `: open` would make the line read as an open
-  // item whatever follows: it is a decision, but it cannot be written in this place; it is not "undecided", and it says so
+  const undecided = undecidedTrigger(decision);
+  if (undecided)
+    return notADecision(`the decision ${JSON.stringify(decision)}`, decision, undecided);
+  // a decision that holds `: open` or `→ open` makes the line read as an open item whatever follows: it is a decision, but it
+  // cannot be written in this place; it is not "undecided", and it says so
   if (OPEN_MARKER.test(decision) || OPEN_MARKER.test(`→ ${decision}`))
-    return refuse(
-      "invalid",
-      `${JSON.stringify(decision)} would make the record line read as an open item (the record takes "→ open…" and ": open" as the open marker wherever they stand), so the item would stay on the list: word the decision without it (for example "start with the second run"); nothing is written`,
-      "reads_as_open"
-    );
+    return readsAsOpen(`the decision ${JSON.stringify(decision)}`);
   const words = wordsOf(request.words, false);
   if (!words.ok) return words;
+  if (words.words !== null && OPEN_MARKER.test(words.words)) return readsAsOpen("the user's words");
   const span = spanOf(lines, request.verification);
   if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
   const block = decidedBlock(lines, span);
@@ -653,17 +752,31 @@ function planDecide(
         "the item is not what you were shown: the proposal changed; read it again"
       );
     const own = text.replace(/\s+/g, " ").trim();
-    // the same item already decided by the user's signed line: a second decision is refused, whichever side it comes from
-    const prior = signedDecisionOn(verification.decided, block, text, null);
-    if (prior) return alreadyDecided(request.verification, prior);
+    // the item is out of the reader's list because a signed line decides it: a second decision is refused, whichever side it
+    // comes from. Only when the reader's list really lacks the item: a line that does not move it out (it has a continuation,
+    // a longer nested item takes the line) is no decision as far as the page is concerned, and the write goes on
+    const listed = waitingItems(round, record).some(
+      (i) => i.type === "decision" && i.verification === request.verification && i.field === f
+    );
+    if (!listed) {
+      const prior = signedDecisionOn(verification.decided, block, text);
+      if (prior) return alreadyDecided(request.verification, prior);
+    }
     // the same item already has an open line in the record (the agent's `[✗ ]<item> → open`): that line is where the decision
-    // goes, in place; a second line elsewhere would leave the open one standing
-    const twins = verification.decided.flatMap((d, i) => {
-      const parts = d.open && !isOpenGoText(d.text) ? parseOpenLine(d.text) : null;
-      return parts !== null && exactText(parts.prefix) === exactText(splitCross(own).rest)
-        ? [i]
-        : [];
-    });
+    // goes, in place; a second line elsewhere would leave the open one standing. The line as written first, then without its mark
+    const openParts = verification.decided.map((d) =>
+      d.open && !isOpenGoText(d.text) ? parseOpenLine(d.text) : null
+    );
+    const keyOwn = exactText(own);
+    const byRaw = openParts.flatMap((parts, i) =>
+      parts !== null && exactText(`${parts.cross}${parts.prefix}`) === keyOwn ? [i] : []
+    );
+    const twins =
+      byRaw.length > 0
+        ? byRaw
+        : openParts.flatMap((parts, i) =>
+            parts !== null && exactText(parts.prefix) === keyOwn ? [i] : []
+          );
     if (twins.length > 1)
       return refuse(
         "not_allowed",
@@ -684,13 +797,11 @@ function planDecide(
           "open_continuation"
         );
       const parts = parseOpenLine(item.text) as NonNullable<ReturnType<typeof parseOpenLine>>;
-      if (!openTailOk(parts.tail)) return openTailRefusal("this item's open line", parts.tail);
-      const line = `${parts.cross}${splitCross(own).rest} → ${decision}${sign}${parts.tail === "" ? "" : ` ${parts.tail}`}`;
-      if (!correspondsTo(line, text))
-        return refuse(
-          "self_check_failed",
-          "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
-        );
+      const kept2 = withTail(decision, parts.tail, "this item's open line");
+      if (!kept2.ok) return kept2;
+      const line = `${parts.cross}${splitCross(own).rest} → ${kept2.content}${sign}`;
+      const bad = lineProblem(line, text, words.words);
+      if (bad) return bad;
       const old = out[at.index] as string;
       const kept = keepLead(old, line);
       expectedText = kept.expected;
@@ -698,11 +809,8 @@ function planDecide(
       replacing = twin;
     } else {
       const line = `${own} → ${decision}${sign}`;
-      if (!correspondsTo(line, text))
-        return refuse(
-          "self_check_failed",
-          "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
-        );
+      const bad = lineProblem(line, text, words.words);
+      if (bad) return bad;
       expectedText = line;
       edit = addDecided(out, span, block, line);
     }
@@ -712,12 +820,11 @@ function planDecide(
     const at = block?.items[index];
     if (!item || !at)
       return refuse("not_found", `${request.verification} has no Decided item ${index}`);
-    if (!item.open) {
-      // a line the user already signed: the item is decided, and deciding it again is the refusal the card route gives too
-      if (userSigned(item.text))
-        return alreadyDecided(request.verification, { line: at.index + 1, text: item.text });
-      return refuse("not_allowed", "that line of the record is not an open item");
-    }
+    if (!item.open)
+      return refuse(
+        "not_allowed",
+        "that line of the record is not an open item (the list of what waits on the user does not have it)"
+      );
     if (exactText(item.text) !== exactText(request.item))
       return refuse(
         "item_changed",
@@ -730,13 +837,14 @@ function planDecide(
         "open_continuation"
       );
     // `go → open` is the go only of a costly Verification; a cheap one needs no go, so there it is an item like any other
+    // the reader takes any open line that begins with `go` and a separator for the go's own line (ticket 12's rule)
     if (
-      isOpenGoText(item.text) &&
+      OPEN_GO_LIKE.test(item.text) &&
       round?.cards.find((c) => c.id === request.verification)?.cost !== "cheap"
     )
       return refuse(
         "not_allowed",
-        "that line is the go the agent asked for (`go → open`), not an item to decide: give the go instead",
+        "the record's reader takes an open line that begins with `go` and a separator (`go → open`, `go: …`) for the request for the go, not for an item to decide: give the go instead, or edit the line by hand",
         "open_go"
       );
     const parts = parseOpenLine(item.text);
@@ -746,16 +854,12 @@ function planDecide(
         "not_allowed",
         "that open line says nothing before its marker, so there is no item to decide"
       );
-    const prior = signedDecisionOn(verification.decided, block, prefix, index);
-    if (prior) return alreadyDecided(request.verification, prior);
     const tail = parts?.tail ?? "";
-    if (!openTailOk(tail)) return openTailRefusal("that open line", tail);
-    const line = `${parts?.cross ?? ""}${prefix} → ${decision}${sign}${tail === "" ? "" : ` ${tail}`}`;
-    if (!correspondsTo(line, prefix))
-      return refuse(
-        "self_check_failed",
-        "the line would not be read as a decision on this item (its text, the decision or the words have a shape the reader does not take)"
-      );
+    const kept2 = withTail(decision, tail, "that open line");
+    if (!kept2.ok) return kept2;
+    const line = `${parts?.cross ?? ""}${prefix} → ${kept2.content}${sign}`;
+    const bad = lineProblem(line, prefix, words.words);
+    if (bad) return bad;
     const old = out[at.index] as string;
     const kept = keepLead(old, line);
     expectedText = kept.expected;
@@ -811,6 +915,7 @@ function planGo(
     return refuse("already_given", `${request.verification} already has its go in the record`);
   const words = wordsOf(request.words, false);
   if (!words.ok) return words;
+  if (words.words !== null && OPEN_MARKER.test(words.words)) return readsAsOpen("the user's words");
   const span = spanOf(lines, request.verification);
   if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
   const block = decidedBlock(lines, span);
@@ -819,7 +924,17 @@ function planGo(
   let goLine = line;
   let goText = line;
   // `go → open` written by the agent is that very go: it becomes the go in place
-  const openGo = verification.decided.findIndex((d) => d.open && isOpenGoText(d.text));
+  const openGos = verification.decided.flatMap((d, i) =>
+    d.open && isOpenGoText(d.text) ? [i] : []
+  );
+  // the same request for the go written twice: it is not clear which line is the one the go replaces, and the other would stay
+  if (openGos.length > 1)
+    return refuse(
+      "not_allowed",
+      `the record has the go's open line (\`go → open\`) ${openGos.length} times, so it is not clear which one the go replaces and the other would stay: nothing is written; edit the record by hand`,
+      "open_twice"
+    );
+  const openGo = openGos[0] ?? -1;
   let edit: { at: number; remove: number; insert: string[]; before: string[] };
   let replacing: number | null = null;
   if (openGo !== -1) {
@@ -834,7 +949,8 @@ function planGo(
         "the open go line has continuation lines, which are not read: edit the record by hand"
       );
     const tail = parseOpenLine(item.text)?.tail ?? "";
-    if (!openTailOk(tail)) return openTailRefusal("the open go line", tail);
+    const fault = openTailFault(tail);
+    if (fault !== "") return openTailRefusal("the open go line", tail, fault);
     goLine = tail === "" ? line : `${line} ${tail}`;
     const old = out[at.index] as string;
     const kept = keepLead(old, goLine);
@@ -938,9 +1054,10 @@ export function undecidedOf(
   items: readonly WaitingItem[],
   verification: string
 ): Extract<WaitingItem, { type: "decision" }>[] {
-  // the agent's `go → open` is a request for the go, which the dialog is about: it is not one of the undecided items
+  // the agent's `go → open` is a request for the go, which the dialog is about: it is not one of the undecided items (the
+  // reader's own test for it: an open item that begins with `go` and a separator)
   return items.filter(
     (i): i is Extract<WaitingItem, { type: "decision" }> =>
-      i.type === "decision" && i.verification === verification && !isOpenGoText(i.text)
+      i.type === "decision" && i.verification === verification && !OPEN_GO_LIKE.test(i.text)
   );
 }

@@ -18,7 +18,9 @@
  *    - every item of the card's `for_user` and every Need with `met: false`, ALWAYS, unless one **Decided** line corresponds
  *      to it LETTER FOR LETTER ({@link correspondsTo}). Only that moves an item out of the list. Whitespace at the ends and
  *      runs of whitespace are folded and the text is NFC-normalised; nothing else (no case folding, no substring, no word
- *      matching). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>`, and after the
+ *      matching; the ONE exception, ticket 13's: a record line's leading `✗ ` is the mark upstream writes before a Need
+ *      (`- ✗ <Need> → open`), so a line is read as written first and, when it corresponds to no item, without that mark; an
+ *      item's own text is never stripped). The line is `<the item's own text> <= | → | -> | ⇒ | :> <the decision> — user, <date>`, and after the
  *      date nothing, or `: "<the user's words>"` and then pointers (the shapes of `progress-format.md`'s examples); the date
  *      is a real calendar date; the decision is not empty and does not say "undecided" (`UNDECIDED_WORDS`, `?`);
  *      the line has no open marker, is not the go and has no continuation line. The signature is the first
@@ -56,7 +58,7 @@
 import {
   afterSignatureOk,
   isNonDecision,
-  isOpenGoText,
+  OPEN_GO_LIKE,
   type ProgressRecord,
   type ProposalRound,
   splitCross,
@@ -121,7 +123,7 @@ export function validDate(year: number, month: number, day: number): boolean {
 const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
 /** Quotation marks balanced: a signature inside a quotation is no signature. */
-const balanced = (text: string): boolean =>
+export const quotesBalanced = (text: string): boolean =>
   (text.match(/"/g)?.length ?? 0) % 2 === 0 &&
   (text.match(/“/g)?.length ?? 0) === (text.match(/”/g)?.length ?? 0);
 
@@ -132,9 +134,25 @@ const balanced = (text: string): boolean =>
  * takes an item out of the list.
  */
 export function correspondsTo(line: string, item: string): boolean {
-  const key = exactText(splitCross(item.trim()).rest);
-  // a record line's leading `✗ ` is the upstream mark, not a word of the item (one rule, contracts `splitCross`)
-  const text = exactText(splitCross(line.trim()).rest);
+  return correspondingItems(line, [item]).length > 0;
+}
+
+/**
+ * The indexes of the `items` a **Decided** line corresponds to: those it corresponds to as written; only when there are none,
+ * those it corresponds to without its leading `✗ ` mark (a line `✗ storage → …` is the one for the item `✗ storage` when the
+ * round has it, and for `storage` otherwise). The items' own texts are never stripped.
+ */
+export function correspondingItems(line: string, items: readonly string[]): number[] {
+  const raw = exactText(line);
+  const direct = items.flatMap((item, i) => (readsAs(raw, exactText(item)) ? [i] : []));
+  if (direct.length > 0) return direct;
+  const { cross, rest } = splitCross(raw);
+  if (cross === "") return [];
+  const bare = exactText(rest);
+  return items.flatMap((item, i) => (readsAs(bare, exactText(item)) ? [i] : []));
+}
+
+function readsAs(text: string, key: string): boolean {
   if (key === "" || !text.startsWith(key)) return false;
   const rest = text.slice(key.length);
   const sep = SEPARATOR.exec(rest);
@@ -143,7 +161,7 @@ export function correspondsTo(line: string, item: string): boolean {
   const sig = SIGNATURE.exec(body);
   if (sig === null) return false;
   const decision = body.slice(0, sig.index).trim();
-  if (decision === "" || !balanced(body.slice(0, sig.index + sig[0].length))) return false;
+  if (decision === "" || !quotesBalanced(body.slice(0, sig.index + sig[0].length))) return false;
   if (!validDate(Number(sig[1]), Number(sig[2]), Number(sig[3]))) return false;
   if (isNonDecision(decision)) return false;
   return afterSignatureOk(body.slice(sig.index + sig[0].length).trim());
@@ -275,7 +293,10 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
       const hidden = new Set<number>();
       progress.decided.forEach((d, at) => {
         if (d.go || d.open) return;
-        const hits = candidates.flatMap((c, i) => (correspondsTo(d.text, c.text) ? [i] : []));
+        const hits = correspondingItems(
+          d.text,
+          candidates.map((c) => c.text)
+        );
         if (hits.length === 0) return;
         if (d.continuation && d.continuation.length > 0) {
           for (const i of hits) if (!noted.has(i)) noted.set(i, at);
@@ -315,7 +336,7 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
         ["not started", "in progress", "waiting"].includes(progress.status) &&
         !progress.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) &&
         // an item the record already wrote as `go → open` is that very go, listed above as it was written
-        !progress.decided.some((d) => d.open && isOpenGoText(d.text))
+        !progress.decided.some((d) => d.open && OPEN_GO_LIKE.test(d.text))
       )
         decisions.push({ type: "go", group: 1, verification: card.id });
       const goAt = progress.decided.findIndex((d) => d.go);

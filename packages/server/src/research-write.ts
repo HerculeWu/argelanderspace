@@ -434,6 +434,9 @@ function fromCommitFailure(
       ...("findings" in result && result.findings ? { findings: result.findings } : {}),
       ...(reason ? { reason } : {}),
       ...("line" in result && typeof result.line === "number" ? { line: result.line } : {}),
+      ...("trigger" in result && typeof result.trigger === "string"
+        ? { trigger: result.trigger }
+        : {}),
     }
   );
 }

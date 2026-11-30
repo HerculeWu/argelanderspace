@@ -140,27 +140,36 @@ describe("A1: the `✗ ` of a record line is a mark, not a word of the item", ()
     ).toBe(false);
   });
 
-  it("a second decision on the same item is refused from the card and from the record line, and writes nothing", () => {
+  it("already_decided only when the reader's list really lacks the item", () => {
     const decided = record(["- ✗ storage allocation → scratch — user, 2026-11-01"]);
     const a = refused(decided, decide("needs.0.text", "storage allocation", "tape"));
     expect(a).toMatchObject({ status: "not_allowed", reason: "already_decided" });
     expect(a.detail).toMatch(/line 11/);
     expect(a.detail).toMatch(/edit the record by hand/);
+    // the record's own `✗ … → open` line is itself listed: deciding it is written (the page lists both lines), not refused
     const two = record([
       "- ✗ storage allocation → open",
       "- storage allocation → scratch — user, 2026-11-01",
     ]);
-    const b = refused(two, decide("progress.decided.0", "✗ storage allocation → open", "tape"));
-    expect(b.reason).toBe("already_decided");
-    expect(b.detail).toMatch(/line 12/);
+    ok(two, decide("progress.decided.0", "✗ storage allocation → open", "tape"));
     const c = refused(two, decide("needs.0.text", "storage allocation", "tape"));
     expect(c.reason).toBe("already_decided");
-    // the record route on a line that is already the user's decision (the page asking twice from the same list)
+    // a line that is not an open item is not something to decide (and is not "already decided": it is not listed)
     const d = refused(
       two,
       decide("progress.decided.1", "storage allocation → scratch — user, 2026-11-01", "tape")
     );
-    expect(d).toMatchObject({ status: "not_allowed", reason: "already_decided", line: 12 });
+    expect(d.status).toBe("not_allowed");
+    expect(d.reason).toBeUndefined();
+  });
+
+  it("a signed line with a continuation does not move the item out, so it is not 'already decided' and the write goes on", () => {
+    const cont = record([
+      "- the number of seeds k → 8 — user, 2026-11-01",
+      "    and then a second line",
+    ]);
+    expect(waits(cont)).toContain("decision:the number of seeds k");
+    ok(cont, decide("for_user.0", "the number of seeds k", "10"));
   });
 
   it("a card item without a user's signed line is never hidden by a `✗` line", () => {
@@ -172,34 +181,38 @@ describe("A1: the `✗ ` of a record line is a mark, not a word of the item", ()
   });
 });
 
-describe("A2: the tail of an open line, and the reader that takes the same shape", () => {
+describe("A2: the tail of an open line sits with the decision, before the signature", () => {
   const tails = ["(see notes/shift.md)", "(asked 2026-11-21)", "(V2)", "`notes/shift.md`"];
   for (const tail of tails) {
-    it(`${tail} is kept after the signature (and the words) and the written line decides the item`, () => {
+    it(`${tail} is kept after the decision, before the signature, and the written line decides the item`, () => {
       const text = record([`- ✗ storage allocation → open ${tail}`]);
       const withWords = ok(
         text,
         decide("progress.decided.0", `✗ storage allocation → open ${tail}`, "scratch", "Scratch.")
       );
       expect(withWords.changes[0]?.after).toBe(
-        `- ✗ storage allocation → scratch — user, 2026-11-30: "Scratch." ${tail}`
+        `- ✗ storage allocation → scratch ${tail} — user, 2026-11-30: "Scratch."`
       );
       expect(waits(withWords.text)).not.toContain("decision:storage allocation");
       const bare = ok(text, decide("needs.0.text", "storage allocation", "scratch"));
       expect(bare.changes[0]?.after).toBe(
-        `- ✗ storage allocation → scratch — user, 2026-11-30 ${tail}`
+        `- ✗ storage allocation → scratch ${tail} — user, 2026-11-30`
       );
       expect(waits(bare.text)).not.toContain("decision:storage allocation");
     });
   }
 
-  it("text after the marker that is not one note or one path is refused with an honest reason, from both routes", () => {
+  it("text after the marker that is not ONE note or ONE path is refused with an honest reason, from both routes", () => {
     for (const tail of [
       "see notes/shift.md",
       "— waiting for C1",
       "(a) (b)",
       "(a (nested))",
       "`a` `b`",
+      "(see notes/a.md) and then",
+      "(a\tb)",
+      "(a\u200bb)",
+      "(a\u202eb)",
     ]) {
       const text = record([`- ✗ storage allocation → open ${tail}`]);
       for (const req of [
@@ -208,26 +221,52 @@ describe("A2: the tail of an open line, and the reader that takes the same shape
       ]) {
         const r = refused(text, req);
         expect(r.reason, tail).toBe("open_tail");
-        expect(r.detail).toMatch(/not in parentheses/);
-        expect(r.detail).not.toMatch(/not a pointer/);
+        expect(r.detail).toMatch(/ONE note|control/);
+        expect(r.detail).not.toMatch(/not in parentheses/);
       }
     }
   });
 
-  it("the reader takes exactly that shape after a signature", () => {
+  it("a note that the reader would take for 'not decided' or for an open marker is refused as that, saying which word", () => {
+    for (const [tail, trigger] of [
+      ["(still open)", "still open"],
+      ["(pending review)", "pending"],
+      ["(TBD)", "tbd"],
+      ["(why?)", "?"],
+    ] as const) {
+      const text = record([`- ✗ storage allocation → open ${tail}`]);
+      const r = refused(text, decide("needs.0.text", "storage allocation", "scratch"));
+      expect(r.reason, tail).toBe("not_a_decision");
+      expect(r.trigger).toBe(trigger);
+    }
+    const marker = record(["- ✗ storage allocation → open (: open)"]);
+    expect(refused(marker, decide("needs.0.text", "storage allocation", "scratch")).reason).toBe(
+      "reads_as_open"
+    );
+  });
+
+  it("the reader takes after a signature what it took in ticket 12, and nothing more", () => {
     const item = "storage allocation";
     const line = (after: string) => `${item} → scratch — user, 2026-11-30${after}`;
     for (const after of [
       "",
       ': "x"',
-      ': "x" (V2)',
-      " (V2)",
       ': "x" `notes/a.md`',
       ': "x" See `notes/a.md`',
-      " `notes/a.md`",
+      ': "x" notes/a.md',
     ])
       expect(correspondsTo(line(after), item), after).toBe(true);
-    for (const after of [': "x" (a) (b)', "; not decided yet", " — revoked", " (a (b))"])
+    for (const after of [
+      ': "x" (V2)',
+      " (V2)",
+      " `notes/a.md`",
+      ': "x" (a) (b)',
+      "; not decided yet",
+      " — revoked",
+      " (a (b))",
+      " (revoked, ask again)",
+      ': "ok" (withdrawn later)',
+    ])
       expect(correspondsTo(line(after), item), after).toBe(false);
   });
 });
@@ -253,18 +292,25 @@ describe("B2/B3: only exactly `go → open` is the request for the go", () => {
       expect(isOpenGoText(t), t).toBe(false);
   });
 
-  it("a longer `go …` item is an ordinary item: decided on its own, the go line does not replace it", () => {
+  it("an open line that begins with `go:` is taken by the reader for the go's own line: not decided as an item, and the go write adds its own line", () => {
     const text = record(["- go: which cluster, A or B → open"]);
-    const items = waits(text);
-    expect(items).toContain("decision:go: which cluster, A or B → open");
-    const p = ok(
+    expect(waits(text)).toContain("decision:go: which cluster, A or B → open");
+    expect(waits(text)).not.toContain("go:undefined");
+    const r = refused(
       text,
       decide("progress.decided.0", "go: which cluster, A or B → open", "cluster A")
     );
-    expect(p.changes[0]?.after).toBe("- go: which cluster, A or B → cluster A — user, 2026-11-30");
+    expect(r).toMatchObject({ status: "not_allowed", reason: "open_go" });
     const g = ok(text, go());
     expect(g.changes[0]).toMatchObject({ before: null });
     expect(g.text).toContain("- go: which cluster, A or B → open");
+  });
+
+  it("two `go → open` lines: the go is refused (not clear which one it replaces), saying so", () => {
+    const text = record(["- go → open", "- go → open"]);
+    const r = refused(text, go());
+    expect(r).toMatchObject({ status: "not_allowed", reason: "open_twice" });
+    expect(r.detail).toMatch(/go/);
   });
 
   it("a cheap Verification's `go → open` is an ordinary item and can be decided", () => {
@@ -278,45 +324,73 @@ describe("B2/B3: only exactly `go → open` is the request for the go", () => {
   });
 });
 
-describe("B4: only the WHOLE decision being one of the words says nothing is decided", () => {
-  const SENTENCES = [
+describe("B4: the write refuses what the reader would take for 'not decided'", () => {
+  // ticket 12's reading: a decision that BEGINS with one of the words (as a whole word), or begins or ends with a question mark
+  const READ_AS_UNDECIDED = [
+    "leave it open for now",
+    "TBD, ask the PI",
+    "not yet, waiting for data",
+    "k=10?",
+    "pending review",
+    "待定，下周再说",
+    "open-ended, ask",
     "Open-source the code first",
     "unknown-rate model B",
-    "k=10, right?",
     "待定系数法",
-    "未定义的边界用周期条件",
     "pending the C1 run, use 8",
     "not yet 8",
+    "k=10, right?",
   ];
-  const NOTHING = ["open", " Open. ", "(TBD)", "待定。", "？", "...", "still open!", "未决"];
-  it("sentences are decisions; the bare words are not", () => {
-    for (const d of SENTENCES) expect(isNonDecision(d), d).toBe(false);
-    for (const d of NOTHING) expect(isNonDecision(d), d).toBe(true);
+  const READ_AS_DECIDED = [
+    "k = 8",
+    "use scratch",
+    "only the T1 runs",
+    "openly 8 seeds",
+    "unknowns are fine",
+    "8, not yet 10",
+    "不做了",
+  ];
+  it("the reader's own test: the first list is 'not decided', the second is a decision", () => {
+    for (const d of READ_AS_UNDECIDED) expect(isNonDecision(d), d).toBe(true);
+    for (const d of READ_AS_DECIDED) expect(isNonDecision(d), d).toBe(false);
   });
-  it("such a sentence is written; one that would read as an open marker is refused as that, not as undecided", () => {
+  it("the write refuses the first list (one reason, naming the trigger) and writes the second", () => {
     const text = record(["- k = 8. → open"]);
-    for (const d of [
-      "Open-source the code first",
-      "unknown-rate model B",
-      "k=10, right?",
-      "待定系数法",
-    ])
+    for (const d of READ_AS_UNDECIDED) {
+      const r = refused(text, decide("for_user.0", "the number of seeds k", d));
+      expect(r.reason, d).toBe("not_a_decision");
+      expect(r.detail).toMatch(/not decided yet/);
+      expect(r.trigger, d).toBeTruthy();
+    }
+    for (const d of READ_AS_DECIDED)
       expect(
         ok(text, decide("for_user.0", "the number of seeds k", d)).changes[0]?.after
       ).toContain(`→ ${d} — user`);
-    const r = refused(text, decide("for_user.0", "the number of seeds k", "open the second run"));
+    const r = refused(text, decide("for_user.0", "the number of seeds k", "k = 8: open the run"));
     expect(r.reason).toBe("reads_as_open");
-    expect(r.detail).not.toMatch(/not a decision/);
+    expect(r.detail).not.toMatch(/not decided yet/);
   });
-  it("what the reader newly counts as decided always has the user's signature", () => {
+  it("words of the user that hold `: open` are refused as that, not as a generic self-check failure", () => {
+    const text = record(["- k = 8. → open"]);
+    const r = refused(
+      text,
+      decide("for_user.0", "the number of seeds k", "k = 8", "he said: open the run")
+    );
+    expect(r.reason).toBe("reads_as_open");
+    expect(r.status).toBe("invalid");
+    const g = refused(record(["- go → open"]), { ...go(), words: "ok: open" });
+    expect(g.reason).toBe("reads_as_open");
+  });
+  it("what the reader counts as decided always has the user's signature; a signed 'unknown…' stays listed", () => {
     const unsigned = record([
-      "- the number of seeds k → open the second run",
-      "- the number of seeds k → unknown-rate model B",
-      "- the number of seeds k → unknown-rate model B — somebody, 2026-11-01",
+      "- the number of seeds k → use model B",
+      "- the number of seeds k → use model B — somebody, 2026-11-01",
     ]);
     expect(waits(unsigned)).toContain("decision:the number of seeds k");
-    const signed = record(["- the number of seeds k → unknown-rate model B — user, 2026-11-01"]);
+    const signed = record(["- the number of seeds k → use model B — user, 2026-11-01"]);
     expect(waits(signed)).not.toContain("decision:the number of seeds k");
+    const unknown = record(["- the number of seeds k → unknown-rate model B — user, 2026-11-01"]);
+    expect(waits(unknown)).toContain("decision:the number of seeds k");
   });
 });
 
@@ -332,5 +406,46 @@ describe("B7: a replaced line keeps the original indentation and list marker", (
   it("the go line keeps it too", () => {
     const g = ok(record(["  - go → open"]), go());
     expect(g.changes[0]?.after).toBe("  - go — user, 2026-11-30");
+  });
+});
+
+describe("round 5: the write refuses, with a specific reason, what the reader would not take", () => {
+  const nested = (): ProposalRound =>
+    ({
+      goal: { question: "q" },
+      edges: [],
+      cards: [
+        {
+          id: "V1",
+          kind: "verification",
+          cost: "costly",
+          for_user: ["a", "a → b", "bin: open or closed"],
+          needs: [],
+        },
+      ],
+    }) as unknown as ProposalRound;
+
+  it("quotation marks that do not pair up in the decision", () => {
+    const r = refused(record([]), decide("for_user.0", "the number of seeds k", '5" slit'));
+    expect(r).toMatchObject({ status: "invalid", reason: "unbalanced_quotes" });
+  });
+
+  it("a signature inside the note of an open line", () => {
+    const text = record(["- ✗ storage allocation → open (— user, 2026-11-01)"]);
+    const r = refused(text, decide("needs.0.text", "storage allocation", "scratch"));
+    expect(r.reason).toBe("open_tail");
+    expect(r.detail).toMatch(/signature/);
+  });
+
+  it("an item whose own text holds `: open` cannot be decided from the card: reads_as_open, not a generic self-check failure", () => {
+    const r = refused(record([]), decide("for_user.2", "bin: open or closed", "closed"), nested());
+    expect(r.reason).toBe("reads_as_open");
+  });
+
+  it("a nested item `a` is still listed behind `a → b → c`: it is not 'already decided', and the write goes on or says why", () => {
+    const text = record(["- a → b → c — user, 2026-11-01"]);
+    expect(waits(text, nested())).toContain("decision:a");
+    const r = plan(text, decide("for_user.0", "a", "d"), nested());
+    expect(r.ok === false ? r.reason : undefined).not.toBe("already_decided");
   });
 });

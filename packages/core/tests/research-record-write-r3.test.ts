@@ -211,7 +211,7 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
   const withTail = (tail: string) =>
     record([`- ✗ storage allocation → open${tail}`, "- k = 10 seeds. — user, 2026-10-16"]);
 
-  it("a pointer is kept, after the signature", () => {
+  it("a pointer is kept, before the signature (with the decision)", () => {
     for (const tail of [
       " (see notes/storage.md)",
       " (see line 12)",
@@ -229,8 +229,9 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
           "Take scratch."
         )
       );
+      // round 5: the tail stays with the decision, BEFORE the signature, so the reader needs no allowance for it
       expect(plan.changes[0]?.after).toBe(
-        `- ✗ storage allocation → scratch — user, 2026-11-30: "Take scratch."${tail}`
+        `- ✗ storage allocation → scratch${tail} — user, 2026-11-30: "Take scratch."`
       );
     }
     // and with no words: the signature then the pointer
@@ -239,7 +240,7 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
       decide("progress.decided.0", "✗ storage allocation → open (see notes/storage.md)", "scratch")
     );
     expect(bare.changes[0]?.after).toBe(
-      "- ✗ storage allocation → scratch — user, 2026-11-30 (see notes/storage.md)"
+      "- ✗ storage allocation → scratch (see notes/storage.md) — user, 2026-11-30"
     );
   });
 
@@ -302,12 +303,12 @@ describe("S4: deciding an item that has its own open line replaces that line", (
     const text = record(["- ✗ storage allocation → open (see notes/storage.md)"]);
     const r = ok(text, decide("needs.0.text", "✗ storage allocation", "scratch"));
     expect(r.changes[0]?.after).toBe(
-      "- ✗ storage allocation → scratch — user, 2026-11-30 (see notes/storage.md)"
+      "- ✗ storage allocation → scratch (see notes/storage.md) — user, 2026-11-30"
     );
     const text2 = record(["- ✗ storage allocation → open `notes/storage.md`"]);
     const plan = ok(text2, decide("needs.0.text", "✗ storage allocation", "scratch", "Scratch."));
     expect(plan.changes[0]?.after).toBe(
-      '- ✗ storage allocation → scratch — user, 2026-11-30: "Scratch." `notes/storage.md`'
+      '- ✗ storage allocation → scratch `notes/storage.md` — user, 2026-11-30: "Scratch."'
     );
   });
 
@@ -363,7 +364,7 @@ describe("S5: a decision that says nothing is decided is refused", () => {
     for (const d of NOT) {
       const a = refused(BASE, decide("for_user.0", "the number of seeds k", d));
       expect(a, d).toMatchObject({ status: "invalid", reason: "not_a_decision" });
-      expect(a.detail).toMatch(/not a decision/);
+      expect(a.detail).toMatch(/not decided yet/);
       const b = refused(BASE, decide("progress.decided.0", "✗ storage allocation → open", d));
       expect(b.reason, d).toBe("not_a_decision");
     }

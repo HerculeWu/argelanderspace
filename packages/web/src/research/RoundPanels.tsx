@@ -505,7 +505,7 @@ export function WaitingList({ items, state, onSelect, write }: { items: WaitingI
                       ) : (
                         <>
                           {isOpenGo(item.text) && (
-                            <p className="rs-muted" data-ui="research-go-costly-only">
+                            <p className="rs-muted rs-pad" data-ui="research-go-costly-only">
                               {t("research.write.go.costlyOnly", { id: item.verification })}
                             </p>
                           )}

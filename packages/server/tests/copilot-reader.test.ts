@@ -652,7 +652,7 @@ test("a reading larger than the room left is read in parts by the tool, never re
   // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 59768 -> 60137
   // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 60137 -> 60365
   // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 60365 -> 60384
-  model.contextWindow = 61_800; // ticket 13 (footprint 93572 B (second repair round of ticket 13), +2063 B over the 91509 baseline, x 4/7 = +1179; baseline 91509 B); 60_384 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
+  model.contextWindow = 61_806; // ticket 13 (footprint 93583 B (third repair round of ticket 13), +2074 B over the 91509 baseline, x 4/7 = +1185; baseline 91509 B); 60_384 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
   model.maxTokens = 1024;
   try {
     script = [() => read(), () => ({ text: "x" })];
@@ -812,7 +812,7 @@ test("a reading larger than the model's window is sent in parts as a message, wi
   if (!model) throw new Error("fixture model");
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   // 56 000 held through the first two rounds of ticket 12; the third round's +645 B of footprint (x 4/7 = +369) left it no room for one whole part: 56000 -> 56369
-  model.contextWindow = 57_804; // ticket 13 (footprint 93572 B (second repair round of ticket 13), +2063 B over the 91509 baseline, x 4/7 = +1179; baseline 91509 B); 56_388 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
+  model.contextWindow = 57_810; // ticket 13 (footprint 93583 B (third repair round of ticket 13), +2074 B over the 91509 baseline, x 4/7 = +1185; baseline 91509 B); 56_388 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
   model.maxTokens = 1024;
   try {
     const context = page(readerPage());

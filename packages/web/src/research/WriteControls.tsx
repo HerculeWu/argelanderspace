@@ -105,7 +105,7 @@ export function WriteProblem({ failure }: { failure: ProposalWriteFailure | { ok
       <span data-ui="research-write-problem" data-ui-key={failure.status}>
         {"reason" in failure && failure.reason && failure.status !== "check_failed" ? (
           // the refusal has a code: say it in the page's language (the server's English detail is the fallback)
-          t(`research.write.reason.${failure.reason}`, { defaultValue: failure.detail, line: "line" in failure ? failure.line : undefined })
+          t(`research.write.reason.${failure.reason}`, { defaultValue: failure.detail, line: "line" in failure ? failure.line : undefined, trigger: "trigger" in failure ? failure.trigger : undefined })
         ) : failure.status === "check_failed" && "findings" in failure && failure.findings ? (
           <ul className="rs-problem-list mono">
             {failure.findings.map((line) => (
@@ -331,10 +331,25 @@ export function useGoDialog(base: Omit<WriteContext, "openGo"> | null): { ctx: W
   const last = useRef<Omit<WriteContext, "openGo"> | null>(base);
   if (base) last.current = base;
   const ctx: WriteContext | null = base ? { ...base, openGo: (verification) => setGoFor({ name: base.name, round: base.round, verification }) } : null;
+  // Closing the dialog returns the focus to the button that opened it, and a written go takes that button (its item) away when the
+  // round is read again: the focus would drop to the page body. Once that has happened, it goes to the list's own column, which stays.
+  const rescue = useRef(false);
+  useEffect(() => {
+    if (rescue.current && (document.activeElement === document.body || document.activeElement === null)) {
+      document.querySelector<HTMLElement>('[data-ui="research-right"]')?.focus();
+      rescue.current = false;
+    }
+  });
   const held = last.current;
   const dialog =
     goFor && held && goFor.name === held.name && goFor.round === held.round ? (
-      <GoDialog key={`${goFor.name}:${goFor.round}:${goFor.verification}`} ctx={{ ...held, openGo: () => {} }} verification={goFor.verification} onClose={() => setGoFor(null)} />
+      <GoDialog key={`${goFor.name}:${goFor.round}:${goFor.verification}`} ctx={{ ...held, openGo: () => {} }} verification={goFor.verification} onClose={() => {
+          setGoFor(null);
+          rescue.current = true;
+          window.setTimeout(() => {
+            rescue.current = false;
+          }, 4000);
+        }} />
     ) : null;
   return { ctx, dialog };
 }
@@ -382,6 +397,18 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
     );
     return () => window.clearTimeout(timer);
   }, [words]);
+  // a conflict (the record changed since the page read it): the page has read the round again, so ask once more with the
+  // fresh fingerprint instead of waiting for the user to touch the words. Bounded: a record that keeps moving stops after 3.
+  const again = useRef(0);
+  useEffect(() => {
+    if (preview) again.current = 0;
+    if (state.phase !== "problem" || state.failure.status !== "changed") return;
+    const now = "fingerprint" in state.failure ? state.failure.fingerprint : undefined;
+    if (now === undefined || ctx.fingerprint !== now || again.current >= 3) return;
+    again.current += 1;
+    setPreviewedFor(words.trim());
+    void review(write);
+  }, [state, ctx.fingerprint]);
   const inSync = preview !== null && previewedFor === words.trim();
   const written = state.phase === "done";
   // only the write itself locks the dialog: a preview being refreshed must not (the dialog takes the focus when it is busy)
@@ -481,7 +508,11 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
           </p>
         )}
         {state.phase === "problem" && <WriteProblem failure={state.failure} />}
-        {state.phase === "problem" && ["unreadable", "unavailable", "unreachable"].includes(state.failure.status) && (
+        {/* "not known what else waits" belongs to a record or proposal that cannot be read (or a request that got no answer); a check that
+            could not run says nothing about that */}
+        {state.phase === "problem" &&
+          (["unreadable", "unreachable"].includes(state.failure.status) ||
+            (state.failure.status === "unavailable" && !("reason" in state.failure && state.failure.reason === "check_unavailable"))) && (
           <p className="rs-muted" data-ui="research-go-unknown">
             {t("research.write.go.unknown")}
           </p>

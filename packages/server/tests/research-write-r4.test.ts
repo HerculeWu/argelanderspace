@@ -377,6 +377,17 @@ describe("B11: the system prompt and the launch adaptation say the same thing ab
     expect(text).not.toMatch(/never write one for them/i);
     expect(text).toMatch(/can write them on the Research page/);
     expect(text).toMatch(/only after the user said it in this conversation/);
-    expect(text).toMatch(/never change a record file yourself/i);
+    expect(text).toMatch(/never write those three into a record yourself/i);
+    expect(text).toMatch(/Everything else in the record/);
+  });
+});
+
+describe("round 5: a check that could not run is an error of the system, not 'unsupported'", () => {
+  test("the Copilot tool's status of the answers", async () => {
+    const { statusOf } = await import("../src/copilot-proposal-tool.js");
+    expect(statusOf({ ok: false, status: "unavailable", reason: "check_unavailable" })).toBe(
+      "error"
+    );
+    expect(statusOf({ ok: false, status: "unavailable" })).toBe("unsupported");
   });
 });

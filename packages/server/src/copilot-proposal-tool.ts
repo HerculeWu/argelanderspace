@@ -111,7 +111,11 @@ const record = (id: string, action: string, partial: Partial<CopilotOperation>) 
 export const fitProposalAnswer = finishAnswer;
 
 /** The tool status of a write's answer. */
-function statusOf(answer: { ok: boolean; status?: string }): CopilotOperation["status"] {
+export function statusOf(answer: {
+  ok: boolean;
+  status?: string;
+  reason?: string;
+}): CopilotOperation["status"] {
   if (answer.ok) return "ok";
   switch (answer.status) {
     case "not_found":
@@ -134,8 +138,9 @@ function statusOf(answer: { ok: boolean; status?: string }): CopilotOperation["s
     case "check_failed":
     case "self_check_failed":
       return "rejected";
+    // the bundled check could not be run: a failure of the system, not a build without the feature
     case "unavailable":
-      return "unsupported";
+      return answer.reason === "check_unavailable" ? "error" : "unsupported";
     default:
       return "error";
   }

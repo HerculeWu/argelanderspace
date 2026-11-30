@@ -301,7 +301,7 @@ async function send(id: string, context: PageContext, text: string) {
 // third review of ticket 12: + 369 (footprint 90017 -> 90662 B; total delta over baseline 87581 B is +3081 B x 4/7 = +1761): 72619 -> 72988.
 // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 72988 -> 73216
 // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 73216 -> 73235
-const WINDOW_BIG_DOC = 74_651; // ticket 13 (footprint 93572 B (second repair round of ticket 13), +2063 B over the 91509 baseline, x 4/7 = +1179; baseline 91509 B); 73_235 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
+const WINDOW_BIG_DOC = 74_657; // ticket 13 (footprint 93583 B (third repair round of ticket 13), +2074 B over the 91509 baseline, x 4/7 = +1185; baseline 91509 B); 73_235 + 237: ticket 09 (footprint 91509 B, +414 B over the 91095 baseline, x 4/7)
 
 // ---- Reader: a document many windows long -------------------------------------------------------------- //
 test("a Reader document several windows long is delivered in parts with its range; reading on reaches the last unique marker, earlier parts leave the conversation and the record stays", async () => {
@@ -628,8 +628,8 @@ test("a PDF several windows long is delivered in page parts, reading on reaches 
   // fourth review of ticket 12: + 228 (footprint 90662 -> 91062 B, the proposal tool's description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike; total delta over baseline 87581 B is +3481 B x 4/7 = +1989): 62288 -> 62516
   // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 62516 -> 62535
   // ticket 09 (fix rounds): + 237 (footprint 91509 B, +414 B over the 91095 baseline of tickets 12 and 06 merged, x 4/7): 62535 -> 62772
-  // ticket 13 (footprint 93572 B (second repair round of ticket 13), +2063 B over the 91509 baseline, x 4/7 = +1179; baseline 91509 B): 62772 -> 63951
-  await withWindow(63_951, async () => {
+  // ticket 13 (footprint 93583 B (third repair round of ticket 13), +2074 B over the 91509 baseline, x 4/7 = +1185; baseline 91509 B): 62772 -> 63957
+  await withWindow(63_957, async () => {
     // 51_740 + 800 (copilot ticket 58, see WINDOW_BIG_DOC) + 1_710 (shelf ticket 07, see WINDOW_BIG_DOC) + 556 (project intake ticket 01) + 839 (project intake ticket 02) + 236 (ticket 02 repair round) + 63 (ticket 02 second repair round) + 375 (project intake ticket 03) + 317 (ticket 03 fix round); - 3 (ticket 03 closing touch-up); + 44 (ticket 04 repair round); + 120 (ticket 04 repair round 2); + 512 (release-0.2 ticket 09) + 777 (sci-skills-alignment ticket 10) + 65 (its repair round) + 1_715 (sci-skills-alignment ticket 08) + 139 (its repair round) + 175 (its second repair round) + 328 (sci-skills-alignment ticket 05) + 19 (its fix round)
     const reader: ScriptStep = (c) => {
       const state = progress(c);

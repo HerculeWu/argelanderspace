@@ -4325,17 +4325,18 @@
         "unreachable": "The workbench did not answer. Whether the record changed is not known: read it again."
       },
       "reason": {
-        "not_a_decision": "That is not a decision: the whole text is a word that says nothing is decided (“open”, “TBD”, “待定”…), so the item would go on waiting. Nothing was written. Write what you decided.",
-        "reads_as_open": "The decision, as worded, would make the record line read as an open item (the record takes “→ open…” and “: open” as the open marker wherever they stand), so the item would stay on the list. Nothing was written and your text is kept: word it without that.",
+        "not_a_decision": "That would be read back as “not decided yet” (the decision, or the note kept with it, begins or ends with “{{trigger}}”, which the record's reader takes as no decision), so the item would go on waiting. Nothing was written and your text is kept: say it another way. A sentence that only has such a word further on is fine.",
+        "reads_as_open": "As worded (the decision, its words or a note kept with it), the record line would read as an open item (the record takes “→ open…” and “: open” as the open marker wherever they stand), so the item would stay on the list. Nothing was written and your text is kept: word it without that.",
+        "unbalanced_quotes": "The decision has quotation marks that do not pair up (an odd number of \", or “ and ” in different numbers), so the record's reader would not find the signature and the item would stay on the list. Nothing was written and your text is kept: close them or leave them out.",
         "already_decided": "This item already has your decision in the record (line {{line}}). A second one would leave the record saying two things, so nothing was written. To change it, edit the record by hand.",
-        "check_unavailable": "The bundled progress check could not be run, so the new record was not checked. Nothing was written. This says nothing about the record itself; try again later.",
+        "check_unavailable": "The check could not be run, so it is not known whether the new record would pass. Nothing was written; try again later.",
         "forbidden_character": "The text has a character that cannot be written to a record line (a control, bidirectional or zero-width character). Nothing was written and your text is kept: remove it and try again.",
         "line_break": "A record line is one line, and the text has a line break. Nothing was written and your text is kept: write it in one line.",
         "user_note_continuation": "The judgement already in the record has more text under it (a note under its User line). Replacing it would drop that text, so nothing was written; edit the record by hand.",
-        "open_tail": "The open line in the record has text after “→ open” that is not in parentheses (and is not a single back-quoted path), so it cannot be told whether it is a note or part of the item. It is not dropped or moved silently, so nothing was written; edit the record by hand.",
-        "open_twice": "The record has this item's open line twice, so it is not clear which one the decision replaces. Nothing was written; edit the record by hand.",
+        "open_tail": "The open line in the record has something after “→ open” that is not exactly ONE note in parentheses (no parentheses inside it) or ONE back-quoted path, or has a control, tab, bidirectional or zero-width character, or a signature inside it. It cannot be told whether it is a note or part of the item, and it is not dropped or moved silently, so nothing was written; edit the record by hand.",
+        "open_twice": "The record has the same open line twice (this item's, or the go's “go → open”), so it is not clear which one is replaced and the other would stay. Nothing was written; edit the record by hand.",
         "open_continuation": "That open line has more lines under it, which are not read. Nothing was written; edit the record by hand.",
-        "open_go": "That line is the go the agent asked for: give the go, not a decision. Nothing was written.",
+        "open_go": "The record's reader takes an open line that begins with “go” and a separator (“go → open”, “go: …”) as the request for the go: give the go, not a decision. To decide that line as an item, edit the record by hand. Nothing was written.",
         "read_only_file": "The record file is read-only (it has no write permission). Nothing was written and its permissions were not changed; make it writable yourself if you want this write."
       },
       "existing": "The record already has {{count}} finding(s) of the check (listed below, the agent's to look at); this write adds none."

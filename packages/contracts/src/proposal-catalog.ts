@@ -435,6 +435,7 @@ export const PROPOSAL_WRITE_FAILURE_STATUSES = [
 export const PROPOSAL_WRITE_REASONS = [
   "not_a_decision",
   "reads_as_open",
+  "unbalanced_quotes",
   "forbidden_character",
   "line_break",
   "user_note_continuation",
@@ -467,6 +468,8 @@ export const ProposalWriteFailureSchema = z
     latest: z.number().int().optional(),
     /** `already_decided`: the line of the record (1-based) that already holds the user's decision on the item. */
     line: z.number().int().optional(),
+    /** `not_a_decision`: the word or mark the reader takes for "not decided yet" (`TBD`, `?`). */
+    trigger: z.string().optional(),
     /** Why the write was refused, as a code (see {@link PROPOSAL_WRITE_REASONS}); `detail` says the same in English. */
     reason: z.enum(PROPOSAL_WRITE_REASONS).optional(),
   })

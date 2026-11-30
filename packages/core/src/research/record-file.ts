@@ -286,6 +286,8 @@ export type PlanRefusal = {
   detail: string;
   reason?: string;
   line?: number;
+  /** `not_a_decision`: the word or mark the reader takes for "not decided". */
+  trigger?: string;
 };
 
 export async function commitRecord(
