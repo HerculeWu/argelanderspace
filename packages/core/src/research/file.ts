@@ -334,11 +334,11 @@ export interface TextUnderRootOptions {
  * and to pin (`options.pinned`): the kernel's answer for the opened file and every walk are compared with the pinned real
  * path and identity, not with a fresh `realpath(root)`.
  */
-export function readTextUnderRoot(
+export function readBytesUnderRoot(
   rootGiven: string,
   parts: readonly string[],
   options: TextUnderRootOptions
-): ResearchFileResult {
+): BytesUnderRootResult {
   const pinned = options.pinned ?? pinRoot(rootGiven);
   if (pinned === null) return { ok: false, status: "not_found", detail: "not found" };
   const root = pinned.real;
@@ -374,9 +374,25 @@ export function readTextUnderRoot(
     return { ok: false, status: "multiple_links", detail: bytes.detail };
   if (bytes.state === "problem")
     return { ok: false, status: "problem", detail: bytes.problem.kind, problem: bytes.problem };
-  if (bytes.value.subarray(0, 8192).includes(0))
+  return { ok: true, path: parts.join("/"), bytes: bytes.value };
+}
+
+/** What `readBytesUnderRoot` answers: the bytes, or the same refusals as the text read (`ResearchFileResult`). */
+export type BytesUnderRootResult =
+  | { ok: true; path: string; bytes: Buffer }
+  | Extract<ResearchFileResult, { ok: false }>;
+
+/** The text of the regular file `parts` under `root`: `readBytesUnderRoot`, then UTF-8 text without NUL (else `binary`). */
+export function readTextUnderRoot(
+  rootGiven: string,
+  parts: readonly string[],
+  options: TextUnderRootOptions
+): ResearchFileResult {
+  const read = readBytesUnderRoot(rootGiven, parts, options);
+  if (!read.ok) return read;
+  if (read.bytes.subarray(0, 8192).includes(0))
     return { ok: false, status: "binary", detail: "not a text file" };
-  const text = decode(bytes.value);
+  const text = decode(read.bytes);
   if (text.state !== "ok") return { ok: false, status: "binary", detail: "not UTF-8 text" };
-  return { ok: true, path: parts.join("/"), text: text.value, bytes: bytes.value.length };
+  return { ok: true, path: parts.join("/"), text: text.value, bytes: read.bytes.length };
 }

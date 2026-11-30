@@ -58,6 +58,7 @@ import {
   serializeArgumentFile,
 } from "../argument-library/store.js";
 import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
+import { versionStamp } from "./versions.js";
 
 const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => ({
   messages: messages.slice(0, 20),
@@ -65,7 +66,7 @@ const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => 
 });
 
 /** The names (kind-tagged) of the entries of a folder, at most `limit` of them; `more` says there were others. */
-function entriesOf(
+export function entriesOf(
   folder: string,
   limit: number
 ):
@@ -489,8 +490,13 @@ export function papersFingerprint(projectRoot: string): Map<string, string> {
       "error" in inside
         ? ["!"]
         : inside.entries
-            .filter((e) => PAPER_VERSION_PATTERN.test(e.name))
-            .map((e) => `${e.name}=${stampOf(join(folder, e.name))}`)
+            .filter((e) => PAPER_VERSION_PATTERN.test(e.name) || e.name === PAPER_FINAL_DIR)
+            // a Version's files are read by the page (ticket 15): an edit in place changes a file's stamp, not the folder's
+            .map((e) => {
+              const at = join(folder, e.name);
+              const stamp = stampOf(at);
+              return `${e.name}=${stamp}${stamp.startsWith("d") ? `[${versionStamp(at)}]` : ""}`;
+            })
             .sort(byName);
     out.set(
       name,

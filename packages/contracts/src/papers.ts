@@ -31,6 +31,18 @@ export const PAPER_LIMITS = {
   paperMdMaxBytes: 4 * 1024 * 1024,
   /** Version folders named in one answer. */
   maxVersions: 100,
+  /** Entries examined in one Version folder (and in its `build/` folder) when it is listed for its files and PDFs. */
+  maxVersionEntries: 200,
+  /** A report or `outline.md` of a Version read at most this big (bigger is `too_large`, not shown). */
+  versionTextMaxBytes: 1024 * 1024,
+  /** A Version's PDF read at most this big. */
+  versionPdfMaxBytes: 64 * 1024 * 1024,
+  /** PDFs named for one Version. */
+  maxVersionPdfs: 10,
+  /** Outline entries returned for one Version (more is `truncated`). */
+  maxOutlineEntries: 2000,
+  /** Items of the referee's classification returned. */
+  maxClassifiedItems: 500,
 } as const;
 
 const FileState = z.discriminatedUnion("state", [
@@ -281,3 +293,223 @@ export const PaperCheckResultSchema = z.discriminatedUnion("ok", [
     .strict(),
 ]);
 export type PaperCheckResult = z.infer<typeof PaperCheckResultSchema>;
+
+// ---- Versions (`papers/<paper>/vN/`, `final/`) and what is read from them (ticket 15) ------------------------------------ //
+
+/**
+ * The files of a Version the page reads as text, as upstream `write-paper` names them. The PDF is separate (`pdfs`): its name
+ * is the build's, so a Version lists the PDFs it holds (`main.pdf`, `build/main.pdf`, any other `*.pdf` at those two places).
+ */
+export const PAPER_VERSION_FILES = [
+  "outline.md",
+  "OUTLINE-REPORT.md",
+  "REPORT.md",
+  "CALIBRATION.md",
+  "REVIEW.md",
+  "REFEREE.md",
+] as const;
+export type PaperVersionFile = (typeof PAPER_VERSION_FILES)[number];
+
+/** `v3` or `final`: the only two names of a Version the routes take. */
+export const validVersionName = (name: string): boolean =>
+  name === PAPER_FINAL_DIR || PAPER_VERSION_PATTERN.test(name);
+
+const VersionFileStatusSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("present"), bytes: z.number().int() }).strict(),
+  z.object({ state: z.literal("absent") }).strict(),
+  z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+]);
+const versionFiles = <T extends z.ZodType>(value: T) =>
+  z
+    .object({
+      "outline.md": value,
+      "OUTLINE-REPORT.md": value,
+      "REPORT.md": value,
+      "CALIBRATION.md": value,
+      "REVIEW.md": value,
+      "REFEREE.md": value,
+    })
+    .strict();
+
+/** A PDF a Version holds: its path in the Version folder (`main.pdf`, `build/main.pdf`), and why it cannot be opened (a link, not a regular file). */
+export const VersionPdfSchema = z
+  .object({ path: z.string(), problem: ReadProblemSchema.optional() })
+  .strict();
+export type VersionPdf = z.infer<typeof VersionPdfSchema>;
+
+/** The path of a Version's PDF the route takes: `x.pdf` or `build/x.pdf`, one plain name, no dot start. */
+export const validVersionPdfPath = (path: string): boolean =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+  /^(?:build\/)?[^/\\.\u0000-\u001f][^/\\\u0000-\u001f]{0,199}\.pdf$/i.test(path);
+
+/** One Version folder as the listing sees it (`lstat` and names only: no file is opened). */
+export const PaperVersionSummarySchema = z
+  .object({
+    /** `v3` or `final`. */
+    name: z.string(),
+    number: z.number().int().nullable(),
+    /** The folder itself cannot be taken (a link, not a folder, unreadable): nothing below it was looked at. */
+    problem: ReadProblemSchema.optional(),
+    /** The folder could not be listed (the system's code): the files and PDFs below are NOT KNOWN. */
+    unlisted: z.string().optional(),
+    /** The folder holds more entries than are examined: a file or PDF not listed may still be there. */
+    truncated: z.boolean().optional(),
+    files: versionFiles(VersionFileStatusSchema),
+    pdfs: z.array(VersionPdfSchema),
+  })
+  .strict();
+export type PaperVersionSummary = z.infer<typeof PaperVersionSummarySchema>;
+
+export const PaperVersionsResultSchema = z.discriminatedUnion("ok", [
+  z
+    .object({
+      ok: z.literal(true),
+      name: z.string(),
+      versions: z.array(PaperVersionSummarySchema),
+      final: PaperVersionSummarySchema.nullable(),
+      /** The Paper's folder holds more entries than are examined: there may be Versions not listed. */
+      truncated: z.boolean().optional(),
+      /** The Paper's folder could not be listed (the system's code): the Versions are NOT KNOWN. */
+      unlisted: z.string().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      status: z.enum(["bad_name", "not_found", "name_collision", "problem", "error"]),
+      detail: z.string(),
+      problem: ReadProblemSchema.optional(),
+    })
+    .strict(),
+]);
+export type PaperVersionsResult = z.infer<typeof PaperVersionsResultSchema>;
+
+const TextOutcomeSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("ok"), text: z.string(), bytes: z.number().int() }).strict(),
+  z.object({ state: z.literal("absent") }).strict(),
+  z.object({ state: z.literal("problem"), problem: ReadProblemSchema }).strict(),
+]);
+
+export const OutlineEntrySchema = z
+  .object({
+    id: z.string(),
+    /** The `##` section's title and group (`Results · simulation`), the `###` subsection above the entry. */
+    section: z.string().nullable(),
+    group: z.string().nullable(),
+    subsection: z.string().nullable(),
+    line: z.number().int(),
+    /** The fields in the order written (`cards`, `kind`, `role`, ...). */
+    fields: z.array(z.object({ name: z.string(), value: z.string() }).strict()),
+    instructions: z.array(z.string()),
+    /** The `cards` field read as upstream does: `r-width (Claim, Grounds), e-dynamics` → ids with their parts. */
+    cards: z.array(z.object({ id: z.string(), parts: z.array(z.string()) }).strict()),
+  })
+  .strict();
+export type OutlineEntry = z.infer<typeof OutlineEntrySchema>;
+
+export const PaperOutlineSchema = z
+  .object({
+    entries: z.array(OutlineEntrySchema),
+    /** More entries than `maxOutlineEntries` are in the file; the rest are not returned. */
+    truncated: z.boolean().optional(),
+  })
+  .strict();
+export type PaperOutline = z.infer<typeof PaperOutlineSchema>;
+
+export const REFEREE_CLASSES = ["a", "b", "c", "d"] as const;
+export type RefereeClass = (typeof REFEREE_CLASSES)[number];
+
+/**
+ * The classification the main session appends to `REFEREE.md` (upstream `write-paper` step 4: (a) the graph is wrong; (b) the
+ * text claims more than its card; (c) it needs a new analysis; (d) the referee is wrong). Upstream does not fix a layout, so a
+ * report is `parsed` only when a heading names a classification and EVERY list item under it carries one `(a)`..`(d)` marker;
+ * anything else is `unparsed` (shown as the file says, never guessed) or `none` (no such section).
+ */
+export const RefereeClassificationSchema = z.discriminatedUnion("state", [
+  z
+    .object({
+      state: z.literal("parsed"),
+      heading: z.string(),
+      groups: z.array(
+        z
+          .object({
+            class: z.enum(REFEREE_CLASSES),
+            items: z.array(z.string()),
+          })
+          .strict()
+      ),
+      truncated: z.boolean().optional(),
+    })
+    .strict(),
+  z.object({ state: z.literal("unparsed"), reason: z.string() }).strict(),
+  z.object({ state: z.literal("none") }).strict(),
+]);
+export type RefereeClassification = z.infer<typeof RefereeClassificationSchema>;
+
+export const PaperVersionReadSchema = z.discriminatedUnion("ok", [
+  z
+    .object({
+      ok: z.literal(true),
+      name: z.string(),
+      version: z.string(),
+      number: z.number().int().nullable(),
+      /** The folder cannot be taken (a link, not a folder): no file below it was opened. */
+      problem: ReadProblemSchema.optional(),
+      files: versionFiles(TextOutcomeSchema),
+      /** `outline.md` parsed as upstream's `parseOutline` does; null where the file was not taken. */
+      outline: PaperOutlineSchema.nullable(),
+      /** The classification of `REFEREE.md`; null where the file was not taken. */
+      referee: RefereeClassificationSchema.nullable(),
+      pdfs: z.array(VersionPdfSchema),
+      /** The folder could not be listed (the system's code) or holds more entries than are examined: `pdfs` is then not the whole. */
+      unlisted: z.string().optional(),
+      truncated: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      status: z.enum(["bad_name", "bad_version", "not_found", "name_collision", "problem", "error"]),
+      detail: z.string(),
+      problem: ReadProblemSchema.optional(),
+    })
+    .strict(),
+]);
+export type PaperVersionRead = z.infer<typeof PaperVersionReadSchema>;
+
+/**
+ * One run of `paper lint-outline` or `paper check` on a Version (upstream `write-paper/scripts/paper.mjs`). `ok`: exit 0;
+ * `findings`: the script reported problems (its own lines); `incomplete`: its output was cut by the runner (the lines are "at
+ * least" the findings; never shown as a pass); `not_run`: it did not run (no script, no file, timed out...), with the reason;
+ * `failed`: it ended with an error but printed no line this page can read. Only `ok` is a pass.
+ */
+export const PaperVersionRunSchema = z
+  .object({
+    command: z.enum(["lint-outline", "check"]),
+    state: z.enum(["ok", "findings", "incomplete", "not_run", "failed"]),
+    /** `ok` prints a summary line, the others the script's own lines, with the Project's path removed. */
+    lines: z.array(z.string()),
+    note: z.string(),
+  })
+  .strict();
+export type PaperVersionRun = z.infer<typeof PaperVersionRunSchema>;
+
+export const PaperVersionCheckSchema = z.discriminatedUnion("ok", [
+  z
+    .object({
+      ok: z.literal(true),
+      name: z.string(),
+      version: z.string(),
+      runs: z.array(PaperVersionRunSchema),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      status: z.enum(["bad_name", "bad_version", "not_found", "name_collision", "problem", "unavailable", "error"]),
+      detail: z.string(),
+      problem: ReadProblemSchema.optional(),
+    })
+    .strict(),
+]);
+export type PaperVersionCheck = z.infer<typeof PaperVersionCheckSchema>;
