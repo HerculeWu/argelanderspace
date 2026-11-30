@@ -219,6 +219,49 @@ describe("the Paper page", () => {
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("the wording is the Paper's, given by the target: the empty state names build-paper-argument; Clear keeps paper.md, the Versions and final/; a figure with a file says the page does not show Paper images", async () => {
+    fetchPaper.mockResolvedValue(ok({ argument: { state: "absent" } }));
+    renderView();
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-graph-empty"]')).toBeTruthy());
+    const empty = document.querySelector('[data-ui="argument-graph-empty"]')?.textContent ?? "";
+    expect(empty).toContain("build-paper-argument");
+    expect(empty).not.toContain("read-a-paper");
+    cleanup();
+    // with a graph, the more-menu's Clear opens the page's own dialog
+    fetchPaper.mockResolvedValue(ok());
+    renderView();
+    await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
+    fireEvent.click(document.querySelector('[data-ui="argument-more-menu"]') as HTMLElement);
+    fireEvent.click(document.querySelector('[data-ui="clear-argument-graph"]') as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+    const dialog = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialog).toContain("paper.md, the Versions and final/ stay");
+    expect(dialog).not.toContain("reading.json");
+    cleanup();
+    // zh: the same three, in Chinese
+    await i18n.changeLanguage("zh-CN");
+    fetchPaper.mockResolvedValue(ok({ argument: { state: "absent" } }));
+    renderView();
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-graph-empty"]')).toBeTruthy());
+    expect(document.querySelector('[data-ui="argument-graph-empty"]')?.textContent).toContain("build-paper-argument");
+  });
+
+  it("a figure card with a file: the panel says this page does not show a Paper's image files and names the file", async () => {
+    const withFigure = {
+      ...FILE,
+      arguments: FILE.arguments.map((a) => (a.id === "r-width" ? { ...a, grounds: [{ text: "see the figure", source: "f-1" }] } : a)),
+      figures: [{ id: "f-1", kind: "figure", shows: "Fig. 1: widths", file: "figures/f-1.png" }],
+    };
+    fetchPaper.mockResolvedValue(ok({ argument: { state: "ok", file: withFigure, fingerprint: FP, bytes: 10 } }));
+    renderView();
+    await select("r-width");
+    await waitFor(() => expect(document.querySelector('[data-ui="card-figure"]')).toBeTruthy());
+    const text = document.querySelector('[data-ui="card-figure"]')?.textContent ?? "";
+    expect(text).toContain("does not show the image files of a Paper");
+    expect(text).toContain("figures/f-1.png");
+    expect(text).not.toContain("only a label");
+  });
+
   it("shows paper.md as text: a tag or a script in it is shown and never run", async () => {
     renderView();
     await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
@@ -234,7 +277,10 @@ describe("the Paper page", () => {
     await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
     const before = fetchPaper.mock.calls.length;
     act(() => changed(["other"]));
-    await new Promise((r) => setTimeout(r, 50));
+    // the handler runs inside act (its effects flushed): a read for another Paper's change would already have been made
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(fetchPaper.mock.calls.length).toBe(before);
     act(() => changed(["alpha"]));
     await waitFor(() => expect(fetchPaper.mock.calls.length).toBeGreaterThan(before));

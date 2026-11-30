@@ -562,7 +562,7 @@ export function ArgumentGraphMode({
       confirmLabel: t("argument.edit.clearConfirm"),
       cards: t("argument.edit.impact.cardsAll"),
       always: true,
-      intro: [t("argument.edit.clear.scope", { cards: t("argument.edit.clear.cards", { count: file.arguments.length }), figures: t("argument.edit.clear.figures", { count: file.figures.length }), edges: t("argument.edit.clear.edges", { count: file.edges.length }) })],
+      intro: [t(target.texts?.clearScope ?? "argument.edit.clear.scope", { cards: t("argument.edit.clear.cards", { count: file.arguments.length }), figures: t("argument.edit.clear.figures", { count: file.figures.length }), edges: t("argument.edit.clear.edges", { count: file.edges.length }) })],
     });
     if (!go) return;
     const outcome = await writes.clear(fingerprint);
@@ -779,8 +779,8 @@ export function ArgumentGraphMode({
             {noFile && legacy !== null && !legacyHolds && (
               <div className="empty-state" role={legacyUnreadable ? "alert" : undefined} data-ui={legacyUnreadable ? "argument-legacy-unreadable" : "argument-graph-empty"} data-kind={legacyUnreadable?.kind}>
                 <Icon name={legacyUnreadable ? "info" : "workflow"} cls="ico-lg" />
-                <h3>{t(legacyUnreadable ? "argument.legacy.unreadableTitle" : "argument.view.state.emptyTitle")}</h3>
-                <p>{t(legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? "argument.legacy.unreadableCorrupt" : legacyUnreadable.unreachable ? "argument.legacy.unreadableUnreachable" : "argument.legacy.unreadableError") : "argument.view.state.emptyHint")}</p>
+                <h3>{t(legacyUnreadable ? "argument.legacy.unreadableTitle" : (target.texts?.emptyTitle ?? "argument.view.state.emptyTitle"))}</h3>
+                <p>{t(legacyUnreadable ? (legacyUnreadable.kind === "corrupt" ? "argument.legacy.unreadableCorrupt" : legacyUnreadable.unreachable ? "argument.legacy.unreadableUnreachable" : "argument.legacy.unreadableError") : (target.texts?.emptyHint ?? "argument.view.state.emptyHint"))}</p>
                 {legacyUnreadable && (
                   <p>
                     <ActionButton mode="text" label={t("argument.view.state.retry")} tooltip={t("argument.view.state.retry")} data-ui="retry-argument-legacy" onClick={() => { setLegacy(null); setLegacyTry((n) => n + 1); }}>
@@ -839,6 +839,7 @@ export function ArgumentGraphMode({
               resolveSource={resolveSource}
               {...(renderSource ? { renderSource } : {})}
               {...(figureUrl ? { figureUrl } : {})}
+              {...(target.texts?.figureNoImage ? { figureNoImage: target.texts.figureNoImage } : {})}
               stale={stale}
               movedTo={moved?.id ?? null}
               onOpenSource={onOpenDoc}

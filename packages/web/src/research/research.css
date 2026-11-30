@@ -194,27 +194,6 @@
 .rs-paper-graph[hidden] { display: none; }
 .rs-paper-graph > .explore-root { flex: 1; min-height: 0; height: auto; }
 .rs-paper-md-pane { flex: 1; min-height: 0; overflow: auto; }
-.rs-paper-canvas { flex: 1; min-height: 360px; display: flex; min-width: 0; }
-.rs-paper-canvas > * { flex: 1; min-width: 0; }
-.rs-card-title { margin: 0 0 2px; font-size: 15px; }
-.rs-grounds, .rs-sources, .rs-check-list { margin: 0; padding-left: 18px; }
-.rs-grounds li, .rs-sources li, .rs-check-list li { margin-bottom: 6px; overflow-wrap: anywhere; }
-.rs-source { margin-top: 2px; }
 .rs-source-text { color: var(--text-dim); overflow-wrap: anywhere; }
-.rs-end-edit { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 4px; }
-.rs-end-title { margin: 8px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .3px; color: var(--text-dim); }
-.rs-end-edit .rs-end-title { margin-top: 0; }
-.rs-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; width: 100%; box-sizing: border-box; }
-.rs-input.area { resize: vertical; min-height: 54px; }
-.rs-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.rs-hint { margin: 2px 0 6px; font-size: 12px; color: var(--text-dim); }
-.rs-hint-danger { color: var(--danger); }
-.rs-end-actions { display: flex; gap: 8px; margin-top: 8px; }
-.rs-conflict-now { margin: 6px 0 0; padding-left: 16px; }
-.rs-line-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
 .rs-paper-md { white-space: pre-wrap; margin: 0; padding: 12px; overflow-wrap: anywhere; }
-@media (max-width: 760px) { .rs-paper { overflow-y: auto; } .rs-paper-canvas { min-height: 300px; flex: none; } }
-.rs-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; border: 1px solid var(--border); color: var(--text-dim); }
-.rs-chip-accent { color: var(--accent); border-color: var(--accent); }
-.rs-chip-danger { color: var(--danger); border-color: var(--danger); }
-.rs-chip-warning { color: var(--warn, var(--danger)); border-color: var(--warn, var(--danger)); }
+@media (max-width: 760px) { .rs-paper { overflow-y: auto; } }

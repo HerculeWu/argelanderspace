@@ -57,6 +57,12 @@ export function paperTarget(name: string): ArgumentTarget {
     id: name,
     hasReading: false,
     hasLegacy: false,
+    texts: {
+      clearScope: "research.paper.texts.clearScope",
+      emptyTitle: "research.paper.texts.emptyTitle",
+      emptyHint: "research.paper.texts.emptyHint",
+      figureNoImage: "research.paper.texts.figureNoImage",
+    },
     async readFile(signal): Promise<ArgumentFileLoad> {
       const read = await fetchPaper(name, signal);
       if (!read.ok) return { kind: "error", unreachable: read.kind === "unreachable" };

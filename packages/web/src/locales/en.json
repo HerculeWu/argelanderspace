@@ -4381,6 +4381,12 @@
       "versionsAtLeast_one": "at least {{count}} Version",
       "versionsAtLeast_other": "at least {{count}} Versions",
       "versionsUnknown": "Versions not known",
+      "texts": {
+        "clearScope": "All {{cards}}, {{figures}} and {{edges}} of this graph will be deleted. paper.md, the Versions and final/ stay. This cannot be undone.",
+        "emptyTitle": "This Paper has no argument graph yet",
+        "emptyHint": "Add the main End by hand, or ask Copilot to build the graph from the Paper (the sci-skills build-paper-argument skill).",
+        "figureNoImage": "This page does not show the image files of a Paper (file: {{file}})."
+      },
       "final": "final",
       "lookalike": "differs only by case from: {{names}}",
       "counts": "{{cards}} cards · {{edges}} edges",

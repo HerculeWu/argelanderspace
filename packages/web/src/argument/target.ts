@@ -24,9 +24,26 @@ import {
 } from "../api/argument";
 import { onArgumentChanged } from "../api/ws";
 import type { SharedArgumentFile } from "@argelanderspace/contracts";
+import type { ParseKeys } from "i18next";
+
+/**
+ * The i18n keys a target gives where the page's default wording is about a Work (absent: the default). The page asks the target
+ * for the wording; it never asks which kind of target it has.
+ */
+export interface ArgumentTargetTexts {
+  /** The Clear dialog's scope sentence (`{{cards}}`, `{{figures}}`, `{{edges}}`): what is deleted and what stays. */
+  readonly clearScope?: ParseKeys;
+  /** The empty state when there is no graph yet. */
+  readonly emptyTitle?: ParseKeys;
+  readonly emptyHint?: ParseKeys;
+  /** A figure card that names an image file this page cannot show (`{{file}}`). */
+  readonly figureNoImage?: ParseKeys;
+}
 
 export interface ArgumentTarget {
   readonly kind: "work" | "paper";
+  /** Wording that differs from a Work's (absent: the page's own). */
+  readonly texts?: ArgumentTargetTexts;
   /** The Work's id, or the Paper's folder name. */
   readonly id: string;
   /** Whether a `reading.json` sits beside the graph (a Work: yes; a Paper: no). A kind change renames cards in it only then. */

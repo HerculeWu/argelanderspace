@@ -27,6 +27,8 @@ let served: SharedArgumentFile | null = null;
 const dels: string[] = [];
 /** The Version folders the stubbed Paper has (none: a delete or a kind change needs no question). */
 let versions: string[] = [];
+/** What else the read says of the Versions: `truncated` (at least N) or `versionsUnreadable` (not known). */
+let versionsExtra: Record<string, unknown> = {};
 const FP0 = "a".repeat(64);
 vi.mock("../src/api/papers", () => ({
   fetchPapers: async () => ({ ok: false, kind: "unreachable", detail: "", status: 0 }),
@@ -38,6 +40,7 @@ vi.mock("../src/api/papers", () => ({
       argument: served ? { state: "ok", file: served, fingerprint: FP0, bytes: 10 } : { state: "absent" },
       paperMd: { state: "absent" },
       versions: versions,
+      ...versionsExtra,
       final: { state: "absent" },
     },
   }),
@@ -59,6 +62,7 @@ beforeEach(() => {
   puts.length = 0;
   dels.length = 0;
   versions = [];
+  versionsExtra = {};
   served = sharedFile();
   vi.stubGlobal(
     "fetch",
@@ -251,5 +255,24 @@ describe("a Paper with Versions", () => {
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]!.argument).toEqual(made(deleteCard(sharedFile(), "e-side")));
   });
-});
 
+  it("a folder that could not be listed is NOT 'no Versions': deleting a card asks, and says it is not known", async () => {
+    versions = [];
+    versionsExtra = { versionsUnreadable: "EACCES" };
+    const container = await open("e-side");
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/not known whether this Paper has Version folders/);
+    expect(puts).toEqual([]);
+  });
+
+  it("a folder cut at the reader's bound says at least N and asks", async () => {
+    versions = ["v1", "v2"];
+    versionsExtra = { truncated: true };
+    const container = await open("e-side");
+    fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/at least 2 Version folders/);
+    expect(puts).toEqual([]);
+  });
+});

@@ -11,6 +11,7 @@
  * the file the draft would make fits the schema, and says which item does not. Linking (a picker, a drag on the canvas),
  * removing a link and delete are their own writes, not part of the draft.
  */
+import type { ParseKeys } from "i18next";
 import { SHARED_ARGUMENT_TITLE_MAX, type SharedArgument, type SharedArgumentFile, type SharedArgumentKind, type SharedEdge, type SharedEdgeRole } from "@argelanderspace/contracts";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -58,14 +59,14 @@ export interface CardHint {
 
 const IMAGE_FILE = /^figures\/[^/]+\.(png|jpe?g|gif|webp|svg)$/i;
 
-function Figure({ workId, id, kind, file, shows, urlOf }: { workId: string; id: string; kind: string; file: string | null; shows: string; urlOf?: ((file: string) => string | null) | undefined }) {
+function Figure({ workId, id, kind, file, shows, urlOf, noImage }: { workId: string; id: string; kind: string; file: string | null; shows: string; urlOf?: ((file: string) => string | null) | undefined; noImage?: ParseKeys | undefined }) {
   const { t } = useTranslation();
   const [broken, setBroken] = useState(false);
   const url = file === null ? null : urlOf ? urlOf(file) : argumentFigureUrl(workId, file);
   const show = url !== null && file !== null && IMAGE_FILE.test(file) && !broken;
   return (
     <figure className="ag-fig" data-ui="card-figure" data-ui-key={id}>
-      {show ? <img src={url} alt={shows} loading="lazy" onError={() => setBroken(true)} /> : <div className="ag-fig-none">{t(file !== null && IMAGE_FILE.test(file) ? "argument.view.panel.figureMissing" : "argument.view.panel.figureNoImage")}</div>}
+      {show ? <img src={url} alt={shows} loading="lazy" onError={() => setBroken(true)} /> : <div className="ag-fig-none">{noImage && file !== null ? t(noImage, { file }) : t(file !== null && IMAGE_FILE.test(file) ? "argument.view.panel.figureMissing" : "argument.view.panel.figureNoImage")}</div>}
       <figcaption>
         <span className="mono">{id}</span> {shows}
         {file && <span className="ag-fig-file mono">{file}</span>}
@@ -89,6 +90,7 @@ export function ArgumentPanel({
   resolveSource,
   renderSource,
   figureUrl,
+  figureNoImage,
   stale,
   movedTo,
   onOpenSource,
@@ -124,6 +126,8 @@ export function ArgumentPanel({
   renderSource?: (text: string, key: string | number) => React.ReactNode | null;
   /** Where an image file of a figure card is served (absent: the Work's figures folder). */
   figureUrl?: (file: string) => string | null;
+  /** The i18n key of what a figure card says when it names an image file this page cannot show (`{{file}}`); absent: the default wording. */
+  figureNoImage?: ParseKeys;
   /** What the stored card has become since the draft started: the draft stays, saving waits for a re-apply. */
   stale: "changed" | "gone" | "moved" | null;
   /** With `stale: "moved"`: the id the card has now (its kind was changed elsewhere). */
@@ -469,7 +473,7 @@ export function ArgumentPanel({
                 return (
                   <li key={i} data-ui="argument-ground" data-ui-key={i}>
                     <Md text={g.text} />
-                    {fig && <Figure workId={workId} id={fig.id} kind={fig.kind} file={fig.file} shows={fig.shows} urlOf={figureUrl} />}
+                    {fig && <Figure workId={workId} id={fig.id} kind={fig.kind} file={fig.file} shows={fig.shows} urlOf={figureUrl} noImage={figureNoImage} />}
                     <div className="ag-source-list">
                       {g.source ? source(g.source, `g${i}`) : <span className="ag-hint">{t("argument.view.panel.noSource")}</span>}
                     </div>
