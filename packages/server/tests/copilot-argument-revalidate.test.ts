@@ -233,9 +233,9 @@ test("a Paper's pending clear card ends without a click when the Paper's argumen
   const file = join(root, "papers", "tail-width", "argument.json");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(graph, null, 2)}\n`);
-  const read = (await (
-    await fetch(`${base}/api/research/papers/tail-width`)
-  ).json()) as { argument: { fingerprint: string } };
+  const read = (await (await fetch(`${base}/api/research/papers/tail-width`)).json()) as {
+    argument: { fingerprint: string };
+  };
   const { snapshot } = await cardOn(A, read.argument.fingerprint, "tail-width");
   const edited = structuredClone(graph);
   (edited.arguments[0] as { claim: string }).claim = "edited from outside";

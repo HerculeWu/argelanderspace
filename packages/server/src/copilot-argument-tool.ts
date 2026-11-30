@@ -77,6 +77,11 @@ import {
   runConfirmed,
 } from "./confirmed-operation.js";
 import { ARGUMENT_GUIDE } from "./copilot-argument-guide.js";
+import {
+  PAPER_ONLY_ACTIONS,
+  type PaperToolContext,
+  runPaperAction,
+} from "./copilot-argument-paper.js";
 import { historyCost, RESULT_OVERHEAD_BYTES } from "./copilot-batching.js";
 import {
   askUser,
@@ -86,10 +91,8 @@ import {
   type Op,
   record as recordFor,
   runOperation,
-  type ToolHostContext,
   type ToolResult,
 } from "./copilot-tool-kit.js";
-import { PAPER_ONLY_ACTIONS, type PaperToolContext, runPaperAction } from "./copilot-argument-paper.js";
 import { type ViewActionOutcome, viewOutcomeResult } from "./copilot-workspace-tool.js";
 import type { AsyncLock } from "./lock.js";
 import { canonicalScriptPath, runSciOperation, type SciScriptRunner } from "./sci-scripts.js";

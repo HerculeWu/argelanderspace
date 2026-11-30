@@ -59,7 +59,12 @@ function setup() {
       cwd: root,
       encoding: "utf8",
     });
-    return { status: r.status, err: r.stderr, out: r.stdout, json: r.stdout ? JSON.parse(r.stdout) : null };
+    return {
+      status: r.status,
+      err: r.stderr,
+      out: r.stdout,
+      json: r.stdout ? JSON.parse(r.stdout) : null,
+    };
   };
   return { cli, argFile };
 }

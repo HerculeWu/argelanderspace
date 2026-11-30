@@ -849,7 +849,10 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
     .strict()
     .superRefine((record, ctx) => {
       if ((record.workId === undefined) === (record.paper === undefined))
-        ctx.addIssue({ code: "custom", message: "exactly one of workId and paper names the target" });
+        ctx.addIssue({
+          code: "custom",
+          message: "exactly one of workId and paper names the target",
+        });
     }),
   z
     .object({

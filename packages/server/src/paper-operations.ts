@@ -482,4 +482,3 @@ export function paperWrite(
 ): WritePaperOutcome {
   return writePaperArgument(deps.projectRoot, name, value, expectedFingerprint);
 }
-

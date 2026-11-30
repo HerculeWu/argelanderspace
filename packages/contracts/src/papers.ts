@@ -8,7 +8,7 @@
  * only ENOENT. A Paper's `argument.json` additionally comes with the content fingerprint a writer presents back.
  */
 import { z } from "zod";
-import { type ReadProblem, ReadProblemSchema } from "./research.js";
+import { ReadProblemSchema } from "./research.js";
 
 export const PAPERS_DIR = "papers";
 export const PAPER_ARGUMENT_FILE = "argument.json";

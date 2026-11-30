@@ -58,7 +58,8 @@ const WorkIdParam = z.string().min(1).max(500);
 /** `workId` (a Work) or `paper` (a Paper): exactly one. */
 const TARGET = { workId: WorkIdParam.optional(), paper: PaperName.optional() };
 
-export const ARGUMENT_TARGET_REFUSAL = "give exactly one of workId (a Work) and paper (a Paper of the Project's papers/ folder)";
+export const ARGUMENT_TARGET_REFUSAL =
+  "give exactly one of workId (a Work) and paper (a Paper of the Project's papers/ folder)";
 const targetRule = (params: Record<string, unknown>): string | null =>
   (params.workId === undefined) === (params.paper === undefined) ? ARGUMENT_TARGET_REFUSAL : null;
 /** The target rule plus what only one kind of target takes. */
@@ -70,7 +71,8 @@ const readRule = (params: Record<string, unknown>): string | null => {
       return "edgeOffset and field read a Work's file; a Paper's read takes offset, ids and mdOffset";
     if (Array.isArray(params.ids) && params.ids.length > PAPER_OP_LIMITS.ids)
       return `a Paper's read names at most ${PAPER_OP_LIMITS.ids} ids`;
-  } else if (params.mdOffset !== undefined) return "mdOffset reads a Paper's paper.md: it needs paper";
+  } else if (params.mdOffset !== undefined)
+    return "mdOffset reads a Paper's paper.md: it needs paper";
   return null;
 };
 

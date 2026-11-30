@@ -7,22 +7,13 @@
  * `final/`. Replacing a graph that exists, and clearing it, wait for the user's card (`paper-replace.ts`).
  */
 import {
-  addCardEdge,
-  type CardEditResult,
-  type CardPatch,
-  createArgumentCard,
-  createFigureCard,
-  deleteCard,
   emptyArgumentFile,
   PAPER_OP_LIMITS,
   type PaperCheckResult,
   type PaperReadResult,
   type RemovedCard,
-  removeCardEdge,
   type SharedArgumentFile,
-  type SharedEdge,
   sizeOfFile,
-  updateCard,
   versionStanding,
 } from "@argelanderspace/contracts";
 import { listPapers, readPaper, type WritePaperOutcome } from "@argelanderspace/core";
@@ -99,7 +90,9 @@ export function paperOpRead(
     // exact, at_least (the folder holds more entries than are examined) or unknown (it cannot be listed: `versions` is then empty
     // because nothing was seen, not because there are none)
     versionsState: versionStanding(read).state,
-    ...(read.versionsUnreadable !== undefined ? { versionsUnreadable: read.versionsUnreadable } : {}),
+    ...(read.versionsUnreadable !== undefined
+      ? { versionsUnreadable: read.versionsUnreadable }
+      : {}),
     final: read.final.state,
   };
   const mdFrom = params.mdOffset;
@@ -327,4 +320,3 @@ export function paperOpEdit(
     return FAIL_UNKNOWN;
   }
 }
-

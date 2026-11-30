@@ -99,7 +99,9 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe("the tool's surface", () => {
   test("the Paper's reads are actions of the argument tool, and a call the catalog does not accept runs nothing", async () => {
     expect(ARGUMENT_TOOL_NAME).toBe("argument");
-    expect(ARGUMENT_TOOL_ACTIONS).toEqual(expect.arrayContaining(["papers", "shape", "judgements"]));
+    expect(ARGUMENT_TOOL_ACTIONS).toEqual(
+      expect.arrayContaining(["papers", "shape", "judgements"])
+    );
     const t = tool();
     expect(await call(t, { action: "nope" })).toMatchObject({
       status: "unsupported",

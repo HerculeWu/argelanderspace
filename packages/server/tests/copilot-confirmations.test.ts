@@ -743,7 +743,9 @@ const golden: Golden = JSON.parse(
 /** The keys a card schema allows, and which of them a card may leave out: only `subsession` (set by a sub-session's card, ticket 10). */
 const OPTIONAL_CARD_KEYS = ["subsession"];
 /** Optional keys of one kind only (a Paper's card of `replace_argument_graph` carries `versions` and `versionsState`: sci-skills-alignment ticket 14). */
-const OPTIONAL_KEYS_OF: Record<string, string[]> = { replace_argument_graph: ["versions", "versionsState"] };
+const OPTIONAL_KEYS_OF: Record<string, string[]> = {
+  replace_argument_graph: ["versions", "versionsState"],
+};
 const cardSchema = (action: string) => {
   const schema = CopilotConfirmationSchema.options.find(
     (card) => card.shape.action.value === action
