@@ -2,7 +2,12 @@
  * Ticket 13, second repair round: the `✗ ` mark of an upstream record line, the tail of an open line, `go → open` as exactly
  * that line, the words that say nothing is decided, a second decision on the same item, and the original line's indentation.
  */
-import { isNonDecision, isOpenGoText, type ProposalRound } from "@argelanderspace/contracts";
+import {
+  isNonDecision,
+  isOpenGoLike,
+  isOpenGoText,
+  type ProposalRound,
+} from "@argelanderspace/contracts";
 import { describe, expect, it } from "vitest";
 import { parseProgressRecord } from "../src/research/record.js";
 import {
@@ -10,6 +15,7 @@ import {
   type RecordWritePlan,
   type RecordWriteRefusal,
   type RecordWriteRequest,
+  undecidedOf,
 } from "../src/research/record-write.js";
 import { correspondsTo, waitingItems } from "../src/research/waiting.js";
 
@@ -236,12 +242,13 @@ describe("A2: the tail of an open line sits with the decision, before the signat
     ] as const) {
       const text = record([`- ✗ storage allocation → open ${tail}`]);
       const r = refused(text, decide("needs.0.text", "storage allocation", "scratch"));
-      expect(r.reason, tail).toBe("not_a_decision");
+      expect(r.reason, tail).toBe("note_not_a_decision");
       expect(r.trigger).toBe(trigger);
+      expect(r.detail).toMatch(/hand/);
     }
     const marker = record(["- ✗ storage allocation → open (: open)"]);
     expect(refused(marker, decide("needs.0.text", "storage allocation", "scratch")).reason).toBe(
-      "reads_as_open"
+      "note_reads_as_open"
     );
   });
 
@@ -271,7 +278,7 @@ describe("A2: the tail of an open line sits with the decision, before the signat
   });
 });
 
-describe("B2/B3: only exactly `go → open` is the request for the go", () => {
+describe("B2/B3: only exactly `go → open` is replaced by the go; another open line that begins with `go` is left to a hand edit", () => {
   it("one discriminator", () => {
     for (const t of [
       "go → open",
@@ -292,7 +299,7 @@ describe("B2/B3: only exactly `go → open` is the request for the go", () => {
       expect(isOpenGoText(t), t).toBe(false);
   });
 
-  it("an open line that begins with `go:` is taken by the reader for the go's own line: not decided as an item, and the go write adds its own line", () => {
+  it("an open line that begins with `go:` is the reader's go request that the write does not touch: decide refuses it (open_go, truthfully worded), the go is appended and the line stays, the dialog lists it as undecided", () => {
     const text = record(["- go: which cluster, A or B → open"]);
     expect(waits(text)).toContain("decision:go: which cluster, A or B → open");
     expect(waits(text)).not.toContain("go:undefined");
@@ -301,9 +308,68 @@ describe("B2/B3: only exactly `go → open` is the request for the go", () => {
       decide("progress.decided.0", "go: which cluster, A or B → open", "cluster A")
     );
     expect(r).toMatchObject({ status: "not_allowed", reason: "open_go" });
+    // the reason is the true one: not "read as the go given" (it is not: only `go — user, <date>` is)
+    expect(r.detail).toMatch(/hand/);
+    expect(r.detail).toMatch(/stop being that line/);
+    expect(r.detail).not.toMatch(/give the go instead/);
     const g = ok(text, go());
     expect(g.changes[0]).toMatchObject({ before: null });
     expect(g.text).toContain("- go: which cluster, A or B → open");
+    expect(g.goLikeLeft).toBe(1);
+    // the line is still listed afterwards and is undecided for the dialog; the go is given
+    const after = parseProgressRecord(g.text);
+    if (!after.ok) throw new Error("parse");
+    expect(waits(g.text)).toContain("decision:go: which cluster, A or B → open");
+    expect(waits(g.text).some((w) => w.startsWith("go:"))).toBe(false);
+    expect(undecidedOf(waitingItems(round(), after.record), "V1").map((i) => i.text)).toContain(
+      "go: which cluster, A or B → open"
+    );
+    // a second go is already given, and the decision is still refused, with the same reason
+    expect(refused(g.text, go()).status).toBe("already_given");
+    expect(
+      refused(g.text, decide("progress.decided.0", "go: which cluster, A or B → open", "A")).reason
+    ).toBe("open_go");
+  });
+
+  it("the other go-like shapes behave the same, and the exact `go → open` is not one of the undecided items", () => {
+    for (const line of ["go → wait for C1 → open", "go → open, after C1", "GO = which → open"]) {
+      const text = record([`- ${line}`]);
+      expect(isOpenGoLike(line), line).toBe(true);
+      expect(refused(text, decide("progress.decided.0", line, "x")).reason, line).toBe("open_go");
+      expect(ok(text, go()).text, line).toContain(`- ${line}`);
+      const parsed = parseProgressRecord(text);
+      if (!parsed.ok) throw new Error("parse");
+      expect(
+        undecidedOf(waitingItems(round(), parsed.record), "V1").map((i) => i.text),
+        line
+      ).toContain(line);
+    }
+    const exact = parseProgressRecord(record(["- go → open"]));
+    if (!exact.ok) throw new Error("parse");
+    expect(
+      undecidedOf(waitingItems(round(), exact.record), "V1")
+        .map((i) => i.text)
+        .sort()
+    ).toEqual(["storage allocation", "the number of seeds k"]);
+  });
+
+  it("`go → open` and a go-like line in one card: the go replaces the first in place, the second stays", () => {
+    const text = record(["- go → open", "- go: which cluster → open"]);
+    const g = ok(text, go());
+    expect(g.changes[0]).toMatchObject({ before: "- go → open", after: "- go — user, 2026-11-30" });
+    expect(g.text).toContain("- go: which cluster → open");
+    expect(g.goLikeLeft).toBe(1);
+  });
+
+  it("`✗ go → open` is replaced in place by the go, which does not keep the mark (the reader's go begins with `go`)", () => {
+    const text = record(["- ✗ go → open"]);
+    const g = ok(text, go());
+    expect(g.changes[0]?.after).toBe("- go — user, 2026-11-30");
+    // were the mark kept, the reader would not take the line for a go
+    const kept = record(["- ✗ go — user, 2026-11-30"]);
+    const p = parseProgressRecord(kept);
+    if (!p.ok) throw new Error("parse");
+    expect(p.record.verifications[0]?.decided[0]?.go).toBe(false);
   });
 
   it("two `go → open` lines: the go is refused (not clear which one it replaces), saying so", () => {
@@ -447,5 +513,48 @@ describe("round 5: the write refuses, with a specific reason, what the reader wo
     expect(waits(text, nested())).toContain("decision:a");
     const r = plan(text, decide("for_user.0", "a", "d"), nested());
     expect(r.ok === false ? r.reason : undefined).not.toBe("already_decided");
+  });
+});
+
+describe("round 6: the notes an agent wrote on an open line", () => {
+  it("an empty note ( ) or () is refused as empty_note, not rendered as an empty trigger", () => {
+    for (const tail of ["()", "( )"]) {
+      const text = record([`- ✗ storage allocation → open ${tail}`]);
+      for (const req of [
+        decide("needs.0.text", "storage allocation", "scratch"),
+        decide("progress.decided.0", `✗ storage allocation → open ${tail}`, "scratch"),
+      ]) {
+        const r = refused(text, req);
+        expect(r.reason, tail).toBe("empty_note");
+        expect(r.trigger).toBeUndefined();
+        expect(r.detail).toMatch(/nothing between the parentheses/);
+      }
+    }
+  });
+
+  it("a note with only punctuation names itself as the trigger (never an empty one)", () => {
+    const text = record(["- ✗ storage allocation → open (…)"]);
+    const r = refused(text, decide("needs.0.text", "storage allocation", "scratch"));
+    expect(r.reason).toBe("note_not_a_decision");
+    expect(r.trigger).toBe("…");
+  });
+
+  it("a user's own text with such a trigger keeps the old codes", () => {
+    const text = record(["- ✗ storage allocation → open"]);
+    expect(refused(text, decide("needs.0.text", "storage allocation", "TBD")).reason).toBe(
+      "not_a_decision"
+    );
+    expect(
+      refused(text, decide("needs.0.text", "storage allocation", "wait: open until C1")).reason
+    ).toBe("reads_as_open");
+  });
+
+  it("an unbalanced quote in the record line's note gets one code from both routes", () => {
+    const text = record(['- ✗ storage allocation → open (the "A cluster)']);
+    for (const req of [
+      decide("needs.0.text", "storage allocation", "scratch"),
+      decide("progress.decided.0", '✗ storage allocation → open (the "A cluster)', "scratch"),
+    ])
+      expect(refused(text, req).reason).toBe("unbalanced_quotes");
   });
 });

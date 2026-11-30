@@ -22,6 +22,7 @@ import {
   conjecturesOf,
   GOAL_ID,
   isOpenGo,
+  isOpenGoExact,
   pieces,
   refMarked,
   standingOf,
@@ -498,10 +499,24 @@ export function WaitingList({ items, state, onSelect, write }: { items: WaitingI
                     </button>
                     {write && item.type === "decision" && item.field !== undefined && (
                       isOpenGo(item.text) && write.costly(item.verification) ? (
-                        // the agent's `go → open` is the request for the go: the go is given, not "decided" as an item
-                        <div className="rs-decide-bar" data-ui="research-open-go">
-                          <GoButton ctx={write} verification={item.verification} />
-                        </div>
+                        isOpenGoExact(item.text) ? (
+                          // the agent's `go → open` is the request for the go: the go is given, not "decided" as an item
+                          <div className="rs-decide-bar" data-ui="research-open-go">
+                            <GoButton ctx={write} verification={item.verification} />
+                          </div>
+                        ) : (
+                          // begins with `go` but is not exactly `go → open`: the workbench does not rewrite it (no decision
+                          // button); the go can still be given from here until it is, and does not touch this line
+                          <div className="rs-decide-bar rs-go-like" data-ui="research-go-like">
+                            <p className="rs-muted rs-pad" data-ui="research-go-like-note">{t("research.write.go.likeNote")}</p>
+                            {write.goGiven?.(item.verification) !== true && (
+                              <>
+                                <p className="rs-muted rs-pad" data-ui="research-go-like-left">{t("research.write.go.likeLeft")}</p>
+                                <GoButton ctx={write} verification={item.verification} />
+                              </>
+                            )}
+                          </div>
+                        )
                       ) : (
                         <>
                           {isOpenGo(item.text) && (

@@ -165,6 +165,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
             void loadList();
           },
           costly: (id) => proposal?.cards.some((c) => c.id === id && c.kind === "verification" && c.cost === "costly") ?? false,
+          goGiven: (id) => record?.verifications.find((v) => v.id === id)?.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) ?? false,
         }
       : null;
   // the go dialog is hosted here, above the lists: it survives the item that opened it going away when the go is written

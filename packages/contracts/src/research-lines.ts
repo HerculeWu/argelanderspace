@@ -15,8 +15,10 @@
  *   user, <date>`, so the reader needs no allowance for it): nothing, ONE parenthesised note without parentheses inside or
  *   ONE back-quoted path; anything else is a text the write cannot place and refuses;
  * - what may follow a signature, for the reader: nothing, or `: "<the user's words>"` and then pointers (ticket 12's shapes);
- * - the go the agent asks for is EXACTLY `go → open` (plus a tail as above): any other line that begins with `go` is an
- *   ordinary item;
+ * - the go the agent asks for is EXACTLY `go → open` (plus a tail as above) and only that line is replaced in place by the
+ *   go. Any other open line that begins with `go` and a separator (`go: which cluster → open`, `go → wait for C1 → open`) is
+ *   one the reader ALSO takes for the go's request ({@link OPEN_GO_LIKE}) but the write cannot touch: written as a decision it
+ *   would stop being that line and the go would be listed anew, so it is only ever edited by hand ({@link isOpenGoLike});
  * - a decision the reader takes for "not decided" ({@link undecidedTrigger}): ticket 12's test, unchanged.
  */
 
@@ -82,6 +84,14 @@ export function parseOpenLine(text: string): OpenLine | null {
  * {@link isOpenGoText} is the exact line the go write replaces in place.
  */
 export const OPEN_GO_LIKE = /^go\s*(?:→|->|⇒|=>|=|:|：)/i;
+
+/**
+ * An open line the reader takes for the go's request that is NOT exactly `go → open`: the write neither replaces it with the
+ * go nor turns it into a decision (`decide` refuses it, the go is appended and the line stays as it was). The page says so and
+ * leaves the line to a hand edit; the go dialog counts it as an undecided item.
+ */
+export const isOpenGoLike = (text: string): boolean =>
+  OPEN_GO_LIKE.test(text) && !isOpenGoText(text);
 
 const OPEN_GO = /^go\s*(?:→|->|⇒|=>|=|:|：)\s*open(?![\p{L}\p{N}_-])/iu;
 /** The line an agent writes to ask for the go: exactly `go → open`, with at most the tail an open line may have. */

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { postResearchWrite } from "../api/research";
 import { Button, Dialog, InlineMessage } from "../ui";
 import { RecordLines } from "./RecordLines";
+import { isOpenGo } from "./research-model";
 import "./write-lines.css";
 
 /**
@@ -25,6 +26,8 @@ export interface WriteContext {
   refresh: () => void;
   /** Is this Verification costly (only a costly one has a go)? Unknown ids are not. */
   costly: (verification: string) => boolean;
+  /** Has the user's go been given (a `go — user, <date>` line without continuation)? Unknown: not given. */
+  goGiven?: (verification: string) => boolean;
   /** Open the go dialog of a Verification: it lives in {@link useGoDialog}'s host, not under the item that asked for it. */
   openGo: (verification: string) => void;
 }
@@ -385,6 +388,15 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
   }, [preview]);
   const shown = preview ?? (state.phase === "busy" ? lastPreview : null);
   const undecided = shown?.undecided ?? [];
+  // the acknowledgement is for the list that was on screen: when a new preview lists other items (a conflict, a new line in the
+  // record) it is asked for again
+  const seenList = useRef<string | null>(null);
+  useEffect(() => {
+    if (!lastPreview) return;
+    const key = JSON.stringify((lastPreview.undecided ?? []).map((u) => [u.field ?? "", u.text]));
+    if (seenList.current !== null && seenList.current !== key) setAck(false);
+    seenList.current = key;
+  }, [lastPreview]);
   // the dialog opens on what the server says would be written and what still waits, and asks again when the words change
   const [previewedFor, setPreviewedFor] = useState<string | null>(null);
   useEffect(() => {
@@ -474,6 +486,11 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
                     </li>
                   ))}
                 </ul>
+                {undecided.some((item) => isOpenGo(item.text)) && (
+                  <p className="rs-muted" data-ui="research-go-like-left">
+                    {t("research.write.go.likeLeft")}
+                  </p>
+                )}
                 <label className="rs-go-ack">
                   <input type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} data-ui="research-go-ack" />
                   {t("research.write.go.ack")}

@@ -172,6 +172,70 @@ describe("B1: the agent wrote `go → open`; the page gives the go, in place", (
 
 // ---- S6 ------------------------------------------------------------------------------------------------ //
 
+describe("round 6: an open line that begins with `go` but is not exactly `go → open`", () => {
+  const LIKE = "- go: which cluster, A or B → open";
+  const withLike = (): string => {
+    const text = readFileSync(RECORD2(), "utf8").replace(
+      "### V1 · not started\n**Decided**\n",
+      `### V1 · not started\n**Decided**\n${LIKE}\n`
+    );
+    writeFileSync(RECORD2(), text);
+    return text;
+  };
+
+  test("the preview lists the line as undecided; the go is appended, the line stays, upstream's check passes; the line is still listed, the go is given", async () => {
+    const before = withLike();
+    const fp = await fingerprintNow();
+    const preview = await post(2, { ...goBody({}, fp), preview: true });
+    expect(preview.status).toBe(200);
+    expect(preview.body.undecided.map((u: Json) => u.text)).toContain(
+      "go: which cluster, A or B → open"
+    );
+    expect(preview.body.changes).toHaveLength(1);
+    expect(preview.body.changes[0].before).toBeNull();
+    // the dialog needs the acknowledgement
+    const noAck = await post(2, { ...goBody({}, fp), expectedDigest: preview.body.digest });
+    expect(noAck.body.status).toBe("undecided");
+    const done = await post(2, {
+      ...goBody({}, fp),
+      expectedDigest: preview.body.digest,
+      acknowledgeUndecided: true,
+    });
+    expect(done.status).toBe(200);
+    const after = readFileSync(RECORD2(), "utf8");
+    expect(after).toContain(LIKE);
+    expect(after.split("\n").filter((l) => !before.split("\n").includes(l))).toEqual([
+      expect.stringMatching(/^- go — user, \d{4}-\d{2}-\d{2}: "Go for V1\."$/),
+    ]);
+    expect(upstream("check", RECORD2()).status).toBe(0);
+    const round = (await (
+      await app.request("/api/research/proposals/tail-widths/rounds/2")
+    ).json()) as Json;
+    const v1 = round.waiting.filter((w: Json) => w.verification === "V1");
+    expect(v1.some((w: Json) => w.type === "go")).toBe(false);
+    expect(v1.map((w: Json) => w.text)).toContain("go: which cluster, A or B → open");
+    // a second go and a decision on the line: refused, the decision with the code the page words
+    const again = await post(2, { ...goBody({}, await fingerprintNow()), preview: true });
+    expect(again.body.status).toBe("already_given");
+    const decide = await post(2, {
+      write: {
+        action: "decide",
+        name: "tail-widths",
+        round: 2,
+        verification: "V1",
+        field: `progress.decided.0`,
+        item: "go: which cluster, A or B → open",
+        decision: "cluster A",
+      },
+      preview: true,
+    });
+    expect(decide.body).toMatchObject({ ok: false, status: "not_allowed", reason: "open_go" });
+    expect(decide.status).toBe(403);
+    expect(decide.body.detail).toMatch(/hand/);
+    expect(decide.body.detail).not.toMatch(/give the go instead/);
+  });
+});
+
 describe("S6: the date is the day of the approval", () => {
   test("the page: a preview at 23:59 and the click after midnight: the line carries the new day, the digest still matches", async () => {
     const day1 = () => "2026-11-30";
