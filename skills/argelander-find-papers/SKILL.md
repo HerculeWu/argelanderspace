@@ -29,7 +29,7 @@ Both answer the same JSON. The CLI prints it on stdout; `--json <file|->` takes 
 | `ads.mjs useful <bibcode>... --rows N` | `discovery.search_ads` with `query` = `useful(bibcode:"A" OR bibcode:"B")` |
 | `ads.mjs bibtex …` | not available; saving a paper is `library.import_works` (below) |
 
-`limit` is 1-50 (default 10); the skill's own defaults are 20 for a search, 18 for `similar` and 6 for `useful`, so give `limit` when you want them. `fields` picks from `title,author,year,pub,citation_count,doi,arxiv_id,abstract` (`bibcode` is always there); ask for `abstract` when you must judge relevance, it is cut at 1500 characters. Records come in ADS's own order; there is no `score` and no `rank` field, so the order itself is the evidence the skill calls the ADS rank.
+`limit` is 1-50 (default 10); the skill's own defaults are 20 for a search, 18 for `similar` and 6 for `useful`, so give `limit` when you want them. `fields` picks from `title,author,year,pub,citation_count,doi,arxiv_id,abstract` (`bibcode` is always there); ask for `abstract` when you must judge relevance, it is cut at 1500 characters. The operation asks ADS for `sort: score desc` (as `ads.mjs` does), so records come in ADS's relevance order; there is no `score` and no `rank` field, so the order itself is the evidence the skill calls the ADS rank.
 
 Result: `{"ok":true,"status":"ok","query":…,"numFound":…,"returned":…,"records":[{"bibcode":…,"title":…,"authors":[…],"authorCount":…,"year":…,"venue":…,"citationCount":…,"doi":…}]}`. Each record carries at most 10 authors and the real `authorCount`. A failed search is an answer, not a crash: `{"ok":false,"status":"error","reason":…,"detail":…}`; the CLI exits 1 for it (2 for invalid parameters, nothing sent).
 

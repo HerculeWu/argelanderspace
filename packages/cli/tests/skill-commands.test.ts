@@ -96,6 +96,16 @@ test("find-papers searches through the catalog, not a script that reads a key fi
   expect(existsSync(join(SKILLS, "argelander-find-papers", "scripts"))).toBe(false);
 });
 
+test("the find-papers guide's statement that the record order is ADS's ranking holds because the operation asks for it", () => {
+  const text = readFileSync(join(SKILLS, "argelander-find-papers", "SKILL.md"), "utf8");
+  expect(text).toContain("`sort: score desc`");
+  const source = readFileSync(
+    fileURLToPath(new URL("../../infra/src/sources/ads-search.ts", import.meta.url)),
+    "utf8"
+  );
+  expect(source).toContain('sort: "score desc"');
+});
+
 test("the three guides that overlap a research skill carry no method, only the workbench side, and point at the skill", () => {
   const read = (name: string) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
   for (const [name, skill] of [
