@@ -2,8 +2,8 @@ import { expect, test } from "vitest";
 import {
   outputReserve,
   REPLY_CEILING_TOKENS,
-  THINKING_HEADROOM_TOKENS,
   replyCeiling,
+  THINKING_HEADROOM_TOKENS,
   windowBytes,
 } from "../src/copilot-window.js";
 
@@ -87,6 +87,8 @@ test("review probe P1: a 120k window at the high thinking level, nearly full, ne
     const out = replyCeiling(model, size);
     // the adapter adds up to 16384 (high) to the maximum output; the sum stays inside the window or the output is the reserve
     const atHigh = out + 16_384;
-    expect(out === outputReserve(model) || Math.ceil(size / 2) + atHigh + 2_048 <= model.contextWindow).toBe(true);
+    expect(
+      out === outputReserve(model) || Math.ceil(size / 2) + atHigh + 2_048 <= model.contextWindow
+    ).toBe(true);
   }
 });

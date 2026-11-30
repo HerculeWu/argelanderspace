@@ -3381,7 +3381,9 @@ export class CopilotHost {
       loaded,
       {
         ...(kind ? { kind } : {}),
-        ...(kind && loaded.record.run?.status === "truncated" ? { after: "truncated" as const } : {}),
+        ...(kind && loaded.record.run?.status === "truncated"
+          ? { after: "truncated" as const }
+          : {}),
         ...(launch ? { launch } : {}),
         messageId,
         text: taskText,
