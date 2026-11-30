@@ -16,6 +16,7 @@ import { fetchProjectFile, fetchProposals, fetchRound, fetchRoundChecks, type Re
 import { onProposalsChanged } from "../api/ws";
 import { Icon } from "../lib/icons";
 import { Badge, Button, Dialog, InlineMessage, Tabs } from "../ui";
+import { PaperNav, PaperView, usePaperList } from "./PaperView";
 import { DEFAULT_GRAPH_MODE, type GraphMode, ProposalGraph } from "./ProposalGraph";
 import { CardDetail, ChecksPanel, ProblemText, RecordPanel, WaitingList } from "./RoundPanels";
 import { judgedCounts, plainQuestion } from "./research-model";
@@ -40,6 +41,9 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
   const [tab, setTab] = useState<RightTab>("card");
   const [cardId, setCardId] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
+  // a Paper (papers/<name>) shown instead of a proposal's round; null: the proposals' side is shown
+  const [paperName, setPaperName] = useState<string | null>(null);
+  const paperList = usePaperList();
 
   const selected = useRef(selection);
   selected.current = selection;
@@ -126,6 +130,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
 
   const choose = (name: string, latest: number | null) => {
     if (latest === null) return;
+    setPaperName(null);
     setCardId(null);
     setTab("card");
     setSelection({ name, round: latest });
@@ -195,12 +200,31 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
         </section>
         <section className="rs-group">
           <h2 className="rs-group-title">{t("research.nav.paper")}</h2>
-          <p className="rs-muted rs-pad">{t("research.nav.paperEmpty")}</p>
+          <PaperNav
+            list={paperList}
+            selected={paperName}
+            onChoose={(n) => {
+              setFile(null);
+              setPaperName(n);
+            }}
+          />
         </section>
       </nav>
 
       <main className="rs-main" data-ui="research-main">
-        {!selection ? (
+        {paperName !== null ? (
+          <PaperView
+            name={paperName}
+            proposals={list?.ok && list.data.folder.state === "ok" ? list.data.proposals : null}
+            onOpenFile={setFile}
+            onOpenJudgement={(proposal, n, card) => {
+              setPaperName(null);
+              setCardId(card);
+              setTab("card");
+              setSelection({ name: proposal, round: n });
+            }}
+          />
+        ) : !selection ? (
           <EmptyState list={list} />
         ) : (
           <>
@@ -312,7 +336,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
           </>
         )}
       </main>
-      {file !== null && <FileDialog path={file} round={selection} onClose={() => setFile(null)} />}
+      {file !== null && <FileDialog path={file} round={paperName !== null ? { paper: paperName } : selection} onClose={() => setFile(null)} />}
     </div>
   );
 }
@@ -491,7 +515,7 @@ function RoundHeader({
 
 // ---- opening a file a pointer names --------------------------------------------------------------------------------- //
 
-function FileDialog({ path, round, onClose }: { path: string; round: Selection; onClose: () => void }) {
+function FileDialog({ path, round, onClose }: { path: string; round: Selection | { paper: string }; onClose: () => void }) {
   const { t } = useTranslation();
   const [state, setState] = useState<ResearchRead<ResearchFileResult> | null>(null);
   useEffect(() => {

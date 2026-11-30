@@ -70,11 +70,11 @@ export const fetchRoundChecks = (
  */
 export const fetchProjectFile = (
   path: string,
-  round: { name: string; round: number } | null,
+  round: { name: string; round: number } | { paper: string } | null,
   signal?: AbortSignal
 ): Promise<ResearchRead<ResearchFileResult>> =>
   read(
-    `/api/research/file?path=${encodeURIComponent(path)}${round ? `&proposal=${encodeURIComponent(round.name)}&round=${round.round}` : ""}`,
+    `/api/research/file?path=${encodeURIComponent(path)}${round ? ("paper" in round ? `&paper=${encodeURIComponent(round.paper)}` : `&proposal=${encodeURIComponent(round.name)}&round=${round.round}`) : ""}`,
     ResearchFileResultSchema,
     signal
   );

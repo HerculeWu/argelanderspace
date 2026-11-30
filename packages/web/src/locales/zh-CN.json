@@ -3761,7 +3761,11 @@
     }
   },
   "shelf": {
-    "keptKind": { "link": "本地是链接", "directory": "本地是文件夹", "other": "本地不是普通文件" },
+    "keptKind": {
+      "link": "本地是链接",
+      "directory": "本地是文件夹",
+      "other": "本地不是普通文件"
+    },
     "title": "文献仓",
     "description": "你的跨项目文献储备。这里只能查看、删除和取入；阅读、标注、探索都在项目里进行。",
     "yes": "有",
@@ -4352,7 +4356,114 @@
     "roundTooMany": "这个提案的轮次与记录文件多于能列出的数量，所以不知道这一轮是否存在",
     "roundTruncated": "文件夹里的轮次文件多于能列出的数量：轮次列表不完整。",
     "roundAtLeast": "至少第 {{n}} 轮",
-    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。"
+    "notLatest": "列表不完整：第 {{n}} 轮是已知的最高轮，不一定是最新一轮。",
+    "paper": {
+      "folderProblem": "papers/ 无法使用",
+      "list": {
+        "absent": "这个 Project 还没有 papers/ 文件夹。",
+        "empty": "papers/ 里还没有 Paper。",
+        "unread": "另有 {{n}} 个 Paper（共 {{total}} 个）没有列在这里。",
+        "atLeast": "文件夹多到数不完：这份列表不完整。"
+      },
+      "graph": {
+        "present": "论证图",
+        "absent": "无论证图"
+      },
+      "versionsN_other": "{{count}} 个 Version",
+      "final": "final",
+      "lookalike": "与下列只差大小写：{{names}}",
+      "counts": "{{cards}} 张卡片 · {{edges}} 条边",
+      "startSkill": "用 build-paper-argument 起草",
+      "skillHint": "在新对话里启动为这篇 Paper 起草论证图的研究技能",
+      "noGraph": "这篇 Paper 还没有 argument.json。可以启动起草技能，或让 Copilot 给出第一张图。",
+      "argumentProblem": "argument.json 无法使用",
+      "notRepaired": "按原样显示，这里从不修复或改写：请在工作台之外修好或移除它。",
+      "pickCard": "选中一张卡片查看内容。",
+      "theFile": "整个文件",
+      "tabMd": "paper.md",
+      "gone": {
+        "bad_name": "不是 Paper 的名字",
+        "not_found": "没有这篇 Paper",
+        "name_collision": "另有文件夹与这个名字只差大小写",
+        "problem": "这篇 Paper 打不开",
+        "error": "这篇 Paper 读不了"
+      },
+      "field": {
+        "claim": "Claim",
+        "grounds": "Grounds",
+        "warrant": "Warrant",
+        "backing": "Backing",
+        "qualifier": "Qualifier",
+        "rebuttal": "Rebuttal",
+        "sources": "来源",
+        "cites": "引用"
+      },
+      "source": {
+        "node": "选中这张卡片",
+        "judgement": "在它的那一轮里打开这条判定的卡片",
+        "library": "在论证库里打开这张卡片",
+        "file": "打开这个文件"
+      },
+      "end": {
+        "title": "论文交付什么",
+        "rank": "Rank",
+        "sentence": "Sentence",
+        "reader": "读者",
+        "rankName": {
+          "main": "main（主要）",
+          "secondary": "secondary（次要）",
+          "side": "side（旁支）"
+        },
+        "swap": "恰有一个 End 是 main。保存时这个 End 成为 main，{{other}} 变为 secondary，一次保存完成。",
+        "noMain": "恰有一个 End 必须是 main：请先把另一个 End 选为 main。"
+      },
+      "conflict": {
+        "title": "文件变了",
+        "body": "argument.json 已不是这个页面读到的样子，没有写入任何东西。你填的内容保留着。页面现在显示的是文件当前的样子，再保存一次即可把你的内容套上去。"
+      },
+      "save": {
+        "save": "保存",
+        "discard": "放弃修改",
+        "failed": "没有保存",
+        "refused": "argument.json 无法使用，没有被覆盖；没有写入任何东西。",
+        "unreachable": "连不上工作台服务；没有写入任何东西。",
+        "error": "文件没能写入，保持原样。"
+      },
+      "check": {
+        "run": "检查",
+        "running": "检查中…",
+        "pass": "检查通过",
+        "passFaults_other": "通过，{{count}} 处 fault",
+        "errors_other": "{{count}} 个 error",
+        "incomplete": "检查未完成",
+        "notRun": "检查没有运行",
+        "notRunWhy": "检查没能运行。",
+        "unavailable": "这个版本不能运行随包检查脚本，这篇 Paper 没有被检查。",
+        "noGraph": "没有可检查的图。",
+        "graphRulesNot": "图规则没有跑",
+        "partial": "检查停在更早的一条发现上（{{blocker}}），在它修好之前不会说环、End 或路径的事。这不是干净的结果。",
+        "notKnown": "检查结束时没有可读的行，不知道图规则有没有跑。这不是结果。",
+        "library": {
+          "absent": "没有 library.json，Grounds 点名的论证库卡片没有被查。",
+          "unreadable": "library.json 读不了，Grounds 点名的论证库卡片没有被查。"
+        },
+        "errorsTitle_other": "{{count}} 个 error",
+        "noErrors": "没有 error。",
+        "noErrorsSeen": "没有打印出 error，但检查没有跑完。",
+        "faultsTitle_other": "{{count}} 处 fault",
+        "faultsHint": "fault 是要再用要素检验过一遍的卡片，它们从不使检查失败。",
+        "noFaults": "没有 fault。",
+        "passFaults_one": "通过，{{count}} 处 fault",
+        "errors_one": "{{count}} 个 error",
+        "errorsTitle_one": "{{count}} 个 error",
+        "faultsTitle_one": "{{count}} 处 fault"
+      },
+      "md": {
+        "absent": "这篇 Paper 还没有 paper.md。",
+        "problem": "paper.md 无法显示"
+      },
+      "versionsN_one": "{{count}} 个 Version"
+    }
   },
   "argumentLibrary": {
     "entry": "论证库",
