@@ -80,6 +80,12 @@ export function isFileToolName(name: string): name is FileToolName {
 export interface ProtectedFolder {
   inside: "data_dir" | "global_dir" | "config_dir" | "cache_dir" | "tools_dir";
   folder: string;
+  /**
+   * Subfolders of a folder inside this one that edit and write may still write: `names` below `parent` (the argument
+   * library folder's `shorts` and `writing`, which hold files the Copilot writes itself). `parent` must exist as a real
+   * folder; a name may not exist yet (write creates it). See {@link openedForWrite}.
+   */
+  open?: { parent: string; names: readonly string[] };
 }
 
 /**
@@ -363,6 +369,57 @@ export async function resolveTarget(
 }
 
 type Guard = NonNullable<FileToolRecord["guard"]>;
+
+/**
+ * Whether a write to this target lands in one of the folders `root.open` names (`shorts/`, `writing/` of the argument
+ * library) and nowhere else. The target must really be there with every link followed (`target.real`) and be written
+ * there too (`target.absolute`, so a `..` that climbs out lexically does not count); the parent folder and the open
+ * folder themselves must be real folders, not links (a link in their place would let the write land elsewhere); an
+ * existing target must be a regular file with one name only (a hard link to `argument.json` would be written through).
+ * Only a missing open folder may be created, never the parent. Paths compare by the rules of the platform (`isInside`).
+ */
+export async function openedForWrite(
+  target: ResolvedTarget,
+  root: ProtectedFolder,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+  const open = root.open;
+  if (!open || target.real === null) return false;
+  const parent = resolve(open.parent);
+  let realParent: string | null;
+  try {
+    const info = await lstat(parent);
+    if (info.isSymbolicLink() || !info.isDirectory()) return false;
+    realParent = await resolveReal(parent);
+  } catch {
+    return false;
+  }
+  if (realParent === null) return false;
+  for (const name of open.names) {
+    const named = join(parent, name);
+    const real = join(realParent, name);
+    try {
+      const info = await lstat(named);
+      if (info.isSymbolicLink() || !info.isDirectory()) continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") continue;
+    }
+    if (!isInside(target.real, real, platform)) continue;
+    // strictly inside: the folder itself is not a target (writing it while it is absent would make a file of that name)
+    if (isInside(real, target.real, platform)) continue;
+    if (!isInside(target.absolute, named, platform) && !isInside(target.absolute, real, platform))
+      continue;
+    try {
+      const info = await lstat(target.real);
+      if (!info.isFile() || info.nlink > 1) return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 /** Whether a write to this target must be refused, and why; `"unresolved"` when where it lands cannot be told. */
 export async function guardTarget(
   target: ResolvedTarget,
@@ -371,12 +428,21 @@ export async function guardTarget(
 ): Promise<Guard | "unresolved" | null> {
   // Where a write lands cannot be told: refused (it may be a loop of links that ends in a protected folder).
   if (target.real === null) return "unresolved";
+  const opened: string[] = [];
   for (const root of folders) {
     const folder = resolve(root.folder);
     const realRoot = (await resolveReal(folder)) ?? folder;
     // The folder itself may be reached through a link that is not in the path (a symlinked project): the lexical
     // path inside the folder as named also counts.
     if (!reachesFolder(target, folder, realRoot, platform)) continue;
+    // A folder inside it that is open for writes (and a second root that is the very same folder) does not refuse.
+    if (
+      opened.some((o) => isInside(folder, o, platform) && isInside(o, folder, platform)) ||
+      (await openedForWrite(target, root, platform))
+    ) {
+      opened.push(folder);
+      continue;
+    }
     const lexicalHit =
       isInside(target.absolute, folder, platform) || isInside(target.absolute, realRoot, platform);
     const via: Guard["via"] = !lexicalHit ? "symlink" : target.parentRef ? "parent_ref" : "direct";
@@ -865,12 +931,16 @@ export function createFileTools(context: FileToolsContext): {
       cache_dir: "the global cache folder",
       tools_dir: "the folder of the helper programs grep and find run",
     }[hit.inside];
+    const business =
+      "Library, annotations, argument graphs, plans, manuscripts and mail are only changed through the business tools (library, reader, argument, plan, writer, mail); use those";
     const why =
-      hit.inside === "data_dir" || hit.inside === "global_dir"
-        ? "Library, annotations, argument graphs, plans, manuscripts and mail are only changed through the business tools (library, reader, argument, plan, writer, mail); use those"
-        : hit.inside === "tools_dir"
-          ? "Programs that grep and find run must not be written by the model"
-          : "The application's settings and caches are changed by the application and on its settings page, not through edit or write";
+      hit.inside === "data_dir"
+        ? `${business}. In the project's data folder only regular files inside argument-library/shorts/ and argument-library/writing/ may be written with edit and write (not through a link, not a file with a second name, and not while the argument library folder is missing)`
+        : hit.inside === "global_dir"
+          ? business
+          : hit.inside === "tools_dir"
+            ? "Programs that grep and find run must not be written by the model"
+            : "The application's settings and caches are changed by the application and on its settings page, not through edit or write";
     return {
       detail: `${raw} reaches into ${where} (${hit.folder}), which edit and write do not change. ${why}`,
       extra: { guard: hit },

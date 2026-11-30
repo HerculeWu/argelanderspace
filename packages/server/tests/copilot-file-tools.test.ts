@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,7 +27,13 @@ import type {
   CopilotOperation,
   PageContext,
 } from "@argelanderspace/contracts";
-import { libraryPaths, plansPath } from "@argelanderspace/core";
+import {
+  decodeFolderName,
+  encodeCiteKeyForFolder,
+  libraryPaths,
+  plansPath,
+  UnsafeCiteKeyError,
+} from "@argelanderspace/core";
 import { createLogger } from "@argelanderspace/infra";
 import {
   type Api,
@@ -47,8 +54,10 @@ import { createApp } from "../src/app.js";
 import { CopilotHost } from "../src/copilot.js";
 import {
   fileToolNames,
+  guardTarget,
   isInside,
   LineSampler,
+  openedForWrite,
   piBinDir,
   piResolve,
   resolveReal,
@@ -651,6 +660,248 @@ for (const mode of ["ask", "auto"] as const)
     // the model is told which tools to use instead
     expect(JSON.stringify(seen.at(-1))).toContain("business tools");
   });
+
+// ---------------------------------------------------------------------------------------------- //
+// The two open folders of the argument library: shorts/ and writing/ (ticket 17 A3, the user's decision of 2026-11-30)
+// ---------------------------------------------------------------------------------------------- //
+
+/** A synthetic library: one member folder with its files, library.json, links.json, and shorts/ with a Short in it. */
+function openFolderFixture() {
+  const lib = join(dataDir, "argument-library");
+  mkdirSync(join(lib, "2020Test"), { recursive: true });
+  mkdirSync(join(lib, "shorts", "labels"), { recursive: true });
+  mkdirSync(join(lib, "writing"), { recursive: true });
+  writeFileSync(join(lib, "2020Test", "argument.json"), '{"a":1}\n');
+  writeFileSync(join(lib, "2020Test", "reading.json"), '{"r":1}\n');
+  writeFileSync(join(lib, "library.json"), '{"papers":[],"arguments":[]}\n');
+  writeFileSync(join(lib, "links.json"), '{"links":[]}\n');
+  writeFileSync(join(lib, "shorts", "labels", "2020Test.json"), '{"s":1}\n');
+  return lib;
+}
+const snapshotFiles = (lib: string) =>
+  ["2020Test/argument.json", "2020Test/reading.json", "library.json", "links.json"].map((f) =>
+    readFileSync(join(lib, f), "utf8")
+  );
+
+for (const mode of ["ask", "auto"] as const)
+  test(`${mode}: write and edit may write argument-library/shorts/ and writing/, creating the folders and their subfolders; ask keeps its card`, async () => {
+    setPermission(mode);
+    const lib = openFolderFixture();
+    rmSync(join(lib, "writing"), { recursive: true });
+    script = [
+      () => ({
+        calls: [
+          {
+            name: "write",
+            args: { path: "literatures/argument-library/shorts/new/Key.json", content: "{}\n" },
+          },
+        ],
+      }),
+      () => ({
+        calls: [
+          {
+            name: "write",
+            args: { path: join(lib, "writing", "calibration", "round-1.md"), content: "# c\n" },
+          },
+        ],
+      }),
+      () => ({
+        calls: [
+          {
+            name: "edit",
+            args: {
+              path: "literatures/argument-library/shorts/labels/2020Test.json",
+              edits: [{ oldText: '"s":1', newText: '"s":2' }],
+            },
+          },
+        ],
+      }),
+      () => ({ text: "x" }),
+    ];
+    const id = await start();
+    if (mode === "ask") {
+      for (let at = 0; at < 3; at++) {
+        const shown = await card(id, 0);
+        expect(shown.action).toBe(at === 2 ? "edit_file" : "write_file");
+        expect((await answer(shown, "approve")).status).toBe(200);
+      }
+    }
+    await until(id, ["completed"]);
+    expect(readFileSync(join(lib, "shorts", "new", "Key.json"), "utf8")).toBe("{}\n");
+    expect(readFileSync(join(lib, "writing", "calibration", "round-1.md"), "utf8")).toBe("# c\n");
+    expect(readFileSync(join(lib, "shorts", "labels", "2020Test.json"), "utf8")).toBe('{"s":2}\n');
+    expect((await operations(id)).map((o) => o.status)).toEqual(["ok", "ok", "ok"]);
+  });
+
+for (const mode of ["ask", "auto"] as const)
+  test(`${mode}: everything else stays refused with zero writes: member files, library.json, links.json, the library folder itself, the data folder, .. and links out of shorts/`, async () => {
+    setPermission(mode);
+    const lib = openFolderFixture();
+    const outside = join(project, "outside");
+    mkdirSync(outside, { recursive: true });
+    // a link inside shorts/ to a protected file, one to the member folder, and a hard link to reading.json
+    symlinkSync(join(lib, "2020Test", "argument.json"), join(lib, "shorts", "to-argument.json"));
+    symlinkSync(join(lib, "2020Test"), join(lib, "shorts", "to-member"));
+    linkSync(join(lib, "2020Test", "reading.json"), join(lib, "shorts", "hard-reading.json"));
+    // writing/ itself a link to a folder elsewhere
+    rmSync(join(lib, "writing"), { recursive: true });
+    symlinkSync(outside, join(lib, "writing"));
+    const base = "literatures/argument-library";
+    const cases: [string, string][] = [
+      ["a member's argument.json", `${base}/2020Test/argument.json`],
+      ["a member's reading.json", `${base}/2020Test/reading.json`],
+      ["a new file in a member folder", `${base}/2020Test/figures/f.png`],
+      ["library.json", `${base}/library.json`],
+      ["links.json", `${base}/links.json`],
+      ["a new file in the argument library folder", `${base}/notes.md`],
+      ["a folder named like shorts but not the same", `${base}/shorts2/x.json`],
+      ["the data folder beside the library", "literatures/other.json"],
+      ["a .. out of shorts/ into a member", `${base}/shorts/../2020Test/argument.json`],
+      ["a .. out of shorts/ to library.json", `${base}/shorts/labels/../../library.json`],
+      ["a link in shorts/ to argument.json", `${base}/shorts/to-argument.json`],
+      ["a path through a link in shorts/ to a member", `${base}/shorts/to-member/argument.json`],
+      ["a hard link in shorts/ to reading.json", `${base}/shorts/hard-reading.json`],
+      ["writing/ itself a link to a folder elsewhere", `${base}/writing/x.md`],
+      ["shorts/ itself", `${base}/shorts`],
+    ];
+    script = [
+      ...cases.map(
+        ([, path]) =>
+          (): Out => ({ calls: [{ name: "write", args: { path, content: "x" } }] })
+      ),
+      () => ({
+        calls: [
+          {
+            name: "edit",
+            args: {
+              path: `${base}/shorts/hard-reading.json`,
+              edits: [{ oldText: '"r":1', newText: '"r":2' }],
+            },
+          },
+        ],
+      }),
+      () => ({ text: "x" }),
+    ];
+    const before = snapshotFiles(lib);
+    const id = await start();
+    await until(id, ["completed"]);
+    expect((await host.snapshot(id)).confirmations).toEqual([]);
+    const ops = await operations(id);
+    expect(ops).toHaveLength(cases.length + 1);
+    cases.forEach(([label], at) => {
+      expect((ops[at] as CopilotOperation).status, label).toBe("rejected");
+      expect((ops[at] as CopilotOperation).fileTool?.guard?.inside, label).toBe("data_dir");
+    });
+    expect(ops.at(-1)).toMatchObject({ tool: "edit", status: "rejected" });
+    expect(snapshotFiles(lib)).toEqual(before);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(existsSync(join(lib, "2020Test", "figures"))).toBe(false);
+    expect(existsSync(join(lib, "notes.md"))).toBe(false);
+    expect(existsSync(join(lib, "shorts2"))).toBe(false);
+    expect(existsSync(join(dataDir, "other.json"))).toBe(false);
+    // the refusal still names the business tools, and now says which two folders can be written
+    expect(JSON.stringify(seen.at(-1))).toContain("business tools");
+    expect(JSON.stringify(seen.at(-1))).toContain("argument-library/shorts/");
+  });
+
+test("without an argument library folder, shorts/ and writing/ are not made: the folder belongs to the workbench", async () => {
+  setPermission("auto");
+  script = [
+    () => ({
+      calls: [
+        {
+          name: "write",
+          args: { path: "literatures/argument-library/shorts/a.json", content: "x" },
+        },
+      ],
+    }),
+    () => ({ text: "x" }),
+  ];
+  const id = await start();
+  await until(id, ["completed"]);
+  expect((await operations(id))[0]).toMatchObject({ status: "rejected" });
+  expect(existsSync(join(dataDir, "argument-library"))).toBe(false);
+});
+
+test("shorts and writing themselves are not targets: while absent, writing one would make a file of that name", async () => {
+  setPermission("auto");
+  mkdirSync(join(dataDir, "argument-library"), { recursive: true });
+  script = [
+    () => ({
+      calls: [
+        { name: "write", args: { path: "literatures/argument-library/shorts", content: "x" } },
+        { name: "write", args: { path: "literatures/argument-library/writing", content: "x" } },
+      ],
+    }),
+    () => ({ text: "x" }),
+  ];
+  const id = await start();
+  await until(id, ["completed"]);
+  const done = await operations(id);
+  expect(done[0]).toMatchObject({ status: "rejected" });
+  expect(done[1]).toMatchObject({ status: "rejected" });
+  expect(existsSync(join(dataDir, "argument-library", "shorts"))).toBe(false);
+  expect(existsSync(join(dataDir, "argument-library", "writing"))).toBe(false);
+});
+
+test("the argument library folder itself a link: nothing under it is open", async () => {
+  setPermission("auto");
+  const elsewhere = join(root, "elsewhere");
+  mkdirSync(join(elsewhere, "shorts"), { recursive: true });
+  symlinkSync(elsewhere, join(dataDir, "argument-library"));
+  script = [
+    () => ({
+      calls: [
+        {
+          name: "write",
+          args: { path: "literatures/argument-library/shorts/a.json", content: "x" },
+        },
+      ],
+    }),
+    () => ({ text: "x" }),
+  ];
+  const id = await start();
+  await until(id, ["completed"]);
+  expect((await operations(id))[0]).toMatchObject({ status: "rejected" });
+  expect(readdirSync(join(elsewhere, "shorts"))).toEqual([]);
+});
+
+test("the open folders are judged by the platform's path rules: case and separators fold where the platform folds, not on Linux", async () => {
+  const lib = openFolderFixture();
+  const folder = {
+    inside: "data_dir" as const,
+    folder: dataDir,
+    open: { parent: lib, names: ["shorts", "writing"] },
+  };
+  const at = (path: string) => ({ absolute: path, real: path, parentRef: false });
+  // folded names, as a case-insensitive filesystem would give back (the folder on disk is lower case)
+  const loud = join(lib, "SHORTS", "a.json");
+  expect(await guardTarget(at(loud), [folder], "darwin")).toBeNull();
+  expect(await guardTarget(at(loud), [folder], "linux")).toMatchObject({ inside: "data_dir" });
+  for (const path of [join(lib, "Library.json"), join(lib, "SHORTS2", "a.json")])
+    expect(await guardTarget(at(path), [folder], "darwin")).toMatchObject({ inside: "data_dir" });
+  // the primitive the judgement uses, with Windows separators and case
+  const winShorts = "c:/data/argument-library/shorts";
+  expect(isInside("C:\\Data\\Argument-Library\\SHORTS\\x.json", winShorts, "win32")).toBe(true);
+  expect(isInside("C:\\Data\\Argument-Library\\shorts2\\x.json", winShorts, "win32")).toBe(false);
+  expect(isInside("C:\\Data\\Argument-Library\\shorts\\..\\library.json", winShorts, "win32")).toBe(
+    false
+  );
+  // a folder in place of a file is not a regular file; an existing Short is
+  mkdirSync(join(lib, "shorts", "adir"));
+  expect(await openedForWrite(at(join(lib, "shorts", "adir")), folder, "linux")).toBe(false);
+  expect(
+    await openedForWrite(at(join(lib, "shorts", "labels", "2020Test.json")), folder, "linux")
+  ).toBe(true);
+});
+
+test("no member folder can be named shorts or writing, in any case, so no paper's folder can sit where an open folder is", () => {
+  for (const key of ["shorts", "writing", "Shorts", "WRITING", "sHoRtS"]) {
+    expect(() => encodeCiteKeyForFolder(key), key).toThrow(UnsafeCiteKeyError);
+    expect(decodeFolderName(key), key).toBeNull();
+  }
+  expect(encodeCiteKeyForFolder("shorts2")).toBe("shorts2");
+});
 
 test("a write outside the data folders works, creates parent folders, and a project folder that merely shares a prefix is not protected", async () => {
   setPermission("auto");

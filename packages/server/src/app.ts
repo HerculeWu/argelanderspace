@@ -73,6 +73,7 @@ import {
   ArgumentLibraryFileError,
   ArgumentLibraryUnreadableError,
   argumentFolderPath,
+  argumentLibraryDir,
   buildWriterExport,
   DocumentAssetError,
   discoverLiterature,
@@ -94,6 +95,8 @@ import {
   readPdfMetadataIfPresent,
   readPdfReadingPosition,
   readRegularFile,
+  SHORTS_DIR,
+  WRITING_DIR,
   type WriterExportBundle,
   WriterExportError,
   workToRef,
@@ -1010,7 +1013,12 @@ export function createApp(deps: AppDeps): Hono {
           pinnedGlobalDirs() ??
           resolveGlobalDirsLeniently(readConfigLeniently(deps.configPath ?? configFilePath())).dirs;
         return [
-          { inside: "data_dir" as const, folder: paths.dataDir },
+          {
+            inside: "data_dir" as const,
+            folder: paths.dataDir,
+            // the Copilot's own files of the argument library (shorts, calibration products): written with edit and write
+            open: { parent: argumentLibraryDir(paths.dataDir), names: [SHORTS_DIR, WRITING_DIR] },
+          },
           { inside: "global_dir" as const, folder: dirs.dataDir },
           { inside: "config_dir" as const, folder: dirname(deps.configPath ?? configFilePath()) },
           { inside: "cache_dir" as const, folder: dirs.cacheDir },
