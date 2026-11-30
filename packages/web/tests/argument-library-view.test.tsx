@@ -84,57 +84,47 @@ describe("the argument library mode", () => {
     await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "ready", mode: "panorama", members: 2, libraryState: "current" })));
   });
 
-  describe("the entries that start a research skill (sci-skills-alignment ticket 16)", () => {
-    const entries = () => ({
-      build: document.querySelector('[data-ui="launch-build-argument-library"]'),
-      shorts: document.querySelector('[data-ui="launch-write-shorts"]'),
-      calibrate: document.querySelector('[data-ui="launch-calibrate-to-library"]'),
-    });
+  describe("the entry that starts a research skill (sci-skills-alignment ticket 16)", () => {
+    const build = () => document.querySelector('[data-ui="launch-build-argument-library"]') as HTMLButtonElement | null;
 
-    it("the header's build button, and the two beside the Shorts and the calibration files, start their skills with the library as the object", async () => {
-      const start = vi.fn();
-      mount({ onStartSkill: start });
-      await waitFor(() => expect(entries().build).not.toBeNull());
-      const { build, shorts, calibrate } = entries();
-      expect(shorts).not.toBeNull();
-      expect(calibrate).not.toBeNull();
-      // plain text buttons, no icon (the page's existing skill buttons are text), each named for what it starts
-      for (const button of [build, shorts, calibrate]) {
-        expect(button?.querySelector("svg")).toBeNull();
-        expect(button?.textContent?.trim().length).toBeGreaterThan(0);
-      }
-      fireEvent.click(build as Element);
-      expect(start).toHaveBeenLastCalledWith("build-argument-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
-      fireEvent.click(shorts as Element);
-      expect(start).toHaveBeenLastCalledWith("research-proposal", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
-      fireEvent.click(calibrate as Element);
-      expect(start).toHaveBeenLastCalledWith("calibrate-to-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
-      expect(start).toHaveBeenCalledTimes(3);
-    });
-
-    it("an open paper goes along as its Work, and every label is page text within the launch limit", async () => {
+    it("the header's build button starts build-argument-library with the library as the only object, even with a paper open; it is a plain text button and there is no button for Shorts or calibration", async () => {
       const start = vi.fn();
       mount({ onStartSkill: start, works: [{ id: "w-a", title: "paper a" }] });
-      await waitFor(() => expect(entries().build).not.toBeNull());
+      await waitFor(() => expect(build()).not.toBeNull());
+      expect(build()?.querySelector("svg")).toBeNull();
+      expect(build()?.textContent?.trim().length).toBeGreaterThan(0);
+      fireEvent.click(build() as Element);
+      expect(start).toHaveBeenLastCalledWith("build-argument-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
+      // open a paper: the object list still carries the library alone
       fireEvent.click(document.querySelector('[data-ui="argument-library-member"][data-ui-key="a"] button.side-ref') as Element);
       await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view"]')?.getAttribute("data-phase")).toBe("ready"));
-      fireEvent.click(entries().build as Element);
-      const objects = start.mock.calls[start.mock.calls.length - 1]?.[1] as { kind: string; id: string; label?: string }[];
-      expect(objects[0]).toMatchObject({ kind: "argument_library", id: "argument-library" });
-      expect(objects[1]).toMatchObject({ kind: "work", id: "w-a" });
-      for (const object of objects) expect([...(object.label ?? "")].length).toBeLessThanOrEqual(120);
+      fireEvent.click(build() as Element);
+      const objects = start.mock.calls[start.mock.calls.length - 1]?.[1] as { kind: string; label?: string }[];
+      expect(objects).toHaveLength(1);
+      expect([...(objects[0]?.label ?? "")].length).toBeLessThanOrEqual(120);
+      // the approved prototype has no entry for Shorts or calibration
+      expect(document.querySelector('[data-ui="launch-write-shorts"], [data-ui="launch-calibrate-to-library"]')).toBeNull();
     });
 
-    it("without a Copilot panel (no startSkill) no entry is drawn, and nothing is drawn while the link list cannot be used", async () => {
+    it("an empty library has one primary button (the add-members one); the build button is the secondary one", async () => {
+      read.mockResolvedValue(okRead({ members: [] }));
+      mount({ onStartSkill: vi.fn() });
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-empty-add"]')).not.toBeNull());
+      expect(build()).not.toBeNull();
+      const primary = [...document.querySelectorAll('[data-ui="argument-library-view"] button.ui-action--primary')];
+      expect(primary.map((b) => b.getAttribute("data-ui"))).toEqual(["argument-library-empty-add"]);
+    });
+
+    it("without a Copilot panel (no startSkill) no entry is drawn; while the link list cannot be used the entry is there and disabled", async () => {
       mount();
       await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-member"]').length).toBe(2));
-      expect(entries()).toEqual({ build: null, shorts: null, calibrate: null });
+      expect(build()).toBeNull();
       cleanup();
       read.mockResolvedValue(okRead({ linkList: { state: "invalid", reason: "not_json", problems: [] } }));
       mount({ onStartSkill: vi.fn() });
       await waitFor(() => expect(document.querySelector('[data-ui="argument-library-banners"]')).not.toBeNull());
-      // the build entry stays out of reach too: a library that cannot be written cannot be built
-      expect((entries().build as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+      expect(build()).not.toBeNull();
+      expect(build()?.disabled).toBe(true);
     });
   });
 

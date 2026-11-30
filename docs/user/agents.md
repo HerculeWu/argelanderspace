@@ -109,7 +109,7 @@ and *Rebuild library.json* runs the bundled merge. A `links.json` that cannot be
 "no members". *All papers* (or Esc, or the *Papers* switch) leaves an opened paper; the browser's Back does too when the
 paper was opened from the overview. The Shorts and calibration files (also those in subfolders such as
 `writing/labels/`) are listed and open as text; a link, a hard-linked file, a file over 1 MB or one that is not UTF-8 is
-refused. A library with more than 1500 cards is shown as papers and the links between them only. Three plain text buttons start research skills from this page, each in a new Copilot conversation with the library (and the open paper) attached: *Build the library* in the header (`build-argument-library`), *Write Shorts* over the `shorts/` files (`research-proposal`, which asks you first, says what it will cost and writes the missing Shorts before it drafts a proposal) and *Calibrate to the library* over the `writing/` files (`calibrate-to-library`). They are not drawn without a Copilot panel and are disabled while `links.json` cannot be read.
+refused. A library with more than 1500 cards is shown as papers and the links between them only. One plain text button, *Build the library* in the header, starts the research skill `build-argument-library` in a new Copilot conversation with the library attached. It is not drawn without a Copilot panel and is disabled while `links.json` cannot be read. Shorts and calibration have no button: write them by asking the skills (`research-proposal` writes the missing Shorts, `calibrate-to-library` measures how the papers are written) and open the files from this page.
 
 ## Install the guides
 

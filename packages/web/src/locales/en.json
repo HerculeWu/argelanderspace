@@ -4556,11 +4556,7 @@
     "loading": "Reading the argument library…",
     "start": {
       "build": "Build the library",
-      "buildTooltip": "Open a new Copilot conversation that starts build-argument-library on this library",
-      "shorts": "Write Shorts",
-      "shortsTooltip": "Open a new Copilot conversation that starts research-proposal on this library: it writes the missing Shorts first, after asking you and telling the cost, and then drafts a proposal",
-      "calibrate": "Calibrate to the library",
-      "calibrateTooltip": "Open a new Copilot conversation that starts calibrate-to-library on this library, to measure how its papers are written"
+      "buildTooltip": "Open a new Copilot conversation that starts build-argument-library on this library"
     },
     "dismiss": "Dismiss",
     "counts": {

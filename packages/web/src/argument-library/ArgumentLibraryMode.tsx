@@ -7,12 +7,11 @@
  * than its inputs, or is not there at all is never shown as an empty library, and a number that could not be read is "at
  * least" or "not known", never 0.
  *
- * Research skills are started through the page's shared entry (`ws.startSkill`, ticket 11; wired here by ticket 16): the
- * header's "Build the library" starts `build-argument-library`, and the two buttons over the `shorts/` and `writing/` files
- * start `research-proposal` (which writes the missing Shorts before it drafts a proposal) and `calibrate-to-library`. Each is
- * a plain text button that opens a new Copilot conversation with the library (and the open paper's Work) as its objects; none
- * is drawn without a Copilot panel. The page does not edit links or Audit Notes (it shows them; the `argument_library` tool
- * and the files are where they are written).
+ * One research skill is started from here, through the page's shared entry (`ws.startSkill`, ticket 11; wired by ticket 16):
+ * the header's "Build the library" starts `build-argument-library` in a new Copilot conversation with the library as its only
+ * object (a plain text button, drawn only with a Copilot panel; the approved prototype has this one entry and no button for
+ * Shorts or calibration, a missing Short is an empty state). The page does not edit links or Audit Notes (it shows them; the
+ * `argument_library` tool and the files are where they are written).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -133,12 +132,10 @@ export function ArgumentLibraryMode({
   // and says so in the address. A key that IS a member but is not in library.json stays open: its panel says why.
   const members: readonly LibraryMember[] = read?.members ?? [];
   const listUsable = read !== null && read.linkList.state !== "invalid";
-  /** A research skill started from this page: the library is its subject, with the open paper's Work when one is open. */
+  /** A research skill started from this page: the library is its only object (the open paper is not, so the skill is not led to it). */
   const startSkill = (skill: string) => {
     if (!onStartSkill) return;
     const objects: SkillLaunchObject[] = [{ kind: "argument_library", id: "argument-library", label: launchLabel(t("argumentLibrary.breadcrumb")) }];
-    const open = openKey === null ? undefined : members.find((m) => m.key === openKey);
-    if (open?.workId) objects.push({ kind: "work", id: open.workId, label: launchLabel(open.title ?? open.label) });
     onStartSkill(skill, objects);
   };
   useEffect(() => {
@@ -543,7 +540,7 @@ export function ArgumentLibraryMode({
             </ActionButton>
           )}
           {onStartSkill && read && (
-            <ActionButton mode="text" appearance={read.members.length > 0 ? "secondary" : "primary"} label={t("argumentLibrary.start.build")} tooltip={t("argumentLibrary.start.buildTooltip")} data-ui="launch-build-argument-library" disabled={read.linkList.state === "invalid"} onClick={() => startSkill("build-argument-library")}>
+            <ActionButton mode="text" appearance="secondary" label={t("argumentLibrary.start.build")} tooltip={t("argumentLibrary.start.buildTooltip")} data-ui="launch-build-argument-library" disabled={read.linkList.state === "invalid"} onClick={() => startSkill("build-argument-library")}>
               {t("argumentLibrary.start.build")}
             </ActionButton>
           )}
@@ -628,11 +625,6 @@ export function ArgumentLibraryMode({
               return (
                 <div key={folder} className="al-file-group" data-ui="argument-library-file-group" data-ui-key={folder}>
                   <div className="al-file-folder mono">{folder}/</div>
-                  {onStartSkill && (
-                    <ActionButton mode="text" label={t(folder === "shorts" ? "argumentLibrary.start.shorts" : "argumentLibrary.start.calibrate")} tooltip={t(folder === "shorts" ? "argumentLibrary.start.shortsTooltip" : "argumentLibrary.start.calibrateTooltip")} data-ui={folder === "shorts" ? "launch-write-shorts" : "launch-calibrate-to-library"} disabled={read.linkList.state === "invalid"} onClick={() => startSkill(folder === "shorts" ? "research-proposal" : "calibrate-to-library")}>
-                      {t(folder === "shorts" ? "argumentLibrary.start.shorts" : "argumentLibrary.start.calibrate")}
-                    </ActionButton>
-                  )}
                   {unreadable ? <div className="ag-hint">{t("argumentLibrary.files.unreadable")}</div> : names.length === 0 ? <div className="ag-hint">{t("argumentLibrary.files.none")}</div> : names.slice(0, 200).map((name) => (
                     <button key={name} type="button" className="al-file" data-ui="open-argument-library-file" data-ui-key={`${folder}/${name}`} onClick={() => setDialog({ kind: "file", name: `${folder}/${name}` })}>
                       <Icon name="file-text" cls="ico-sm" />

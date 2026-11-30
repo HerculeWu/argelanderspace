@@ -4556,11 +4556,7 @@
     "loading": "正在读取论证库…",
     "start": {
       "build": "建论证库",
-      "buildTooltip": "新开一个 Copilot 会话，对这个论证库启动 build-argument-library",
-      "shorts": "写 Short",
-      "shortsTooltip": "新开一个 Copilot 会话，对这个论证库启动 research-proposal：它会先问你、说明开销，再写缺的 Short，然后起草提案",
-      "calibrate": "校准写法",
-      "calibrateTooltip": "新开一个 Copilot 会话，对这个论证库启动 calibrate-to-library，量一量这些论文是怎么写的"
+      "buildTooltip": "新开一个 Copilot 会话，对这个论证库启动 build-argument-library"
     },
     "dismiss": "知道了",
     "counts": {
