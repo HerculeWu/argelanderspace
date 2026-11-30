@@ -8,7 +8,18 @@ vi.mock("../src/api/research", () => ({
   postResearchWrite: (...a: unknown[]) => postResearchWrite(...a),
 }));
 
-const { DecideControls, GoButton, JudgeControls, WriteProblem } = await import("../src/research/WriteControls");
+const { DecideControls, GoButton, JudgeControls, useGoDialog, WriteProblem } = await import("../src/research/WriteControls");
+
+/** The go button with the dialog host the page puts above its lists (the dialog is not mounted under the button). */
+function GoHarness({ base, verification }: { base: Record<string, unknown>; verification: string }) {
+  const { ctx: c, dialog } = useGoDialog(base as never);
+  return (
+    <>
+      {c && <GoButton ctx={c} verification={verification} />}
+      {dialog}
+    </>
+  );
+}
 
 const ctx = (over: Record<string, unknown> = {}) => ({
   name: "demo",
@@ -17,6 +28,8 @@ const ctx = (over: Record<string, unknown> = {}) => ({
   whyNot: null,
   latest: 1,
   refresh: vi.fn(),
+  costly: () => true,
+  openGo: vi.fn(),
   ...over,
 });
 const preview = (over: Record<string, unknown> = {}) => ({
@@ -47,7 +60,7 @@ afterEach(cleanup);
 
 describe("the inline judgement", () => {
   const mount = (c = ctx()) =>
-    render(<JudgeControls ctx={c} conjecture="C1" status="result in" criterion="above 3 refutes it" result="max 1.4" refuting="not met" />);
+    render(<JudgeControls ctx={c} conjecture="C1" status="result in" criterion="above 3 refutes it" result="max 1.4" refuting="not met" fingerprint="sha256:0f1d2428" />);
 
   it("shows the criterion beside the result, and previews the exact lines before anything is written", async () => {
     postResearchWrite.mockResolvedValueOnce(answer(preview()));
@@ -135,7 +148,7 @@ describe("the go dialog", () => {
   let current = ctx();
   const open = async () => {
     current = ctx();
-    render(<GoButton ctx={current} verification="V1" />);
+    render(<GoHarness base={current} verification="V1" />);
     await act(async () => {
       fireEvent.click(document.querySelector("[data-ui=research-go-open]") as Element);
     });

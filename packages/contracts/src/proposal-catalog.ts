@@ -428,6 +428,26 @@ export const PROPOSAL_WRITE_FAILURE_STATUSES = [
   "workbench_required",
 ] as const;
 
+/**
+ * Why a write was refused, as a code the page words itself (the English `detail` says the same). One list for the planner, the
+ * schema, the server and the page's wording (a test pins that every code has both languages).
+ */
+export const PROPOSAL_WRITE_REASONS = [
+  "not_a_decision",
+  "reads_as_open",
+  "forbidden_character",
+  "line_break",
+  "user_note_continuation",
+  "open_tail",
+  "open_twice",
+  "open_continuation",
+  "open_go",
+  "already_decided",
+  "read_only_file",
+  "check_unavailable",
+] as const;
+export type ProposalWriteReason = (typeof PROPOSAL_WRITE_REASONS)[number];
+
 export const ProposalWriteFailureSchema = z
   .object({
     ok: z.literal(false),
@@ -445,12 +465,10 @@ export const ProposalWriteFailureSchema = z
       .optional(),
     /** `read_only`: the highest round of the proposal. */
     latest: z.number().int().optional(),
-    /**
-     * Why the write was refused, as a code the page words itself (`not_a_decision`, `forbidden_character`, `line_break`,
-     * `user_note_continuation`, `open_tail`, `open_twice`, `open_continuation`, `open_go`, `read_only_file`); `detail`
-     * is the same in English.
-     */
-    reason: z.string().optional(),
+    /** `already_decided`: the line of the record (1-based) that already holds the user's decision on the item. */
+    line: z.number().int().optional(),
+    /** Why the write was refused, as a code (see {@link PROPOSAL_WRITE_REASONS}); `detail` says the same in English. */
+    reason: z.enum(PROPOSAL_WRITE_REASONS).optional(),
   })
   .strict();
 export type ProposalWriteFailure = z.infer<typeof ProposalWriteFailureSchema>;

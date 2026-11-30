@@ -16,11 +16,13 @@
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type {
-  ProposalRound,
-  ProposalWriteFailure,
-  ProposalWriteResult,
-  WaitingItem,
+import {
+  PROPOSAL_WRITE_FAILURE_STATUSES,
+  PROPOSAL_WRITE_REASONS,
+  type ProposalRound,
+  type ProposalWriteFailure,
+  type ProposalWriteResult,
+  type WaitingItem,
 } from "@argelanderspace/contracts";
 import {
   argumentLibraryDir,
@@ -40,7 +42,7 @@ import {
   waitingItems,
 } from "@argelanderspace/core";
 import type { ResearchOpDeps } from "./research-operations.js";
-import { proposalValidator } from "./research-routes.js";
+import { proposalValidator } from "./research-proposal-validator.js";
 import { canonicalScriptPath, runSciOperation } from "./sci-scripts.js";
 
 export interface ResearchWriteDeps extends ResearchOpDeps {
@@ -168,10 +170,28 @@ function digestFor(
     found.proposal && parsed.ok && input.kind === "go"
       ? undecidedFor(waitingItems(found.proposal, parsed.record), input.verification)
       : [];
+  // a judgement card shows the Claim, the criterion and the record's Result: what the user judged is what was shown, so a change
+  // of any of the three after the card was shown makes the approval answer `changed`
+  const card =
+    input.kind === "judge"
+      ? found.proposal?.cards.find((c) => c.id === input.conjecture)
+      : undefined;
+  const result =
+    input.kind === "judge" && parsed.ok
+      ? (parsed.record.conjectures.find((c) => c.id === input.conjecture)?.result ?? null)
+      : null;
   return digestOf({
     name: input.name,
     round: input.round,
     fingerprint,
+    judged:
+      input.kind === "judge"
+        ? {
+            claim: typeof card?.claim === "string" ? card.claim : null,
+            criterion: typeof card?.criterion === "string" ? card.criterion : null,
+            result,
+          }
+        : null,
     target: plan.target,
     changes: dateless.ok ? dateless.changes : plan.changes,
     undecided: waiting.map((u) => [u.field ?? null, u.text, u.maybeDecided ?? null]),
@@ -264,10 +284,15 @@ async function checkCandidate(
   if (!candidate.ok && "detail" in candidate)
     return {
       ok: false,
+      unavailable: true,
       findings: [`the bundled check could not run: ${candidate.status}: ${candidate.detail}`],
     };
   if (!candidate.ok && candidate.status !== "failed")
-    return { ok: false, findings: [`the bundled check did not finish: ${candidate.status}`] };
+    return {
+      ok: false,
+      unavailable: true,
+      findings: [`the bundled check did not finish: ${candidate.status}`],
+    };
   const paths = [candidatePath, originalPath];
   if (candidate.ok) return { ok: true };
   const lines = scriptLines(`${candidate.stderr}\n${candidate.stdout}`, paths);
@@ -286,6 +311,7 @@ async function checkCandidate(
   if ("detail" in original || original.status !== "failed")
     return {
       ok: false,
+      unavailable: true,
       findings: [
         `the record as it is could not be checked (${original.status}), so whether the write adds a finding is not known`,
       ],
@@ -395,28 +421,21 @@ function fromCommitFailure(
   result: Extract<Awaited<ReturnType<typeof commitRecord>>, { ok: false }>
 ): ProposalWriteFailure {
   const status = result.status as string;
-  const reason =
-    "reason" in result && typeof result.reason === "string" ? result.reason : undefined;
-  const known = new Set([
-    "changed",
-    "no_record",
-    "unreadable",
-    "check_failed",
-    "error",
-    "invalid",
-    "not_allowed",
-    "not_found",
-    "item_changed",
-    "already_given",
-    "self_check_failed",
-  ]);
+  const reason = PROPOSAL_WRITE_REASONS.find((r) => "reason" in result && result.reason === r);
   const detail = result.detail;
-  return fail((known.has(status) ? status : "error") as ProposalWriteFailure["status"], detail, {
-    ...("fingerprint" in result && result.fingerprint ? { fingerprint: result.fingerprint } : {}),
-    ...("kind" in result && result.kind ? { kind: result.kind } : {}),
-    ...("findings" in result && result.findings ? { findings: result.findings } : {}),
-    ...(reason ? { reason } : {}),
-  });
+  return fail(
+    (PROPOSAL_WRITE_FAILURE_STATUSES as readonly string[]).includes(status)
+      ? (status as ProposalWriteFailure["status"])
+      : "error",
+    detail,
+    {
+      ...("fingerprint" in result && result.fingerprint ? { fingerprint: result.fingerprint } : {}),
+      ...("kind" in result && result.kind ? { kind: result.kind } : {}),
+      ...("findings" in result && result.findings ? { findings: result.findings } : {}),
+      ...(reason ? { reason } : {}),
+      ...("line" in result && typeof result.line === "number" ? { line: result.line } : {}),
+    }
+  );
 }
 
 /**

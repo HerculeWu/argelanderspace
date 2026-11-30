@@ -5,6 +5,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROPOSAL_WRITE_REASONS } from "@argelanderspace/contracts";
 import i18n from "../src/i18n";
 
 const postResearchWrite = vi.fn();
@@ -12,8 +13,28 @@ vi.mock("../src/api/research", () => ({
   postResearchWrite: (...a: unknown[]) => postResearchWrite(...a),
 }));
 
-const { GoButton, WriteBlocked, WriteProblem } = await import("../src/research/WriteControls");
+const { GoButton, useGoDialog, WriteBlocked, WriteProblem } = await import("../src/research/WriteControls");
 const { WaitingList } = await import("../src/research/RoundPanels");
+
+/** The go button / the waiting list with the dialog host the page puts above its lists. */
+function GoHarness({ base, verification }: { base: Record<string, unknown>; verification: string }) {
+  const { ctx: c, dialog } = useGoDialog(base as never);
+  return (
+    <>
+      {c && <GoButton ctx={c} verification={verification} />}
+      {dialog}
+    </>
+  );
+}
+function ListHarness({ items, state, base }: { items: unknown[]; state: unknown; base: Record<string, unknown> | null }) {
+  const { ctx: c, dialog } = useGoDialog(base as never);
+  return (
+    <>
+      <WaitingList items={items as never} state={state as never} onSelect={() => {}} write={c} />
+      {dialog}
+    </>
+  );
+}
 
 const ctx = (over: Record<string, unknown> = {}) => ({
   name: "demo",
@@ -22,6 +43,8 @@ const ctx = (over: Record<string, unknown> = {}) => ({
   whyNot: null,
   latest: 1,
   refresh: vi.fn(),
+  costly: () => true,
+  openGo: vi.fn(),
   ...over,
 });
 const goPreview = (over: Record<string, unknown> = {}) => ({
@@ -52,7 +75,7 @@ const wordsInput = () => document.querySelector("[data-ui=research-go-words]") a
 
 describe("B2: the go dialog's words field", () => {
   const open = async () => {
-    render(<GoButton ctx={ctx()} verification="V1" />);
+    render(<GoHarness base={ctx()} verification="V1" />);
     await act(async () => {
       fireEvent.click(document.querySelector("[data-ui=research-go-open]") as Element);
     });
@@ -130,7 +153,7 @@ describe("B1: the agent's `go → open` in the waiting list", () => {
   const state = { state: "known" } as never;
   it("offers the go for that line, and a decision only for the real item", async () => {
     postResearchWrite.mockResolvedValue(answer(goPreview()));
-    render(<WaitingList items={items as never} state={state} onSelect={() => {}} write={ctx()} />);
+    render(<ListHarness items={items} state={state} base={ctx()} />);
     // the go button hangs from the `go → open` item; the decision button only from "which bins"
     expect(document.querySelectorAll("[data-ui=research-go-open]")).toHaveLength(1);
     expect(document.querySelectorAll("[data-ui=research-decide-open]")).toHaveLength(1);
@@ -147,12 +170,7 @@ describe("B1: the agent's `go → open` in the waiting list", () => {
     for (const text of ["go: open", "go = open", "Go -> open"]) {
       cleanup();
       render(
-        <WaitingList
-          items={[{ type: "decision", group: 1, verification: "V1", text, field: "progress.decided.0" }] as never}
-          state={state}
-          onSelect={() => {}}
-          write={ctx()}
-        />
+        <ListHarness items={[{ type: "decision", group: 1, verification: "V1", text, field: "progress.decided.0" }]} state={state} base={ctx()} />
       );
       expect(document.querySelector("[data-ui=research-go-open]"), text).toBeTruthy();
       expect(document.querySelector("[data-ui=research-decide-open]"), text).toBeNull();
@@ -160,20 +178,20 @@ describe("B1: the agent's `go → open` in the waiting list", () => {
   });
 
   it("no write context (read-only page): neither button", () => {
-    render(<WaitingList items={items as never} state={state} onSelect={() => {}} write={null} />);
+    render(<ListHarness items={items} state={state} base={null} />);
     expect(document.querySelector("[data-ui=research-go-open]")).toBeNull();
     expect(document.querySelector("[data-ui=research-decide-open]")).toBeNull();
   });
 });
 
 describe("refusals with a code are worded in the page's language", () => {
-  const codes = ["not_a_decision", "forbidden_character", "line_break", "user_note_continuation", "open_tail", "open_twice", "open_continuation", "open_go", "read_only_file"];
+  const codes = [...PROPOSAL_WRITE_REASONS];
   it("every code has an English and a Chinese sentence, neither the code nor the server's fallback", async () => {
     for (const lang of ["en", "zh-CN"]) {
       await i18n.changeLanguage(lang);
       for (const reason of codes) {
         cleanup();
-        render(<WriteProblem failure={{ ok: false, status: "invalid", detail: "SERVER-ENGLISH", reason }} />);
+        render(<WriteProblem failure={{ ok: false, status: "invalid", detail: "SERVER-ENGLISH", reason: reason as never }} />);
         const text = document.querySelector("[data-ui=research-write-problem]")?.textContent ?? "";
         expect(text, `${lang} ${reason}`).not.toBe("");
         expect(text).not.toContain("SERVER-ENGLISH");
@@ -183,7 +201,7 @@ describe("refusals with a code are worded in the page's language", () => {
     }
   });
   it("an unknown code falls back to the server's detail", () => {
-    render(<WriteProblem failure={{ ok: false, status: "invalid", detail: "the server says so", reason: "brand_new" }} />);
+    render(<WriteProblem failure={{ ok: false, status: "invalid", detail: "the server says so", reason: "brand_new" as never }} />);
     expect(screen.getByText("the server says so")).toBeTruthy();
   });
 });

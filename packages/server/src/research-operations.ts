@@ -25,7 +25,7 @@ import {
   validProposalName,
   waitingCounts,
 } from "@argelanderspace/core";
-import { proposalValidator } from "./research-routes.js";
+import { proposalValidator } from "./research-proposal-validator.js";
 import type { SciScriptRunner } from "./sci-scripts.js";
 
 export interface ResearchOpDeps {

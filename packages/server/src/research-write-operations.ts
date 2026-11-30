@@ -97,6 +97,7 @@ export function writeCard(prepared: PreparedWrite): ProposalCardContent {
       undecided: prepared.undecided.map((u) => ({
         ...(u.field ? { field: u.field } : {}),
         text: u.text,
+        ...(u.maybeDecided !== undefined ? { maybeDecided: u.maybeDecided } : {}),
       })),
       goLooksRefused: prepared.goLooksRefused,
     },

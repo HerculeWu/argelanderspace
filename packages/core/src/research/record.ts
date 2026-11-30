@@ -25,6 +25,7 @@ import {
   type ConjectureProgress,
   type ConjectureStatus,
   JUDGED_STATUSES,
+  OPEN_MARKER,
   type ProgressRecord,
   REFUTING_CONDITIONS,
   VERIFICATION_STATUSES,
@@ -37,14 +38,14 @@ export const recordFingerprint = (bytes: Uint8Array): string =>
   `sha256:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`;
 
 const TITLE = /^# Progress · .+ · round \d+$/;
-const CARD_HEADING = /^### (\S+) · (.*)$/;
+export const CARD_HEADING = /^### (\S+) · (.*)$/;
 const SECTIONS = ["## Verifications", "## Conjectures", "## Log"] as const;
 /**
  * An item that is not decided: `→ open` anywhere in it, also `-> open`, in any case, followed by a full stop, a
  * parenthesis (`→ open (asked 2026-11-21)`) or more text. A mark that is not recognised would read as "decided" and hide an
  * item from the user, so the reading is wide: `→ open-ended` is the only word that is not the marker.
  */
-const OPEN_ITEM = /(?:→|->|⇒|=>|=|:|：)\s*open(?![\p{L}\p{N}_-])/iu;
+const OPEN_ITEM = OPEN_MARKER;
 /** The go as upstream writes it: `go — user, <date>…`; a go without a date is a decision like any other. */
 const GO_ITEM = /^go\s+—\s+user,\s*\d{4}-\d{2}-\d{2}/;
 

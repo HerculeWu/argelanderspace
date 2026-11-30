@@ -6,12 +6,11 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProposalRound } from "@argelanderspace/contracts";
+import { openTailOk, type ProposalRound } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseProgressRecord } from "../src/research/record.js";
 import { commitRecord, readRecordForWrite } from "../src/research/record-file.js";
 import {
-  isPointerTail,
   planRecordWrite,
   type RecordWritePlan,
   type RecordWriteRefusal,
@@ -157,8 +156,14 @@ describe("B1: `go → open` in the record is the request for the go", () => {
     expect(ok(withPointer, go("Go.")).changes[0]?.after).toBe(
       '- go — user, 2026-11-30: "Go." (see notes/go.md)'
     );
+    // r4 (A2/B2): only exactly `go → open` (with a tail in parentheses or a back-quoted path) is the request for the go; `go → open — ask the PI first`
+    // is an ordinary item, so the go is a new line and that item stays on the list
     const note = record(["- go → open — ask the PI first"]);
-    expect(refused(note, go("Go.")).reason).toBe("open_tail");
+    const plan = ok(note, go("Go."));
+    expect(plan.changes[0]).toMatchObject({
+      before: null,
+      after: '- go — user, 2026-11-30: "Go."',
+    });
   });
 });
 
@@ -211,9 +216,9 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
       " (see notes/storage.md)",
       " (see line 12)",
       " (see V2)",
-      " See `notes/storage.md`",
+      " `notes/storage.md`",
       " (#3)",
-      " notes/storage.md",
+      " (ask the PI first)",
     ]) {
       const plan = ok(
         withTail(tail),
@@ -241,9 +246,11 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
   it("any other note is refused, with the reason, and nothing is written", () => {
     for (const tail of [
       " — waiting for the PI",
-      " (ask the PI first)",
       "; revisit in March",
       " (see notes/storage.md) but ask first",
+      " See `notes/storage.md`",
+      " notes/storage.md",
+      " (a) (b)",
     ]) {
       const r = refused(
         withTail(tail),
@@ -259,9 +266,10 @@ describe("S3: what follows `→ open` when the line becomes a decision", () => {
       decide("progress.decided.0", "✗ storage allocation → open.", "scratch")
     );
     expect(plan.changes[0]?.after).toBe("- ✗ storage allocation → scratch — user, 2026-11-30");
-    expect(isPointerTail("(see notes/a.md, notes/b.md)")).toBe(true);
-    expect(isPointerTail("(see notes/a.md")).toBe(false);
-    expect(isPointerTail("later")).toBe(false);
+    expect(openTailOk("(see notes/a.md, notes/b.md)")).toBe(true);
+    expect(openTailOk("`notes/a.md`")).toBe(true);
+    expect(openTailOk("(see notes/a.md")).toBe(false);
+    expect(openTailOk("later")).toBe(false);
   });
 });
 
@@ -289,11 +297,13 @@ describe("S4: deciding an item that has its own open line replaces that line", (
     ).toEqual(["the number of seeds k"]);
   });
 
-  it("an open line with a pointer tail and no words would not be read as this item's decision: refused, the record line route keeps it", () => {
+  it("an open line with a note or a path tail keeps it after the signature, with words or without", () => {
+    // r4 (A2): a note in parentheses is kept after the signature, with words or without
     const text = record(["- ✗ storage allocation → open (see notes/storage.md)"]);
-    const r = refused(text, decide("needs.0.text", "✗ storage allocation", "scratch"));
-    expect(r.reason).toBe("open_tail");
-    // the same open line carries a pointer the reader takes after the words
+    const r = ok(text, decide("needs.0.text", "✗ storage allocation", "scratch"));
+    expect(r.changes[0]?.after).toBe(
+      "- ✗ storage allocation → scratch — user, 2026-11-30 (see notes/storage.md)"
+    );
     const text2 = record(["- ✗ storage allocation → open `notes/storage.md`"]);
     const plan = ok(text2, decide("needs.0.text", "✗ storage allocation", "scratch", "Scratch."));
     expect(plan.changes[0]?.after).toBe(
@@ -340,7 +350,6 @@ describe("S5: a decision that says nothing is decided is refused", () => {
     "unknown",
     "(open)",
     "**TBD**",
-    "k = ?",
     "待定。",
   ];
   const YES = ["k = 8", "use scratch", "不做了", "8 seeds", "only the T1 runs"];

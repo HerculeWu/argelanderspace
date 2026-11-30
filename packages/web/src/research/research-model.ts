@@ -3,7 +3,7 @@
  * how a card stands (its status in the record), which cards a selected one touches, the pointer paths a record names and the
  * canvas layout. Pure; the page holds no copy of the files (the files are the authority).
  */
-import { looksLikePath, type PointerPiece, pointerPieces } from "@argelanderspace/contracts";
+import { isOpenGoText, looksLikePath, type PointerPiece, pointerPieces } from "@argelanderspace/contracts";
 import type {
   ConjectureProgress,
   ProgressRecord,
@@ -181,8 +181,5 @@ export function judgedCounts(record: ProgressRecord | null): { judged: number; t
 /** A goal question without the trailing source marker upstream appends (`— *said by the user*`). */
 export const plainQuestion = (value: unknown): string => str(value).replace(/\s*—\s*\*[^*]+\*\s*$/, "");
 
-/**
- * The line an agent writes to ask for the go (`go → open`, also `->`, `⇒`, `=`, `:`): it is the go itself, so the page offers the go
- * for it, not a decision on an item. The same reading as `isOpenGoText` in core `record-write.ts`.
- */
-export const isOpenGo = (text: string): boolean => /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(text);
+/** The line an agent writes to ask for the go: exactly `go → open` (the one rule, shared with core, in contracts). */
+export const isOpenGo = isOpenGoText;

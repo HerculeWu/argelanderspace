@@ -13,7 +13,7 @@
  * such, never trusted. What the list and a round answer are the reads of core `research/proposals.ts`, bounded the way
  * `docs/research.md` says.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join, sep } from "node:path";
 import {
   type CheckRun,
@@ -23,29 +23,25 @@ import {
   pointerPaths,
   type ResearchFileResult,
   type RoundChecksResult,
-  schemaProblemLines,
 } from "@argelanderspace/contracts";
 import {
   argumentLibraryDir,
   LIBRARY_FILE,
   listProposals,
-  type RoundValidator,
   readProjectText,
   readRound,
   roundFileNames,
   validProposalName,
 } from "@argelanderspace/core";
 import type { ProtectedRoutes } from "./protected-app.js";
+import { proposalValidator } from "./research-proposal-validator.js";
 import { pageWrite, prepareWrite, type WriteInput } from "./research-write.js";
 import {
   canonicalScriptPath,
-  pinnedProblems,
   runSciOperation,
   type SciRunResult,
   type SciScriptRunner,
 } from "./sci-scripts.js";
-
-const SCHEMA_FILE = "skills/research-proposal/schema/proposal.schema.json";
 
 export interface ResearchRouteDeps {
   projectRoot: string;
@@ -53,34 +49,6 @@ export interface ResearchRouteDeps {
   /** The bundled research skills copy; none: rounds cannot be validated and the checks are not run. */
   researchSkillsDir: string | null | undefined;
   sci: SciScriptRunner | undefined;
-}
-
-/**
- * The validator of one read: the schema is taken from the bundled copy once, after its bytes are compared with
- * `PINNED.json`. When no check is possible (no copy, not the pinned one, unreadable) every round is `unchecked`, and the
- * reason says which of those it is.
- */
-export function proposalValidator(researchSkillsDir: string | null | undefined): RoundValidator {
-  let schema: unknown;
-  let why: string | null = null;
-  if (!researchSkillsDir) {
-    why = "this build has no bundled copy of the research skills to take the proposal schema from";
-  } else {
-    const pinned = pinnedProblems(researchSkillsDir, [SCHEMA_FILE]);
-    if ("unreadable" in pinned) why = pinned.unreadable;
-    else if (pinned.problems.length > 0)
-      why = `the bundled research skills are not the pinned copy (${pinned.problems.join("; ")})`;
-    else {
-      try {
-        schema = JSON.parse(readFileSync(join(researchSkillsDir, SCHEMA_FILE), "utf8"));
-      } catch (err) {
-        why = `the bundled proposal schema cannot be read (${(err as NodeJS.ErrnoException).code ?? "not valid JSON"})`;
-      }
-    }
-  }
-  const unusable = why;
-  return (value) =>
-    unusable === null ? schemaProblemLines(schema, value) : { unchecked: unusable };
 }
 
 /**
@@ -398,9 +366,22 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
 export function writeStatus(result: {
   ok: boolean;
   status: string;
+  kind?: string | undefined;
 }): 200 | 400 | 403 | 404 | 409 | 500 {
   if (result.ok) return 200;
   switch (result.status) {
+    case "unreadable":
+      // a link, a thing that is not a regular file, a file with several names, one too large or not text: refused (the user
+      // can put it right); a file that could not be read at all (the system's error) is a 500, as for a file read
+      return [
+        "symbolic_link",
+        "not_regular_file",
+        "multiple_links",
+        "too_large",
+        "not_utf8",
+      ].includes(result.kind ?? "")
+        ? 403
+        : 500;
     case "bad_name":
     case "invalid":
       return 400;

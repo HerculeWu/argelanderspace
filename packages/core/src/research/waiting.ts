@@ -53,12 +53,19 @@
  *
  * Within a group the order is the proposal's own (cards as written).
  */
-import type {
-  ProgressRecord,
-  ProposalRound,
-  VerificationProgress,
-  WaitingItem,
+import {
+  afterSignatureOk,
+  isNonDecision,
+  isOpenGoText,
+  type ProgressRecord,
+  type ProposalRound,
+  splitCross,
+  UNDECIDED_WORDS,
+  type VerificationProgress,
+  type WaitingItem,
 } from "@argelanderspace/contracts";
+
+export { isNonDecision, UNDECIDED_WORDS };
 
 /** The record of a round whose record file is not made yet: no card has an entry, nothing is decided. */
 export const EMPTY_RECORD: ProgressRecord = {
@@ -113,65 +120,6 @@ export function validDate(year: number, month: number, day: number): boolean {
 }
 const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
-/**
- * What is allowed after the signature (the shapes of `progress-format.md`): nothing, or `: "<the user's words>"` and then
- * pointers (`` `notes/phidbl.md` `` or a plain path, with an optional "See"). Anything else is a tail the reader has not
- * understood (`— revoked, ask again`, `; not decided yet`): the line is no letter-for-letter decision.
- */
-const POINTER = "(?:`[^`\\n]+`|[\\w./~-]+\\.[\\w-]+)[.,;]?";
-const AFTER_SIGNATURE = new RegExp(
-  `^(?::\\s*(?:"[^"\\n]*"|“[^”\\n]*”)(?:\\s+(?:[Ss]ee\\s+)?${POINTER}(?:\\s+${POINTER})*)?)?$`,
-  "u"
-);
-
-/**
- * A decision that says nothing is decided: after folding away brackets, emphasis and quotes it is, or begins with, one
- * of these (as whole words), or it is a question. Written as a table so that a new way of saying "not yet" is one line.
- */
-export const UNDECIDED_WORDS: readonly string[] = [
-  "open",
-  "opened",
-  "still open",
-  "leave it open",
-  "leave open",
-  "keep open",
-  "left open",
-  "undecided",
-  "not decided",
-  "tbd",
-  "tba",
-  "tbc",
-  "not yet",
-  "pending",
-  "unknown",
-  "unsure",
-  "unclear",
-  "to be decided",
-  "to be determined",
-  "待定",
-  "未定",
-  "未决",
-  "尚未决定",
-  "还没决定",
-  "还没定",
-  "暂未",
-];
-export const isNonDecision = (decision: string): boolean => {
-  const bare = decision
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(/[()[\]{}*_~`"'“”‘’「」《》<>]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (bare === "" || /^[?？!.…,;:\s-]*$/.test(bare)) return true;
-  if (/[?？]$/.test(bare) || bare.startsWith("?") || bare.startsWith("？")) return true;
-  return UNDECIDED_WORDS.some((w) => {
-    if (!bare.startsWith(w)) return false;
-    const next = bare.slice(w.length)[0];
-    return next === undefined || !/[\p{L}\p{N}]/u.test(next) || /[\p{Script=Han}]/u.test(w);
-  });
-};
-
 /** Quotation marks balanced: a signature inside a quotation is no signature. */
 const balanced = (text: string): boolean =>
   (text.match(/"/g)?.length ?? 0) % 2 === 0 &&
@@ -184,8 +132,9 @@ const balanced = (text: string): boolean =>
  * takes an item out of the list.
  */
 export function correspondsTo(line: string, item: string): boolean {
-  const key = exactText(item);
-  const text = exactText(line);
+  const key = exactText(splitCross(item.trim()).rest);
+  // a record line's leading `✗ ` is the upstream mark, not a word of the item (one rule, contracts `splitCross`)
+  const text = exactText(splitCross(line.trim()).rest);
   if (key === "" || !text.startsWith(key)) return false;
   const rest = text.slice(key.length);
   const sep = SEPARATOR.exec(rest);
@@ -197,7 +146,7 @@ export function correspondsTo(line: string, item: string): boolean {
   if (decision === "" || !balanced(body.slice(0, sig.index + sig[0].length))) return false;
   if (!validDate(Number(sig[1]), Number(sig[2]), Number(sig[3]))) return false;
   if (isNonDecision(decision)) return false;
-  return AFTER_SIGNATURE.test(body.slice(sig.index + sig[0].length).trim());
+  return afterSignatureOk(body.slice(sig.index + sig[0].length).trim());
 }
 
 /** Words in a go line's own text that read like a refusal rather than a go: a prompt for the user to check, nothing more. */
@@ -366,7 +315,7 @@ export function waitingItems(round: ProposalRound, record: ProgressRecord): Wait
         ["not started", "in progress", "waiting"].includes(progress.status) &&
         !progress.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)) &&
         // an item the record already wrote as `go → open` is that very go, listed above as it was written
-        !progress.decided.some((d) => d.open && /^go\s*(?:→|->|⇒|=>|=|:|：)/i.test(d.text))
+        !progress.decided.some((d) => d.open && isOpenGoText(d.text))
       )
         decisions.push({ type: "go", group: 1, verification: card.id });
       const goAt = progress.decided.findIndex((d) => d.go);

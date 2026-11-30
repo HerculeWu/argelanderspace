@@ -180,7 +180,7 @@ export function CardDetail({
       {standing.kind === "conjecture" && <ConjectureProgressBlock progress={standing.progress} onOpen={onOpen} />}
       {card.kind === "conjecture" && write && (
         standing.kind === "conjecture" ? (
-          <JudgeControls ctx={write} conjecture={card.id} status={standing.progress.status} criterion={str(card.criterion)} result={standing.progress.result} refuting={standing.progress.refuting} />
+          <JudgeControls ctx={write} conjecture={card.id} status={standing.progress.status} criterion={str(card.criterion)} result={standing.progress.result} refuting={standing.progress.refuting} fingerprint={standing.progress.fingerprint} />
         ) : (
           <WriteBlocked ctx={{ ...write, whyNot: write.whyNot ?? "no_record" }} />
         )
@@ -497,13 +497,20 @@ export function WaitingList({ items, state, onSelect, write }: { items: WaitingI
                       )}
                     </button>
                     {write && item.type === "decision" && item.field !== undefined && (
-                      isOpenGo(item.text) ? (
+                      isOpenGo(item.text) && write.costly(item.verification) ? (
                         // the agent's `go → open` is the request for the go: the go is given, not "decided" as an item
                         <div className="rs-decide-bar" data-ui="research-open-go">
                           <GoButton ctx={write} verification={item.verification} />
                         </div>
                       ) : (
-                        <DecideControls ctx={write} verification={item.verification} field={item.field} text={item.text} />
+                        <>
+                          {isOpenGo(item.text) && (
+                            <p className="rs-muted" data-ui="research-go-costly-only">
+                              {t("research.write.go.costlyOnly", { id: item.verification })}
+                            </p>
+                          )}
+                          <DecideControls ctx={write} verification={item.verification} field={item.field} text={item.text} />
+                        </>
                       )
                     )}
                     {write && item.type === "go" && (

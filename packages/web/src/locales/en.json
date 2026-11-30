@@ -4281,6 +4281,7 @@
         "changeTitle": "Change your judgement",
         "choose": "Your judgement",
         "onlyNotDone": "Its result is not in yet, so it can only be recorded as not done.",
+        "noEvidence": "The record has no claim + criterion fingerprint and Result line for this Conjecture (kept for held and failed), so it can only be recorded as not done.",
         "wordsPlaceholder": "In your own words, e.g. why you judge it so"
       },
       "decide": {
@@ -4289,6 +4290,7 @@
       },
       "go": {
         "open": "Give the go…",
+        "costlyOnly": "The go is only for a costly Verification; {{id}} is not costly. Decide this line like any other item.",
         "title": "Give the go for {{id}}",
         "none": "Nothing else waits on you in {{id}}.",
         "undecided_one": "{{count}} item of {{id}} still waits on you. The method says nothing is committed before it is decided; the choice is yours.",
@@ -4323,11 +4325,14 @@
         "unreachable": "The workbench did not answer. Whether the record changed is not known: read it again."
       },
       "reason": {
-        "not_a_decision": "That is not a decision: it says nothing is decided (a question, “open”, “TBD”, “待定”…), so the item would go on waiting. Nothing was written. Write what you decided.",
+        "not_a_decision": "That is not a decision: the whole text is a word that says nothing is decided (“open”, “TBD”, “待定”…), so the item would go on waiting. Nothing was written. Write what you decided.",
+        "reads_as_open": "The decision, as worded, would make the record line read as an open item (the record takes “→ open…” and “: open” as the open marker wherever they stand), so the item would stay on the list. Nothing was written and your text is kept: word it without that.",
+        "already_decided": "This item already has your decision in the record (line {{line}}). A second one would leave the record saying two things, so nothing was written. To change it, edit the record by hand.",
+        "check_unavailable": "The bundled progress check could not be run, so the new record was not checked. Nothing was written. This says nothing about the record itself; try again later.",
         "forbidden_character": "The text has a character that cannot be written to a record line (a control, bidirectional or zero-width character). Nothing was written and your text is kept: remove it and try again.",
         "line_break": "A record line is one line, and the text has a line break. Nothing was written and your text is kept: write it in one line.",
         "user_note_continuation": "The judgement already in the record has more text under it (a note under its User line). Replacing it would drop that text, so nothing was written; edit the record by hand.",
-        "open_tail": "The open line in the record ends with something that is not a pointer (a path, a line or a card). It cannot be kept after your decision and is not dropped silently, so nothing was written; edit the record by hand.",
+        "open_tail": "The open line in the record has text after “→ open” that is not in parentheses (and is not a single back-quoted path), so it cannot be told whether it is a note or part of the item. It is not dropped or moved silently, so nothing was written; edit the record by hand.",
         "open_twice": "The record has this item's open line twice, so it is not clear which one the decision replaces. Nothing was written; edit the record by hand.",
         "open_continuation": "That open line has more lines under it, which are not read. Nothing was written; edit the record by hand.",
         "open_go": "That line is the go the agent asked for: give the go, not a decision. Nothing was written.",
@@ -4396,6 +4401,7 @@
       }
     },
     "problem": {
+      "multiple_links": "This file has several hard links, so it is not written to",
       "symbolic_link": "A symbolic link, not followed",
       "changed_while_reading": "This file was replaced while it was being read; try again",
       "not_regular_file": "Not a regular file, not opened",

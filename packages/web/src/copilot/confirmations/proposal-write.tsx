@@ -79,7 +79,19 @@ function GoBody({ card }: { card: GoCard }) {
       {card.undecided.length > 0 ? (
         <div className="copilot-confirmation-undecided" data-ui="copilot-confirmation-undecided">
           <p role="status" className="copilot-confirmation-caution">{t("copilot.confirmation.proposalUndecided", { target: card.target, count: card.undecided.length })}</p>
-          <ul>{card.undecided.map((item) => <li key={`${item.field ?? ""}:${item.text}`}>{item.text}</li>)}</ul>
+          <ul>
+            {card.undecided.map((item) => (
+              <li key={`${item.field ?? ""}:${item.text}`}>
+                {item.text}
+                {item.maybeDecided !== undefined && (
+                  <span className="rs-waiting-maybe" data-ui="copilot-confirmation-maybe">
+                    {" "}
+                    {t("research.waiting.maybeDecided", { line: item.maybeDecided })}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : (
         <p className="copilot-confirmation-scope" data-ui="copilot-confirmation-undecided-none">{t("copilot.confirmation.proposalUndecidedNone", { target: card.target })}</p>

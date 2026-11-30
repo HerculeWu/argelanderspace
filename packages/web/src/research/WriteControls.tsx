@@ -1,5 +1,5 @@
 import type { ProposalPageWriteRequest, ProposalWriteFailure, ProposalWritePreview } from "@argelanderspace/contracts";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { postResearchWrite } from "../api/research";
 import { Button, Dialog, InlineMessage } from "../ui";
@@ -23,6 +23,10 @@ export interface WriteContext {
   latest: number;
   /** A write went through, or the record turned out to have changed: the page reads the round again. */
   refresh: () => void;
+  /** Is this Verification costly (only a costly one has a go)? Unknown ids are not. */
+  costly: (verification: string) => boolean;
+  /** Open the go dialog of a Verification: it lives in {@link useGoDialog}'s host, not under the item that asked for it. */
+  openGo: (verification: string) => void;
 }
 
 type Write = ProposalPageWriteRequest["write"];
@@ -30,7 +34,7 @@ type Phase =
   | { phase: "idle" }
   | { phase: "busy" }
   | { phase: "preview"; preview: ProposalWritePreview }
-  | { phase: "done"; line: string }
+  | { phase: "done"; line: string; changes: ProposalWritePreview["changes"]; record: string }
   | { phase: "problem"; failure: ProposalWriteFailure | { ok: false; status: "unreachable"; detail: string } };
 
 /** One write: a preview of the lines, then the write itself with what the preview named. */
@@ -76,7 +80,7 @@ function useWriteFlow(ctx: WriteContext, onWritten?: () => void) {
       });
       if (!alive.current || mine !== seq.current) return false;
       if (read.ok && read.data.ok && read.data.status === "written") {
-        setState({ phase: "done", line: read.data.changes[read.data.changes.length - 1]?.after ?? "" });
+        setState({ phase: "done", line: read.data.changes[read.data.changes.length - 1]?.after ?? "", changes: read.data.changes, record: read.data.record });
         (onWritten ?? ctx.refresh)();
         return true;
       }
@@ -101,7 +105,7 @@ export function WriteProblem({ failure }: { failure: ProposalWriteFailure | { ok
       <span data-ui="research-write-problem" data-ui-key={failure.status}>
         {"reason" in failure && failure.reason && failure.status !== "check_failed" ? (
           // the refusal has a code: say it in the page's language (the server's English detail is the fallback)
-          t(`research.write.reason.${failure.reason}`, { defaultValue: failure.detail })
+          t(`research.write.reason.${failure.reason}`, { defaultValue: failure.detail, line: "line" in failure ? failure.line : undefined })
         ) : failure.status === "check_failed" && "findings" in failure && failure.findings ? (
           <ul className="rs-problem-list mono">
             {failure.findings.map((line) => (
@@ -176,13 +180,15 @@ function Preview({ preview, onWrite, onBack, writeLabel, busy, extra }: { previe
 
 // ---- a judgement, inside the Conjecture's card -------------------------------------------------------------------- //
 
-export function JudgeControls({ ctx, conjecture, status, criterion, result, refuting }: { ctx: WriteContext; conjecture: string; status: string; criterion: string; result: string | null; refuting: string | null }) {
+export function JudgeControls({ ctx, conjecture, status, criterion, result, refuting, fingerprint = null }: { ctx: WriteContext; conjecture: string; status: string; criterion: string; result: string | null; refuting: string | null; fingerprint?: string | null }) {
   const { t } = useTranslation();
   const [judgement, setJudgement] = useState<"held" | "failed" | "not done">(status === "failed" ? "failed" : status === "not done" ? "not done" : "held");
   const [words, setWords] = useState("");
   const { state, review, commit, reset } = useWriteFlow(ctx);
   const id = useId();
-  const canJudge = status === "result in" || status === "held" || status === "failed";
+  // the server's rule: held or failed from a result that is in, or from a judgement already recorded (also `not done`) while the
+  // record still keeps the claim + criterion fingerprint and the Result line; not done from any status
+  const canJudge = ["result in", "held", "failed", "not done"].includes(status) && fingerprint !== null && result !== null;
   const choices = (canJudge ? ["held", "failed", "not done"] : ["not done"]) as ("held" | "failed" | "not done")[];
   const effective = choices.includes(judgement) ? judgement : "not done";
   const write: Write = { action: "judge", name: ctx.name, round: ctx.round, conjecture, judgement: effective, words: words.trim() };
@@ -190,7 +196,7 @@ export function JudgeControls({ ctx, conjecture, status, criterion, result, refu
   return (
     <section className="rs-judge" aria-label={t("research.write.judge.title", { id: conjecture })} data-ui="research-judge" data-ui-key={conjecture}>
       <h4 className="rs-progress-title">{judged ? t("research.write.judge.changeTitle") : t("research.write.judge.title", { id: conjecture })}</h4>
-      {canJudge && (
+      {["result in", "held", "failed", "not done"].includes(status) && result !== null && (
         <div className="rs-compare" data-ui="research-judge-compare">
           <div className="rs-compare-col" data-ui="research-judge-criterion">
             <div className="rs-field-label">{t("research.field.criterion")}</div>
@@ -222,7 +228,11 @@ export function JudgeControls({ ctx, conjecture, status, criterion, result, refu
               </label>
             ))}
           </div>
-          {!canJudge && <p className="rs-muted">{t("research.write.judge.onlyNotDone")}</p>}
+          {!canJudge && (
+            <p className="rs-muted" data-ui="research-judge-only-not-done">
+              {["result in", "held", "failed", "not done"].includes(status) ? t("research.write.judge.noEvidence") : t("research.write.judge.onlyNotDone")}
+            </p>
+          )}
           <label className="rs-write-label" htmlFor={`${id}-w`}>
             {t("research.write.wordsLabel")}
           </label>
@@ -302,16 +312,31 @@ export function DecideControls({ ctx, verification, field, text }: { ctx: WriteC
  */
 export function GoButton({ ctx, verification }: { ctx: WriteContext; verification: string }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   if (ctx.whyNot !== null) return null;
   return (
-    <>
-      <Button appearance="primary" data-ui="research-go-open" data-ui-key={verification} onClick={() => setOpen(true)}>
-        {t("research.write.go.open")}
-      </Button>
-      {open && <GoDialog ctx={ctx} verification={verification} onClose={() => setOpen(false)} />}
-    </>
+    <Button appearance="primary" data-ui="research-go-open" data-ui-key={verification} onClick={() => ctx.openGo(verification)}>
+      {t("research.write.go.open")}
+    </Button>
   );
+}
+
+/**
+ * The go dialog lives ABOVE the waiting list (the page's own host), never under the item or the button that opened it: the
+ * workbench's file watcher reads the round again as soon as the go is written, the go then no longer waits, and its item (and
+ * with it anything mounted under it) goes away. The dialog stays until the user closes it and shows the line that was written.
+ */
+export function useGoDialog(base: Omit<WriteContext, "openGo"> | null): { ctx: WriteContext | null; dialog: ReactNode } {
+  const [goFor, setGoFor] = useState<{ name: string; round: number; verification: string } | null>(null);
+  // the last context the page had: a round being read again (no context for a moment) must not close an open dialog
+  const last = useRef<Omit<WriteContext, "openGo"> | null>(base);
+  if (base) last.current = base;
+  const ctx: WriteContext | null = base ? { ...base, openGo: (verification) => setGoFor({ name: base.name, round: base.round, verification }) } : null;
+  const held = last.current;
+  const dialog =
+    goFor && held && goFor.name === held.name && goFor.round === held.round ? (
+      <GoDialog key={`${goFor.name}:${goFor.round}:${goFor.verification}`} ctx={{ ...held, openGo: () => {} }} verification={goFor.verification} onClose={() => setGoFor(null)} />
+    ) : null;
+  return { ctx, dialog };
 }
 
 function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verification: string; onClose: () => void }) {
@@ -448,13 +473,15 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
           data-ui="research-go-words"
         />
         {shown && <RecordLines changes={shown.changes} record={shown.record} />}
+        {/* after the write the dialog stays until the user closes it, and shows the line that was written */}
+        {state.phase === "done" && <RecordLines changes={state.changes} record={state.record} />}
         {shown && (
           <p className="rs-muted" data-ui="research-write-date-note">
             {t("research.write.dateNote")}
           </p>
         )}
         {state.phase === "problem" && <WriteProblem failure={state.failure} />}
-        {state.phase === "problem" && ["unreadable", "not_allowed", "unavailable", "unreachable"].includes(state.failure.status) && (
+        {state.phase === "problem" && ["unreadable", "unavailable", "unreachable"].includes(state.failure.status) && (
           <p className="rs-muted" data-ui="research-go-unknown">
             {t("research.write.go.unknown")}
           </p>

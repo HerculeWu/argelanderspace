@@ -667,7 +667,16 @@ export const CopilotProposalGoConfirmationSchema = z
     ...ProposalWriteCardFields,
     action: z.literal("proposal_go"),
     /** What of this Verification still waits on the user (the items the go is given without; the user's click is the knowing). */
-    undecided: z.array(z.object({ field: z.string().optional(), text: z.string() }).strict()),
+    undecided: z.array(
+      z
+        .object({
+          field: z.string().optional(),
+          text: z.string(),
+          /** A record line that may have decided it (shown as a note; the item is still listed), the same as on the page. */
+          maybeDecided: z.string().optional(),
+        })
+        .strict()
+    ),
     /** The words read like a refusal ("not yet", "wait"): the card says to look at them. */
     goLooksRefused: z.boolean(),
   })

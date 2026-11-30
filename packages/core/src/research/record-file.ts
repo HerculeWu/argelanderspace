@@ -9,8 +9,8 @@
  *   and nothing is repaired, reset or written.
  * - The candidate goes to a temporary file in the SAME folder, created exclusively (`wx`, so a planted entry is never
  *   followed), given the original's permission bits, checked by the caller (`check(path)`: the bundled `progress.mjs
- *   check` runs on those very bytes), and only then renamed over the record. A failure at any step removes the temporary
- *   file and leaves the record as it was; the result says `error` and "nothing was written" only when that is true.
+ *   check` runs on those very bytes), and only then renamed over the record. A failure at any step tries to remove the temporary
+ *   file and leaves the record as it was; when the temporary file cannot be removed the result names it (nothing claims it is gone).
  * - Inside this process writes of one file are serialized; across processes a second writer is not supported (no lock),
  *   which the re-read just before the rename narrows but cannot close.
  */
@@ -29,8 +29,12 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
-import { PROPOSALS_DIR, RESEARCH_LIMITS } from "@argelanderspace/contracts";
+import { basename, dirname, join } from "node:path";
+import {
+  PROPOSALS_DIR,
+  type ProposalWriteReason,
+  RESEARCH_LIMITS,
+} from "@argelanderspace/contracts";
 import { pinRoot } from "./file.js";
 import { code } from "./proposals.js";
 import { recordFingerprint } from "./record.js";
@@ -231,16 +235,29 @@ export type CommitVerdict =
       /** The findings the record already had (the write added none): shown to the user, never a reason to refuse. */
       existingFindings?: string[];
     }
-  | { ok: false; findings: string[] };
+  | {
+      ok: false;
+      findings: string[];
+      /** The check did not run to a verdict (no bundled script, a timeout, an interruption): not a finding about the record. */
+      unavailable?: true;
+    };
 
 export type RecordCommitResult =
   | { ok: true; written: boolean; fingerprint: string; existingFindings: string[] }
   | {
       ok: false;
-      status: "changed" | "no_record" | "unreadable" | "not_allowed" | "check_failed" | "error";
+      status:
+        | "changed"
+        | "no_record"
+        | "unreadable"
+        | "not_allowed"
+        | "check_failed"
+        | "unavailable"
+        | "error";
       detail: string;
-      /** `not_allowed`: `read_only_file` (the record has no write permission). */
-      reason?: "read_only_file";
+      /** `not_allowed`: `read_only_file` (the record has no write permission); `unavailable`: `check_unavailable`. */
+      reason?: ProposalWriteReason;
+      line?: number;
       /** The fingerprint the file has now (`changed`). */
       fingerprint?: string;
       kind?: string;
@@ -254,9 +271,7 @@ export interface RecordCommitOptions {
   /** What the writer read; null: it did not read (a card's own check has already bound the content). */
   expectedFingerprint: string | null;
   /** The candidate text (without the BOM) for the file as it is now, or the reason not to write. */
-  plan(
-    read: Extract<RecordRead, { ok: true }>
-  ): { ok: true; text: string } | { ok: false; status: string; detail: string; reason?: string };
+  plan(read: Extract<RecordRead, { ok: true }>): { ok: true; text: string } | PlanRefusal;
   /** Check the candidate where it lies (the bundled `progress check` on that file); refused: nothing is renamed. */
   check(candidatePath: string, original: Extract<RecordRead, { ok: true }>): Promise<CommitVerdict>;
   /** `false`: do everything but the rename and remove the temporary file (the preview). */
@@ -265,7 +280,13 @@ export interface RecordCommitOptions {
 }
 
 /** The refusal of the plan, as the commit reports it. */
-export type PlanRefusal = { ok: false; status: string; detail: string; reason?: string };
+export type PlanRefusal = {
+  ok: false;
+  status: string;
+  detail: string;
+  reason?: string;
+  line?: number;
+};
 
 export async function commitRecord(
   options: RecordCommitOptions
@@ -306,7 +327,8 @@ export async function commitRecord(
     const dir = dirname(first.path);
     const tmp = join(dir, `.${options.file}.${randomBytes(8).toString("hex")}.tmp`);
     let fd: number | null = null;
-    const cleanup = (): void => {
+    /** Closes and removes the temporary file; the words to add to a detail when it could not be removed (else ''). */
+    const cleanup = (): string => {
       if (fd !== null) {
         try {
           closeSync(fd);
@@ -317,8 +339,10 @@ export async function commitRecord(
       }
       try {
         rmSync(tmp, { force: true });
-      } catch {
-        /* the original failure is the one to report */
+        return "";
+      } catch (err) {
+        // the original failure is the one to report, and the leftover file is named: nothing claims it is gone
+        return ` The temporary file ${basename(tmp)} could not be removed (${code(err)}) and is left beside the record: delete it by hand.`;
       }
     };
     try {
@@ -328,12 +352,19 @@ export async function commitRecord(
       fd = null;
       const verdict = await options.check(tmp, first);
       if (!verdict.ok) {
-        cleanup();
+        const left = cleanup();
+        if (verdict.unavailable)
+          return {
+            ok: false,
+            status: "unavailable",
+            reason: "check_unavailable",
+            detail: `the bundled progress check could not be run, so the new record was not checked and nothing was written (this says nothing about the record itself).${left}`,
+            findings: verdict.findings,
+          };
         return {
           ok: false,
           status: "check_failed",
-          detail:
-            "the bundled progress check would not pass on the new record; nothing was written",
+          detail: `the bundled progress check would not pass on the new record; nothing was written.${left}`,
           findings: verdict.findings,
         };
       }
@@ -375,11 +406,13 @@ export async function commitRecord(
         existingFindings: verdict.existingFindings ?? [],
       };
     } catch (err) {
-      cleanup();
+      const left = cleanup();
       return {
         ok: false,
         status: "error",
-        detail: `the record could not be written (${code(err)}): ${(err as Error).message}; the record is as it was (the temporary file is removed)`,
+        detail: options.commit
+          ? `the record could not be written (${code(err)}): ${(err as Error).message}; the record is as it was.${left}`
+          : `while the new lines were being checked, a temporary file could not be made or removed beside the record (${code(err)}: ${(err as Error).message}): writing them there would fail the same way. Nothing was written and the record is as it was.${left}`,
       };
     }
   });

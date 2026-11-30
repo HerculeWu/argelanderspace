@@ -42,8 +42,13 @@ export function proposalWriteKind<A extends "proposal_judge" | "proposal_decide"
         const latest = latestRound(research.projectRoot, card.proposal);
         if (!latest.ok)
           return latest.status === "not_found" ? ("changed" as const) : { error: latest.detail };
-        if (latest.truncated || latest.latest === null || latest.latest > card.round)
-          return "changed" as const;
+        // the folder holds more files than can be listed: whether this round is still the highest is NOT known, which is not a change
+        if (latest.truncated)
+          return {
+            error:
+              "the proposal's folder holds more files than can be listed, so it is not known whether this round is still the highest",
+          };
+        if (latest.latest === null || latest.latest > card.round) return "changed" as const;
         const read = readRecordForWrite(research.projectRoot, card.proposal, card.record);
         if (!read.ok)
           return read.status === "no_record" ? ("changed" as const) : { error: read.detail };

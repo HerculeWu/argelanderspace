@@ -192,9 +192,10 @@ describe("the page's write: a preview, then the write", () => {
       .filter((w: Json) => w.type === "decision" && w.verification === "V1")
       .map((w: Json) => w.text);
     expect(left).not.toContain(item);
-    // the open line is gone from the list; the Need "a storage allocation for 30 runs" is a different text (no ✗), so it still waits
+    // the open line is gone from the list and so is the Need it tracks: the record line's leading ✗ is the mark, not a word of the
+    // Need's text (r4 A1; before, the Need stayed listed and a second decision on it was accepted)
     expect(left).not.toContain("✗ a storage allocation for 30 runs → open");
-    expect(left).toContain("a storage allocation for 30 runs");
+    expect(left).not.toContain("a storage allocation for 30 runs");
   });
 
   test("the go with items still waiting is refused with the list; acknowledged, it is written", async () => {
@@ -311,7 +312,9 @@ describe("the check", () => {
       {} as never
     )) as Json;
     expect(out.ok).toBe(false);
-    expect(out.status).toBe("check_failed");
+    // r4 B9: a check that could not run is not a check that did not accept the record
+    expect(out.status).toBe("unavailable");
+    expect(out.reason).toBe("check_unavailable");
     expect(out.findings[0]).toContain("could not run");
     expect(never).not.toHaveBeenCalled();
   });
@@ -426,7 +429,7 @@ describe("the check compares sets of finding texts (line numbers do not count)",
   test("a record that cannot be checked as it is leaves nothing to compare with: refused, never passed", async () => {
     const before = readFileSync(RECORD2(), "utf8");
     const out = await judgeWith(scriptedSci(["line 14: V3 is odd"], "crash"));
-    expect(out).toMatchObject({ ok: false, status: "check_failed" });
+    expect(out).toMatchObject({ ok: false, status: "unavailable", reason: "check_unavailable" });
     expect(out.findings[0]).toMatch(/could not be checked/);
     expect(readFileSync(RECORD2(), "utf8")).toBe(before);
   });

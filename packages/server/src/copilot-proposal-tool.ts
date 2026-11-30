@@ -120,15 +120,19 @@ function statusOf(answer: { ok: boolean; status?: string }): CopilotOperation["s
     case "expired":
     case "error":
       return answer.status;
+    // the record or the proposal is not what the writer read: read again (the argument library tool's `conflict`)
     case "changed":
     case "item_changed":
+      return "conflict";
+    // the file could not be read: a failure of the system, not a refusal of the write
+    case "unreadable":
+      return "error";
     case "already_given":
     case "read_only":
     case "no_record":
     case "not_allowed":
     case "check_failed":
     case "self_check_failed":
-    case "unreadable":
       return "rejected";
     case "unavailable":
       return "unsupported";

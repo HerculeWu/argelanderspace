@@ -18,7 +18,7 @@ import { Icon } from "../lib/icons";
 import { Badge, Button, Dialog, InlineMessage, Tabs } from "../ui";
 import { DEFAULT_GRAPH_MODE, type GraphMode, ProposalGraph } from "./ProposalGraph";
 import { CardDetail, ChecksPanel, ProblemText, RecordPanel, WaitingList } from "./RoundPanels";
-import type { WriteContext } from "./WriteControls";
+import { useGoDialog, type WriteContext } from "./WriteControls";
 import { launchLabel } from "../copilot/skill-launch";
 import { useOptionalWorkspace } from "../argelander/workspace";
 import { judgedCounts, plainQuestion } from "./research-model";
@@ -151,7 +151,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
     setTab("card");
   };
   // where the user's own writes can go from this page (ticket 13): only the highest round, its record read and its proposal taken
-  const writeCtx: WriteContext | null =
+  const baseCtx: Omit<WriteContext, "openGo"> | null =
     body && selection
       ? {
           name: selection.name,
@@ -164,8 +164,11 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
             void loadChecks(selection);
             void loadList();
           },
+          costly: (id) => proposal?.cards.some((c) => c.id === id && c.kind === "verification" && c.cost === "costly") ?? false,
         }
       : null;
+  // the go dialog is hosted here, above the lists: it survives the item that opened it going away when the go is written
+  const { ctx: writeCtx, dialog: goDialog } = useGoDialog(baseCtx);
 
   // what the Copilot is told of this page: the open round and the selected card, no file text (the `proposal` tool reads that)
   const published = useMemo<ResearchPage>(() => {
@@ -332,6 +335,7 @@ export function ResearchView({ paneId, onContext }: { paneId: number; onContext?
         )}
       </main>
       {file !== null && <FileDialog path={file} round={selection} onClose={() => setFile(null)} />}
+      {goDialog}
     </div>
   );
 }

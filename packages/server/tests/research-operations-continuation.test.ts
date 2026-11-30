@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { readRound } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { proposalList, proposalRead } from "../src/research-operations.js";
-import { proposalValidator } from "../src/research-routes.js";
+import { proposalValidator } from "../src/research-proposal-validator.js";
 import { makeDataDir } from "./helpers.js";
 import { SAMPLE, writeSampleProject } from "./research-fixture.js";
 import { REPO_SCI_SKILLS } from "./sci-fixture.js";
