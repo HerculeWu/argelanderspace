@@ -276,6 +276,7 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
               digest: prepared.prepared.digest,
               alsoDecided: prepared.prepared.alsoDecided,
               goLooksRefused: prepared.prepared.goLooksRefused,
+              existingFindings: prepared.prepared.existingFindings,
               undecided: prepared.prepared.undecided,
             }
           : prepared;

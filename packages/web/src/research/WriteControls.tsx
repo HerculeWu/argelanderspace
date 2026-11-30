@@ -63,7 +63,6 @@ function useWriteFlow(ctx: WriteContext) {
         if (read.ok && !read.data.ok && ["changed", "item_changed", "read_only", "no_record"].includes(read.data.status)) ctx.refresh();
       }
     },
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `fail` only reads its argument
     [ctx]
   );
   const commit = useCallback(
@@ -85,7 +84,6 @@ function useWriteFlow(ctx: WriteContext) {
       if (read.ok && !read.data.ok && ["changed", "item_changed", "read_only", "no_record"].includes(read.data.status)) ctx.refresh();
       return false;
     },
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `fail` only reads its argument
     [ctx]
   );
   const reset = useCallback(() => {
@@ -130,6 +128,22 @@ export function WriteBlocked({ ctx }: { ctx: WriteContext }) {
   );
 }
 
+/** The findings of the bundled check the record already had (the write adds none): shown, never a reason to stop. */
+export function ExistingFindings({ findings, text }: { findings: readonly string[] | undefined; text?: string }) {
+  const { t } = useTranslation();
+  if (!findings || findings.length === 0) return null;
+  return (
+    <div className="rs-muted" role="status" data-ui="research-write-existing">
+      <p>{text ?? t("research.write.existing", { count: findings.length })}</p>
+      <ul className="rs-problem-list mono">
+        {findings.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Preview({ preview, onWrite, onBack, writeLabel, busy, extra }: { preview: ProposalWritePreview; onWrite: () => void; onBack: () => void; writeLabel: string; busy?: boolean; extra?: React.ReactNode }) {
   const { t } = useTranslation();
   return (
@@ -140,6 +154,7 @@ function Preview({ preview, onWrite, onBack, writeLabel, busy, extra }: { previe
           {t("research.write.also", { count: preview.alsoDecided })}
         </p>
       )}
+      <ExistingFindings findings={preview.existingFindings} />
       {extra}
       <div className="rs-write-actions">
         <Button appearance="primary" data-ui="research-write-commit" busy={busy} onClick={onWrite}>
@@ -304,7 +319,6 @@ function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verificat
   const undecided = preview?.undecided ?? [];
   // the dialog opens on what the server says would be written and what still waits, and asks again when the words change
   const [previewedFor, setPreviewedFor] = useState<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again only when the words change
   useEffect(() => {
     const timer = window.setTimeout(
       () => {

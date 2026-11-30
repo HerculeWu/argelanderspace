@@ -1837,7 +1837,8 @@
       "proposalGoConfirm": "写入 go",
       "expiredProposal": "进度记录在你决定之前变了。什么都没有写入。",
       "failedProposal": "你的决定没能保存。什么都没有写入；请重试。",
-      "unreadableProposal": "你确认时做的检查读不了进度记录。这不是你造成的改变，也没有写入任何东西。请重试。"
+      "unreadableProposal": "你确认时做的检查读不了进度记录。这不是你造成的改变，也没有写入任何东西。请重试。",
+      "proposalExisting": "这份记录原本就有 {{count}} 条检查发现（见下），本次写入没有新增任何发现。"
     },
     "thinkingLevels": {
       "off": "关闭",
@@ -4317,7 +4318,8 @@
         "unavailable": "这个版本不能写记录。什么都没有写入。",
         "error": "记录没有写成，仍是原样。",
         "unreachable": "工作台没有回答。记录有没有变不清楚：请重新读取。"
-      }
+      },
+      "existing": "这份记录原本就有 {{count}} 条检查发现（见下，由 agent 处理）；本次写入没有新增任何发现。"
     },
     "session": {
       "start": "开始本次工作会话",

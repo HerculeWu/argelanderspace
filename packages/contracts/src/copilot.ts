@@ -636,6 +636,8 @@ const ProposalWriteCardFields = {
   words: z.string().nullable(),
   fingerprint: z.string().min(1),
   objectDigest: z.string().min(1),
+  /** Findings of the bundled check the record already has (the write adds none): shown on the card, not a reason to refuse. */
+  existingFindings: z.array(z.string()).optional(),
 };
 export const CopilotProposalJudgeConfirmationSchema = z
   .object({

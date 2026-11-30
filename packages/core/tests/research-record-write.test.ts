@@ -33,6 +33,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseProgressRecord, recordFingerprint } from "../src/research/record.js";
 import {
   commitRecord,
+  diffFindings,
+  findingKey,
   type RecordWriteIo,
   readRecordForWrite,
 } from "../src/research/record-file.js";
@@ -235,12 +237,33 @@ describe("judgement", () => {
     ]);
   });
 
-  it("the words are required, one line, and may hold quotes", () => {
+  it("the words are required, one line, and may hold other quotes", () => {
     expect(refused(RECORD, judge("C1", "held", "  ")).status).toBe("invalid");
     expect(refused(RECORD, judge("C1", "held", "bad \u0001 char")).status).toBe("invalid");
-    const plan = ok(RECORD, judge("C1", "held", 'He said "fine"\nand left'));
-    expect(plan.text).toContain('**User**: 2026-11-30: "He said "fine" and left"');
+    const plan = ok(RECORD, judge("C1", "held", "He said ‘fine’\nand left"));
+    expect(plan.text).toContain('**User**: 2026-11-30: "He said ‘fine’ and left"');
     expect(upstreamProblems(plan.text)).toEqual([]);
+  });
+
+  it("one quoting rule for the three writes: a straight double quote inside the words is refused, other quotes are kept", () => {
+    const withQuote = 'He said "fine"';
+    for (const request of [
+      judge("C1", "held", withQuote),
+      decide("for_user.0", "the number of seeds k", "k = 8", withQuote),
+      { kind: "go", verification: "V1", words: withQuote, date: DATE } as RecordWriteRequest,
+    ]) {
+      const r = refused(RECORD, request);
+      expect(r.status).toBe("invalid");
+      expect(r.detail).toMatch(/straight double quote/);
+    }
+    const dec = ok(
+      RECORD,
+      decide("for_user.0", "the number of seeds k", "k = 8", "He said ‘8’, “ok”.")
+    );
+    expect(dec.changes[0]?.after).toBe(
+      '- the number of seeds k → k = 8 — user, 2026-11-30: "He said ‘8’, “ok”."'
+    );
+    expect(upstreamProblems(dec.text)).toEqual([]);
   });
 
   it("an unknown card, a bad date and a record upstream would not read are refused", () => {
@@ -331,6 +354,24 @@ describe("decision", () => {
       "# Progress · t · round 1\n\n## Verifications\n\n### V1 · not started\n\n## Conjectures\n\n### C1 · open\n\n## Log\n\n- 2026-11-30 · made\n";
     const plan = ok(text, decide("for_user.1", "which bins", "log bins"), round);
     expect(plan.alsoDecided).toBe(1);
+  });
+
+  it("an open line the agent wrote for a Need takes that Need out with it, and the plan says so; nothing else goes", () => {
+    // `✗ storage allocation → open` is the agent's own line for the unmet Need of the same text: the line written in its
+    // place repeats the Need letter for letter, so the reader takes both out (alsoDecided = 1), and no other item
+    const round = ROUND;
+    const plan = ok(
+      RECORD,
+      decide("progress.decided.0", "✗ storage allocation → open", "scratch"),
+      round
+    );
+    expect(plan.alsoDecided).toBe(1);
+    const after = parseProgressRecord(plan.text);
+    if (!after.ok) throw new Error("parse");
+    const left = waitingItems(round, after.record)
+      .filter((w) => w.type === "decision")
+      .map((w) => (w as { text: string }).text);
+    expect(left).toEqual(["the number of seeds k", "the seeds k and the snapshots", "which bins"]);
   });
 
   it("an unmet Need is decided with its own text; a met Need and a stale text are refused", () => {
@@ -972,5 +1013,43 @@ describe("the file side", () => {
     const [a, b] = await Promise.all([run(judge("C1", "held")), run(judge("C2", "not done"))]);
     expect([a.ok, b.ok].sort()).toEqual([false, true]);
     expect([a, b].find((r) => !r.ok)).toMatchObject({ status: "changed" });
+  });
+});
+
+describe("findings of the check: what a write adds against what the record had", () => {
+  it("a finding keeps its identity when only its line moves", () => {
+    expect(findingKey("error: <record>: line 12: V1 has no Decided block")).toBe(
+      findingKey("error: <record>: line 15: V1 has no Decided block")
+    );
+    expect(findingKey("line 3: C1 sits at line 40 of the file")).toBe(
+      findingKey("line 9: C1 sits at line 52 of the file")
+    );
+    expect(findingKey("  a   b ")).toBe("a b");
+  });
+
+  it("a record's own findings are not the write's: listed as existing, none added", () => {
+    const had = [
+      "error: <record>: line 5: C2 fingerprint missing",
+      "error: <record>: line 9: V2 is odd",
+    ];
+    const now = [
+      "error: <record>: line 6: C2 fingerprint missing",
+      "error: <record>: line 10: V2 is odd",
+    ];
+    const d = diffFindings(now, had);
+    expect(d.added).toEqual([]);
+    expect(d.existing).toEqual(had);
+  });
+
+  it("the same finding worded differently because of the write counts as new", () => {
+    const had = ["error: <record>: line 5: C1 has no Result"];
+    const now = ["error: <record>: line 5: C1 has no Result line before the User line"];
+    expect(diffFindings(now, had).added).toEqual(now);
+    expect(diffFindings(["error: <record>: line 7: C2 is odd"], had).added).toHaveLength(1);
+  });
+
+  it("with no findings before, any finding is new; with findings before and none now, none are added", () => {
+    expect(diffFindings(["error: x"], []).added).toEqual(["error: x"]);
+    expect(diffFindings([], ["error: y"]).added).toEqual([]);
   });
 });

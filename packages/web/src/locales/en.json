@@ -1837,7 +1837,8 @@
       "proposalGoConfirm": "Write the go",
       "expiredProposal": "The progress record changed before your decision. Nothing was written.",
       "failedProposal": "Your decision could not be saved. Nothing was written; try again.",
-      "unreadableProposal": "The check made when you confirmed could not read the progress record. This is not a change you made, and nothing was written. Try again."
+      "unreadableProposal": "The check made when you confirmed could not read the progress record. This is not a change you made, and nothing was written. Try again.",
+      "proposalExisting": "The record already had {{count}} finding(s) of the check (listed below); this write adds none."
     },
     "thinkingLevels": {
       "off": "Off",
@@ -4317,7 +4318,8 @@
         "unavailable": "This build cannot write a record. Nothing was written.",
         "error": "The record could not be written. It is as it was.",
         "unreachable": "The workbench did not answer. Whether the record changed is not known: read it again."
-      }
+      },
+      "existing": "The record already has {{count}} finding(s) of the check (listed below, the agent's to look at); this write adds none."
     },
     "session": {
       "start": "Start this work session",

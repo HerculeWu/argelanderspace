@@ -55,6 +55,9 @@ export function writeCard(prepared: PreparedWrite): ProposalCardContent {
     words: input.words ?? null,
     fingerprint: prepared.fingerprint,
     objectDigest: prepared.digest,
+    ...(prepared.existingFindings.length > 0
+      ? { existingFindings: prepared.existingFindings }
+      : {}),
     baseRev: 0,
   };
   const object = {

@@ -434,7 +434,7 @@ test("the base instruction plus the tool schemas stay within the measured footpr
   // Its third review: the read-only wording, `fingerprint`, `card = "goal"` and the paging words: +645 B. Measured 90662; the ticket's total delta over the 87581 baseline is +3081 B.
   // Its fourth review: the proposal tool description says maybeDecided items are still undecided, what an unknown waitingState means and which counts are named alike: +400 B. Measured 91062; the ticket's total delta over the 87581 baseline is +3481 B.
   // tickets 12 and 06 merged: + 19 for ticket 06 (the argument prompt sentence, footprint +33 B) on top of ticket 12; footprint 91062 + 33 = 91095 B, total delta over the 87581 B baseline +3514 B x 4/7 = +2008: 91062 -> 91095
-  expect(footprint).toBeLessThan(91_509 + 300); // ticket 09: 91095 B baseline + 305 (the argument library page-context sentence of the system prompt) + 109 (second fix round: the argument_library tool description says an unknown library.json version is not read and what truncatedFolders is); measured 91509
+  expect(footprint).toBeLessThan(93_542 + 300); // ticket 13: 91509 B baseline + 2033 (proposal judge/decide/go in the tool description and schema, the system-prompt sentence about who decides); measured 93542; ticket 09: 91095 B baseline + 305 (the argument library page-context sentence of the system prompt) + 109 (second fix round: the argument_library tool description says an unknown library.json version is not read and what truncatedFolders is); measured 91509
   expect(Buffer.byteLength(instruction?.text ?? "")).toBeGreaterThan(3_000);
 });
 

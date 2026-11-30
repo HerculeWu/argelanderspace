@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
 import { JobRunner } from "../src/jobs.js";
+import { localDate, pageWrite } from "../src/research-write.js";
 import { PROPOSAL_WRITE_HANDLERS } from "../src/research-write-operations.js";
 import { createSciScriptRunner } from "../src/sci-scripts.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
@@ -323,10 +324,131 @@ describe("the check", () => {
     expect(upstream("check", RECORD2()).status).not.toBe(0);
     const ok = await post(2, judgeBody());
     expect(ok.status).toBe(200);
+    // the result says what the record already had, and that this write added nothing
+    expect(ok.body.newFindings).toBe(0);
+    expect(ok.body.existingFindings).toHaveLength(1);
+    expect(ok.body.existingFindings[0]).toMatch(/V3/);
     const after = readFileSync(RECORD2(), "utf8");
     expect(lineDiff(slip, after).removed).toEqual(["### C1 · result in"]);
     // the old finding is still there, and only that one
     expect(upstream("check", RECORD2()).stderr.match(/error:/g)).toHaveLength(1);
+  });
+});
+
+/** A runner that answers the check of the candidate (a `.tmp` file) and of the record as it is with the given error lines. */
+const scriptedSci = (candidate: string[] | "crash", original: string[] | "crash") => ({
+  run: async (_kind: string, request: { args?: string[] }) => {
+    const path = request.args?.[0] ?? "";
+    const lines = path.endsWith(".tmp") ? candidate : original;
+    if (lines === "crash")
+      return {
+        ok: false as const,
+        status: "timeout" as const,
+        exitCode: null,
+        timedOut: true,
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      };
+    return lines.length === 0
+      ? {
+          ok: true as const,
+          status: "ok" as const,
+          exitCode: 0 as const,
+          stdout: `ok ${path}\n`,
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        }
+      : {
+          ok: false as const,
+          status: "failed" as const,
+          exitCode: 1,
+          timedOut: false,
+          stdout: "",
+          stderr: lines.map((l) => `error: ${path}: ${l}\n`).join(""),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
+  },
+});
+const judgeWith = async (sci: ReturnType<typeof scriptedSci>) =>
+  (await PROPOSAL_WRITE_HANDLERS["proposal.judge"](
+    {
+      research: { projectRoot: root, dataDir, researchSkillsDir: REPO_SCI_SKILLS, sci },
+      // the card is approved: the write itself is what these tests look at
+      confirm: { ask: vi.fn(async () => ({ approved: true })) },
+    } as never,
+    { name: "tail-widths", round: 2, conjecture: "C1", judgement: "held", words: "ok" } as never,
+    {} as never
+  )) as Json;
+
+describe("the check compares sets of finding texts (line numbers do not count)", () => {
+  test("the same findings on other lines are not new: the write goes ahead, the old ones are listed", async () => {
+    const out = (await pageWrite(
+      {
+        projectRoot: root,
+        dataDir,
+        researchSkillsDir: REPO_SCI_SKILLS,
+        sci: scriptedSci(
+          ["line 14: V3 is waiting without **on**"],
+          ["line 12: V3 is waiting without **on**"]
+        ),
+      } as never,
+      {
+        kind: "judge",
+        name: "tail-widths",
+        round: 2,
+        conjecture: "C1",
+        judgement: "held",
+        words: "ok",
+      },
+      { expectedFingerprint: null, expectedDigest: null, acknowledgeUndecided: false }
+    )) as Json;
+    expect(out).toMatchObject({ ok: true, status: "written", newFindings: 0 });
+    expect(out.existingFindings).toEqual(["line 12: V3 is waiting without **on**"]);
+  });
+
+  test("a finding worded differently because of the write is new: refused, the record is not touched", async () => {
+    const before = readFileSync(RECORD2(), "utf8");
+    const out = await judgeWith(
+      scriptedSci(
+        ["line 14: V3 is waiting without **on** (and C1 is held)"],
+        ["line 12: V3 is waiting without **on**"]
+      )
+    );
+    expect(out).toMatchObject({ ok: false, status: "check_failed" });
+    expect(out.findings).toHaveLength(1);
+    expect(readFileSync(RECORD2(), "utf8")).toBe(before);
+  });
+
+  test("a record that cannot be checked as it is leaves nothing to compare with: refused, never passed", async () => {
+    const before = readFileSync(RECORD2(), "utf8");
+    const out = await judgeWith(scriptedSci(["line 14: V3 is odd"], "crash"));
+    expect(out).toMatchObject({ ok: false, status: "check_failed" });
+    expect(out.findings[0]).toMatch(/could not be checked/);
+    expect(readFileSync(RECORD2(), "utf8")).toBe(before);
+  });
+});
+
+describe("the date is the user's local calendar day", () => {
+  const TZ0 = process.env.TZ;
+  afterEach(() => {
+    if (TZ0 === undefined) delete process.env.TZ;
+    else process.env.TZ = TZ0;
+  });
+  test("the same instant is two different days in two time zones, and a midnight crossing changes the day", () => {
+    // 2026-11-30 16:30 UTC: already 12-01 in Shanghai (UTC+8), still 11-30 in Los Angeles (UTC-8)
+    const instant = new Date("2026-11-30T16:30:00Z");
+    process.env.TZ = "Asia/Shanghai";
+    expect(localDate(instant)).toBe("2026-12-01");
+    process.env.TZ = "America/Los_Angeles";
+    expect(localDate(instant)).toBe("2026-11-30");
+    // across local midnight (UTC is not the clock): 23:59 and 00:01 in Shanghai are two days
+    process.env.TZ = "Asia/Shanghai";
+    expect(localDate(new Date("2026-11-30T15:59:00Z"))).toBe("2026-11-30");
+    expect(localDate(new Date("2026-11-30T16:01:00Z"))).toBe("2026-12-01");
   });
 });
 

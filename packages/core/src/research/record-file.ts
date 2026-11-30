@@ -181,10 +181,50 @@ export function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export type CommitVerdict = { ok: true } | { ok: false; findings: string[] };
+/**
+ * What a check says of the candidate against what it said of the record as it is (the write may add no finding). A finding is
+ * its error text with the Project path taken out (the caller does that) and its place folded away: a leading `line 12:` and
+ * any `line 12` inside the text read as `line N`, whitespace runs as one space. The comparison is of SETS of these texts: a
+ * finding the record already had, moved to another line by the write, is not new; the same finding worded differently
+ * because of the write (another card id, another number) is a new one. A finding that was already there twice and is there
+ * twice still is not new; one more of identical text is not counted (the set cannot tell it), which is why the text always
+ * names what it is about.
+ */
+export function findingKey(line: string): string {
+  return line
+    .replace(/^error:\s*(?:<record>:\s*)?/, "")
+    .replace(/^line \d+:\s*/, "")
+    .replace(/\bline \d+\b/g, "line N")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function diffFindings(
+  candidate: readonly string[],
+  original: readonly string[]
+): { added: string[]; existing: string[] } {
+  const had = new Set(original.map(findingKey));
+  const added = candidate.filter((l) => !had.has(findingKey(l)));
+  const seen = new Set<string>();
+  const existing = original.filter((l) => {
+    const k = findingKey(l);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { added, existing };
+}
+
+export type CommitVerdict =
+  | {
+      ok: true;
+      /** The findings the record already had (the write added none): shown to the user, never a reason to refuse. */
+      existingFindings?: string[];
+    }
+  | { ok: false; findings: string[] };
 
 export type RecordCommitResult =
-  | { ok: true; written: boolean; fingerprint: string }
+  | { ok: true; written: boolean; fingerprint: string; existingFindings: string[] }
   | {
       ok: false;
       status: "changed" | "no_record" | "unreadable" | "check_failed" | "error";
@@ -277,7 +317,12 @@ export async function commitRecord(
       }
       if (!options.commit) {
         cleanup();
-        return { ok: true, written: false, fingerprint: recordFingerprint(candidate) };
+        return {
+          ok: true,
+          written: false,
+          fingerprint: recordFingerprint(candidate),
+          existingFindings: verdict.existingFindings ?? [],
+        };
       }
       // the last look before the rename: it is still the file that was planned from
       const again = readRecordForWrite(options.projectRoot, options.name, options.file);
@@ -301,7 +346,12 @@ export async function commitRecord(
         };
       }
       io.rename(tmp, first.path);
-      return { ok: true, written: true, fingerprint: recordFingerprint(candidate) };
+      return {
+        ok: true,
+        written: true,
+        fingerprint: recordFingerprint(candidate),
+        existingFindings: verdict.existingFindings ?? [],
+      };
     } catch (err) {
       cleanup();
       return {

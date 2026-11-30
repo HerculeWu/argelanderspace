@@ -334,7 +334,8 @@ test("a start the model's window cannot hold is refused as capacity, nothing is 
   const model = found;
   const original = { contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   // a window that takes a plain message (the instruction, the tools and a few words) but not the skill's text beside it
-  model.contextWindow = 54_000;
+  // ticket 13: 54_000 + 1162 (footprint 93542 B, +2033 B over the 91509 B baseline, x 4/7)
+  model.contextWindow = 55_162;
   model.maxTokens = 1024;
   try {
     H.script = [() => ({ text: "plain" })];

@@ -1,6 +1,7 @@
 import type { CopilotConfirmation } from "@argelanderspace/contracts";
 import { useTranslation } from "react-i18next";
 import { RecordLines } from "../../research/RecordLines";
+import { ExistingFindings } from "../../research/WriteControls";
 import type { ConfirmationCardKind } from "./kind";
 
 type JudgeCard = Extract<CopilotConfirmation, { action: "proposal_judge" }>;
@@ -21,6 +22,7 @@ function Common({ card }: { card: Card }) {
         {t("copilot.confirmation.proposalMeta", { proposal: card.proposal, round: card.round, record: card.record })}
       </div>
       <RecordLines changes={card.changes} record={card.record} />
+      <ExistingFindings findings={card.existingFindings} text={t("copilot.confirmation.proposalExisting", { count: card.existingFindings?.length ?? 0 })} />
       {card.words !== null ? (
         <div className="copilot-confirmation-words" data-ui="copilot-confirmation-words">
           <div className="copilot-confirmation-words-title">{t("copilot.confirmation.proposalWordsTitle")}</div>

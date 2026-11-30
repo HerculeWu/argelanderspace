@@ -377,7 +377,7 @@ export const ProposalDecideParamsSchema = z
     /** The item's text as listed: it must still be what the proposal or the record holds. */
     item: z.string().min(1).max(4000),
     decision: z.string().min(1).max(2000),
-    /** The user's words, one line, no double quote. */
+    /** The user's words, one line, no straight double quote (they are written between two). */
     words: z.string().max(2000).optional(),
   })
   .strict();
@@ -464,6 +464,12 @@ export const ProposalWriteResultSchema = z.union([
       changes: z.array(WriteChange),
       /** The record's fingerprint now. */
       fingerprint: z.string(),
+      /**
+       * The findings of the bundled `progress check` the record already had before this write (an agent's, say): listed, not a
+       * reason to refuse. This write added none (`newFindings` is 0: a write that would add one is refused as `check_failed`).
+       */
+      existingFindings: z.array(z.string()),
+      newFindings: z.literal(0),
       /** A decision: how many more items of the same text this line took out of the list. */
       alsoDecided: z.number().int().optional(),
     })
@@ -508,6 +514,8 @@ export const ProposalWritePreviewSchema = z
     digest: z.string(),
     alsoDecided: z.number().int(),
     goLooksRefused: z.boolean(),
+    /** What the record already had as findings of the bundled check (the write adds none). */
+    existingFindings: z.array(z.string()),
     /** Go: what of the Verification still waits on the user (a line that may have decided it is `maybeDecided`). */
     undecided: z.array(
       z

@@ -26,6 +26,7 @@ import {
   argumentLibraryDir,
   type CommitVerdict,
   commitRecord,
+  diffFindings,
   LIBRARY_FILE,
   parseProgressRecord,
   planRecordWrite,
@@ -83,6 +84,8 @@ export interface PreparedWrite {
   changes: { line: number; before: string | null; after: string }[];
   alsoDecided: number;
   goLooksRefused: boolean;
+  /** The bundled check's findings the record already had (the write adds none; shown, never a reason to refuse). */
+  existingFindings: string[];
   /** Go: what still waits on the user in the Verification (the dialog / the card lists them). */
   undecided: UndecidedItem[];
   /** The card's own words, for the judgement card (claim, criterion, the record's Result line). */
@@ -199,9 +202,8 @@ const scriptLines = (text: string, paths: readonly string[]): string[] => {
     )
     .filter((line) => line.trim() !== "");
 };
-/** A problem without its place (`line 12:`), to tell what a write ADDS from what the record already had. */
-const problemKind = (line: string): string =>
-  line.replace(/^error:\s*<record>:\s*/, "").replace(/^line \d+:\s*/, "");
+/** A finding as the user reads it: the script's line without the `error: <record>:` lead. */
+const shown = (line: string): string => line.replace(/^error:\s*(?:<record>:\s*)?/, "");
 
 /**
  * The bundled `progress check` on the candidate (and on the record as it is): the write may add no finding. Anything but a
@@ -239,24 +241,24 @@ async function checkCandidate(
         `the bundled check ended with exit code ${candidate.exitCode ?? "none"} and named no problem: ${lines.slice(0, 3).join(" | ")}`,
       ],
     };
-  // what the record already had is not this write's doing
+  // what the record already had is not this write's doing: the write may add no finding (compared as sets of the finding texts,
+  // the place folded away, see core `diffFindings`); a record that cannot be checked as it is leaves nothing to compare with
   const original = await run(originalPath);
-  const had = new Map<string, number>();
-  if (!original.ok && !("detail" in original) && original.status === "failed")
-    for (const l of scriptLines(`${original.stderr}\n${original.stdout}`, paths).filter((x) =>
-      x.startsWith("error:")
-    )) {
-      const k = problemKind(l);
-      had.set(k, (had.get(k) ?? 0) + 1);
-    }
-  const added: string[] = [];
-  for (const l of errors) {
-    const k = problemKind(l);
-    const n = had.get(k) ?? 0;
-    if (n > 0) had.set(k, n - 1);
-    else added.push(l);
-  }
-  return added.length === 0 ? { ok: true } : { ok: false, findings: added.slice(0, 20) };
+  if (original.ok) return { ok: false, findings: errors.slice(0, 20) };
+  if ("detail" in original || original.status !== "failed")
+    return {
+      ok: false,
+      findings: [
+        `the record as it is could not be checked (${original.status}), so whether the write adds a finding is not known`,
+      ],
+    };
+  const hadLines = scriptLines(`${original.stderr}\n${original.stdout}`, paths).filter((x) =>
+    x.startsWith("error:")
+  );
+  const { added, existing } = diffFindings(errors, hadLines);
+  return added.length === 0
+    ? { ok: true, existingFindings: existing.map(shown).slice(0, 20) }
+    : { ok: false, findings: added.slice(0, 20) };
 }
 
 function undecidedFor(items: readonly WaitingItem[], verification: string): UndecidedItem[] {
@@ -340,6 +342,7 @@ function finish(
     changes: plan.changes,
     alsoDecided: plan.alsoDecided,
     goLooksRefused: plan.goLooksRefused,
+    existingFindings: result.existingFindings,
     undecided: request.kind === "go" ? undecidedFor(waiting, request.verification) : [],
     claim: typeof card?.claim === "string" ? card.claim : null,
     criterion: typeof card?.criterion === "string" ? card.criterion : null,
@@ -437,6 +440,8 @@ export async function commitWrite(
     target: prepared.target,
     changes: plan?.changes ?? prepared.changes,
     fingerprint: result.fingerprint,
+    existingFindings: result.existingFindings,
+    newFindings: 0,
     ...(prepared.alsoDecided > 0 ? { alsoDecided: prepared.alsoDecided } : {}),
   };
 }

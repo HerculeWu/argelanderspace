@@ -177,10 +177,16 @@ const refuse = (
   detail: string
 ): RecordWriteRefusal => ({ ok: false, status, detail }) as RecordWriteRefusal;
 
+/**
+ * The user's words go between straight double quotes (`: "…"`, the shape of `progress-format.md`, which upstream's check
+ * requires for a judgement's `**User**` line and the reader (`waiting.ts`) takes after a decision's signature). A straight
+ * double quote INSIDE the words would end the quotation early: the reader would no longer read the line as that decision.
+ * One rule for all three writes: words that hold one are refused, saying so; they are never rewritten to make them fit
+ * (the user can say it with ' or “ ”, which are kept as they are).
+ */
 function wordsOf(
   words: string | null,
-  required: boolean,
-  quotesAllowed: boolean
+  required: boolean
 ): { ok: true; words: string | null } | RecordWriteRefusal {
   if (words === null || words.trim() === "") {
     return required
@@ -194,10 +200,10 @@ function wordsOf(
   if (clean === null) return refuse("invalid", "the user's words contain a control character");
   if (clean.length > WRITE_TEXT_MAX)
     return refuse("invalid", `the user's words are longer than ${WRITE_TEXT_MAX} characters`);
-  if (!quotesAllowed && clean.includes('"'))
+  if (clean.includes('"'))
     return refuse(
       "invalid",
-      "the user's words contain a double quote (\"): a decision line holds them between two, so write the words without one (use ' or “ ”)"
+      "the user's words contain a straight double quote (\"): the record line holds them between two, so one inside would end them early and the words are never rewritten; use ' or “ ” instead (same rule for a judgement, a decision and a go)"
     );
   return { ok: true, words: clean };
 }
@@ -292,7 +298,7 @@ function planJudge(
       "invalid",
       `${JSON.stringify(request.judgement)} is not held, failed or not done`
     );
-  const words = wordsOf(request.words, true, true);
+  const words = wordsOf(request.words, true);
   if (!words.ok) return words;
   const card = record.conjectures.find((c) => c.id === request.conjecture);
   if (!card) return refuse("not_found", `the record has no Conjecture ${request.conjecture}`);
@@ -458,7 +464,7 @@ function planDecide(
     return refuse("invalid", "the decision is empty (or has a control character)");
   if (decision.length > WRITE_TEXT_MAX)
     return refuse("invalid", `the decision is longer than ${WRITE_TEXT_MAX} characters`);
-  const words = wordsOf(request.words, false, false);
+  const words = wordsOf(request.words, false);
   if (!words.ok) return words;
   const span = spanOf(lines, request.verification);
   if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
@@ -578,7 +584,7 @@ function planGo(
     );
   if (verification.decided.some((d) => d.go && !(d.continuation && d.continuation.length > 0)))
     return refuse("already_given", `${request.verification} already has its go in the record`);
-  const words = wordsOf(request.words, false, false);
+  const words = wordsOf(request.words, false);
   if (!words.ok) return words;
   const span = spanOf(lines, request.verification);
   if (!span) return refuse("not_found", `the record has no heading for ${request.verification}`);
@@ -674,8 +680,11 @@ function checkWaiting(
   const targets = gone.filter(
     (i): i is Extract<WaitingItem, { type: "decision" }> => i.type === "decision" && mine(i)
   );
-  // A card item: every item that goes out has the chosen item's own text (equal texts are decided together). An open record
-  // line: it goes out, and so may the Need or the for_user item whose text the new line now repeats letter for letter.
+  // A card item: every item that goes out has the chosen item's own text (equal texts are decided together, which the reader
+  // does for the same reason: they are one question asked twice). An open record line: it goes out, and so does the Need or
+  // for_user item whose text the new line repeats letter for letter, because the agent writes `<the Need> → open` to track
+  // that very Need (waiting.ts lists the line and the item separately, a duplicate being the safe direction). The plan SAYS so
+  // (`alsoDecided`, shown on the page and on the card); it never takes out an item of another text, and never two cards' items.
   const sameItem = request.field.startsWith("progress.decided.")
     ? targets.some((i) => i.field === request.field)
     : targets.length >= 1 && targets.every((i) => exactText(i.text) === exactText(request.item));
