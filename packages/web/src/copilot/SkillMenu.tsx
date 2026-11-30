@@ -37,10 +37,12 @@ const DESC_KEYS = {
 export const skillLine = (t: TFunction, skill: ResearchSkillEntry): string =>
   skill.name in DESC_KEYS ? t(DESC_KEYS[skill.name as keyof typeof DESC_KEYS]) : skill.description;
 
-export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenFileToolsSettings }: {
+export function SkillMenu({ listing, failed, failedWhy, disabled, onOpen, onChoose, onOpenFileToolsSettings }: {
   listing: ResearchSkillListing | null;
   /** The list could not be read. */
   failed: boolean;
+  /** With `failed`: the error code the host or the network gave. */
+  failedWhy?: string | undefined;
   disabled: boolean;
   /** Asked each time the menu opens, so the list (and the file permission) is read afresh. */
   onOpen: () => void;
@@ -87,7 +89,7 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
       {t("copilot.skill.menuShort")}
     </ActionButton>
     {open && <div ref={list} className="pane-tool-menu copilot-skill-menu" role="menu" aria-label={t("copilot.skill.menu")} data-ui="copilot-skill-menu" onKeyDown={onKey}>
-      {failed && <p className="copilot-skill-note" role="alert" data-ui="copilot-skill-menu-failed">{t("copilot.skill.listFailed")}</p>}
+      {failed && <p className="copilot-skill-note" role="alert" data-ui="copilot-skill-menu-failed">{failedWhy ? t("copilot.skill.listFailedWhy", { why: failedWhy }) : t("copilot.skill.listFailed")}</p>}
       {listing?.fileTools === "off" && <div className="copilot-skill-note" role="status" data-ui="copilot-skill-file-tools-off">
         <span>{t("copilot.skill.fileToolsOff")}</span>
         {onOpenFileToolsSettings && <Button data-ui="copilot-skill-open-settings" data-menu-action="" onClick={() => { shut(false); onOpenFileToolsSettings(); }}>{t("copilot.intake.openFileToolsSettings")}</Button>}
@@ -98,7 +100,7 @@ export function SkillMenu({ listing, failed, disabled, onOpen, onChoose, onOpenF
         {group.skills.map((skill) => <button key={skill.name} type="button" role="menuitem" className="pane-tool-opt copilot-skill-item" aria-disabled={skill.unavailable ? true : undefined} data-ui="copilot-skill-option" data-ui-key={skill.name} data-unavailable={skill.unavailable} onClick={() => choose(skill)}>
           <span className="copilot-skill-name"><code>{skill.name}</code>{skill.userOnly && <span className="copilot-skill-user" title={t("copilot.skill.userOnlyMark")}><Icon name="user" cls="ico-sm" /><span className="sr-only">{t("copilot.skill.userOnlyMark")}</span></span>}</span>
           <small>{skillLine(t, skill)}</small>
-          {skill.unavailable && <small className="copilot-skill-reason" data-ui="copilot-skill-reason">{t(SKILL_REASON_KEYS[skill.unavailable])}</small>}
+          {skill.unavailable && <small className="copilot-skill-reason" data-ui="copilot-skill-reason">{t(SKILL_REASON_KEYS[skill.unavailable])}{skill.cause ? ` (${skill.cause})` : ""}</small>}
         </button>)}
       </div>)}
       <p className="copilot-skill-foot">{t("copilot.skill.foot")}</p>

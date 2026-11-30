@@ -199,7 +199,7 @@ function WriterSummary({ summary, title }: { summary: { mode: "list" | "editor";
 const isApplied = (operation: CopilotOperation) => operation.status === "ok" || operation.status === "noop";
 
 /** Why a research skill did not start, with what the card needs to say it (the skill is always named). */
-interface SkillNotice { skill: string; why: SkillUnavailableReason | "list_failed" | "catalog_failed" | "no_provider" | "window_small" | "chosen_small" | "capacity" | "failed"; /** The skill's start size, for the window messages. */ bytes?: number; /** With `failed`: the error code the server or the network gave. */ code?: string }
+interface SkillNotice { skill: string; why: SkillUnavailableReason | "list_failed" | "catalog_failed" | "no_provider" | "window_small" | "chosen_small" | "capacity" | "unsure" | "failed"; /** The skill's start size, for the window messages. */ bytes?: number; /** With `unreadable`: the system error class the host names (`EACCES`, ...). */ cause?: string; /** With `failed`: the error code the server or the network gave. */ code?: string }
 
 export type CopilotViewActionHandler = (action: CopilotViewAction) => Promise<ViewActionOutcome>;
 
@@ -231,12 +231,13 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   const handledSkill = useRef(skillAsked?.seq ?? 0);
   /** The research skills as the server last listed them (read when the menu opens, when the file permission changes and before a start). */
   const [skills, setSkills] = useState<ResearchSkillListing | null>(null);
-  const [skillsFailed, setSkillsFailed] = useState(false);
+  /** The list of research skills could not be read: the error code the host or the network gave (never just a boolean). */
+  const [skillsFailed, setSkillsFailed] = useState<string | false>(false);
   /** The skill the user picked in the menu: sent with the next message, which then opens a new conversation. */
   const [chip, setChip] = useState<string | null>(null);
   /** Why a start did not happen (a card in the panel); nothing was sent. */
   const [skillNotice, setSkillNotice] = useState<SkillNotice | null>(null);
-  const refreshSkills = async () => { try { const list = await fetchResearchSkills(); if (alive.current) { setSkills(list); setSkillsFailed(false); } return list; } catch { if (alive.current) setSkillsFailed(true); return null; } };
+  const refreshSkills = async () => { try { const list = await fetchResearchSkills(); if (alive.current) { setSkills(list); setSkillsFailed(false); } return list; } catch (reason) { if (alive.current) setSkillsFailed(reason instanceof CopilotApiError ? reason.code : "unavailable"); return null; } };
   const fileToolsRef = useRef(fileTools); fileToolsRef.current = fileTools;
   // False once the panel is gone: an intake chain in flight stops at its next step.
   const alive = useRef(true);
@@ -544,22 +545,31 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
    * A refusal leaves the conversation on screen as it was (the card or the message) and, for a start that was refused before it wrote anything, removes the empty conversation just made
    * (the server removes only one with no message and no run). Returns `sent` or the error that refused it.
    */
-  const startFixed = async (wanted: ConversationModel, text: string, launch?: { skill: string; objects?: SkillLaunchObject[] }): Promise<{ sent: true } | { sent: false; error: unknown }> => {
+  const startFixed = async (wanted: ConversationModel, text: string, launch?: { skill: string; objects?: SkillLaunchObject[] }): Promise<{ sent: true } | { sent: false; error: unknown; unsure?: true }> => {
     let created: string | null = null;
+    // True from the moment the message request leaves: an error with no answer after that (the connection broke) does not say whether the host took the message.
+    let posted = false;
     try {
       created = (await createConversation(wanted)).conversation.id;
       if (!alive.current) return { sent: true };
       const clientMessageId = crypto.randomUUID();
       const target = created;
       // Sent first, shown after: a refusal (the window, the copy) never shows a new empty conversation whose first reading would clear the message.
-      await enqueue(async () => { const sent = await publishLatest(); await sendCopilotMessage(target, { clientMessageId, text, viewId: sent.viewId, contextRevision: sent.revision, ...(launch ? { launch: { skill: launch.skill, ...(launch.objects?.length ? { objects: launch.objects } : {}) } } : {}) }); });
+      await enqueue(async () => { const sent = await publishLatest(); posted = true; await sendCopilotMessage(target, { clientMessageId, text, viewId: sent.viewId, contextRevision: sent.revision, ...(launch ? { launch: { skill: launch.skill, ...(launch.objects?.length ? { objects: launch.objects } : {}) } } : {}) }); });
       if (!alive.current) return { sent: true };
-      setId(created); setList(false); setText(""); setChip(null); retry.current = null; resumeAttempt.current = null; setIntake(null);
+      // The typed text and the chip are the caller's (the chip start clears them itself): a move-in or a page button leaves a draft and a chosen skill as they were.
+      setId(created); setList(false); if (!launch) setText(""); retry.current = null; resumeAttempt.current = null; setIntake(null);
       following.current = true;
       await refreshList();
       return { sent: true };
     } catch (reason) {
       if (reason instanceof CopilotApiError && reason.code === "stale") published.current = null;
+      // No answer after the message left: the host may have taken it and started. The conversation is kept and shown, never removed.
+      if (created && posted && !(reason instanceof CopilotApiError)) {
+        if (alive.current) { setId(created); setList(false); retry.current = null; resumeAttempt.current = null; setIntake(null); following.current = true; }
+        await refreshList();
+        return { sent: false, error: reason, unsure: true };
+      }
       if (created) { try { await discardEmptyConversation(created); } catch { /* it stays in the list, empty */ } await refreshList(); }
       return { sent: false, error: reason };
     }
@@ -581,7 +591,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       if (!alive.current) return false;
       const entry = list?.skills.find((item) => item.name === skill);
       if (!entry) return refuse({ why: "list_failed" });
-      if (entry.unavailable) return refuse({ why: entry.unavailable });
+      if (entry.unavailable) return refuse({ why: entry.unavailable, ...(entry.cause ? { cause: entry.cause } : {}) });
       const read = await refreshCatalog();
       if (!alive.current) return false;
       if (!read) return refuse({ why: "catalog_failed" });
@@ -590,9 +600,10 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       if (!wanted) return refuse({ why: windowBlocksIntake(read, current, autoModel.current) ? (chosenTooSmall(read, current, autoModel.current) ? "chosen_small" : "window_small") : "no_provider", bytes: entry.bytes });
       const result = await startFixed(wanted, t("copilot.skill.startMessage", { skill }) + (extra.trim() ? `\n\n${extra.trim()}` : ""), { skill, ...(objects?.length ? { objects } : {}) });
       if (result.sent) return true;
+      if (result.unsure) return refuse({ why: "unsure" });
       const code = result.error instanceof CopilotApiError ? result.error.code : "unavailable";
-      const body = result.error instanceof CopilotApiError ? (result.error.body as { reason?: unknown } | null) : null;
-      if (code === "skill_unavailable" && typeof body?.reason === "string" && body.reason in SKILL_REASON_KEYS) return refuse({ why: body.reason as SkillUnavailableReason });
+      const body = result.error instanceof CopilotApiError ? (result.error.body as { reason?: unknown; cause?: unknown } | null) : null;
+      if (code === "skill_unavailable" && typeof body?.reason === "string" && body.reason in SKILL_REASON_KEYS) return refuse({ why: body.reason as SkillUnavailableReason, ...(typeof body.cause === "string" ? { cause: body.cause } : {}) });
       if (code === "capacity") return refuse({ why: "capacity", bytes: entry.bytes });
       return refuse({ why: "failed", code });
     } catch {
@@ -602,7 +613,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
   /** Send with a skill chip in the input: the typed text goes after the start message, in the user's own words. */
   const sendChip = async () => {
     if (!chip || !begin()) return;
-    try { await launchSkill(chip, undefined, text); } finally { end(); }
+    try { if (await launchSkill(chip, undefined, text)) { setText(""); setChip(null); } } finally { end(); }
   };
   // A request from a page button: what the Library's intake entries do for a move-in, for one research skill.
   useEffect(() => {
@@ -671,7 +682,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
     finally { end(); }
   };
   /** What the card says about a skill that did not start: its own reason, in words that name what to do. */
-  const skillNoticeBody = (notice: SkillNotice): string => notice.why in SKILL_REASON_KEYS ? t(SKILL_REASON_KEYS[notice.why as SkillUnavailableReason])
+  const skillNoticeBody = (notice: SkillNotice): string => notice.why in SKILL_REASON_KEYS ? `${t(SKILL_REASON_KEYS[notice.why as SkillUnavailableReason])}${notice.cause ? ` (${notice.cause})` : ""}`
     : notice.why === "failed" ? t("copilot.skill.notice.failed", { reason: errorCopy(notice.code ?? "unavailable") })
     : t(`copilot.skill.notice.${notice.why as Exclude<SkillNotice["why"], SkillUnavailableReason | "failed">}`, { kb: Math.round((notice.bytes ?? 0) / 1000) });
   const errorCopy = (code: string | null) => t(code === "storage" ? "copilot.errors.storage" : code === "capabilities" ? "copilot.errors.capabilities" : code === "capacity" ? "copilot.errors.capacity" : code === "provider_capacity" ? "copilot.errors.providerCapacity" : code === "credentials" ? "copilot.errors.credentials" : code === "busy" ? "copilot.errors.busy" : code === "stale" ? "copilot.errors.stale" : code === "clipboard" ? "copilot.errors.clipboard" : code === "rate_limit" ? "copilot.errors.rateLimit" : code === "transient" ? "copilot.errors.transient" : code === "quota" ? "copilot.errors.quota" : "copilot.errors.unavailable");
@@ -740,7 +751,7 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
       {error && !(autoFailed && error === "capacity") && <p role="alert" data-ui="copilot-error">{errorCopy(error)} <Button onClick={() => { void refreshCatalog(); void refreshList(); void refreshCurrent.current?.(); }}>{t("common.retry")}</Button></p>}
       <div className="copilot-composer-box">
         {chip && <div className="copilot-skill-chip-line" data-ui="copilot-skill-chip"><span className="copilot-skill-chip"><Icon name="sparkles" cls="ico-sm" /><code>{chip}</code>{skills?.skills.find((item) => item.name === chip)?.userOnly && <Icon name="user" cls="ico-sm" />}<ActionButton unstyled mode="icon" iconSize="small" iconName="x" label={t("copilot.skill.chipRemove", { skill: chip })} tooltip={t("copilot.skill.chipRemove", { skill: chip })} data-ui="copilot-skill-chip-remove" className="btn icon ghost" onClick={() => { setChip(null); textarea.current?.focus(); }} /></span><span className="copilot-skill-chip-hint">{t("copilot.skill.chipHint")}</span></div>}
-        <textarea ref={textarea} data-ui="copilot-input" aria-label={t("copilot.input")} placeholder={t(compacting ? "copilot.compaction.lockedPlaceholder" : running ? "copilot.steerHint" : "copilot.input")} disabled={compacting} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
+        <textarea ref={textarea} data-ui="copilot-input" aria-label={t("copilot.input")} placeholder={t(compacting ? "copilot.compaction.lockedPlaceholder" : running && !chip ? "copilot.steerHint" : "copilot.input")} disabled={compacting} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
         }} />
         <div className="copilot-composer-actions">
@@ -748,8 +759,10 @@ export function Copilot({ open, context, onClose, onViewAction, onOpenPanel, set
             onChange={(next) => { const [providerId, modelId] = next.split("\n"); void choose({ provider: providerId, model: modelId, thinking: null }); }}
             options={[{ value: "", label: t("copilot.model"), disabled: true }, ...providers.flatMap((item) => item.models.filter((model) => model.tools).map((model) => ({ value: `${item.id}\n${model.id}`, label: fitsWindow(model) ? model.name : t("copilot.windowSmallTag", { name: model.name }), group: item.name })))]} />
           <span className="copilot-spacer" />
-          <SkillMenu listing={skills} failed={skillsFailed} disabled={busy || compacting || stopping} onOpen={() => void refreshSkills()} onChoose={(name) => { setChip(name); textarea.current?.focus(); }} {...(onOpenFileToolsSettings ? { onOpenFileToolsSettings } : {})} />
-          <ComposerAction kind={stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : chip ? busy : (busy || !text.trim() || !thinkingValid || (!!id && !connected))} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
+          <SkillMenu listing={skills} failed={skillsFailed !== false} failedWhy={skillsFailed || undefined} disabled={busy || compacting || stopping} onOpen={() => void refreshSkills()} onChoose={(name) => { setChip(name); textarea.current?.focus(); }} {...(onOpenFileToolsSettings ? { onOpenFileToolsSettings } : {})} />
+          {/* A skill chip makes the action "Send" (it starts a NEW conversation, never steers or stops the running one); a running conversation's Stop stays beside it, so a mouse-only user can still stop it. */}
+          {chip && !compacting && (running || stopping) && <ComposerAction kind="stop" stopping={stopping} disabled={stopping ? true : !connected} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />}
+          <ComposerAction kind={chip && !compacting ? "send" : stopping || running || compacting ? "stop" : resumeAction ? "resume" : "send"} stopping={stopping} disabled={chip && !compacting ? busy : stopping ? true : running || compacting ? !connected : resumeAction ? busy || (!!id && !connected) : (busy || !text.trim() || !thinkingValid || (!!id && !connected))} onSend={() => void send()} onStop={() => void stop()} onResume={() => void resume()} />
         </div>
       </div>
       <div className="copilot-composer-foot"><Select variant="inline" data-ui="copilot-thinking" aria-label={t("copilot.thinking")} value={choice?.thinking ?? "default"} disabled={busy || compacting || !model || (levels.length <= 1 && thinkingValid)}

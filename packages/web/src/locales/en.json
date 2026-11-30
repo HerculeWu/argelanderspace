@@ -2100,9 +2100,10 @@
         "both": "The Copilot may also call these"
       },
       "userOnlyMark": "Only you can start this skill",
-      "foot": "Sending opens a new conversation that carries the skill's text; the Copilot does not offer it in other conversations.",
+      "foot": "Sending opens a new conversation that carries the skill's text.",
       "loading": "Reading the list…",
       "listFailed": "The list of research skills could not be read.",
+      "listFailedWhy": "The list of research skills could not be read ({{why}}).",
       "fileToolsOff": "File and command permission is off. Research skills read files and run scripts, so none can start.",
       "reason": {
         "file_tools_off": "Needs the file and command permission",
@@ -2130,9 +2131,10 @@
         "list_failed": "The list of research skills could not be read, so it was not started. Nothing was sent.",
         "catalog_failed": "The model settings could not be read, so no model could be picked. Retry; nothing was sent.",
         "no_provider": "No model that can run it is set up. Set one up in the model settings, then start it again. Nothing was sent.",
-        "window_small": "It needs about {{kb}} KB of a model's window, and no model you can use has a window that holds it. Set up a larger one. Nothing was sent.",
-        "chosen_small": "It needs about {{kb}} KB of a model's window, and the model you chose is too small for it. Choose a larger one. Nothing was sent.",
-        "capacity": "It needs about {{kb}} KB of a model's window, and this model's window cannot hold it. Choose a model with a larger window. Nothing was sent.",
+        "window_small": "No model you can use has a context window large enough for the Copilot's own instructions and tools, so no research skill can start. Set up a model with a larger window in the model settings. Nothing was sent.",
+        "chosen_small": "The model you chose has a context window too small for the Copilot's own instructions and tools, so no research skill can start with it. Choose a model with a larger window. Nothing was sent.",
+        "capacity": "What this start puts into the conversation (the skill's text is about {{kb}} KB) and what the conversation already holds together exceed this model's window. Choose a model with a larger window and start again. Nothing was sent.",
+        "unsure": "The connection broke while the start was being sent, so it is not known whether the host took it. The new conversation was kept and is shown: look there before you start again.",
         "failed": "It could not be started ({{reason}}). Nothing was sent."
       },
       "dismiss": "Dismiss this notice",
