@@ -15,6 +15,9 @@ export function useVersions(name: string, enabled: boolean) {
   const [list, setList] = useState<ResearchRead<PaperVersionsResult> | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [read, setRead] = useState<{ version: string; result: ResearchRead<PaperVersionRead> } | null>(null);
+  // one more every time the server says this Paper's folder changed: the Version's files, its PDF and its check are read again
+  // for it, even when the list's own answer is the same (a report rewritten in place at the same size)
+  const [generation, setGeneration] = useState(0);
   const listSeq = useRef(0);
   const readSeq = useRef(0);
 
@@ -38,6 +41,7 @@ export function useVersions(name: string, enabled: boolean) {
     setList(null);
     setChosen(null);
     setRead(null);
+    setGeneration(0);
   }, [name]);
 
   useEffect(() => {
@@ -45,9 +49,15 @@ export function useVersions(name: string, enabled: boolean) {
     void loadList();
     return onPapersChanged(
       (names) => {
-        if (names.length === 0 || names.includes(name)) void loadList();
+        if (names.length === 0 || names.includes(name)) {
+          setGeneration((g) => g + 1);
+          void loadList();
+        }
       },
-      () => void loadList()
+      () => {
+        setGeneration((g) => g + 1);
+        void loadList();
+      }
     );
   }, [enabled, name, loadList]);
 
@@ -62,7 +72,7 @@ export function useVersions(name: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled || chosen === null) return;
     void loadRead(chosen);
-  }, [enabled, chosen, signature, loadRead]);
+  }, [enabled, chosen, signature, generation, loadRead]);
 
-  return { list, chosen, choose: setChosen, read: read && read.version === chosen ? read.result : null };
+  return { list, chosen, generation, choose: setChosen, read: read && read.version === chosen ? read.result : null };
 }

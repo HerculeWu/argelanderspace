@@ -36,8 +36,8 @@ vi.mock("../src/api/argument-library", () => ({
 }));
 // the PDF engine cannot run in happy-dom: the viewer is a stand-in that shows which file it was asked for
 vi.mock("../src/research/VersionPdfViewer", () => ({
-  VersionPdfViewer: ({ paper, version, file }: { paper: string; version: string; file: string }) => (
-    <div data-ui="paper-version-pdf" data-file={`${paper}/${version}/${file}`}>
+  VersionPdfViewer: ({ paper, version, file, generation }: { paper: string; version: string; file: string; generation: number }) => (
+    <div data-ui="paper-version-pdf" data-file={`${paper}/${version}/${file}`} data-generation={generation}>
       pdf viewer
     </div>
   ),
@@ -212,6 +212,162 @@ describe("the list", () => {
   });
 });
 
+describe("an outside change shows at once", () => {
+  it("reads the shown Version again when papers.changed names the Paper, though the list's answer is the same (a report rewritten in place at the same size)", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(1));
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) =>
+      readOf(version, { files: { ...(readOf(version).data.files as object), "REPORT.md": text("# Report\n\nREWRITTEN") } })
+    );
+    changed(["other"]);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchPaperVersion).toHaveBeenCalledTimes(1);
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledTimes(2));
+    fireEvent.click(tab("Report"));
+    await waitFor(() => expect(ui("paper-version-report")[0]?.textContent).toContain("REWRITTEN"));
+  });
+
+  it("gives the PDF viewer a new generation when the Paper changed (a PDF rebuilt at the same path), and no more than once per change", async () => {
+    window.matchMedia = matchMedia(true) as never;
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-pdf").length).toBe(1));
+    const g0 = ui("paper-version-pdf")[0]?.getAttribute("data-generation");
+    changed(["alpha"]);
+    await waitFor(() => expect(ui("paper-version-pdf")[0]?.getAttribute("data-generation")).not.toBe(g0));
+    const g1 = ui("paper-version-pdf")[0]?.getAttribute("data-generation");
+    changed(["other"]);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ui("paper-version-pdf")[0]?.getAttribute("data-generation")).toBe(g1);
+  });
+
+  it("marks the shown check stale after a change and does not run it again by itself; running again clears the mark", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(tab("Checks")).toBeTruthy());
+    fireEvent.click(tab("Checks"));
+    await waitFor(() => expect(ui("paper-version-run").length).toBe(2));
+    expect(ui("paper-version-checks-stale").length).toBe(0);
+    const runs = fetchPaperVersionCheck.mock.calls.length;
+    changed(["alpha"]);
+    await waitFor(() => expect(ui("paper-version-checks-stale").length).toBe(1));
+    expect(fetchPaperVersionCheck.mock.calls.length).toBe(runs);
+    expect(ui("paper-version-run").length).toBe(2);
+    fireEvent.click(ui("paper-version-check-again")[0] as HTMLElement);
+    await waitFor(() => expect(fetchPaperVersionCheck.mock.calls.length).toBe(runs + 1));
+    await waitFor(() => expect(ui("paper-version-checks-stale").length).toBe(0));
+  });
+
+  it("keeps the tab and the chosen Version through a change", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-row").length).toBe(2));
+    fireEvent.click(byKey("paper-version-row", "v1") as HTMLElement);
+    fireEvent.click(tab("Review"));
+    await waitFor(() => expect(fetchPaperVersion).toHaveBeenCalledWith("alpha", "v1"));
+    changed(["alpha"]);
+    await waitFor(() => expect(fetchPaperVersion.mock.calls.filter((c) => c[1] === "v1").length).toBeGreaterThan(1));
+    expect(tab("Review").getAttribute("aria-selected")).toBe("true");
+    expect(byKey("paper-version-row", "v1")?.getAttribute("aria-current")).toBe("true");
+  });
+});
+
+describe("which entries list a card, and the cards no entry lists", () => {
+  const FILE4 = { ...FILE, arguments: [...FILE.arguments, card("r-orphan")], figures: [{ id: "fig-1", kind: "figure", file: null, shows: "a plot" }] };
+  const OUT4 = {
+    entries: [...OUTLINE.entries, { id: "results.fig", section: "Results", group: "simulation", subsection: null, line: 30, fields: [{ name: "cards", value: "fig-1, r-width" }], instructions: [], cards: [{ id: "fig-1", parts: [] }, { id: "r-width", parts: [] }] }],
+  };
+  const arrange = (outline: unknown = OUT4) => {
+    fetchPaper.mockResolvedValue({ ...paperRead(), data: { ...paperRead().data, argument: { state: "ok", file: FILE4, fingerprint: FP, bytes: 10 } } });
+    fetchPaperVersion.mockImplementation(async (_n: string, version: string) => readOf(version, { outline }));
+  };
+  const selectCard = async (id: string) => {
+    fireEvent.click(ui("paper-versions-toggle")[0] as HTMLElement);
+    await waitFor(() => expect(ui("argument-node").length).toBeGreaterThan(0));
+    fireEvent.keyDown(ui("argument-node").find((n) => n.getAttribute("data-ui-key") === id) as HTMLElement, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-detail"]')).toBeTruthy());
+  };
+
+  it("counts only the arguments (a figure is not a card the canvas shows), and lists the argument cards no entry lists", async () => {
+    arrange();
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(4));
+    expect(ui("paper-version-outline-count")[0]?.textContent).toContain("3 of the graph's 4 cards");
+    const unlisted = ui("paper-version-unlisted")[0] as HTMLElement;
+    expect(unlisted.textContent).toContain("r-orphan");
+    expect(within(unlisted).queryByText("fig-1")).toBeNull();
+    expect(byKey("paper-version-unlisted-card", "r-orphan")?.tagName).toBe("BUTTON");
+    fireEvent.click(byKey("paper-version-unlisted-card", "r-orphan") as HTMLElement);
+    await waitFor(() => expect(ui("paper-versions").length).toBe(0));
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-detail"]')).toBeTruthy());
+  });
+
+  it("names no unlisted section when every argument is listed", async () => {
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
+    expect(ui("paper-version-unlisted").length).toBe(0);
+  });
+
+  it("says in the mark's tooltip WHICH entries list a card, not only how many", async () => {
+    arrange();
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(4));
+    fireEvent.click(ui("paper-versions-toggle")[0] as HTMLElement);
+    await waitFor(() => expect(ui("argument-node-secondary-mark").length).toBeGreaterThan(0));
+    const labels = ui("argument-node-secondary-mark").map((m) => m.querySelector("title")?.textContent ?? "");
+    const width = labels.find((l) => l.includes("3 outline entries")) ?? "";
+    expect(width).toContain("results.width");
+    expect(width).toContain("results.again");
+    expect(width).toContain("results.fig");
+  });
+
+  it("lists the entries, with their sections, in the panel of a selected card; a click opens that entry in the outline", async () => {
+    arrange();
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(4));
+    await selectCard("r-width");
+    const section = ui("argument-outline-uses")[0] as HTMLElement;
+    expect(section.textContent).toContain("results.width");
+    expect(section.textContent).toContain("Results");
+    const jump = within(section).getAllByRole("button").find((b) => b.getAttribute("data-ui-key") === "results.again") as HTMLElement;
+    fireEvent.click(jump);
+    await waitFor(() => expect(ui("paper-versions").length).toBe(1));
+    await waitFor(() => expect(byKey("paper-version-entry", "results.again")?.getAttribute("data-focused")).toBe("true"));
+    expect(tab("Outline").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("says in the panel of a card no entry lists that none does", async () => {
+    arrange();
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(4));
+    await selectCard("r-orphan");
+    expect(ui("argument-outline-uses")[0]?.textContent).toContain("No entry of v2's outline lists this card");
+  });
+
+  it("bounds the list of entries and says how many more", async () => {
+    const many = {
+      entries: Array.from({ length: 20 }, (_, i) => ({ id: `s.e${i}`, section: "S", group: null, subsection: null, line: i + 1, fields: [], instructions: [], cards: [{ id: "r-width", parts: [] }] })),
+    };
+    arrange(many);
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-version-entry").length).toBe(20));
+    await selectCard("r-width");
+    const section = ui("argument-outline-uses")[0] as HTMLElement;
+    expect(within(section).getAllByRole("button").length).toBe(12);
+    expect(section.textContent).toContain("8 more");
+    const mark = ui("argument-node-secondary-mark").map((m) => m.querySelector("title")?.textContent ?? "").find((l) => l.includes("20 outline entries")) ?? "";
+    expect(mark).toContain("and 15 more");
+  });
+});
+
 describe("the tabs", () => {
   it("shows the outline entry by entry, with the cards as jumps and the ones the graph lacks as plain text", async () => {
     renderView();
@@ -240,8 +396,8 @@ describe("the tabs", () => {
     await waitFor(() => expect(ui("paper-version-entry").length).toBe(3));
     fireEvent.click(ui("paper-versions-toggle")[0] as HTMLElement);
     await waitFor(() => expect(ui("paper-versions-marknote").length).toBe(1));
-    await waitFor(() => expect(ui("argument-node-mark2").length).toBeGreaterThan(0));
-    const labels = ui("argument-node-mark2").map((m) => m.querySelector("title")?.textContent ?? "");
+    await waitFor(() => expect(ui("argument-node-secondary-mark").length).toBeGreaterThan(0));
+    const labels = ui("argument-node-secondary-mark").map((m) => m.querySelector("title")?.textContent ?? "");
     // r-width is listed by two entries, e-main and n-law by one each
     expect(labels.filter((l) => l.includes("2 outline entries")).length).toBe(1);
     expect(labels.filter((l) => l.includes("1 outline entry")).length).toBe(2);

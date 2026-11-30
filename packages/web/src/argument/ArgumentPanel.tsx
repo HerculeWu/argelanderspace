@@ -11,6 +11,7 @@
  * the file the draft would make fits the schema, and says which item does not. Linking (a picker, a drag on the canvas),
  * removing a link and delete are their own writes, not part of the draft.
  */
+import { ENTRIES_SHOWN_IN_PANEL, type OutlineUse } from "../research/versions-model";
 import type { ParseKeys } from "i18next";
 import { SHARED_ARGUMENT_TITLE_MAX, type SharedArgument, type SharedArgumentFile, type SharedArgumentKind, type SharedEdge, type SharedEdgeRole } from "@argelanderspace/contracts";
 import { useId, useMemo, useState } from "react";
@@ -87,6 +88,7 @@ export function ArgumentPanel({
   hints,
   auditNotes,
   references,
+  outline,
   resolveSource,
   renderSource,
   figureUrl,
@@ -121,6 +123,8 @@ export function ArgumentPanel({
   hints: readonly CardHint[];
   auditNotes: readonly string[];
   references: readonly string[];
+  /** A Paper's (ticket 15): the entries of the shown Version's outline that list this card; absent where no Version's outline is shown. */
+  outline?: { version: string; entries: readonly OutlineUse[]; onOpen?: (entryId: string) => void };
   resolveSource: SourceResolver;
   /** How a source string is shown, when the caller knows better than the Work's main Doc (a Paper's four forms); null: the default. */
   renderSource?: (text: string, key: string | number) => React.ReactNode | null;
@@ -582,6 +586,28 @@ export function ArgumentPanel({
                 <li key={i}>{r}</li>
               ))}
             </ul>
+          </section>
+        )}
+        {!editing && outline && (
+          <section className="ag-section" data-ui="argument-outline-uses" data-ui-key={outline.version}>
+            <div className="ag-section-head">
+              <h4>{t("argument.view.panel.outlineUses", { version: outline.version })}</h4>
+            </div>
+            {outline.entries.length === 0 ? (
+              <p className="rs-muted">{t("argument.view.panel.outlineNone", { version: outline.version })}</p>
+            ) : (
+              <ul className="ag-outline-uses">
+                {outline.entries.slice(0, ENTRIES_SHOWN_IN_PANEL).map((u) => (
+                  <li key={u.id}>
+                    <ActionButton unstyled mode="text" className="ag-outline-use" data-ui="argument-outline-use" data-ui-key={u.id} label={u.id} tooltip={t("argument.view.panel.outlineOpen", { id: u.id })} disabled={!outline.onOpen} onClick={() => outline.onOpen?.(u.id)}>
+                      <code>{u.id}</code>
+                      {u.section ? <span className="rs-muted"> · {u.section}</span> : null}
+                    </ActionButton>
+                  </li>
+                ))}
+                {outline.entries.length > ENTRIES_SHOWN_IN_PANEL && <li className="rs-muted">{t("argument.view.panel.outlineMore", { count: outline.entries.length - ENTRIES_SHOWN_IN_PANEL })}</li>}
+              </ul>
+            )}
           </section>
         )}
         {editing && <p className="ag-hint rule">{t("argument.edit.rule")}</p>}

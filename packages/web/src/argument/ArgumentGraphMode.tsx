@@ -13,6 +13,7 @@
  * own prompt). Every in-app question is the app's Dialog. Deleting a card is not confirmed and is undoable for a few seconds.
  * A Work with only an old-format graph is shown read only, marked as such (spec Q9).
  */
+import type { OutlineUse } from "../research/versions-model";
 import { type CardEditResult, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -98,10 +99,15 @@ export function ArgumentGraphMode({
   renderSource,
   figureUrl,
   outlineUses,
+  outlineVersion,
+  onOpenOutlineEntry,
 }: {
   workId: string;
   /** A Paper only (ticket 15): the entries of the shown Version's outline that list each card, by card id; the canvas marks them. */
-  outlineUses?: ReadonlyMap<string, readonly string[]>;
+  outlineUses?: ReadonlyMap<string, readonly OutlineUse[]>;
+  /** With `outlineUses`: which Version's outline they come from, and what a click on one of its entries does (opens it in the outline tab). */
+  outlineVersion?: string;
+  onOpenOutlineEntry?: (entryId: string) => void;
   /**
    * Where the graph lives and how it is read, written, checked and told about (`target.ts`); absent: the Work `workId`. A
    * Paper of the Project is the other target (sci-skills-alignment ticket 14); everything below the header is the same page.
@@ -649,7 +655,7 @@ export function ArgumentGraphMode({
     const findings = new Map<string, number>();
     for (const f of check?.findings ?? []) for (const id of f.cards) findings.set(id, (findings.get(id) ?? 0) + 1);
     for (const m of mismatches) findings.set(m.id, (findings.get(m.id) ?? 0) + 1);
-    const outline = outlineUses ? new Map([...outlineUses].map(([id, entries]) => [id, entries.length])) : undefined;
+    const outline = outlineUses ? new Map([...outlineUses].map(([id, entries]) => [id, entries.map((e) => e.id)])) : undefined;
     return { findings, drafts: new Set(dirtyKeys.filter((k) => k !== NEW)), ...(outline ? { outline } : {}) };
   }, [check, mismatches, dirtyKeys.join("\n"), outlineUses]);
   const panelCardId = selected?.id ?? panelEntry?.base?.id ?? null;
@@ -839,6 +845,9 @@ export function ArgumentGraphMode({
               isNew={creating}
               hints={creating || !panelCardId ? [] : hintsOf(panelCardId)}
               auditNotes={panelCardId ? (readNotes?.audit ?? []).filter((a) => a.cards.includes(panelCardId)).map((a) => a.note) : []}
+              {...(outlineUses && outlineVersion && panelCardId && !creating
+                ? { outline: { version: outlineVersion, entries: outlineUses.get(panelCardId) ?? [], ...(onOpenOutlineEntry ? { onOpen: onOpenOutlineEntry } : {}) } }
+                : {})}
               references={panelCardId ? (readNotes?.references ?? []).filter((r) => r.card === panelCardId).map((r) => r.entry) : []}
               resolveSource={resolveSource}
               {...(renderSource ? { renderSource } : {})}

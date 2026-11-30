@@ -13,30 +13,47 @@ import { ScrollStrategy, Scroller, ScrollPluginPackage, useScrollCapability } fr
 import { Viewport, ViewportPluginPackage } from "@embedpdf/plugin-viewport/react";
 import { ZoomMode, ZoomPluginPackage, useZoomCapability } from "@embedpdf/plugin-zoom/react";
 import pdfiumWasmUrl from "@embedpdf/pdfium/pdfium.wasm?url";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchPaperVersionPdf } from "../api/papers";
 import { pageFontFallback } from "../doc/pdf-font-fallback";
 import { ActionButton } from "../ui";
 import "../doc/pdf-reader.css";
 
-type Load = { phase: "loading" } | { phase: "error"; status: number; detail: string } | { phase: "ready"; bytes: ArrayBuffer };
+type Load = { phase: "loading" } | { phase: "error"; status: number; detail: string } | { phase: "ready"; bytes: ArrayBuffer; revision: number };
 
-export function VersionPdfViewer({ paper, version, file }: { paper: string; version: string; file: string }) {
+/** Where the user is in the document: kept across a reload of the same file so a rebuilt PDF opens where they were. */
+type View = { page: number; zoom: number | string | null };
+
+/**
+ * `generation` goes up each time the server said this Paper's folder changed: the file is fetched again (the same path may now
+ * hold other bytes, with another number of pages). The document on screen stays while the new bytes come; the new document
+ * opens on the page the user was on (the last page when it has fewer) and at their zoom.
+ */
+export function VersionPdfViewer({ paper, version, file, generation }: { paper: string; version: string; file: string; generation: number }) {
   const { t } = useTranslation();
   const [state, setState] = useState<Load>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const view = useRef<View>({ page: 1, zoom: null });
+  const shownFor = useRef<string>("");
   useEffect(() => {
     const abort = new AbortController();
-    setState({ phase: "loading" });
+    const key = `${paper}/${version}/${file}`;
+    const sameFile = shownFor.current === key;
+    if (!sameFile) {
+      view.current = { page: 1, zoom: null };
+      setState({ phase: "loading" });
+    }
     void fetchPaperVersionPdf(paper, version, file, abort.signal)
       .then((result) => {
         if (abort.signal.aborted) return;
-        setState(result.ok ? { phase: "ready", bytes: result.bytes } : { phase: "error", status: result.status, detail: result.detail });
+        shownFor.current = result.ok ? key : "";
+        setState((was) => (result.ok ? { phase: "ready", bytes: result.bytes, revision: was.phase === "ready" ? was.revision + 1 : 0 } : { phase: "error", status: result.status, detail: result.detail }));
       })
       .catch(() => undefined);
     return () => abort.abort();
-  }, [paper, version, file, attempt]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `generation` is the signal that the file changed on disk
+  }, [paper, version, file, attempt, generation]);
 
   if (state.phase === "loading")
     return (
@@ -53,10 +70,10 @@ export function VersionPdfViewer({ paper, version, file }: { paper: string; vers
         </ActionButton>
       </div>
     );
-  return <PdfEngine key={`${paper}/${version}/${file}`} id={`${paper}/${version}/${file}`} name={file} bytes={state.bytes} />;
+  return <PdfEngine key={`${paper}/${version}/${file}/${state.revision}`} id={`${paper}/${version}/${file}`} name={file} bytes={state.bytes} view={view} />;
 }
 
-function PdfEngine({ id, name, bytes }: { id: string; name: string; bytes: ArrayBuffer }) {
+function PdfEngine({ id, name, bytes, view }: { id: string; name: string; bytes: ArrayBuffer; view: React.MutableRefObject<View> }) {
   const { t } = useTranslation();
   const wasmUrl = useMemo(() => new URL(pdfiumWasmUrl, window.location.href).href, []);
   const fontFallback = useMemo(() => pageFontFallback(window.location.href), []);
@@ -99,7 +116,7 @@ function PdfEngine({ id, name, bytes }: { id: string; name: string; bytes: Array
                     {t("pdfReader.loading")}
                   </div>
                 ) : (
-                  <Pages id={id} total={documentState.document?.pageCount ?? 0} />
+                  <Pages id={id} total={documentState.document?.pageCount ?? 0} view={view} />
                 )
               }
             </DocumentContent>
@@ -114,17 +131,35 @@ function PdfEngine({ id, name, bytes }: { id: string; name: string; bytes: Array
   );
 }
 
-function Pages({ id, total }: { id: string; total: number }) {
+function Pages({ id, total, view }: { id: string; total: number; view: React.MutableRefObject<View> }) {
   const { t } = useTranslation();
   const { provides: scroll } = useScrollCapability();
   const { provides: zoom } = useZoomCapability();
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(view.current.page);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!scroll || !zoom || restored.current) return;
+    restored.current = true;
+    if (view.current.zoom !== null) zoom.forDocument(id).requestZoom(view.current.zoom as never);
+    // the page the user was on, or the last one when the rebuilt document is shorter
+    const target = Math.min(Math.max(1, view.current.page), Math.max(1, total));
+    if (target > 1) scroll.forDocument(id).scrollToPage({ pageNumber: target, behavior: "instant" } as never);
+  }, [scroll, zoom, id, total, view]);
   useEffect(() => {
     if (!scroll) return;
     const scope = scroll.forDocument(id);
-    setPage(scope.getCurrentPage());
-    return scope.onPageChange((event) => setPage(event.pageNumber));
-  }, [scroll, id]);
+    return scope.onPageChange((event) => {
+      setPage(event.pageNumber);
+      if (restored.current) view.current.page = event.pageNumber;
+    });
+  }, [scroll, id, view]);
+  useEffect(() => {
+    if (!zoom) return;
+    const scope = zoom.forDocument(id);
+    return scope.onStateChange((state) => {
+      if (restored.current) view.current.zoom = state.zoomLevel as number | string;
+    });
+  }, [zoom, id, view]);
   return (
     <>
       <div className="rs-pv-pdf-bar" role="toolbar" aria-label={t("pdfReader.toolbar")}>

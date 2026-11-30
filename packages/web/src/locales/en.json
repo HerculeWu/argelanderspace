@@ -2549,9 +2549,10 @@
       "note": "Bottom-up: Native cards at the bottom, each End where its own chain closes. A → B means B uses A’s Claim.",
       "legendFinding": "Has check findings",
       "legendDraft": "Unsaved draft",
-      "outlineMark_one": "Listed by {{count}} outline entry of the shown Version",
-      "outlineMark_other": "Listed by {{count}} outline entries of the shown Version",
-      "legendOutline": "Listed by the shown Version’s outline"
+      "outlineMark_one": "Listed by {{count}} outline entry of the shown Version: {{entries}}",
+      "outlineMark_other": "Listed by {{count}} outline entries of the shown Version: {{entries}}",
+      "legendOutline": "Listed by the shown Version’s outline",
+      "outlineMore": "and {{count}} more"
     },
     "view": {
       "entry": "Argument graph",
@@ -2585,7 +2586,11 @@
         "citesNone": "No cites.",
         "references": "Reference entries (reading.json)",
         "figuresIn_one": "{{count}} figure shown inside this card",
-        "figuresIn_other": "{{count}} figures shown inside this card"
+        "figuresIn_other": "{{count}} figures shown inside this card",
+        "outlineUses": "Outline entries of {{version}}",
+        "outlineNone": "No entry of {{version}}'s outline lists this card.",
+        "outlineOpen": "Show {{id}} in the outline",
+        "outlineMore": "{{count}} more"
       },
       "state": {
         "loading": "Reading the argument graph…",
@@ -4584,7 +4589,9 @@
           "noSection": "(before any section)",
           "jump": "Show this card in the graph",
           "notInGraph": "This id is not a card of this Paper's graph (lint-outline reports it).",
-          "notInGraphShort": "not in the graph"
+          "notInGraphShort": "not in the graph",
+          "unlisted": "{{count}} argument cards no entry lists",
+          "figureCard": "This graph card is a figure: the canvas shows arguments only."
         },
         "referee": {
           "group": {
@@ -4607,7 +4614,8 @@
             "incomplete": "incomplete, not a pass",
             "not_run": "did not run, not a pass",
             "failed": "failed, not a pass"
-          }
+          },
+          "stale": "The files changed after this check ran, so it may no longer match them. Run it again to see their present state."
         }
       },
       "gone": {

@@ -1187,6 +1187,9 @@ svg.ui-icon.ui-icon { width: var(--ui-icon-side) !important; height: var(--ui-ic
 .ag-kind-chip.small { font-size: 9.5px; gap: 3px; margin-right: 4px; }
 .ag-kind-chip.small i { width: 13px; height: 13px; font-size: 7.5px; }
 .ag-leg-kinds { flex-wrap: wrap; row-gap: 4px; }
+.ag-leg-mark.outline { background: var(--text-dim); color: var(--bg-deep); }
+.ag-outline-uses { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.ag-outline-use { text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .ag-leg-mark.draft { background: var(--accent); color: var(--bg-deep); }
 .ag-panel-kind { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .ag-rank { font: 600 10px var(--font-mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--ag-end); color: var(--ag-end); }

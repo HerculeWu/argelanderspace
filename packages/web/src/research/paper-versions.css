@@ -39,7 +39,7 @@
 .rs-pv-entry-id { font-weight: 600; }
 .rs-pv-cards { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .rs-pv-field-name { font-size: var(--fs-xs); color: var(--text-faint); min-width: 7.5em; }
-.rs-pv-card { padding: 1px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--text); font-size: var(--fs-sm); font-family: var(--mono, monospace); }
+.rs-pv-card { padding: 1px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--text); font-size: var(--fs-sm); font-family: var(--font-mono); }
 button.rs-pv-card:hover { border-color: var(--accent); background: var(--accent-soft); }
 .rs-pv-card.missing { color: var(--warn); border-color: var(--warn); border-style: dashed; }
 .rs-pv-fields { margin: 0; display: grid; gap: 2px; }
@@ -59,7 +59,6 @@ button.rs-pv-card:hover { border-color: var(--accent); background: var(--accent-
 .rs-pv-run { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 6px 8px; background: var(--surface); }
 .rs-pv-run-title { margin: 0 0 6px; font-size: var(--fs); display: flex; gap: 8px; align-items: center; }
 .rs-pv-lines { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 6px; max-height: 18em; overflow: auto; }
-.ag-leg-mark.outline { background: var(--text-dim); color: var(--bg-deep); }
 .rs-pv-marknote { margin: 0; padding: 4px var(--pad); border-bottom: 1px solid var(--border-soft); }
 
 @media (max-width: 760px) {
@@ -69,3 +68,6 @@ button.rs-pv-card:hover { border-color: var(--accent); background: var(--accent-
 }
 
 .rs-pv-pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+
+.rs-pv-unlisted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.rs-pv-entry.focused { outline: 2px solid var(--accent); outline-offset: 2px; }

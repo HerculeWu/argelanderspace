@@ -3,6 +3,7 @@
  * Everything about what a card is lives here and in `canvasModel.ts`: kind colours, role colours and line styles, the
  * marks, tooltip content and the bilingual legend. The canvas itself does not know the word "argument".
  */
+import { ENTRIES_SHOWN_IN_MARK } from "../research/versions-model";
 import type { SharedArgumentFile, SharedArgumentKind, SharedEdgeRole } from "@argelanderspace/contracts";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,7 +37,14 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
   const kindName = (kind: SharedArgumentKind) => t(`argument.view.kind.${kind}` as "argument.view.kind.native");
   const findingMark = t("argument.canvas.legendFinding");
   const draftMark = t("argument.canvas.legendDraft");
-  const outlineMark = marks.outline ? (n: number) => t("argument.canvas.outlineMark", { count: n }) : undefined;
+  // which entries list the card, not only how many: the first few by id, then how many more
+  const outlineMark = marks.outline
+    ? (entries: readonly string[]) =>
+        t("argument.canvas.outlineMark", {
+          count: entries.length,
+          entries: entries.slice(0, ENTRIES_SHOWN_IN_MARK).join(", ") + (entries.length > ENTRIES_SHOWN_IN_MARK ? ` ${t("argument.canvas.outlineMore", { count: entries.length - ENTRIES_SHOWN_IN_MARK })}` : ""),
+        })
+    : undefined;
   const { nodes, edges } = useMemo(
     () => buildArgumentCanvas(file, marks, { roleName, kindName, findingMark, draftMark, ...(outlineMark ? { outlineMark } : {}) }, labelledEdges),
     [file, marks, labelledEdges, t, outlineMark !== undefined]
@@ -103,7 +111,7 @@ export function ArgumentGraphCanvas({ file, marks, selectedId, onSelect, stash, 
         const a = byId.get(id);
         if (!a) return null;
         const n = marks.findings.get(id) ?? 0;
-        const listed = marks.outline?.get(id) ?? 0;
+        const listed = marks.outline?.get(id)?.length ?? 0;
         return (
           <>
             <strong>{a.title}</strong>

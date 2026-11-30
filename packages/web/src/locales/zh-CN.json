@@ -2549,9 +2549,10 @@
       "note": "自下而上：Native 卡片在底，每个 End 在它自己的推理链闭合处。A → B 表示 B 用到 A 的 Claim。",
       "legendFinding": "有检查发现",
       "legendDraft": "未保存的草稿",
-      "outlineMark_one": "被所示版本的 {{count}} 条大纲条目列出",
-      "outlineMark_other": "被所示版本的 {{count}} 条大纲条目列出",
-      "legendOutline": "被所示版本的大纲列出"
+      "outlineMark_one": "被所示版本的 {{count}} 条大纲条目列出：{{entries}}",
+      "outlineMark_other": "被所示版本的 {{count}} 条大纲条目列出：{{entries}}",
+      "legendOutline": "被所示版本的大纲列出",
+      "outlineMore": "另有 {{count}} 条"
     },
     "view": {
       "entry": "论证图",
@@ -2585,7 +2586,11 @@
         "citesNone": "没有 cites。",
         "references": "参考文献条目（reading.json）",
         "figuresIn_one": "卡片内显示 {{count}} 张图",
-        "figuresIn_other": "卡片内显示 {{count}} 张图"
+        "figuresIn_other": "卡片内显示 {{count}} 张图",
+        "outlineUses": "{{version}} 的大纲条目",
+        "outlineNone": "{{version}} 的大纲没有任何条目列出这张卡。",
+        "outlineOpen": "在大纲里显示 {{id}}",
+        "outlineMore": "另有 {{count}} 条"
       },
       "state": {
         "loading": "正在读取论证图…",
@@ -4583,7 +4588,9 @@
           "noSection": "（在任何章节之前）",
           "jump": "在图中显示这张卡片",
           "notInGraph": "这个 id 不是这篇 Paper 的论证图里的卡片（lint-outline 会报告）。",
-          "notInGraphShort": "不在图中"
+          "notInGraphShort": "不在图中",
+          "unlisted": "没有任何条目列出的论证卡（{{count}} 张）",
+          "figureCard": "这是图卡：画布只显示论证卡。"
         },
         "referee": {
           "group": {
@@ -4606,7 +4613,8 @@
             "incomplete": "不完整，不算通过",
             "not_run": "没有跑成，不算通过",
             "failed": "失败，不算通过"
-          }
+          },
+          "stale": "这次检查之后文件变过，结果可能已与现在的文件不符。再运行一次可看到现状。"
         }
       },
       "gone": {

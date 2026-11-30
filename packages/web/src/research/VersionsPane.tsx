@@ -18,7 +18,7 @@ import {
   type RefereeClassification,
 } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchPaperVersionCheck } from "../api/papers";
 import type { ResearchRead } from "../api/research";
@@ -26,7 +26,7 @@ import { mdWithMath } from "../lib/mdWithMath";
 import { Badge, Button, InlineMessage, Select, Tabs } from "../ui";
 import { ProblemText } from "./RoundPanels";
 import { VersionPdfViewer } from "./VersionPdfViewer";
-import { listedCount, outlineUses } from "./versions-model";
+import { listedCount, outlineUses, unlistedCards } from "./versions-model";
 import "./paper-versions.css";
 
 type TextOutcome = Extract<PaperVersionRead, { ok: true }>["files"][PaperVersionFile];
@@ -128,11 +128,29 @@ function FilePanel({ file, outcome, ui }: { file: PaperVersionFile; outcome: Tex
 
 // ---- the outline -------------------------------------------------------------------------------------------------------- //
 
-function OutlinePanel({ read, cardIds, onJump }: { read: Extract<PaperVersionRead, { ok: true }>; cardIds: ReadonlySet<string>; onJump: (id: string) => void }) {
+function OutlinePanel({
+  read,
+  cardIds,
+  argumentIds,
+  focus,
+  onJump,
+}: {
+  read: Extract<PaperVersionRead, { ok: true }>;
+  cardIds: ReadonlySet<string>;
+  argumentIds: ReadonlySet<string>;
+  /** An entry to scroll to and mark (asked for from a card's panel in the graph). */
+  focus: { entry: string; at: number } | null;
+  onJump: (id: string) => void;
+}) {
   const { t } = useTranslation();
   const outline = read.outline;
   const file = read.files["outline.md"];
-  const uses = useMemo(() => outlineUses(outline, cardIds), [outline, cardIds]);
+  const uses = useMemo(() => outlineUses(outline, argumentIds), [outline, argumentIds]);
+  const unlisted = useMemo(() => unlistedCards(uses, argumentIds), [uses, argumentIds]);
+  const focusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (focus) focusRef.current?.scrollIntoView?.({ block: "center" });
+  }, [focus?.at]);
   if (file.state !== "ok") return <FilePanel file="outline.md" outcome={file} ui="paper-version-outline" />;
   if (!outline || outline.entries.length === 0) return <p className="rs-muted rs-pad" data-ui="paper-version-outline-empty">{t("research.paper.version.outline.none")}</p>;
   // the sections in the order the file gives them
@@ -146,9 +164,19 @@ function OutlinePanel({ read, cardIds, onJump }: { read: Extract<PaperVersionRea
   return (
     <div className="rs-pv-outline" data-ui="paper-version-outline">
       <p className="rs-muted rs-pad" data-ui="paper-version-outline-count">
-        {t("research.paper.version.outline.listed", { listed: listedCount(uses), total: cardIds.size })}
+        {t("research.paper.version.outline.listed", { listed: listedCount(uses, argumentIds), total: argumentIds.size })}
       </p>
       {outline.truncated && <p className="rs-muted rs-pad">{t("research.paper.version.outline.cut", { n: outline.entries.length })}</p>}
+      {unlisted.length > 0 && (
+        <div className="rs-pv-unlisted rs-pad" data-ui="paper-version-unlisted">
+          <span className="rs-pv-field-name">{t("research.paper.version.outline.unlisted", { count: unlisted.length })}</span>
+          {unlisted.map((id) => (
+            <button key={id} type="button" className="rs-pv-card" data-ui="paper-version-unlisted-card" data-ui-key={id} title={t("research.paper.version.outline.jump")} onClick={() => onJump(id)}>
+              {id}
+            </button>
+          ))}
+        </div>
+      )}
       {groups.map((g, gi) => (
         <section key={`${g.key}-${gi}`} className="rs-pv-section">
           <h3 className="rs-pv-section-title">
@@ -156,7 +184,13 @@ function OutlinePanel({ read, cardIds, onJump }: { read: Extract<PaperVersionRea
             {g.group ? <span className="rs-muted"> · {g.group}</span> : null}
           </h3>
           {g.entries.map((entry) => (
-            <article key={`${entry.id}-${entry.line}`} className="rs-pv-entry" data-ui="paper-version-entry" data-ui-key={entry.id}>
+            <article
+              key={`${entry.id}-${entry.line}`}
+              className={`rs-pv-entry${focus?.entry === entry.id ? " focused" : ""}`}
+              data-ui="paper-version-entry"
+              data-ui-key={entry.id}
+              {...(focus?.entry === entry.id ? { "data-focused": "true", ref: focusRef } : {})}
+            >
               <header className="rs-pv-entry-head">
                 <code className="rs-pv-entry-id">{entry.id}</code>
                 {entry.subsection && <span className="rs-muted">{entry.subsection}</span>}
@@ -167,11 +201,15 @@ function OutlinePanel({ read, cardIds, onJump }: { read: Extract<PaperVersionRea
                   <span className="rs-muted">{entry.fields.find((f) => f.name === "cards")?.value ?? "—"}</span>
                 ) : (
                   entry.cards.map((card) =>
-                    cardIds.has(card.id) ? (
+                    argumentIds.has(card.id) ? (
                       <button key={card.id} type="button" className="rs-pv-card" data-ui="paper-version-card" data-ui-key={card.id} title={t("research.paper.version.outline.jump")} onClick={() => onJump(card.id)}>
                         {card.id}
                         {card.parts.length > 0 ? <span className="rs-muted"> ({card.parts.join(", ")})</span> : null}
                       </button>
+                    ) : cardIds.has(card.id) ? (
+                      <span key={card.id} className="rs-pv-card" data-ui="paper-version-card-figure" data-ui-key={card.id} title={t("research.paper.version.outline.figureCard")}>
+                        {card.id}
+                      </span>
                     ) : (
                       <span key={card.id} className="rs-pv-card missing" data-ui="paper-version-card-missing" data-ui-key={card.id} title={t("research.paper.version.outline.notInGraph")}>
                         {card.id} ⚠ {t("research.paper.version.outline.notInGraphShort")}
@@ -247,23 +285,35 @@ function Classification({ referee }: { referee: RefereeClassification }) {
 
 // ---- the checks -------------------------------------------------------------------------------------------------------- //
 
-function ChecksPanel({ name, version, stamp }: { name: string; version: string; stamp: string }) {
+function ChecksPanel({ name, version, generation }: { name: string; version: string; generation: number }) {
   const { t } = useTranslation();
   const [result, setResult] = useState<ResearchRead<PaperVersionCheck> | "loading">("loading");
   const [again, setAgain] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is the Version's files as last read: they changed, so the scripts run again
+  // the generation the shown result was asked at: a later one means the files changed since, and the scripts are NOT run
+  // again by themselves (they take time and the user may be reading the result); the result is marked, and "run again" is theirs
+  const [ranAt, setRanAt] = useState(generation);
+  const generationNow = useRef(generation);
+  generationNow.current = generation;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new generation must NOT run the scripts again; only the Version and the user's own "run again" do
   useEffect(() => {
     const abort = new AbortController();
     setResult("loading");
+    setRanAt(generationNow.current);
     void fetchPaperVersionCheck(name, version, abort.signal)
       .then((r) => {
         if (!abort.signal.aborted) setResult(r);
       })
       .catch(() => undefined);
     return () => abort.abort();
-  }, [name, version, stamp, again]);
+  }, [name, version, again]);
+  const stale = generation !== ranAt && result !== "loading";
   const rerun = (
     <div className="rs-pad">
+      {stale && (
+        <p className="rs-muted" role="status" data-ui="paper-version-checks-stale">
+          {t("research.paper.version.checks.stale")}
+        </p>
+      )}
       <Button onClick={() => setAgain((n) => n + 1)} data-ui="paper-version-check-again">
         {t("research.paper.version.checks.again")}
       </Button>
@@ -319,9 +369,12 @@ export function VersionsPane({
   name,
   list,
   chosen,
+  generation,
   onChoose,
   read,
   cardIds,
+  argumentIds,
+  focusEntry,
   onJump,
   finalState,
   onWrite,
@@ -330,9 +383,15 @@ export function VersionsPane({
   name: string;
   list: ResearchRead<PaperVersionsResult> | null;
   chosen: string | null;
+  /** Goes up each time the server said this Paper's folder changed. */
+  generation: number;
   onChoose: (version: string) => void;
   read: ResearchRead<PaperVersionRead> | null;
   cardIds: ReadonlySet<string>;
+  /** The ids of the graph's arguments (the cards the canvas shows): the count and the unlisted ones are of these. */
+  argumentIds: ReadonlySet<string>;
+  /** An outline entry to open (from the graph's panel); `version` says which Version it was asked for. */
+  focusEntry: { version: string; entry: string; at: number } | null;
   /** Jump to a card of the graph (the graph view is shown with the card selected). */
   onJump: (id: string) => void;
   /** Whether `final/` is there: `dir` (only the check is offered), `absent`, or not known (no new version is offered). */
@@ -348,6 +407,12 @@ export function VersionsPane({
   const shown = read?.ok && read.data.ok && read.data.version === chosen ? read.data : null;
   const effectiveTab: TabValue = wide && tab === "pdf" ? "outline" : tab;
   useEffect(() => setPdfFile(null), [chosen]);
+  // an entry asked for from the graph: its Version, and the outline tab
+  useEffect(() => {
+    if (!focusEntry) return;
+    if (focusEntry.version !== chosen) onChoose(focusEntry.version);
+    setTab("outline");
+  }, [focusEntry?.at]);
 
   if (!list) return <p className="rs-muted rs-pad" data-ui="paper-versions-loading">{t("research.loading")}</p>;
   if (!list.ok)
@@ -369,7 +434,6 @@ export function VersionsPane({
   const data = list.data;
   const all = [...data.versions, ...(data.final ? [data.final] : [])];
   const summary = all.find((v) => v.name === chosen) ?? null;
-  const stamp = JSON.stringify(summary);
 
   const finalNote = finalState === "dir" ? t("research.paper.version.finalOnlyCheck") : finalState === "unknown" ? t("research.paper.version.finalUnknown") : null;
   const buttons = (
@@ -417,7 +481,7 @@ export function VersionsPane({
           </div>
         ))}
         {activePdf !== null && chosen !== null ? (
-          <VersionPdfViewer paper={name} version={chosen} file={activePdf} />
+          <VersionPdfViewer paper={name} version={chosen} file={activePdf} generation={generation} />
         ) : (
           <p className="rs-muted rs-pad" data-ui="paper-version-no-pdf">
             {shown?.unlisted !== undefined ? t("research.paper.version.pdfUnknown", { code: shown.unlisted }) : shown?.truncated ? t("research.paper.version.pdfMaybe") : t("research.paper.version.noPdf")}
@@ -469,7 +533,7 @@ export function VersionsPane({
       case "pdf":
         return pdfPane;
       case "outline":
-        return <OutlinePanel read={v} cardIds={cardIds} onJump={onJump} />;
+        return <OutlinePanel read={v} cardIds={cardIds} argumentIds={argumentIds} focus={focusEntry && focusEntry.version === v.version ? focusEntry : null} onJump={onJump} />;
       case "referee":
         return (
           <>
@@ -478,7 +542,7 @@ export function VersionsPane({
           </>
         );
       case "checks":
-        return chosen === null ? null : <ChecksPanel name={name} version={chosen} stamp={stamp} />;
+        return chosen === null ? null : <ChecksPanel name={name} version={chosen} generation={generation} />;
       default:
         return <FilePanel file={FILE_OF[effectiveTab]} outcome={v.files[FILE_OF[effectiveTab]]} ui={`paper-version-${effectiveTab}`} />;
     }
