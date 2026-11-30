@@ -215,7 +215,10 @@ export function writeVersionedPaper(root: string, name = "versioned"): void {
     writeFileSync(join(root, path), content);
   };
   const base = `papers/${name}`;
-  put(`${base}/argument.json`, json({ ...CLEAN_PAPER, paper: { id: name, title: "Tail widths, versioned" } }));
+  put(
+    `${base}/argument.json`,
+    json({ ...CLEAN_PAPER, paper: { id: name, title: "Tail widths, versioned" } })
+  );
   put(`${base}/paper.md`, "# Tail widths\n\n**Group**: simulation\n");
   put(`${base}/v1/outline.md`, VERSION_OUTLINE);
   put(

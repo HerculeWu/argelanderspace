@@ -469,7 +469,14 @@ export const PaperVersionReadSchema = z.discriminatedUnion("ok", [
   z
     .object({
       ok: z.literal(false),
-      status: z.enum(["bad_name", "bad_version", "not_found", "name_collision", "problem", "error"]),
+      status: z.enum([
+        "bad_name",
+        "bad_version",
+        "not_found",
+        "name_collision",
+        "problem",
+        "error",
+      ]),
       detail: z.string(),
       problem: ReadProblemSchema.optional(),
     })
@@ -506,7 +513,15 @@ export const PaperVersionCheckSchema = z.discriminatedUnion("ok", [
   z
     .object({
       ok: z.literal(false),
-      status: z.enum(["bad_name", "bad_version", "not_found", "name_collision", "problem", "unavailable", "error"]),
+      status: z.enum([
+        "bad_name",
+        "bad_version",
+        "not_found",
+        "name_collision",
+        "problem",
+        "unavailable",
+        "error",
+      ]),
       detail: z.string(),
       problem: ReadProblemSchema.optional(),
     })

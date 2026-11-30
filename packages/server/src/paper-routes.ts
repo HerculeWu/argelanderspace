@@ -15,7 +15,6 @@
  */
 import { validPaperName } from "@argelanderspace/contracts";
 import { clearPaperArgument, readPaper, readVersionPdf } from "@argelanderspace/core";
-import { versionCheck, versionList, versionRead } from "./paper-version-operations.js";
 import {
   type PaperOpDeps,
   paperCheck,
@@ -24,6 +23,7 @@ import {
   paperShape,
   paperWrite,
 } from "./paper-operations.js";
+import { versionCheck, versionList, versionRead } from "./paper-version-operations.js";
 import type { ProtectedRoutes } from "./protected-app.js";
 
 const badName = {

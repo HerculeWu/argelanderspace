@@ -19,12 +19,8 @@ import {
   validVersionName,
 } from "@argelanderspace/contracts";
 import { listVersions, readVersion, resolvePaperFolder } from "@argelanderspace/core";
-import { type PaperOpDeps } from "./paper-operations.js";
-import {
-  canonicalScriptPath,
-  runSciOperation,
-  type SciRunResult,
-} from "./sci-scripts.js";
+import type { PaperOpDeps } from "./paper-operations.js";
+import { canonicalScriptPath, runSciOperation, type SciRunResult } from "./sci-scripts.js";
 
 export const versionList = (deps: PaperOpDeps, name: string): PaperVersionsResult =>
   listVersions(deps.projectRoot, name);

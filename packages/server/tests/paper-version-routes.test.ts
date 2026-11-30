@@ -3,7 +3,15 @@
  * findings. Synthetic Project with a hand-made `versioned` Paper (`papers-fixture.ts`). Every test is a READ: the one that
  * matters most compares every byte under `papers/` and the data directory's file list before and after.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   PaperVersionCheckSchema,
@@ -64,7 +72,8 @@ function tree(dir: string): string {
       if (stat.isDirectory()) {
         out.push(`${rel}${name}/ ${stat.mtimeMs}`);
         walk(p, `${rel}${name}/`);
-      } else if (stat.isFile()) out.push(`${rel}${name} ${stat.mtimeMs} ${readFileSync(p).toString("hex")}`);
+      } else if (stat.isFile())
+        out.push(`${rel}${name} ${stat.mtimeMs} ${readFileSync(p).toString("hex")}`);
       else out.push(`${rel}${name} special`);
     }
   };
@@ -112,7 +121,12 @@ describe("GET …/versions/:version", () => {
     const parsed = PaperVersionReadSchema.parse(body);
     if (!parsed.ok) throw new Error("read");
     expect(parsed.files["REPORT.md"].state).toBe("ok");
-    expect(parsed.outline?.entries.map((e) => e.id)).toEqual(["intro.stake", "results.width", "results.aside", "conclusions.main"]);
+    expect(parsed.outline?.entries.map((e) => e.id)).toEqual([
+      "intro.stake",
+      "results.width",
+      "results.aside",
+      "conclusions.main",
+    ]);
     expect(parsed.outline?.entries[3]?.cards.map((c) => c.id)).toEqual(["e-main", "r-ghost"]);
     expect(parsed.referee?.state).toBe("parsed");
     const v2 = PaperVersionReadSchema.parse((await get(`${BASE}/versions/v2`)).body);
@@ -134,7 +148,10 @@ describe("GET …/versions/:version", () => {
     symlinkSync(outside, join(root, "papers", "versioned", "v7"));
     const { body } = await get(`${BASE}/versions/v7`);
     expect(JSON.stringify(body)).not.toContain("outside content");
-    expect(PaperVersionReadSchema.parse(body)).toMatchObject({ ok: true, problem: { kind: "symbolic_link" } });
+    expect(PaperVersionReadSchema.parse(body)).toMatchObject({
+      ok: true,
+      problem: { kind: "symbolic_link" },
+    });
     expect((await get(`${BASE}/versions/vx`)).status).toBe(400);
     expect((await get(`${BASE}/versions/v99`)).status).toBe(404);
   });
@@ -156,7 +173,10 @@ describe("GET …/versions/:version/pdf", () => {
     expect((await app.request(`${BASE}/versions/v1/pdf?file=outline.md`)).status).toBe(400);
     expect((await app.request(`${BASE}/versions/v1/pdf`)).status).toBe(400);
     expect((await app.request(`${BASE}/versions/v1/pdf?file=missing.pdf`)).status).toBe(404);
-    symlinkSync(join(root, "papers", "versioned", "final", "main.pdf"), join(root, "papers", "versioned", "v2", "link.pdf"));
+    symlinkSync(
+      join(root, "papers", "versioned", "final", "main.pdf"),
+      join(root, "papers", "versioned", "v2", "link.pdf")
+    );
     expect((await app.request(`${BASE}/versions/v2/pdf?file=link.pdf`)).status).toBe(500);
   });
 });

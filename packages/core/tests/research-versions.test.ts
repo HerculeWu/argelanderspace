@@ -61,7 +61,8 @@ function snapshot(dir: string): string {
       if (stat.isDirectory()) {
         out.push(`${rel}${name}/ ${stat.mtimeMs}`);
         walk(p, `${rel}${name}/`);
-      } else if (stat.isFile()) out.push(`${rel}${name} ${stat.mtimeMs} ${readFileSync(p).toString("hex")}`);
+      } else if (stat.isFile())
+        out.push(`${rel}${name} ${stat.mtimeMs} ${readFileSync(p).toString("hex")}`);
       else out.push(`${rel}${name} special`);
     }
   };
@@ -115,7 +116,9 @@ describe("outline parsing is upstream's", () => {
     for (const [i, entry] of ours.entries.entries()) {
       const upstream = theirs.entries[i];
       expect(entry.fields.map((f) => f.name)).toEqual(upstream.order);
-      expect(Object.fromEntries(entry.fields.map((f) => [f.name, f.value]))).toEqual(upstream.fields);
+      expect(Object.fromEntries(entry.fields.map((f) => [f.name, f.value]))).toEqual(
+        upstream.fields
+      );
       expect(entry.instructions).toEqual(upstream.instructions);
       expect(entry.line).toBe(upstream.line);
       expect(entry.section).toBe(upstream.section?.title ?? null);
@@ -130,7 +133,10 @@ describe("outline parsing is upstream's", () => {
     const parsed = parseVersionOutline(OUTLINE);
     expect(parsed.entries[0]?.subsection).toBe("Why the object matters");
     expect(parsed.entries[1]?.subsection).toBeNull();
-    const many = Array.from({ length: PAPER_LIMITS.maxOutlineEntries + 5 }, (_, i) => `#### s.e${i}\ncards: r-x\n`).join("\n");
+    const many = Array.from(
+      { length: PAPER_LIMITS.maxOutlineEntries + 5 },
+      (_, i) => `#### s.e${i}\ncards: r-x\n`
+    ).join("\n");
     const cut = parseVersionOutline(`## S · g\n\n${many}`);
     expect(cut.entries).toHaveLength(PAPER_LIMITS.maxOutlineEntries);
     expect(cut.truncated).toBe(true);
@@ -138,7 +144,8 @@ describe("outline parsing is upstream's", () => {
 });
 
 describe("the referee's classification", () => {
-  const REPORT = "# Referee\n\nRecommendation: major revision.\n\n## Major points\n\n1. The width claim is too strong.\n\n";
+  const REPORT =
+    "# Referee\n\nRecommendation: major revision.\n\n## Major points\n\n1. The width claim is too strong.\n\n";
   it("groups the items by their (a)-(d) marker", () => {
     const text = `${REPORT}## Classification\n\n- Major 1 (b): the text claims more than the card.\n- Major 2 (a) the graph is wrong here,\n  continued on a second line.\n* Minor 1 — (d) the referee misread the figure.\n- Minor 2 (c): needs a new run.\n- Minor 3 (b) another.\n`;
     const result = classifyReferee(text);
@@ -154,13 +161,23 @@ describe("the referee's classification", () => {
   });
 
   it("does not guess: an item without a marker, with two, or a section without a list is unparsed; no section is none", () => {
-    expect(classifyReferee(`${REPORT}## Classification\n\n- Major 1: the text claims more\n- Minor (a)\n`).state).toBe("unparsed");
-    expect(classifyReferee(`${REPORT}## Classification\n\n- Major 1 (a) and (b) both\n`).state).toBe("unparsed");
-    expect(classifyReferee(`${REPORT}## Classification\n\nProse only, no list.\n`).state).toBe("unparsed");
+    expect(
+      classifyReferee(
+        `${REPORT}## Classification\n\n- Major 1: the text claims more\n- Minor (a)\n`
+      ).state
+    ).toBe("unparsed");
+    expect(
+      classifyReferee(`${REPORT}## Classification\n\n- Major 1 (a) and (b) both\n`).state
+    ).toBe("unparsed");
+    expect(classifyReferee(`${REPORT}## Classification\n\nProse only, no list.\n`).state).toBe(
+      "unparsed"
+    );
     expect(classifyReferee(REPORT)).toEqual({ state: "none" });
     expect(classifyReferee("")).toEqual({ state: "none" });
     // the section ends at the next heading of the same level: a marker below it is not read
-    const after = classifyReferee(`## Classification\n\n- Major 1 (a).\n\n## Notes\n\n- no marker here\n`);
+    const after = classifyReferee(
+      `## Classification\n\n- Major 1 (a).\n\n## Notes\n\n- no marker here\n`
+    );
     expect(after.state).toBe("parsed");
   });
 });
@@ -170,7 +187,10 @@ function tree(root: string) {
   mkdirSync(join(alpha, "v1", "build"), { recursive: true });
   writeFileSync(join(alpha, "v1", "outline.md"), OUTLINE);
   writeFileSync(join(alpha, "v1", "REPORT.md"), "# Report\n\nsome text\n");
-  writeFileSync(join(alpha, "v1", "REFEREE.md"), "# Referee\n\n## Classification\n\n- M1 (a) wrong graph\n");
+  writeFileSync(
+    join(alpha, "v1", "REFEREE.md"),
+    "# Referee\n\n## Classification\n\n- M1 (a) wrong graph\n"
+  );
   writeFileSync(join(alpha, "v1", "build", "main.pdf"), "%PDF-1.4\n%fake\n");
   writeFileSync(join(alpha, "v1", "extra.pdf"), "%PDF-1.4\n");
   mkdirSync(join(alpha, "v2"));
@@ -191,7 +211,10 @@ describe("the listing", () => {
     if (!result.ok) return;
     expect(result.versions.map((v) => v.name)).toEqual(["v1", "v2", "v3", "v10"]);
     const v1 = result.versions[0];
-    expect(v1?.files["outline.md"]).toEqual({ state: "present", bytes: Buffer.byteLength(OUTLINE) });
+    expect(v1?.files["outline.md"]).toEqual({
+      state: "present",
+      bytes: Buffer.byteLength(OUTLINE),
+    });
     expect(v1?.files["REFEREE.md"].state).toBe("present");
     expect(v1?.files["CALIBRATION.md"]).toEqual({ state: "absent" });
     expect(v1?.pdfs.map((p) => p.path)).toEqual(["build/main.pdf", "extra.pdf"]);
@@ -212,7 +235,10 @@ describe("the listing", () => {
     if (!result.ok) throw new Error("list");
     const v5 = result.versions.find((v) => v.name === "v5");
     expect(v5?.problem?.kind).toBe("symbolic_link");
-    expect(v5?.files["REPORT.md"]).toEqual({ state: "problem", problem: { kind: "symbolic_link" } });
+    expect(v5?.files["REPORT.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "symbolic_link" },
+    });
     expect(result.versions.find((v) => v.name === "v6")?.problem?.kind).toBe("not_regular_file");
     const read = readVersion(root, "alpha", "v5");
     expect(read.ok && read.problem?.kind).toBe("symbolic_link");
@@ -247,14 +273,22 @@ describe("reading one Version", () => {
     if (!read.ok) return;
     expect(read.files["outline.md"].state).toBe("ok");
     expect(read.files["OUTLINE-REPORT.md"]).toEqual({ state: "absent" });
-    expect(read.outline?.entries.map((e) => e.id)).toEqual(["intro.stake", "results.width", "results.aside"]);
+    expect(read.outline?.entries.map((e) => e.id)).toEqual([
+      "intro.stake",
+      "results.width",
+      "results.aside",
+    ]);
     expect(read.outline?.entries[0]?.cards).toEqual([
       { id: "e-main", parts: ["Claim", "Qualifier"] },
       { id: "n-law", parts: [] },
     ]);
     expect(read.referee?.state).toBe("parsed");
     expect(read.pdfs.map((p) => p.path)).toEqual(["build/main.pdf", "extra.pdf"]);
-    expect(readVersion(root, "alpha", "v3")).toMatchObject({ ok: true, outline: null, referee: null });
+    expect(readVersion(root, "alpha", "v3")).toMatchObject({
+      ok: true,
+      outline: null,
+      referee: null,
+    });
     expect(readVersion(root, "alpha", "v99")).toMatchObject({ ok: false, status: "not_found" });
     expect(readVersion(root, "alpha", "v1/..")).toMatchObject({ ok: false, status: "bad_version" });
     expect(readVersion(root, "alpha", "final")).toMatchObject({ ok: true, version: "final" });
@@ -271,31 +305,55 @@ describe("reading one Version", () => {
     symlinkSync(join(outside, "x.md"), join(v, "outline.md"));
     mkdirSync(join(v, "REFEREE.md"));
     writeFileSync(join(v, "OUTLINE-REPORT.md"), Buffer.from([0xff, 0xfe, 0x41, 0x80]));
-    writeFileSync(join(v, "CALIBRATION.md"), Buffer.alloc(PAPER_LIMITS.versionTextMaxBytes + 1, 0x61));
+    writeFileSync(
+      join(v, "CALIBRATION.md"),
+      Buffer.alloc(PAPER_LIMITS.versionTextMaxBytes + 1, 0x61)
+    );
     writeFileSync(join(v, "REPORT.md"), "has a second name\n");
     linkSync(join(v, "REPORT.md"), join(outside, "second-name.md"));
     const read = readVersion(root, "alpha", "v2");
     if (!read.ok) throw new Error("read");
-    expect(read.files["outline.md"]).toEqual({ state: "problem", problem: { kind: "symbolic_link" } });
-    expect(read.files["REFEREE.md"]).toEqual({ state: "problem", problem: { kind: "not_regular_file" } });
-    expect(read.files["OUTLINE-REPORT.md"]).toEqual({ state: "problem", problem: { kind: "not_utf8" } });
-    expect(read.files["CALIBRATION.md"]).toEqual({ state: "problem", problem: { kind: "too_large" } });
-    expect(read.files["REPORT.md"]).toEqual({ state: "problem", problem: { kind: "unreadable", code: "EMULTILINK" } });
+    expect(read.files["outline.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "symbolic_link" },
+    });
+    expect(read.files["REFEREE.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "not_regular_file" },
+    });
+    expect(read.files["OUTLINE-REPORT.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "not_utf8" },
+    });
+    expect(read.files["CALIBRATION.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "too_large" },
+    });
+    expect(read.files["REPORT.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "unreadable", code: "EMULTILINK" },
+    });
     expect(read.files["REVIEW.md"]).toEqual({ state: "ok", text: "review\n", bytes: 7 });
     expect(read.outline).toBeNull();
     expect(JSON.stringify(read)).not.toContain("outside");
   });
 
-  it.skipIf(isRoot)("a file the system will not give is unreadable with its code, not absent", () => {
-    const root = project();
-    tree(root);
-    const file = join(ALPHA(root), "v2", "REVIEW.md");
-    chmodSync(file, 0o000);
-    const read = readVersion(root, "alpha", "v2");
-    chmodSync(file, 0o644);
-    if (!read.ok) throw new Error("read");
-    expect(read.files["REVIEW.md"]).toEqual({ state: "problem", problem: { kind: "unreadable", code: "EACCES" } });
-  });
+  it.skipIf(isRoot)(
+    "a file the system will not give is unreadable with its code, not absent",
+    () => {
+      const root = project();
+      tree(root);
+      const file = join(ALPHA(root), "v2", "REVIEW.md");
+      chmodSync(file, 0o000);
+      const read = readVersion(root, "alpha", "v2");
+      chmodSync(file, 0o644);
+      if (!read.ok) throw new Error("read");
+      expect(read.files["REVIEW.md"]).toEqual({
+        state: "problem",
+        problem: { kind: "unreadable", code: "EACCES" },
+      });
+    }
+  );
 
   it("does not open a pipe in a file's place", () => {
     const root = project();
@@ -304,7 +362,10 @@ describe("reading one Version", () => {
     if (made.status !== 0) return;
     const read = readVersion(root, "alpha", "v2");
     if (!read.ok) throw new Error("read");
-    expect(read.files["CALIBRATION.md"]).toEqual({ state: "problem", problem: { kind: "not_regular_file" } });
+    expect(read.files["CALIBRATION.md"]).toEqual({
+      state: "problem",
+      problem: { kind: "not_regular_file" },
+    });
   });
 
   it("a Paper folder that is a link is not entered", () => {
@@ -325,20 +386,42 @@ describe("the PDF", () => {
     tree(root);
     const ok = readVersionPdf(root, "alpha", "v1", "build/main.pdf");
     expect(ok.ok && ok.bytes.toString("latin1")).toBe("%PDF-1.4\n%fake\n");
-    expect(readVersionPdf(root, "alpha", "v1", "../v2/main.pdf")).toMatchObject({ ok: false, status: "bad_request" });
-    expect(readVersionPdf(root, "alpha", "v1", "/etc/passwd")).toMatchObject({ ok: false, status: "bad_request" });
-    expect(readVersionPdf(root, "alpha", "v1", "outline.md")).toMatchObject({ ok: false, status: "bad_request" });
-    expect(readVersionPdf(root, "alpha", "v1", "missing.pdf")).toMatchObject({ ok: false, status: "not_found" });
+    expect(readVersionPdf(root, "alpha", "v1", "../v2/main.pdf")).toMatchObject({
+      ok: false,
+      status: "bad_request",
+    });
+    expect(readVersionPdf(root, "alpha", "v1", "/etc/passwd")).toMatchObject({
+      ok: false,
+      status: "bad_request",
+    });
+    expect(readVersionPdf(root, "alpha", "v1", "outline.md")).toMatchObject({
+      ok: false,
+      status: "bad_request",
+    });
+    expect(readVersionPdf(root, "alpha", "v1", "missing.pdf")).toMatchObject({
+      ok: false,
+      status: "not_found",
+    });
     const outside = mkdtempSync(join(tmpdir(), "aspace-outside-"));
     tmp.push(outside);
     writeFileSync(join(outside, "o.pdf"), "%PDF-1.4\n");
     symlinkSync(join(outside, "o.pdf"), join(ALPHA(root), "v1", "link.pdf"));
-    expect(readVersionPdf(root, "alpha", "v1", "link.pdf")).toMatchObject({ ok: false, status: "problem", problem: { kind: "symbolic_link" } });
+    expect(readVersionPdf(root, "alpha", "v1", "link.pdf")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "symbolic_link" },
+    });
     const listed = listVersions(root, "alpha");
     if (!listed.ok) throw new Error("list");
-    expect(listed.versions[0]?.pdfs.find((p) => p.path === "link.pdf")?.problem?.kind).toBe("symbolic_link");
+    expect(listed.versions[0]?.pdfs.find((p) => p.path === "link.pdf")?.problem?.kind).toBe(
+      "symbolic_link"
+    );
     mkdirSync(join(ALPHA(root), "v1", "dir.pdf"));
-    expect(readVersionPdf(root, "alpha", "v1", "dir.pdf")).toMatchObject({ ok: false, status: "problem", problem: { kind: "not_regular_file" } });
+    expect(readVersionPdf(root, "alpha", "v1", "dir.pdf")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "not_regular_file" },
+    });
   });
 
   it("a PDF over the limit is too_large, not read", () => {
@@ -349,7 +432,11 @@ describe("the PDF", () => {
     writeFileSync(big, "");
     spawnSync("truncate", ["-s", String(PAPER_LIMITS.versionPdfMaxBytes + 1), big]);
     if (statSync(big).size <= PAPER_LIMITS.versionPdfMaxBytes) return;
-    expect(readVersionPdf(root, "alpha", "v1", "big.pdf")).toMatchObject({ ok: false, status: "problem", problem: { kind: "too_large" } });
+    expect(readVersionPdf(root, "alpha", "v1", "big.pdf")).toMatchObject({
+      ok: false,
+      status: "problem",
+      problem: { kind: "too_large" },
+    });
   });
 });
 

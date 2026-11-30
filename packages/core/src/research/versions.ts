@@ -24,10 +24,10 @@ import {
   type PaperOutline,
   type PaperVersionFile,
   type PaperVersionRead,
-  type PaperVersionsResult,
   type PaperVersionSummary,
-  type ReadProblem,
+  type PaperVersionsResult,
   REFEREE_CLASSES,
+  type ReadProblem,
   type RefereeClass,
   type RefereeClassification,
   type VersionPdf,
@@ -167,7 +167,9 @@ export function classifyReferee(text: string): RefereeClassification {
     }
   }
   if (start === -1) return { state: "none" };
-  const heading = (HEADING.exec(lines[start] as string)?.[2] as string).replace(/[*_`]/g, "").trim();
+  const heading = ((HEADING.exec(lines[start] as string) ?? [])[2] ?? "")
+    .replace(/[*_`]/g, "")
+    .trim();
   const body: string[] = [];
   for (const line of lines.slice(start + 1)) {
     const h = HEADING.exec(line);
@@ -245,10 +247,7 @@ const isPdfName = (name: string): boolean => /\.pdf$/i.test(name) && !name.start
 function pdfsOf(dir: string): { pdfs: VersionPdf[]; unlisted?: string; truncated?: boolean } {
   const top = entriesOf(dir, PAPER_LIMITS.maxVersionEntries);
   if ("error" in top) return { pdfs: [], unlisted: top.error };
-  const named = (
-    entries: { name: string; kind: string }[],
-    prefix: string
-  ): VersionPdf[] =>
+  const named = (entries: { name: string; kind: string }[], prefix: string): VersionPdf[] =>
     entries
       .filter((e) => isPdfName(e.name))
       .map((e) => ({
@@ -404,7 +403,8 @@ export function readVersion(projectRoot: string, paper: string, version: string)
       pdfs: [],
     };
   const pinned = pinRoot(projectRoot);
-  if (pinned === null) return { ok: false, status: "not_found", detail: "the Project folder cannot be taken" };
+  if (pinned === null)
+    return { ok: false, status: "not_found", detail: "the Project folder cannot be taken" };
   const files = Object.fromEntries(
     PAPER_VERSION_FILES.map((f) => [
       f,
@@ -435,7 +435,12 @@ export function readVersion(projectRoot: string, paper: string, version: string)
 
 export type VersionPdfRead =
   | { ok: true; bytes: Buffer }
-  | { ok: false; status: "bad_request" | "not_found" | "problem" | "error"; detail: string; problem?: ReadProblem };
+  | {
+      ok: false;
+      status: "bad_request" | "not_found" | "problem" | "error";
+      detail: string;
+      problem?: ReadProblem;
+    };
 
 /**
  * The bytes of one Version's PDF (`x.pdf` or `build/x.pdf`), read the way the files above are. The caller (the page's route)
@@ -458,7 +463,8 @@ export function readVersionPdf(
       ...(folder.problem ? { problem: folder.problem } : {}),
     };
   const pinned = pinRoot(projectRoot);
-  if (pinned === null) return { ok: false, status: "not_found", detail: "the Project folder cannot be taken" };
+  if (pinned === null)
+    return { ok: false, status: "not_found", detail: "the Project folder cannot be taken" };
   const read = readBytesUnderRoot(pinned.real, ["papers", paper, version, ...path.split("/")], {
     maxBytes: PAPER_LIMITS.versionPdfMaxBytes,
     pinned,
@@ -470,7 +476,8 @@ export function readVersionPdf(
     ok: false,
     status: "problem",
     detail: read.detail,
-    problem: outcome.state === "problem" ? outcome.problem : { kind: "unreadable", code: read.status },
+    problem:
+      outcome.state === "problem" ? outcome.problem : { kind: "unreadable", code: read.status },
   };
 }
 
@@ -491,13 +498,17 @@ export function versionStamp(dir: string): string {
   const parts = PAPER_VERSION_FILES.map((f) => `${f}=${stamp(join(dir, f))}`);
   const top = entriesOf(dir, PAPER_LIMITS.maxVersionEntries);
   if ("error" in top) return [...parts, "!"].join(",");
-  for (const e of top.entries.filter((x) => isPdfName(x.name)).sort((a, b) => (a.name < b.name ? -1 : 1)))
+  for (const e of top.entries
+    .filter((x) => isPdfName(x.name))
+    .sort((a, b) => (a.name < b.name ? -1 : 1)))
     parts.push(`${e.name}=${stamp(join(dir, e.name))}`);
   if (top.entries.some((e) => e.name === "build" && e.kind === "dir")) {
     const inside = entriesOf(join(dir, "build"), PAPER_LIMITS.maxVersionEntries);
     if ("error" in inside) parts.push("build=!");
     else
-      for (const e of inside.entries.filter((x) => isPdfName(x.name)).sort((a, b) => (a.name < b.name ? -1 : 1)))
+      for (const e of inside.entries
+        .filter((x) => isPdfName(x.name))
+        .sort((a, b) => (a.name < b.name ? -1 : 1)))
         parts.push(`build/${e.name}=${stamp(join(dir, "build", e.name))}`);
   }
   return parts.join(",");
