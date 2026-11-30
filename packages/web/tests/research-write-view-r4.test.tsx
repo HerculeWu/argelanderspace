@@ -19,6 +19,13 @@ const changed = (names: string[]) => fake.bus.emit("proposals.changed", { names,
 const fetchProposals = vi.fn();
 const fetchRound = vi.fn();
 const postResearchWrite = vi.fn();
+// the Papers group of the left column reads papers/ (its own tests: paper-view.test.tsx)
+vi.mock("../src/api/papers", () => ({
+  fetchPapers: async () => ({ ok: true, data: { folder: "absent", papers: [], total: 0, unread: 0 } }),
+  fetchPaper: async () => ({ ok: false, kind: "refused", detail: "x", status: 500 }),
+  fetchPaperCheck: async () => ({ ok: false, kind: "refused", detail: "x", status: 500 }),
+  putPaperArgument: async () => ({ kind: "error", unreachable: false, detail: "x" }),
+}));
 vi.mock("../src/api/research", () => ({
   fetchProposals: (...a: unknown[]) => fetchProposals(...a),
   fetchRound: (...a: unknown[]) => fetchRound(...a),

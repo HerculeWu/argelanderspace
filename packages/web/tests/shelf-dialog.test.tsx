@@ -155,7 +155,10 @@ describe("the Shelf dialog", () => {
     expect(result.textContent).toContain("新建了 Work gaia2018。");
     expect(result.textContent).toContain("跳过同 id 的 Doc：arxiv-1804.09378");
     expect(result.textContent).toContain("保留了本地论证图");
-    expect(document.activeElement?.getAttribute("data-ui")).toBe("view-taken-work");
+    // the focus moves in a passive effect: wait for it (it can land a tick late under load)
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-ui")).toBe("view-taken-work")
+    );
     fireEvent.click(must('[data-ui="view-taken-work"]'));
     expect(onViewWork).toHaveBeenCalledWith("doi:10.1/gaia");
   });
