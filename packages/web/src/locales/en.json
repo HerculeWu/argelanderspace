@@ -4201,6 +4201,8 @@
     },
     "library": {
       "found": "Found in the argument library",
+      "openInLibrary": "Open in the argument library",
+      "openInLibraryTooltip": "Jump to this card in the Project's argument library",
       "missing_card": "The paper is in the library but has no such card (dangling)",
       "missing_paper": "The paper is not in the library (dangling)",
       "unresolved_ok": "Not resolved",
@@ -4351,5 +4353,218 @@
     "roundTruncated": "The folder holds more round files than can be listed: the round list is partial.",
     "roundAtLeast": "At least round {{n}}",
     "notLatest": "The list is partial: round {{n}} is the highest known, not necessarily the latest."
+  },
+  "argumentLibrary": {
+    "entry": "Argument library",
+    "entryTooltip": "Open the Project's argument library: its member papers and the links between them",
+    "back": "Back to the Library",
+    "backTooltip": "Leave the argument library and return to the Library",
+    "breadcrumb": "Argument library",
+    "title_one": "Argument library · {{count}} member",
+    "title_other": "Argument library · {{count}} members",
+    "loading": "Reading the argument library…",
+    "dismiss": "Dismiss",
+    "counts": {
+      "known": "{{members}} members · {{cards}} cards · {{cross}} links across papers",
+      "unknown": "{{members}} members · cards: not known (no usable library.json)"
+    },
+    "audit": {
+      "count_one": "{{count}} Audit Note",
+      "count_other": "{{count}} Audit Notes",
+      "across": "Library, across papers",
+      "within": "Within a paper",
+      "none": "No Audit Notes",
+      "unavailable": "Audit Notes come from library.json, which is not available now.",
+      "maybeStale": "library.json may be older than the files, so these notes may not be the latest.",
+      "title": "Audit Note",
+      "tooLarge": "Audit Notes are not listed for a library too large to draw its cards.",
+      "countBasis": "One Audit Note is one source (a paper's reading.json, or the link list) and the cards it names; the same words from two sources are two notes.",
+      "sourceUnknown": "Source not known (links.json is missing, cannot be read, or changed after library.json was built)"
+    },
+    "view": {
+      "label": "How the library is drawn",
+      "overview": "Papers",
+      "panorama": "All cards"
+    },
+    "add": {
+      "open": "Add member…",
+      "openTooltip": "Choose a Work of the literature library as a member of the argument library",
+      "title": "Add a member",
+      "description": "The members are the Works you choose; a Work with a graph does not join by itself. A Work without a finished argument folder can join too: it is listed with the reason it is not in library.json.",
+      "search": "Search by title, author or key",
+      "already": "Already a member",
+      "noKey": "No cite key yet",
+      "action": "Add",
+      "actionTooltip": "Add “{{title}}” to the argument library",
+      "none": "No matching Work",
+      "conflict": "links.json changed after the page read it, so nothing was written. It has been read again; choose again.",
+      "unknown": "The server did not answer, so it is not known whether the member was added. The library has been read again; check the list.",
+      "refused": "Not added: {{detail}}"
+    },
+    "remove": {
+      "open": "Remove {{label}} from the argument library",
+      "title": "Remove {{label}}?",
+      "confirm": "Remove member",
+      "loading": "Reading what the removal would take with it…",
+      "failed": "The numbers could not be read, so the removal is not offered: {{detail}}",
+      "changed": "What is on disk changed after these numbers were first shown, so nothing was removed. The numbers below are read again; decide on them.",
+      "changedSame": "The files changed after the numbers were shown, so nothing was removed. The numbers read again are the same; press the button again if you still want it.",
+      "changedUnreadable": "The files changed and the numbers could not be read again, so nothing was removed.",
+      "before": "Shown before: {{scope}} {{references}}",
+      "unknown": "The server did not answer, so it is not known whether the member was removed. The library has been read again.",
+      "refused": "Not removed: {{detail}}"
+    },
+    "rebuild": {
+      "action": "Rebuild library.json",
+      "tooltip": "Run the bundled library merge on the link list; members that fail the check are left out and listed",
+      "busy": "Rebuilding…",
+      "done_one": "library.json rebuilt with {{count}} member.",
+      "done_other": "library.json rebuilt with {{count}} members.",
+      "excluded": "Left out: {{keys}} (the reason is shown beside each member).",
+      "dropped": "{{links}} links and {{notes}} Audit Notes that touch a left-out member were not merged.",
+      "cycles_one": "{{count}} circular dependency across papers is closed by the links; the cards on it carry an Audit Note.",
+      "cycles_other": "{{count}} circular dependencies across papers are closed by the links; the cards on them carry an Audit Note.",
+      "unknown": "The server did not answer, so it is not known whether library.json was rebuilt. The library has been read again.",
+      "refused": "Not rebuilt: {{detail}}"
+    },
+    "banner": {
+      "refreshFailed": "The library could not be read again ({{detail}}). Everything shown, the members and the cards alike, is from the last successful read and is not current.",
+      "readFailed": "The argument library could not be read ({{detail}}).",
+      "linksInvalid": {
+        "unreadable": "links.json cannot be read. It is neither repaired nor overwritten; fix the file by hand.",
+        "not_json": "links.json is not valid JSON. It is neither repaired nor overwritten; fix the file by hand.",
+        "shape": "links.json does not have the link list format. It is neither repaired nor overwritten; fix the file by hand."
+      },
+      "stale": "library.json is older than the files it is made from, so the cards shown may not be the latest. Rebuild it to bring it up to date.",
+      "staleChanged": "Changed papers: {{keys}}.",
+      "staleMissing": "Not in it yet: {{keys}}.",
+      "staleRemoved": "Still in it but no longer members: {{keys}}.",
+      "staleLinks": "The link list changed.",
+      "unknown_one": "{{count}} file the check needs could not be read, so it is not known whether library.json is current; what is shown may not be the latest.",
+      "unknown_other": "{{count}} files the check needs could not be read, so it is not known whether library.json is current; what is shown may not be the latest.",
+      "unknownVersion": "library.json has version {{version}}, which this build does not know, so it is not shown as current; what is shown may not be the latest.",
+      "libraryUnreadable": {
+        "unreadable": "library.json cannot be read.",
+        "not_json": "library.json is not valid JSON.",
+        "shape": "library.json does not have the library format."
+      },
+      "absent": "There is no library.json yet: the members are listed, but no cards are drawn. Rebuild to make it.",
+      "foldersUnreadable": "{{folders}} could not be listed, so their files are not shown (that is not the same as having none).",
+      "skipped_one": "{{count}} entry of library.json lacks an id or a key, or has a field of the wrong type, and is not shown.",
+      "skipped_other": "{{count}} entries of library.json lack an id or a key, or have a field of the wrong type, and are not shown.",
+      "tooLarge": "This library has {{count}} cards, too many to draw at once, so only the papers and the links between them are shown: no card view, no whole-library view, no Audit Note list."
+    },
+    "tooLargeJump": {
+      "paper": "This argument library is too large, so only the overview of papers is shown here and a paper does not open into its cards. Open the paper's own argument graph to see its cards.",
+      "card": "This argument library is too large, so only the overview of papers is shown here and card {{card}} cannot be shown. To see this card, open it in the paper's argument graph.",
+      "open": "Open this card in the argument graph"
+    },
+    "state": {
+      "failedTitle": "The argument library could not be read",
+      "emptyTitle": "The argument library has no members",
+      "emptyNoList": "There is no link list yet. Add the Works whose argument graphs should form the library.",
+      "emptyHint": "Add the Works whose argument graphs should form the library.",
+      "graphUnreadableTitle": "library.json cannot be shown",
+      "noLibraryTitle": "No library.json yet",
+      "noLibraryHint_one": "{{count}} member is listed, but library.json has not been built, so there is nothing to draw.",
+      "noLibraryHint_other": "{{count}} members are listed, but library.json has not been built, so there is nothing to draw.",
+      "noPapersTitle": "library.json holds none of the members",
+      "noPapersHint_one": "The link list has {{count}} member, but library.json lists none of them. Rebuild to bring it up to date.",
+      "noPapersHint_other": "The link list has {{count}} members, but library.json lists none of them. Rebuild to bring it up to date.",
+      "linksInvalidTitle": "links.json cannot be used, so the members are not known",
+      "unknownVersionTitle": "library.json has version {{version}}",
+      "unknownVersionHint": "This build does not know that version, so the file is neither read nor drawn. Rebuild it with the bundled script, or update the workbench.",
+      "undrawnTitle": "{{label}} is not in library.json",
+      "undrawnHint": "There is nothing to draw for it. The panel beside gives the reason and what can be done about it."
+    },
+    "members": {
+      "title": "Members",
+      "none": "No members.",
+      "unknown": "Not known: links.json cannot be read."
+    },
+    "standing": {
+      "in": "In library.json",
+      "not_rebuilt": "Not in library.json yet",
+      "no_library": "Not known: no usable library.json",
+      "unknown_version": "Not known: the version of library.json is not known to this program",
+      "upstream_key_rule": "Left out: key not accepted upstream",
+      "check_failed": "Left out: the check failed",
+      "check_unavailable": "Left out: the check could not run",
+      "dir_outside_library": "Left out: folder not allowed",
+      "not_regular_file": "Left out: not a regular file"
+    },
+    "standingHint": {
+      "in": "This member's cards are in library.json.",
+      "not_rebuilt": "The member passes the check, but library.json was made without it. Rebuild to bring it in.",
+      "no_library": "There is no usable library.json, so it is not known whether this member is in it.",
+      "unknown_version": "library.json is of a version this program does not know, so it is not read and it is not known whether this member is in it.",
+      "upstream_key_rule": "The upstream script does not accept this cite key yet (letters, digits, . _ - only). The member stays in the list and is left out of every rebuild until upstream accepts it.",
+      "check_failed": "The script's check found these problems in the member's folder (its own lines):",
+      "check_unavailable": "The check could not be run:",
+      "dir_outside_library": "The member's dir does not name a folder inside the argument library. Fix it in links.json by hand:",
+      "not_regular_file": "argument.json or reading.json is not a regular file; it was not opened:"
+    },
+    "work": {
+      "none": "No Work carries this key (merged away or deleted)",
+      "unreadable": "The literature library could not be read, so the Work is not known"
+    },
+    "files": {
+      "truncated": "There are more files here that are not listed (the list stops at 500 files and three folder levels).",
+      "title": "Shorts and calibration files",
+      "none": "No files",
+      "unreadable": "This folder could not be listed; which files it holds is not known.",
+      "more_one": "… and {{count}} more file not listed",
+      "more_other": "… and {{count}} more files not listed"
+    },
+    "file": {
+      "loading": "Opening the file…",
+      "reason": {
+        "not_found": "The file is gone.",
+        "too_large": "The file is larger than the page opens (1 MB).",
+        "not_allowed": "This file cannot be opened from the page (a link, or not a regular file).",
+        "unreachable": "The server did not answer.",
+        "other": "The file could not be read.",
+        "not_text": "This file is not UTF-8 text, so it is not shown.",
+        "hard_linked": "This file has several hard links, so it is not opened (another name of it may be a file that is never opened from here)."
+      }
+    },
+    "legend": {
+      "cross": "Link across papers",
+      "within": "Edge within a paper"
+    },
+    "canvas": {
+      "auditMark": "Named by an Audit Note",
+      "links_one": "{{count}} link",
+      "links_other": "{{count}} links",
+      "cards_one": "{{count}} card",
+      "cards_other": "{{count}} cards",
+      "headingOverview": "Argument library: papers and the links between them",
+      "headingPanorama": "Argument library: every card",
+      "headingPaper": "{{label}} and the cards of other papers it is linked to",
+      "noteOverview": "Click a paper to open its cards.",
+      "noteCards": "Thick lines are links across papers: the cited paper's argument feeds the card that cites it.",
+      "openPaper": "Click to open its cards"
+    },
+    "card": {
+      "label": "Card of the argument library",
+      "openGraph": "Open in this Work's graph",
+      "openGraphTooltip": "Cards are written in their own Work's argument graph; the library only shows them",
+      "otherPaper": "in {{label}}",
+      "stale": "library.json may be older than the files; this card is as library.json holds it.",
+      "standsOn": "Stands on",
+      "standsOnNone": "Nothing feeds this card.",
+      "sentenceNote": "Sentence: written word for word into the abstract and the conclusions",
+      "reader": "Reader"
+    },
+    "member": {
+      "label": "Member of the argument library"
+    },
+    "titleUnknown": "Argument library",
+    "allPapers": "All papers",
+    "allPapersTooltip": "Close this paper and show every paper of the library",
+    "terms": {
+      "auditNote": "Audit Note",
+      "short": "Short"
+    }
   }
 }

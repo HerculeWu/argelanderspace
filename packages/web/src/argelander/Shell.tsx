@@ -254,7 +254,7 @@ export function Shell() {
     ? (SETTINGS_COPILOT_FILE_TOOLS as readonly unknown[]).includes(fileToolsValue) ? (fileToolsValue as CopilotFileToolsSetting) : DEFAULT_COPILOT_FILE_TOOLS
     : undefined;
   const workspace: Workspace = useMemo(
-    () => ({ papers, currentDoc, setCurrentDoc: store.setCurrentDoc, openDoc: store.openDoc, pendingAnchor, clearPendingAnchor: store.clearPendingAnchor, docDeleted: store.docDeleted, openArgumentGraph: store.openArgumentGraph, librarySelection: store.librarySelection, openCopilotSettings, openMailAccounts, startIntake, startSkill, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks }),
+    () => ({ papers, currentDoc, setCurrentDoc: store.setCurrentDoc, openDoc: store.openDoc, pendingAnchor, clearPendingAnchor: store.clearPendingAnchor, docDeleted: store.docDeleted, openArgumentGraph: store.openArgumentGraph, openArgumentLibrary: store.openArgumentLibrary, librarySelection: store.librarySelection, openCopilotSettings, openMailAccounts, startIntake, startSkill, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks }),
     [papers, currentDoc, store, pendingAnchor, openCopilotSettings, openMailAccounts, startIntake, startSkill, openSettingsGroup, pendingSettingsGroup, clearPendingSettingsGroup, tweaks]
   );
 

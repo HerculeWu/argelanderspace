@@ -276,11 +276,12 @@ export type LibraryJsonState = z.infer<typeof LibraryJsonStateSchema>;
 
 export const LibraryStatsSchema = z.object({
   members: z.number().int().nonnegative(),
-  inLibrary: z.number().int().nonnegative(),
+  /** Members that `library.json` lists; `null` when there is no library.json to ask (absent, unreadable, a version this build does not know). */
+  inLibrary: z.number().int().nonnegative().nullable(),
   leftOut: z.number().int().nonnegative(),
   links: z.number().int().nonnegative(),
   notes: z.number().int().nonnegative(),
-  /** From `library.json`; `null` without a usable one. */
+  /** From `library.json`; `null` without a usable one (also a version this build does not know: it is not parsed). */
   cards: z.number().int().nonnegative().nullable(),
   edges: z.number().int().nonnegative().nullable(),
   crossEdges: z.number().int().nonnegative().nullable(),
@@ -327,6 +328,8 @@ export const ArgumentLibraryReadResultSchema = z.union([
       writing: z.array(z.string()),
       /** Which of the two folders exist but could not be listed (their array is then empty, which is not "no files"). */
       unreadableFolders: z.array(z.enum(["shorts", "writing"])).optional(),
+      /** Which folders hold more than the list shows (more files than the limit, or files below the depth the file route opens). */
+      truncatedFolders: z.array(z.enum(["shorts", "writing"])).optional(),
     })
     .strict(),
   ArgumentLibraryFailureSchema,
@@ -412,3 +415,178 @@ export const WsArgumentLibraryChangedSchema = z.object({
   at: z.string(),
 });
 export type WsArgumentLibraryChanged = z.infer<typeof WsArgumentLibraryChangedSchema>;
+
+// ---- the Library page's own HTTP shapes (ticket 09) ---------------------------------------------------- //
+
+/** A card of `library.json` as the page draws it (ids are `<key>:<card id>`); fields of the wrong type are left out, not coerced. */
+export const LibraryGraphCardSchema = z.object({
+  id: z.string(),
+  paper: z.string(),
+  kind: z.string(),
+  title: z.string(),
+  claim: z.string(),
+  grounds: z.array(z.object({ text: z.string(), source: z.string().optional() }).strict()),
+  warrant: z.string(),
+  backing: z.string(),
+  qualifier: z.string(),
+  rebuttal: z.string(),
+  rank: z.string().optional(),
+  /** An End card's reader and the line it writes word for word into the abstract and the conclusions. */
+  reader: z.string().optional(),
+  sentence: z.string().optional(),
+  references: z.array(z.string()),
+  /** The Audit Notes that name this card (the paper's own, then the link list's, then a cycle note), as `library.json` has them. */
+  audit: z.array(z.string()),
+});
+export type LibraryGraphCard = z.infer<typeof LibraryGraphCardSchema>;
+
+export const ArgumentLibraryGraphResultSchema = z.discriminatedUnion("state", [
+  z.object({ ok: z.literal(true), status: z.literal("ok"), state: z.literal("absent") }).strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      state: z.literal("unreadable"),
+      reason: z.enum(["unreadable", "not_json", "shape"]),
+    })
+    .strict(),
+  /** `library.json` is of a version this build does not know: not parsed, not drawn (`version` is how the file writes it). */
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      state: z.literal("unknown_version"),
+      version: z.string().max(40),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      state: z.literal("ok"),
+      fingerprint: z.string(),
+      /** `library.json`'s `version`, `null` when it is absent (the files that carry one write 1). */
+      version: z.number().nullable(),
+      papers: z.array(
+        z
+          .object({
+            key: z.string(),
+            label: z.string(),
+            year: z.number().int().nullable(),
+            title: z.string().nullable(),
+          })
+          .strict()
+      ),
+      cards: z.array(LibraryGraphCardSchema),
+      edges: z.array(
+        z
+          .object({ from: z.string(), to: z.string(), role: z.string(), cross: z.boolean() })
+          .strict()
+      ),
+      /**
+       * Entries of `library.json` that lacked what the page needs (an id, a key) or held a field of the wrong type, and were
+       * not shown. An entry is shown whole or not at all: no field is rewritten.
+       */
+      skipped: z.number().int().nonnegative(),
+      /**
+       * Present when the library has more cards than the page draws (the whole-library canvas would not answer): `cards` and
+       * `edges` are empty, and this says how many cards there are and, per pair of papers, how many links join them, so the
+       * paper-level overview can still be drawn.
+       */
+      tooLarge: z
+        .object({
+          cards: z.number().int().nonnegative(),
+          links: z.array(
+            z
+              .object({ from: z.string(), to: z.string(), count: z.number().int().positive() })
+              .strict()
+          ),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+]);
+export type ArgumentLibraryGraphResult = z.infer<typeof ArgumentLibraryGraphResultSchema>;
+
+const FingerprintOrNull = z.string().nullable();
+export const ArgumentLibraryAddRequestSchema = z
+  .object({
+    workId: z.string().min(1),
+    label: z.string().min(1).max(200).optional(),
+    year: z.number().int().min(0).max(3000).optional(),
+    expectedFingerprint: FingerprintOrNull,
+  })
+  .strict();
+export const ArgumentLibraryRemoveRequestSchema = z
+  .object({
+    expectedFingerprint: z.string(),
+    /** The digest of the numbers the page's dialog showed (the removal impact's digest). */
+    digest: z.string().min(1),
+    workUnreadable: z.boolean(),
+  })
+  .strict();
+
+/** What `GET /api/argument-library/removal` answers: the numbers the page's removal dialog shows. */
+export const ArgumentLibraryRemovalSchema = z.union([
+  z
+    .object({
+      ok: z.literal(true),
+      status: z.literal("ok"),
+      impact: z.object({
+        key: z.string(),
+        label: z.string(),
+        work: z.object({ id: z.string(), title: z.string() }).nullable(),
+        workUnreadable: z.boolean(),
+        links: z.number().int().nonnegative(),
+        notes: z.number().int().nonnegative(),
+        references: ReferenceCountSchema,
+        fingerprint: z.string(),
+        digest: z.string(),
+      }),
+    })
+    .strict(),
+  ArgumentLibraryFailureSchema,
+]);
+export type ArgumentLibraryRemoval = z.infer<typeof ArgumentLibraryRemovalSchema>;
+
+/**
+ * What the Library page tells the Copilot while it shows the argument library (ticket 09): the mode, the member and card
+ * the user has open, and how the library stands. No card text: the `argument_library` tool reads the cards. Ids and keys are
+ * cut at a length (marked), so one long name from a file cannot grow the page context.
+ *
+ * A number the page could not read is `null`, never 0: a `links.json` that cannot be read has no member count, and a
+ * `library.json` that is not drawn has no Audit Note count.
+ */
+export const ArgumentLibraryPageSchema = z
+  .object({
+    /** `loading` before the first answer; `failed`: nothing was ever read; `ready`: there is a read (see `refreshFailed`). */
+    phase: z.enum(["loading", "ready", "failed"]),
+    /** The latest refresh failed and every field below is from the read before it (only with `phase: ready`). */
+    refreshFailed: z.boolean().optional(),
+    /** `overview`: papers and the links between them; `panorama`: every card. */
+    mode: z.enum(["overview", "panorama"]),
+    /** Members in `links.json`; `null` when `links.json` cannot be read (not 0). */
+    members: z.number().int().nonnegative().nullable(),
+    /** How `links.json` reads: `ok`, `absent`, `invalid:<reason>` (`unreadable`, `not_json`, `shape`, ...), or `failed` / `loading`. */
+    linkListState: z.string().max(60),
+    /** How `library.json` reads: `current`, `stale`, `unknown`, `absent`, `unreadable`, or `failed` / `loading`. */
+    libraryState: z.string().max(40),
+    /** Members that are not in `library.json` for a reason that is not "built before they joined"; `null` when unknown. */
+    leftOut: z.number().int().nonnegative().nullable(),
+    /**
+     * Audit Notes of the library as the page counts them: each distinct text once, wherever it is written (a paper's own
+     * `reading.json` or the link list); `null` when `library.json` is not drawn.
+     */
+    auditNotes: z.number().int().nonnegative().nullable(),
+    openMember: z
+      .object({ key: z.string().max(200), cut: z.boolean().optional() })
+      .strict()
+      .nullable(),
+    selectedCard: z
+      .object({ id: z.string().max(600), cut: z.boolean().optional() })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type ArgumentLibraryPage = z.infer<typeof ArgumentLibraryPageSchema>;

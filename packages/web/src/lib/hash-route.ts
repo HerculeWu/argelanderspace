@@ -12,33 +12,47 @@
  * registered is held as `pending` until one registers (the Shell meanwhile makes sure a Library pane exists).
  */
 
-export function createHashRoute(prefix: string) {
-  const pattern = new RegExp(`^#${prefix}/([^/?#]+)`);
-  const url = (id: string): string => `/#${prefix}/${encodeURIComponent(id)}`;
-  const parse = (hash: string): string | null => {
+export function createHashRoute(prefix: string, options: { optionalKey?: boolean } = {}) {
+  // a mode whose address may also name no id (`#argument-library`: the overview) matches the whole hash; the others match its start
+  const pattern = new RegExp(options.optionalKey ? `^#${prefix}(?:/([^/?#]+))?$` : `^#${prefix}/([^/?#]+)`);
+  const url = (id: string | null): string => (id === null ? `/#${prefix}` : `/#${prefix}/${encodeURIComponent(id)}`);
+  const at = (): string => window.location.pathname + window.location.hash;
+  /** `null`: the hash is not this mode; `{ id: null }`: the mode without an id (also a bad encoding: it is not guessed at). */
+  const match = (hash: string): { id: string | null } | null => {
     const m = pattern.exec(hash);
-    if (!m?.[1]) return null;
+    if (!m) return null;
+    if (m[1] === undefined) return options.optionalKey ? { id: null } : null;
     try {
-      return decodeURIComponent(m[1]) || null;
+      return { id: decodeURIComponent(m[1]) || null };
     } catch {
-      return null;
+      return { id: null };
     }
   };
   return {
-    parse,
+    match,
+    parse: (hash: string): string | null => match(hash)?.id ?? null,
     url,
     /** pushState (not replaceState); a sandboxed preview that disallows History still works without it. */
-    push(id: string): void {
+    push(id: string | null): void {
       try {
         const target = url(id);
-        if (window.location.pathname + window.location.hash !== target) window.history.pushState(null, "", target);
+        if (at() !== target) window.history.pushState(null, "", target);
       } catch {
         /* sandboxed previews may disallow History */
       }
     },
+    /** The same entry, a new address. */
+    replace(id: string | null): void {
+      try {
+        const target = url(id);
+        if (at() !== target) window.history.replaceState(window.history.state, "", target);
+      } catch {
+        /* ignore */
+      }
+    },
     clear(): void {
       try {
-        if (parse(window.location.hash) !== null) window.history.pushState(null, "", window.location.pathname || "/");
+        if (match(window.location.hash) !== null) window.history.pushState(null, "", window.location.pathname || "/");
       } catch {
         /* ignore */
       }

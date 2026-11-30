@@ -91,6 +91,7 @@ export function ArgumentGraphMode({
   onStartSkill,
   onPage,
   onControl,
+  initialCard = null,
 }: {
   workId: string;
   /** The library's entry for the work; null when the library does not list it (the server's answer still decides). */
@@ -106,10 +107,12 @@ export function ArgumentGraphMode({
   onPage?: (page: ArgumentPage | null) => void;
   /** The Copilot's way into the view's own selection (null when this view goes away). */
   onControl?: (control: ArgumentModeControl | null) => void;
+  /** A card (its id in this Work's argument.json) to have selected when the view opens (the argument library's jump to a card). */
+  initialCard?: string | null;
 }) {
   const { t } = useTranslation();
   const { state, reload, refresh, refreshFailed, refreshing, adopt } = useArgumentFile(workId);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCard);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
   const stash = useRef<ArgumentCanvasStash>({}).current;

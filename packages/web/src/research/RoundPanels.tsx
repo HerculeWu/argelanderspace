@@ -1,3 +1,4 @@
+import { keyOfCard } from "../argument-library/model";
 import type {
   CheckRun,
   ConjectureProgress,
@@ -14,7 +15,8 @@ import type {
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { mdWithMath } from "../lib/mdWithMath";
-import { Badge, Button } from "../ui";
+import { useWorkspace } from "../argelander/workspace";
+import { ActionButton, Badge, Button } from "../ui";
 import {
   conjecturesOf,
   GOAL_ID,
@@ -190,6 +192,7 @@ function CardHead({ id, kind, title, status, costly }: { id: string; kind: strin
 
 function LibraryBody({ card, resolution, library }: { card: ProposalCard; resolution: "found" | "missing_card" | "missing_paper" | null; library: LibraryResolution }) {
   const { t } = useTranslation();
+  const workspace = useWorkspace();
   return (
     <>
       {textField(card, "summary", t("research.fields.summary"))}
@@ -199,7 +202,14 @@ function LibraryBody({ card, resolution, library }: { card: ProposalCard; resolu
       </Field>
       <Field label={t("research.fields.inLibrary")}>
         {resolution === "found" ? (
-          <span>{t("research.library.found")}</span>
+          <>
+            <span>{t("research.library.found")}</span>{" "}
+            {workspace.openArgumentLibrary && (
+              <ActionButton mode="text" label={t("research.library.openInLibrary")} tooltip={t("research.library.openInLibraryTooltip")} data-ui="research-open-library-card" onClick={() => workspace.openArgumentLibrary?.(keyOfCard(card.id), card.id)}>
+                {t("research.library.openInLibrary")}
+              </ActionButton>
+            )}
+          </>
         ) : resolution ? (
           <span className="rs-dangling" role="status">
             {t(`research.library.${resolution}`)}

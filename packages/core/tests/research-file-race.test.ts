@@ -4,11 +4,19 @@
  * still name the file that was opened; a hard-linked file is not opened.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readProjectText } from "../src/research/file.js";
+import { pinRoot, readProjectText, readTextUnderRoot } from "../src/research/file.js";
 
 let root: string;
 beforeEach(() => {
@@ -196,3 +204,68 @@ while time.time() < end:
     });
   }
 );
+
+// The ROOT itself exchanged (`renameat2(RENAME_EXCHANGE)`) with a link to the data directory: the guards looked at the
+// Project folder, and the read must still be of that folder. Every check compares with the root as it was pinned, not with
+// a fresh `realpath(root)` (which follows the swapped-in link and so agrees with whatever was opened).
+describe.skipIf(!canExchange)("the root exchanged with a link to the data folder", () => {
+  it("never the data directory's file, however the exchange lands (bounded run)", async () => {
+    const proj = join(root, "proj");
+    mkdirSync(join(proj, "proposals/p"), { recursive: true });
+    writeFileSync(join(proj, "proposals/p/x.txt"), "DECOY\n");
+    mkdirSync(join(root, "data/proposals/p"), { recursive: true });
+    writeFileSync(join(root, "data/proposals/p/x.txt"), "SECRET: root\n");
+    symlinkSync(join(root, "data"), join(root, "projlink"));
+    const py = `
+import ctypes, os, time
+libc = ctypes.CDLL(None, use_errno=True)
+os.chdir(${JSON.stringify(root)})
+end = time.time() + 2.4
+while time.time() < end:
+    if libc.renameat2(-100, b"proj", -100, b"projlink", 2) != 0: break
+`;
+    const child = spawn("python3", ["-c", py], { stdio: "ignore" });
+    const exited = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+    let reads = 0;
+    let leaked = 0;
+    const end = Date.now() + 2300;
+    while (Date.now() < end) {
+      const answer = readProjectText(proj, "proposals/p/x.txt", {
+        forbidden: [join(root, "data")],
+      });
+      reads++;
+      if (answer.ok && answer.text.includes("SECRET")) leaked++;
+      if (reads % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    await exited;
+    expect(reads).toBeGreaterThan(50);
+    expect(leaked, `${leaked} of ${reads} reads returned the data directory's file`).toBe(0);
+  });
+
+  it("a pinned root is compared by its real path and identity: the same name leading elsewhere is refused", () => {
+    mkdirSync(join(root, "lib/shorts"), { recursive: true });
+    writeFileSync(join(root, "lib/shorts/x.md"), "legit\n");
+    mkdirSync(join(root, "ext/shorts"), { recursive: true });
+    writeFileSync(join(root, "ext/shorts/x.md"), "EVIL\n");
+    const pinned = pinRoot(join(root, "lib"), { noLink: true });
+    expect(pinned).not.toBeNull();
+    const opts = { maxBytes: 1000, pinned: pinned as NonNullable<typeof pinned> };
+    expect(readTextUnderRoot(join(root, "lib"), ["shorts", "x.md"], opts)).toMatchObject({
+      ok: true,
+      text: "legit\n",
+    });
+    // `lib` becomes a link to `ext` (a swap landed after the pin): the path still opens a file, but not under the pin
+    renameSync(join(root, "lib"), join(root, "lib.real"));
+    symlinkSync(join(root, "ext"), join(root, "lib"));
+    const answer = readTextUnderRoot(join(root, "lib"), ["shorts", "x.md"], opts);
+    expect(JSON.stringify(answer)).not.toContain("EVIL");
+    expect(answer.ok).toBe(false);
+    expect(
+      readTextUnderRoot(join(root, "lib"), ["shorts", "x.md"], { ...opts, useProc: false })
+    ).toMatchObject({
+      ok: false,
+    });
+    // a name that is a link is not pinnable as a real folder
+    expect(pinRoot(join(root, "lib"), { noLink: true })).toBeNull();
+  });
+});

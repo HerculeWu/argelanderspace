@@ -23,6 +23,10 @@ export function wsModule() {
       const offs = [fakeBus.on("argument-graph.changed", (msg) => cb((msg as { work_id?: string | null }).work_id ?? null)), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
       return () => offs.forEach((off) => off());
     },
+    onArgumentLibraryChanged: (cb: (parts: readonly string[]) => void, onResync?: () => void) => {
+      const offs = [fakeBus.on("argument-library.changed", (msg) => cb(msg.parts)), ...(onResync ? [fakeBus.onResync(onResync)] : [])];
+      return () => offs.forEach((off) => off());
+    },
     onLibraryChanged: (cb: () => void) => fakeBus.on("library.changed", () => cb()),
     onJobEvent: (cb: Parameters<typeof fakeBus.onJob>[0]) => fakeBus.onJob(cb),
     onPlanChanged: (cb: () => void) => fakeBus.on("plan.changed", () => cb()),

@@ -324,6 +324,10 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["PUT", "/api/works/:workId/argument"],
   ["POST", "/api/works/:workId/argument/impact"], // read-only, but a POST (the ids travel in the body: a clear names every card), so guarded like every non-GET
   ["DELETE", "/api/works/:workId/argument"], // the page's Clear (sci-skills-alignment ticket 06 fix round)
+  // sci-skills-alignment ticket 09: the argument library mode's own writes (the page cannot use the CLI's token route)
+  ["POST", "/api/argument-library/members"],
+  ["DELETE", "/api/argument-library/members/:key"],
+  ["POST", "/api/argument-library/rebuild"],
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],
   ["POST", "/api/writer/manuscripts/:id/numbering/refresh"],

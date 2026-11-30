@@ -77,6 +77,27 @@ set up in this release). If the conversation does not fit the model's window the
 is refused as a whole; the skill text is never cut. Every confirmation card still comes
 to you as usual. A judgement, a decision and a go for a costly Verification stay yours.
 
+## The Library page's argument library mode
+
+The Project's **Argument Library** (the papers you chose and the links between them) is shown in the
+Library page: the *Argument library* button above the Literature list, or the address `#argument-library`
+(`#argument-library/<key>` opens one paper). It shows papers first, with the number of links between each pair;
+click a paper for its cards and the cards of other papers it is linked to, or switch to *All cards*. A card shows its
+Claim, Grounds, Warrant, Backing, Qualifier and Rebuttal, the Audit Notes that name it, what it stands on and what
+uses it (a step into another paper is marked); a card is edited in its own Work's argument graph, not here.
+
+Members are chosen with *Add member…* and removed with the bin button after a dialog that says how many links and
+Audit Notes go with the member and how many references in proposals and Papers will stop resolving (a count that
+could not be read is "at least" or "not known", never 0). If the files change while the dialog is open nothing is
+removed and the new numbers are shown. A member that is not in `library.json` says why (not rebuilt yet, a key the
+upstream script does not accept, the script's check failed, a folder that is not allowed). `library.json` that is older than
+its inputs, of a version this build does not know (it is then not read or drawn), or partly unreadable is said so on the page,
+and *Rebuild library.json* runs the bundled merge. A `links.json` that cannot be read is said so and nothing claims
+"no members". *All papers* (or Esc, or the *Papers* switch) leaves an opened paper; the browser's Back does too when the
+paper was opened from the overview. The Shorts and calibration files (also those in subfolders such as
+`writing/labels/`) are listed and open as text; a link, a hard-linked file, a file over 1 MB or one that is not UTF-8 is
+refused. A library with more than 1500 cards is shown as papers and the links between them only. Research skills are started from the Copilot (see above); this page has no button for one yet.
+
 ## Install the guides
 
 **Claude Code.** The npm package and the desktop app carry an Agent plugin that

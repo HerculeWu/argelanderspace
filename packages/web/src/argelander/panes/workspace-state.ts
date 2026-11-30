@@ -16,6 +16,7 @@
 import { MAX_PANES, type WorkspaceViewAction } from "@argelanderspace/contracts";
 import type { DocPaneHost } from "../../doc/doc-pane-adapter";
 import { argumentBus, argumentUrl, parseArgumentHash } from "../../lib/argument-route";
+import { argumentLibraryBus, parseArgumentLibraryHash } from "../../lib/argument-library-route";
 import { docRouteUrl, parseDocRoute } from "../../lib/deeplink";
 import { exploreBus, parseExploreHash } from "../../lib/explore-route";
 import { planResize } from "../layout";
@@ -722,6 +723,9 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     }
     // `#argument/<work id>` drives the argument graph view; any other URL (a Doc, a plain URL, an exploration) leaves it
     if (!argumentWork) argumentBus.exit();
+    // `#argument-library[/<key>]` drives the argument library mode (ticket 09); any other URL leaves it
+    const libraryMode = parseArgumentLibraryHash(location.hash);
+    if (!libraryMode) argumentLibraryBus.exit();
     if (route) {
       arriveAtDoc(route.docId, route.anchor, leavingView);
       return;
@@ -741,6 +745,21 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
       return;
     }
     exploreBus.exit();
+    // Back to the argument library's URL with no Library pane (the Reader replaced it): make one first, as for a graph
+    if (libraryMode) {
+      withLeftView((lookup) => {
+        const request = (paneId?: number) => argumentLibraryBus.request(libraryMode.key, paneId === undefined ? {} : { paneId });
+        if (lookup.kind !== "invalid") {
+          const made = !manager.getState().panes.some((p) => p.view === "library");
+          if (ensureLibraryPane(true)) request(made ? manager.getState().activeId : restoredLibrary(lookup));
+          return;
+        }
+        if (manager.getState().panes.some((p) => p.view === "library")) return request();
+        const pane = fallbackModePane(lookup);
+        if (pane) leaveDocPane(pane, paneTo(pane, "library"), () => request(pane.id));
+      });
+      return;
+    }
     // Back to a graph URL with no Library pane (the Reader replaced it): make one first, as the boot path does
     if (argumentWork) {
       withLeftView((lookup) => {
@@ -935,6 +954,43 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     argumentBus.request(workId, { push: true, paneId: library?.id ?? manager.getState().activeId });
   };
 
+  /**
+   * The argument library mode (ticket 09), opened in a Library page the same way (the research page's reference jumps here).
+   * A pane that is not a Library page becomes one the way `switchView` changes a view: the Library page's leave guard is
+   * asked, and the entry being left records which view this replaces, so Back returns to that page (the research page), not
+   * to the Library's file list.
+   */
+  const openArgumentLibrary = (key: string | null, card?: string) => {
+    dropAllowed();
+    const { panes: current, activeId: active } = manager.getState();
+    const library = current.find((p) => p.id === active && p.view === "library") ?? current.find((p) => p.view === "library");
+    const request = (paneId: number) => argumentLibraryBus.request(key, { push: true, paneId, ...(card === undefined ? {} : { card }) });
+    if (library) {
+      manager.select(library.id);
+      request(library.id);
+      return;
+    }
+    const pane = current.find((p) => p.id === active);
+    if (!pane) return;
+    const askedAt = entryToken();
+    const apply = () =>
+      batch(() => {
+        if (!manager.getState().panes.some((p) => p.id === pane.id && p.view === pane.view)) return;
+        // the entry being left remembers the view it had, in the view session this change starts for the pane
+        const session = stateObject().argelanderEntry === askedAt ? mintSession() : null;
+        if (session) {
+          sessions.set(pane.id, { view: "library", token: session });
+          writeLeftRecord(pane, session);
+        }
+        manager.update((ps) => ps.map((p) => (p.id === pane.id ? { ...p, view: "library" } : p)));
+        syncSessions();
+        request(pane.id);
+      });
+    const verdict = leave.ask(pane.view, pane.id, "user");
+    if (verdict === true) apply();
+    else if (verdict !== false) void verdict.then((yes) => yes && apply());
+  };
+
   // ---- switching a pane's view (the activity bar, the pane menu, the Copilot's switch_view) ---------- //
 
   /**
@@ -951,7 +1007,7 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     const pane = manager.getState().panes.find((p) => p.id === id);
     const at = browser.location();
     // the Library page's two modes that own the address: an exploration, and the argument graph (ticket 05)
-    const showsMode = (parseExploreHash(at.hash) !== null && exploreBus.hostedBy(id)) || (parseArgumentHash(at.hash) !== null && argumentBus.hostedBy(id));
+    const showsMode = (parseExploreHash(at.hash) !== null && exploreBus.hostedBy(id)) || (parseArgumentHash(at.hash) !== null && argumentBus.hostedBy(id)) || (parseArgumentLibraryHash(at.hash) !== null && argumentLibraryBus.hostedBy(id));
     const leavesMode = pane?.view === "library" && view !== "library" && showsMode;
     if (!pane || !leavesMode) return activate ? manager.setPaneView(id, view, origin) : manager.setActiveView(view, origin);
     // the entry asked at, by identity: another entry at the same address (the graph's address its own refusal pushed
@@ -1062,6 +1118,13 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
         if (argumentWork) {
           ensureLibraryPane(false);
           argumentBus.request(argumentWork);
+          return;
+        }
+        // ticket 09: a boot `#argument-library[/<key>]` hash opens the library pane the same way
+        const libraryMode = moved ? null : parseArgumentLibraryHash(at.hash);
+        if (libraryMode) {
+          ensureLibraryPane(false);
+          argumentLibraryBus.request(libraryMode.key);
           return;
         }
         const want = new URL(at.href).searchParams.get("doc");
@@ -1192,6 +1255,7 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     docDeleted,
     leaveDoc,
     openArgumentGraph,
+    openArgumentLibrary,
     setCopilotOpen,
     runWorkspaceAction,
     openDocAction,

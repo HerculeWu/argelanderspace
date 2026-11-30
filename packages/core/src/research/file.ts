@@ -80,6 +80,48 @@ function sameFolderAs(real: string, forbidden: readonly string[]): boolean {
 }
 
 /**
+ * A folder as a caller vouched for it at one moment: its real path (a string) and its `dev:ino`. Reading under a pinned root
+ * compares everything with THIS, never with a fresh `realpath(root)`: a fresh answer follows a link that was swapped in
+ * after the caller's check (the folder and a link to another folder exchanged with `renameat2(RENAME_EXCHANGE)`), and so
+ * agrees with whatever was opened.
+ */
+export interface PinnedRoot {
+  real: string;
+  id: string;
+}
+
+/**
+ * Pin `root`: its real path and identity as they are now, or `null` when it is not a folder, or when the name, its real
+ * path and what the name leads to do not agree at this very moment (a swap in progress). With `noLink` the name itself must
+ * not be a symbolic link (the argument library folder is the real one or nothing).
+ */
+export function pinRoot(root: string, options: { noLink?: boolean } = {}): PinnedRoot | null {
+  try {
+    if (options.noLink) {
+      const named = lstatSync(root, { bigint: true });
+      if (named.isSymbolicLink() || !named.isDirectory()) return null;
+    }
+    const led = statSync(root, { bigint: true });
+    if (!led.isDirectory()) return null;
+    const real = realpathSync(root);
+    const actual = statSync(real, { bigint: true });
+    if (actual.dev !== led.dev || actual.ino !== led.ino) return null;
+    return { real, id: `${actual.dev}:${actual.ino}` };
+  } catch {
+    return null;
+  }
+}
+
+const rootStill = (pinned: PinnedRoot): boolean => {
+  try {
+    const now = statSync(pinned.real, { bigint: true });
+    return now.isDirectory() && `${now.dev}:${now.ino}` === pinned.id;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * The identity (`dev:ino`) of every part of `parts` under `root`, the way a walk with `lstat` sees them now: no part a
  * symbolic link, every folder a directory, the last a regular file. Throws like a refusal when one is not.
  */
@@ -129,13 +171,15 @@ type NoFollowRead =
  * path that merely differs from the one the open saw is `changed_while_reading`, and the read is made again first.
  */
 function readFileNoFollow(
-  root: string,
+  pinned: PinnedRoot,
   parts: readonly string[],
   absolute: string,
-  useProc: boolean
+  useProc: boolean,
+  maxBytes: number
 ): NoFollowRead {
+  const root = pinned.real;
   for (let attempt = 1; ; attempt++) {
-    const once = readFileNoFollowOnce(root, parts, absolute, useProc);
+    const once = readFileNoFollowOnce(pinned, parts, absolute, useProc, maxBytes);
     if (once.state !== "problem" || once.problem.kind !== "changed_while_reading") return once;
     try {
       chainIdentities(root, parts);
@@ -147,11 +191,13 @@ function readFileNoFollow(
 }
 
 function readFileNoFollowOnce(
-  root: string,
+  pinned: PinnedRoot,
   parts: readonly string[],
   absolute: string,
-  useProc: boolean
+  useProc: boolean,
+  maxBytes: number
 ): NoFollowRead {
+  const root = pinned.real;
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
   let before: string[] | null = null;
@@ -161,6 +207,9 @@ function readFileNoFollowOnce(
     before = null; // the open below says why (absent, a link, ...)
   }
   const after = (handle: Stats, fd: number) => {
+    // the root is the folder the caller checked, by identity: not whatever a link at its name leads to now
+    if (!rootStill(pinned))
+      throw errno("ECHANGED", "the root is no longer the folder that was checked");
     let procOk = false;
     if (useProc) {
       let where: string | null = null;
@@ -171,7 +220,7 @@ function readFileNoFollowOnce(
       }
       if (where !== null) {
         procOk = true;
-        if (where !== join(realpathSync(root), ...parts))
+        if (where !== join(root, ...parts))
           throw errno("ECHANGED", "the opened file is not at the written path");
       }
     }
@@ -185,15 +234,16 @@ function readFileNoFollowOnce(
       if (before === null || !same(before, first))
         throw errno("ECHANGED", "the path changed while it was opened");
       for (let round = 0; round < WALKS_AFTER_OPEN; round++) {
-        if (realpathSync(absolute) !== join(realpathSync(root), ...parts))
+        if (realpathSync(absolute) !== join(root, ...parts))
           throw errno("ECHANGED", "the path leads through a link");
+        if (!rootStill(pinned)) throw errno("ECHANGED", "the root changed while it was opened");
         if (!same(first, chainIdentities(root, parts)))
           throw errno("ECHANGED", "the path changed while it was opened");
       }
     }
   };
   try {
-    const bytes = readRegularFile(absolute, RESEARCH_LIMITS.openMaxBytes, { noFollow: { after } });
+    const bytes = readRegularFile(absolute, maxBytes, { noFollow: { after } });
     return bytes === null ? { state: "absent" } : { state: "ok", value: bytes };
   } catch (err) {
     switch (code(err)) {
@@ -237,8 +287,10 @@ export function readProjectText(
   const normalized = normalizePointerPath(parts.join("/"));
   const inProposals = parts.length >= 2 && parts[0] === PROPOSALS_DIR;
   const pointed = options.pointed?.has(normalized) ?? false;
-  const root = resolve(projectRoot);
-  const absolute = join(root, ...parts);
+  // the Project root as it is now, by real path and identity; everything below (the guards, the read) is about THIS folder
+  const pinned = pinRoot(resolve(projectRoot));
+  if (pinned === null) return { ok: false, status: "not_found", detail: "not found" };
+  const absolute = join(pinned.real, ...parts);
   // the data directory, written or real, before anything else about the path is looked at
   const real = realOf(absolute);
   const guarded = options.forbidden.map((folder) => ({ folder, real: realOf(folder) }));
@@ -253,6 +305,44 @@ export function readProjectText(
       "not_allowed",
       "only files in proposals/ and files the round's proposal or record points at are opened"
     );
+  return readTextUnderRoot(pinned.real, parts, {
+    maxBytes: RESEARCH_LIMITS.openMaxBytes,
+    useProc: options.useProc ?? true,
+    pinned,
+  });
+}
+
+export interface TextUnderRootOptions {
+  maxBytes: number;
+  /**
+   * The root as the caller checked it (`pinRoot`): the real path and identity every later check compares with. Without it
+   * the root is pinned at the start of the call, which fixes the window inside the call but not the one between the
+   * caller's own check and the call.
+   */
+  pinned?: PinnedRoot;
+  /** Ask the kernel where the opened file is (see `ProjectFileOptions.useProc`). */
+  useProc?: boolean;
+}
+
+/**
+ * The text of the regular file `parts` under `root`, read the way the research page's file route reads (and the argument
+ * library page's: one implementation): every part is `lstat`ed (a link, in any place, is a problem; a part before the last
+ * that is not a folder is not found), then the open is `O_NOFOLLOW`, everything is asked of the handle, the path is
+ * walked again and must name the opened file, a file with several hard links is refused, and the content is UTF-8 text or
+ * `binary`. The caller has already decided WHAT may be opened (a whitelist, the folders that are never reached); this decides
+ * that what is opened is the file the path names and nothing a link or a swap led to. `root` is the caller's to vouch for,
+ * and to pin (`options.pinned`): the kernel's answer for the opened file and every walk are compared with the pinned real
+ * path and identity, not with a fresh `realpath(root)`.
+ */
+export function readTextUnderRoot(
+  rootGiven: string,
+  parts: readonly string[],
+  options: TextUnderRootOptions
+): ResearchFileResult {
+  const pinned = options.pinned ?? pinRoot(rootGiven);
+  if (pinned === null) return { ok: false, status: "not_found", detail: "not found" };
+  const root = pinned.real;
+  const absolute = join(root, ...parts);
   let here = root;
   for (const [index, part] of parts.entries()) {
     here = join(here, part);
@@ -273,10 +363,11 @@ export function readProjectText(
     }
   }
   const bytes = readFileNoFollow(
-    root,
+    pinned,
     parts,
     absolute,
-    (options.useProc ?? true) && process.platform === "linux"
+    (options.useProc ?? true) && process.platform === "linux",
+    options.maxBytes
   );
   if (bytes.state === "absent") return { ok: false, status: "not_found", detail: "not found" };
   if (bytes.state === "refused")

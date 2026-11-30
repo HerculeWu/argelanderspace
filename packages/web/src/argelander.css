@@ -981,7 +981,10 @@ input, textarea { font-family: inherit; color: inherit; }
   --ag-mark-fg: oklch(0.2 0.03 78);
   --ag-backing: var(--text-faint);
   --ag-rebuttal: var(--danger);
+  /* the argument library: a link from one paper's argument to another's (the cited paper feeds the card that cites it) */
+  --ag-cross: oklch(0.72 0.16 55);
 }
+[data-theme="light"] { --ag-cross: oklch(0.58 0.17 50); }
 [data-theme="light"] { --ag-mark-fg: oklch(0.18 0.03 70); } /* dark text on the light theme's amber (--warn) as well; contrast measured in the ticket */
 .lg-canvas { user-select: none; }
 .lg-canvas .lg-edge { stroke-width: 1.5; }

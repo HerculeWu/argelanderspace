@@ -76,6 +76,10 @@ const SAME_IN_BOTH: Record<string, string> = {
   "mail.add.icloud": "service name",
   "library.detail.tabs.bib": "format name BibTeX",
   "library.importDialog.bibcodeLabel": "ADS term bibcode",
+  // Glossary terms of the research method (CONTEXT.md), kept in English in both interface languages
+  "argumentLibrary.audit.title": "glossary term Audit Note",
+  "argumentLibrary.terms.auditNote": "glossary term Audit Note",
+  "argumentLibrary.terms.short": "glossary term Short",
   // Abbreviations, protocol and format names, code tokens
   "shell.palette.esc": "key name shown as a keycap",
   "mail.add.tls": "protocol name",

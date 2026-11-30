@@ -253,7 +253,13 @@ export async function readArgumentLibrary(
   const library = readLibraryJson(dataDir);
   const works = loadWorks(deps);
   const papers = list.state === "ok" ? list.list.papers : [];
-  const inLibraryKeys = library.state === "ok" ? new Set(libraryPaperKeys(library.library)) : null;
+  // A library.json of a version this build does not know is not parsed at all (spec: report it, do not parse it): no
+  // member is said to be in it or out of it, and nothing is counted from it.
+  const versionProblem = library.state === "ok" ? libraryVersionProblem(library.library) : null;
+  const inLibraryKeys =
+    library.state === "ok" && versionProblem === null
+      ? new Set(libraryPaperKeys(library.library))
+      : null;
   const members: LibraryMember[] = [];
   const included = new Set<string>();
   for (const entry of papers) {
@@ -287,6 +293,15 @@ export async function readArgumentLibrary(
     | { state: "unreadable"; reason: "unreadable" | "not_json" | "shape" };
   if (library.state === "absent") state = { state: "absent" };
   else if (library.state === "unreadable") state = { state: "unreadable", reason: library.reason };
+  else if (versionProblem !== null)
+    state = {
+      state: "unknown",
+      fingerprint: library.fingerprint,
+      unreadable: [LIBRARY_FILE],
+      reasons: [],
+      problem: "unknown_version",
+      version: versionProblem.version,
+    };
   else if (list.state !== "ok")
     state = {
       state: "unknown",
@@ -303,24 +318,18 @@ export async function readArgumentLibrary(
       library.fingerprint,
       compareLibrary({ library: library.library, list: list.list, included, inputs })
     );
-    const version = libraryVersionProblem(library.library);
-    // a library.json of a version this build does not know cannot be compared with its inputs: unknown, not current
-    if (version !== null && state.state === "current")
-      state = {
-        state: "unknown",
-        fingerprint: library.fingerprint,
-        unreadable: [LIBRARY_FILE],
-        reasons: [],
-        problem: "unknown_version",
-        version: version.version,
-      };
   }
-  const counts = library.state === "ok" ? libraryCounts(library.library) : null;
+  const counts =
+    library.state === "ok" && versionProblem === null ? libraryCounts(library.library) : null;
   const shorts = listLibraryFolder(dataDir, SHORTS_DIR);
   const writing = listLibraryFolder(dataDir, WRITING_DIR);
   const unreadableFolders = [
     ...("unreadable" in shorts ? (["shorts"] as const) : []),
     ...("unreadable" in writing ? (["writing"] as const) : []),
+  ];
+  const truncatedFolders = [
+    ...("truncated" in shorts && shorts.truncated ? (["shorts"] as const) : []),
+    ...("truncated" in writing && writing.truncated ? (["writing"] as const) : []),
   ];
   return {
     ok: true,
@@ -342,7 +351,7 @@ export async function readArgumentLibrary(
     library: state,
     stats: {
       members: members.length,
-      inLibrary: members.filter((m) => m.inLibrary === true).length,
+      inLibrary: inLibraryKeys === null ? null : members.filter((m) => m.inLibrary === true).length,
       leftOut: members.filter((m) => m.leftOut && m.leftOut.reason !== "not_rebuilt").length,
       links: list.state === "ok" ? list.list.links.length : 0,
       notes: list.state === "ok" ? list.list.notes.length : 0,
@@ -353,6 +362,7 @@ export async function readArgumentLibrary(
     shorts: "names" in shorts ? shorts.names : [],
     writing: "names" in writing ? writing.names : [],
     ...(unreadableFolders.length > 0 ? { unreadableFolders } : {}),
+    ...(truncatedFolders.length > 0 ? { truncatedFolders } : {}),
   };
 }
 
@@ -554,13 +564,13 @@ export function describeRemoval(
 export function removalStillHolds(
   now: RemovalDescription,
   shown: { key: string; digest: string; workUnreadable: boolean }
-): { ok: true } | { ok: false; answer: Failure } {
+): { ok: true; impact: RemovalImpact } | { ok: false; answer: Failure } {
   if (!now.ok) {
     // the link list could not be read (or is not usable): a system error. A list that is gone, has another fingerprint
     // or no longer holds the member is a change.
     return { ok: false, answer: now.answer.status === "error" ? now.answer : CHANGED(shown.key) };
   }
-  if (now.impact.digest === shown.digest) return { ok: true };
+  if (now.impact.digest === shown.digest) return { ok: true, impact: now.impact };
   if (now.impact.workUnreadable && !shown.workUnreadable)
     return {
       ok: false,

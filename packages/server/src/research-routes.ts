@@ -286,12 +286,12 @@ export function mountResearchRoutes(routes: ProtectedRoutes, deps: ResearchRoute
       ...(pointed ? { pointed } : {}),
     });
     if (read.ok) return c.json(read);
-    return c.json(read, fileStatus(read));
+    return c.json(read, researchFileStatus(read));
   });
 }
 
 /** The HTTP status of a refused file read. */
-function fileStatus(
+export function researchFileStatus(
   read: Extract<ResearchFileResult, { ok: false }>
 ): 400 | 403 | 404 | 413 | 415 | 500 {
   switch (read.status) {

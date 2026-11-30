@@ -1,0 +1,67 @@
+/* The Library page's argument library mode (sci-skills-alignment ticket 09). Layout follows the approved prototype
+   (.scratch/sci-skills-alignment/prototype/LibraryMode.tsx); the canvas, panel and header are the argument view's own
+   classes (argelander.css). Only what the mode adds is here. */
+
+.al-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm, 5px); overflow: hidden; flex: none; }
+.al-switch-btn { height: var(--control-h, 32px); padding: 0 12px; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; white-space: nowrap; }
+.al-switch-btn + .al-switch-btn { border-left: 1px solid var(--border); }
+.al-switch-btn:hover { background: var(--hover); color: var(--text); }
+.al-switch-btn.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.al-switch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.al-banners { display: flex; flex-direction: column; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--border-soft); background: var(--panel); flex: none; max-height: 40%; overflow-y: auto; }
+
+/* the left column keeps .lib-side's own width (250px; 198px in a narrow pane by the pane's container query), only its scroll is added */
+.al-side { overflow-y: auto; }
+.al-members { flex: none; max-height: 280px; }
+.al-member { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--radius-sm); }
+.al-member .side-ref { flex: 1; min-width: 0; }
+.al-member.sel { background: var(--accent-soft); }
+.al-mini { flex: none; margin-top: 6px; }
+.al-standing { font-size: 10.5px; color: var(--text-dim); }
+.al-standing.warn { color: var(--warn); }
+.al-member[data-standing="check_failed"] .al-standing,
+.al-member[data-standing="upstream_key_rule"] .al-standing,
+.al-member[data-standing="dir_outside_library"] .al-standing,
+.al-member[data-standing="not_regular_file"] .al-standing,
+.al-member[data-standing="check_unavailable"] .al-standing,
+.al-member[data-standing="no_library"] .al-standing,
+.al-member[data-standing="not_rebuilt"] .al-standing { color: var(--warn); }
+.al-pad { padding: 4px 14px 8px; }
+.al-notes { padding: 0 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.al-note-text { font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.al-files { padding: 0 8px 14px; display: flex; flex-direction: column; gap: 6px; }
+.al-file-folder { font-size: 10.5px; color: var(--text-faint); padding: 2px 6px; }
+.al-file { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: var(--radius-sm); text-align: left; font-size: var(--fs-sm); color: var(--text); }
+.al-file:hover { background: var(--hover); }
+.al-file:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.al-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.al-file-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 0; }
+.al-file-md { max-height: 60vh; overflow-y: auto; }
+
+.al-pick { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; max-height: 52vh; overflow-y: auto; }
+.al-pick li { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border-soft); }
+.al-pick-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.al-pick-title { font-size: var(--fs-sm); line-height: 1.35; overflow-wrap: anywhere; }
+.al-pick-meta { font-size: 10.5px; color: var(--text-faint); overflow-wrap: anywhere; }
+.al-pick-empty { color: var(--text-faint); font-size: var(--fs-sm); justify-content: center; }
+
+.al-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.al-links li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.al-neighbour { max-width: 100%; text-align: left; }
+.al-neighbour[data-cross="true"] { color: var(--ag-cross); }
+.al-neighbour-title { overflow-wrap: anywhere; }
+.al-problems { margin: 6px 0; padding-left: 18px; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+
+
+.ag-owner { margin: 10px 0 4px; padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; }
+.ag-owner-row { display: flex; align-items: center; gap: 7px; font-size: 12px; flex-wrap: wrap; }
+.ag-owner-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-ui="argument-library-remove-body"] p { margin: 8px 0; line-height: 1.5; }
+.al-file-group .ag-hint { padding: 2px 8px; }
+
+/* an overlay panel never covers the member column (the column's width is set on the row) */
+.ag-view-row[data-layout="overlay"] .ag-panel-overlay { max-width: calc(100% - var(--al-side, 250px)); }
+
+/* a button inside a banner (retry, dismiss) does not make the banner taller than its text */
+.al-banners [data-ui] > button, .al-banners button[data-ui] { min-height: 22px; height: 22px; padding: 0 8px; font-size: var(--fs-sm); }
