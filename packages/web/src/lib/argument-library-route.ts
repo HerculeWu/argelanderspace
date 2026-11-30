@@ -57,6 +57,20 @@ export function returnToArgumentLibraryOverview(): void {
   replaceArgumentLibraryUrl(null);
 }
 
+/**
+ * The mode stopped showing a paper without going "back" (the whole-library view, or a library too large to expand a paper):
+ * the entry stays, its address becomes the overview's and it no longer carries the "expanded" marker, so Escape and Back
+ * mean what the screen shows.
+ */
+export function settleOnArgumentLibraryOverview(): void {
+  try {
+    const target = argumentLibraryUrl(null);
+    window.history.replaceState(null, "", target);
+  } catch {
+    /* ignore */
+  }
+}
+
 export interface ArgumentLibraryTarget {
   paneId?: number;
   /** Whether this Library page currently shows the mode. */

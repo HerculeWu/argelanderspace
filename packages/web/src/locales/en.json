@@ -4271,8 +4271,8 @@
       "maybeStale": "library.json may be older than the files, so these notes may not be the latest.",
       "title": "Audit Note",
       "tooLarge": "Audit Notes are not listed for a library too large to draw its cards.",
-      "countBasis": "Each distinct Audit Note of library.json counted once, wherever it is written (a paper's reading.json or the link list).",
-      "sourceUnknown": "Source not known (links.json cannot be read)"
+      "countBasis": "One Audit Note is one source (a paper's reading.json, or the link list) and the cards it names; the same words from two sources are two notes.",
+      "sourceUnknown": "Source not known (links.json is missing, cannot be read, or changed after library.json was built)"
     },
     "view": {
       "label": "How the library is drawn",
@@ -4343,9 +4343,14 @@
       },
       "absent": "There is no library.json yet: the members are listed, but no cards are drawn. Rebuild to make it.",
       "foldersUnreadable": "{{folders}} could not be listed, so their files are not shown (that is not the same as having none).",
-      "skipped_one": "{{count}} entry of library.json lacks an id or a key and is not shown.",
-      "skipped_other": "{{count}} entries of library.json lack an id or a key and are not shown.",
+      "skipped_one": "{{count}} entry of library.json lacks an id or a key, or has a field of the wrong type, and is not shown.",
+      "skipped_other": "{{count}} entries of library.json lack an id or a key, or have a field of the wrong type, and are not shown.",
       "tooLarge": "This library has {{count}} cards, too many to draw at once, so only the papers and the links between them are shown: no card view, no whole-library view, no Audit Note list."
+    },
+    "tooLargeJump": {
+      "paper": "This argument library is too large, so only the overview of papers is shown here and a paper does not open into its cards. Open the paper's own argument graph to see its cards.",
+      "card": "This argument library is too large, so only the overview of papers is shown here and card {{card}} cannot be shown. To see this card, open it in the paper's argument graph.",
+      "open": "Open this card in the argument graph"
     },
     "state": {
       "failedTitle": "The argument library could not be read",
@@ -4374,6 +4379,7 @@
       "in": "In library.json",
       "not_rebuilt": "Not in library.json yet",
       "no_library": "Not known: no usable library.json",
+      "unknown_version": "Not known: the version of library.json is not known to this program",
       "upstream_key_rule": "Left out: key not accepted upstream",
       "check_failed": "Left out: the check failed",
       "check_unavailable": "Left out: the check could not run",
@@ -4384,6 +4390,7 @@
       "in": "This member's cards are in library.json.",
       "not_rebuilt": "The member passes the check, but library.json was made without it. Rebuild to bring it in.",
       "no_library": "There is no usable library.json, so it is not known whether this member is in it.",
+      "unknown_version": "library.json is of a version this program does not know, so it is not read and it is not known whether this member is in it.",
       "upstream_key_rule": "The upstream script does not accept this cite key yet (letters, digits, . _ - only). The member stays in the list and is left out of every rebuild until upstream accepts it.",
       "check_failed": "The script's check found these problems in the member's folder (its own lines):",
       "check_unavailable": "The check could not be run:",
@@ -4395,6 +4402,7 @@
       "unreadable": "The literature library could not be read, so the Work is not known"
     },
     "files": {
+      "truncated": "There are more files here that are not listed (the list stops at 500 files and three folder levels).",
       "title": "Shorts and calibration files",
       "none": "No files",
       "unreadable": "This folder could not be listed; which files it holds is not known.",

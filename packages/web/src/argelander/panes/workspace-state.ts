@@ -954,14 +954,41 @@ export function createWorkspaceState(deps: WorkspaceStateDeps) {
     argumentBus.request(workId, { push: true, paneId: library?.id ?? manager.getState().activeId });
   };
 
-  /** The argument library mode (ticket 09), opened in a Library page the same way (the research page's reference jumps here). */
+  /**
+   * The argument library mode (ticket 09), opened in a Library page the same way (the research page's reference jumps here).
+   * A pane that is not a Library page becomes one the way `switchView` changes a view: the Library page's leave guard is
+   * asked, and the entry being left records which view this replaces, so Back returns to that page (the research page), not
+   * to the Library's file list.
+   */
   const openArgumentLibrary = (key: string | null, card?: string) => {
     dropAllowed();
     const { panes: current, activeId: active } = manager.getState();
     const library = current.find((p) => p.id === active && p.view === "library") ?? current.find((p) => p.view === "library");
-    if (library) manager.select(library.id);
-    else if (!manager.setActiveView("library")) return;
-    argumentLibraryBus.request(key, { push: true, paneId: library?.id ?? manager.getState().activeId, ...(card === undefined ? {} : { card }) });
+    const request = (paneId: number) => argumentLibraryBus.request(key, { push: true, paneId, ...(card === undefined ? {} : { card }) });
+    if (library) {
+      manager.select(library.id);
+      request(library.id);
+      return;
+    }
+    const pane = current.find((p) => p.id === active);
+    if (!pane) return;
+    const askedAt = entryToken();
+    const apply = () =>
+      batch(() => {
+        if (!manager.getState().panes.some((p) => p.id === pane.id && p.view === pane.view)) return;
+        // the entry being left remembers the view it had, in the view session this change starts for the pane
+        const session = stateObject().argelanderEntry === askedAt ? mintSession() : null;
+        if (session) {
+          sessions.set(pane.id, { view: "library", token: session });
+          writeLeftRecord(pane, session);
+        }
+        manager.update((ps) => ps.map((p) => (p.id === pane.id ? { ...p, view: "library" } : p)));
+        syncSessions();
+        request(pane.id);
+      });
+    const verdict = leave.ask(pane.view, pane.id, "user");
+    if (verdict === true) apply();
+    else if (verdict !== false) void verdict.then((yes) => yes && apply());
   };
 
   // ---- switching a pane's view (the activity bar, the pane menu, the Copilot's switch_view) ---------- //

@@ -823,7 +823,7 @@ describe("read", () => {
     const state = await read();
     expect(state.stats).toMatchObject({
       members: 2,
-      inLibrary: 0,
+      inLibrary: null, // no library.json: not known, not 0
       leftOut: 1,
       links: 0,
       notes: 0,
@@ -855,20 +855,40 @@ describe("read", () => {
     expect(await read()).toMatchObject({ shorts: [], writing: [], unreadableFolders: ["shorts"] });
   });
 
-  test("a library.json of a version this build does not know is unknown, never current", async () => {
+  test('a library.json of a version this build does not know is not parsed: unknown, nothing from it (2, "1", null, [1], 0)', async () => {
     paper(A);
     await add(KNOWN_WORK_ID);
     await rebuild();
-    expect((await read()).library).toMatchObject({ state: "current" });
+    const before = await read();
+    expect(before.library).toMatchObject({ state: "current" });
+    expect(before.members[0]?.inLibrary).toBe(true);
+    expect(before.stats.cards).toBeGreaterThan(0);
     const file = join(libraryDir, "library.json");
-    const library = JSON.parse(readFileSync(file, "utf8"));
-    library.version = 2;
-    writeFileSync(file, json(library));
-    expect((await read()).library).toMatchObject({
-      state: "unknown",
-      problem: "unknown_version",
-      version: 2,
-    });
+    const original = JSON.parse(readFileSync(file, "utf8"));
+    for (const version of [2, "1", null, [1], 0]) {
+      writeFileSync(file, json({ ...original, version }));
+      const result = await read();
+      expect(result.library).toMatchObject({
+        state: "unknown",
+        problem: "unknown_version",
+        version,
+      });
+      expect(result.members.map((m) => m.inLibrary)).toEqual([null]);
+      expect(result.stats).toMatchObject({
+        inLibrary: null,
+        cards: null,
+        edges: null,
+        crossEdges: null,
+      });
+    }
+    // a missing version is accepted as before (library.mjs writes 1; an absent one is no value), and so is 1
+    const { version: _drop, ...noVersion } = original;
+    writeFileSync(file, json(noVersion));
+    expect((await read()).members[0]?.inLibrary).toBe(true);
+    writeFileSync(file, json({ ...original, version: 1 }));
+    const same = await read();
+    expect(same.library).toMatchObject({ state: "current" });
+    expect(same.stats.cards).toBe(before.stats.cards);
   });
 
   test("a member whose Work is gone is listed with no Work; with no scripts the check is said to be unavailable", async () => {

@@ -208,7 +208,7 @@ describe("the argument library mode", () => {
 
     it.each([
       ["the Papers option", () => fireEvent.click(document.querySelector('[data-ui="argument-library-view-option"][data-ui-key="overview"]') as Element)],
-      ["Escape with no panel and no dialog", () => fireEvent.keyDown(document, { key: "Escape" })],
+      ["Escape with no panel and no dialog", () => fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" })],
     ])("%s returns from an opened paper to the overview", async (_n, act) => {
       mount({ request: { key: "a", card: null, seq: 0 } });
       await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull());
@@ -221,11 +221,89 @@ describe("the argument library mode", () => {
     it("Escape closes an open card first (and gives the keyboard back to its node), and only the next one leaves the paper", async () => {
       mount({ request: { key: "a", card: "a:e", seq: 0 } });
       await waitFor(() => expect(document.querySelector('[data-ui="argument-library-card"]')).not.toBeNull());
-      fireEvent.keyDown(document, { key: "Escape" });
+      const esc = () => fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" });
+      esc();
       await waitFor(() => expect(document.querySelector('[data-ui="argument-library-card"]')).toBeNull());
       expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull();
-      fireEvent.keyDown(document, { key: "Escape" });
+      esc();
       await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull());
+    });
+
+    it("Escape in another pane (the research page's card) does not touch the library pane: it stays expanded and Back is not asked", async () => {
+      const outside = document.createElement("button");
+      document.body.appendChild(outside);
+      const back = vi.spyOn(window.history, "back");
+      try {
+        mount({ request: { key: "a", card: "a:e", seq: 0 } });
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-card"]')).not.toBeNull());
+        outside.focus();
+        fireEvent.keyDown(outside, { key: "Escape" });
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        expect(document.querySelector('[data-ui="argument-library-card"]')).not.toBeNull();
+        expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull();
+        expect(back).not.toHaveBeenCalled();
+        // and inside the pane it works
+        fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" });
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-card"]')).toBeNull());
+      } finally {
+        back.mockRestore();
+        outside.remove();
+      }
+    });
+
+    it.each([
+      ["the All papers button", () => fireEvent.click(document.querySelector('[data-ui="library-all-papers"]') as Element)],
+      ["Escape", () => fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" })],
+    ])("after %s the keyboard is on the paper that was open, not on the page body", async (_n, act) => {
+      mount();
+      await waitFor(() => expect(nodes()).toBe(2));
+      openMemberA();
+      await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull());
+      act();
+      await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull());
+      await waitFor(() => {
+        const at = document.activeElement as HTMLElement | null;
+        expect(at).not.toBe(document.body);
+        expect(at?.getAttribute("data-node-id") ?? at?.closest('[data-ui="argument-library-member"]')?.getAttribute("data-ui-key")).toBe("a");
+      });
+    });
+
+    it("the whole-library view from an opened paper leaves the paper: the address is the overview's, and Escape does not ask for Back", async () => {
+      window.history.replaceState(null, "", "/#argument-library/a");
+      const back = vi.spyOn(window.history, "back");
+      try {
+        mount({ request: { key: "a", card: null, seq: 0 } });
+        await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull());
+        fireEvent.click(document.querySelector('[data-ui="argument-library-view-option"][data-ui-key="panorama"]') as Element);
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view"]')?.getAttribute("data-view")).toBe("panorama"));
+        expect(window.location.hash).toBe("#argument-library");
+        expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull();
+        fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" });
+        expect(back).not.toHaveBeenCalled();
+      } finally {
+        back.mockRestore();
+      }
+    });
+
+    describe("a library too large to draw its cards", () => {
+      const tooLarge = () => graph.mockResolvedValue(okGraph({ cards: [], edges: [], tooLarge: { cards: 1501, links: [{ from: "b", to: "a", count: 3 }] } }));
+      it("a jump to a card stays on the overview, opens the paper's panel and says why, with the way to the paper's argument graph at that card", async () => {
+        tooLarge();
+        window.history.replaceState(null, "", "/#argument-library/a");
+        const openGraph = vi.fn();
+        mount({ request: { key: "a", card: "a:e", seq: 0 }, onOpenWorkGraph: openGraph });
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-member-detail"]')).not.toBeNull());
+        expect(nodes()).toBe(2);
+        expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull();
+        expect(document.querySelector('[data-ui="argument-library-card"]')).toBeNull();
+        expect(window.location.hash).toBe("#argument-library");
+        const note = document.querySelector('[data-ui="argument-library-too-large-jump"]');
+        expect(note?.textContent).toContain("太大");
+        expect(note?.textContent).toContain("论证图");
+        expect(document.querySelector('[data-ui="argument-library-view-switch"]')).toBeNull();
+        fireEvent.click(document.querySelector('[data-ui="open-argument-library-graph-at-card"]') as Element);
+        expect(openGraph).toHaveBeenCalledWith("w-a", "e");
+      });
     });
 
     it("a member that is not in library.json opens its panel with the reason and a way back, never an empty canvas", async () => {
@@ -302,6 +380,51 @@ describe("the argument library mode", () => {
     expect(document.querySelector('[data-ui="argument-library-graph-unknown-version"]')?.textContent).toContain("2");
   });
 
+  it("a library.json of an unknown version: the members' standing is not known and says why, in the list and in the panel; no count, no Audit Note from it", async () => {
+    const unknown = { state: "unknown", fingerprint: "x", unreadable: ["library.json"], reasons: [], problem: "unknown_version", version: 2 };
+    read.mockResolvedValue(okRead({ library: unknown, members: [member("a", { inLibrary: null }), member("b", { inLibrary: null })], stats: { members: 2, inLibrary: null, leftOut: 0, links: 0, notes: 1, cards: null, edges: null, crossEdges: null } }));
+    graph.mockResolvedValue({ ok: true, data: { ok: true, status: "ok", state: "unknown_version", version: "2" } });
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-member"]').length).toBe(2));
+    for (const m of document.querySelectorAll('[data-ui="argument-library-member"]')) {
+      expect(m.getAttribute("data-standing")).toBe("unknown_version");
+      expect(m.querySelector('[data-ui="argument-library-standing"]')?.textContent).toBe("不知道：library.json 的版本不认识");
+    }
+    expect(document.querySelector('[data-ui="argument-library-audit-count"]')).toBeNull();
+    expect(document.querySelector('[data-ui="argument-library-counts"]')?.textContent).not.toMatch(/\d+ 张/);
+    fireEvent.click(document.querySelector('[data-ui="argument-library-member"][data-ui-key="a"] .side-ref') as Element);
+    await waitFor(() => expect(document.querySelector('[data-ui="argument-library-member-standing"]')?.textContent).toBe("不知道：library.json 的版本不认识"));
+  });
+
+  it("the same sentence written by two papers is two Audit Notes, not 'across papers'; the badge, the list and the Copilot say the same number", async () => {
+    graph.mockResolvedValue(okGraph({ cards: [card("a:e", "a", { audit: ["The abstract overstates the result."] }), card("b:n", "b", { kind: "native", audit: ["The abstract overstates the result."] })] }));
+    const page = vi.fn();
+    mount({ onPage: page });
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-audit-note"]').length).toBe(2));
+    expect([...document.querySelectorAll('[data-ui="argument-library-audit-note"]')].map((n) => n.getAttribute("data-across"))).toEqual(["false", "false"]);
+    expect(document.querySelector('[data-ui="argument-library-audit-count"]')?.getAttribute("data-count")).toBe("2");
+    expect([...document.querySelectorAll(".lib-side-count")].map((e) => e.textContent)).toContain("2");
+    await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ auditNotes: 2 })));
+  });
+
+  it("with no links.json (library.json still there) a note on one paper is of unknown source, not 'within a paper'", async () => {
+    read.mockResolvedValue(okRead({ linkList: { state: "absent", fingerprint: null }, members: [], notes: [] }));
+    graph.mockResolvedValue(okGraph({ cards: [card("a:e", "a", { audit: ["a cites b, and they disagree"] })] }));
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-audit-note"]').length).toBe(1));
+    expect(document.querySelector('[data-ui="argument-library-audit-note"]')?.getAttribute("data-across")).toBe("null");
+    expect(document.querySelector('[data-ui="argument-library-audit-note"]')?.textContent).toContain("来源不明");
+  });
+
+  it("a folder list that is not the whole story says so, in words, apart from the 'N more' of the page's own cut", async () => {
+    read.mockResolvedValue(okRead({ shorts: ["a.md"], writing: Array.from({ length: 500 }, (_v, i) => `w${i}.md`), truncatedFolders: ["writing"] }));
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-file-group"]').length).toBe(2));
+    const group = (k: string) => document.querySelector(`[data-ui="argument-library-file-group"][data-ui-key="${k}"]`);
+    expect(group("shorts")?.querySelector('[data-ui="argument-library-files-truncated"]')).toBeNull();
+    expect(group("writing")?.querySelector('[data-ui="argument-library-files-truncated"]')?.textContent).toContain("还有更多，没有列出");
+  });
+
   describe("a refresh is one pair of reads", () => {
     const bigRead = (members: string[]) => okRead({ members: members.map((k) => member(k)) });
     const members = () => [...document.querySelectorAll('[data-ui="argument-library-member"]')].map((m) => m.getAttribute("data-ui-key"));
@@ -325,6 +448,55 @@ describe("the argument library mode", () => {
       expect(nodes()).toBe(2);
       // the Copilot is told it is the last read, and the states are that read's, not "failed"
       await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "ready", refreshFailed: true, linkListState: "ok", libraryState: "current", members: 2 })));
+    });
+
+    describe("the first load, when one of the two reads fails", () => {
+      const first = async (r: unknown, g: unknown) => {
+        read.mockResolvedValue(r);
+        graph.mockResolvedValue(g);
+        const page = vi.fn();
+        mount({ onPage: page });
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-failed"]')).not.toBeNull());
+        return page;
+      };
+      const nothingSaidOfTheLibrary = () => {
+        const all = document.body.textContent ?? "";
+        expect(all).not.toContain("没有任何成员");
+        expect(all).not.toContain("没有成员");
+        expect(all).not.toContain("上一次");
+        for (const ui of ["argument-library-empty", "argument-library-no-library-json", "argument-library-counts", "argument-library-audit-count"]) expect(document.querySelector(`[data-ui="${ui}"]`)).toBeNull();
+        expect(nodes()).toBe(0);
+        expect(document.querySelector('[data-ui="argument-library-failed"]')?.textContent).toContain("读不了论证库");
+        expect(document.querySelector('[data-ui="argument-library-failed"]')?.textContent).toContain("down");
+        expect(document.querySelector('[data-ui="retry-argument-library"]')).not.toBeNull();
+      };
+      it.each([
+        ["read ok, graph failed", () => bigRead(["a", "b"]), () => fail],
+        ["read failed, graph ok", () => fail, () => cards("a", "b")],
+        ["both failed", () => fail, () => fail],
+      ])("%s: the page says the read failed, with the reason and a retry, and says nothing of members or an empty library", async (_n, r, g) => {
+        const page = await first(r(), g());
+        nothingSaidOfTheLibrary();
+        await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", members: null, auditNotes: null })));
+      });
+
+      it("the read recovers while the graph still fails: it is still the failure, with its reason, not a half page", async () => {
+        await first(fail, fail);
+        read.mockResolvedValue(bigRead(["a", "b"]));
+        fireEvent.click(document.querySelector('[data-ui="retry-argument-library"]') as Element);
+        await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-failed"]')).not.toBeNull());
+        nothingSaidOfTheLibrary();
+      });
+
+      it("and a retry that both answer shows the library", async () => {
+        await first(fail, fail);
+        read.mockResolvedValue(okRead());
+        graph.mockResolvedValue(okGraph());
+        fireEvent.click(document.querySelector('[data-ui="retry-argument-library"]') as Element);
+        await waitFor(() => expect(nodes()).toBe(2));
+        expect(document.querySelector('[data-ui="argument-library-failed"]')).toBeNull();
+      });
     });
 
     it("both answered: both are replaced together", async () => {

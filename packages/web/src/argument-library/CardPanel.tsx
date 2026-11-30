@@ -4,7 +4,7 @@ import { Md } from "../argument/ArgumentPanel";
 import { KIND_COLOR, KIND_GLYPH } from "../argument/canvasModel";
 import { Icon } from "../lib/icons";
 import { ActionButton, Badge, InlineMessage } from "../ui";
-import { keyOfCard, kindNameOf, localCardId, roleNameOf, standingOf } from "./model";
+import { keyOfCard, kindNameOf, localCardId, type ReadOk, roleNameOf, standingOf } from "./model";
 
 type Neighbour = { id: string; role: string; cross: boolean };
 
@@ -164,6 +164,8 @@ export function CardPanel({
 /** A member that is not drawn (not in `library.json`): why, in the script's own words, and what the user can do. */
 export function MemberPanel({
   member,
+  library,
+  tooLarge,
   overlay,
   hasShort,
   onClose,
@@ -171,14 +173,18 @@ export function MemberPanel({
   onOpenShort,
 }: {
   member: LibraryMember;
+  /** How `library.json` reads (the member's standing may be "not known" for a reason of its own). */
+  library?: ReadOk["library"];
+  /** The library is too large to expand a paper, and this paper (and maybe a card of it) was asked for: say why it is not opened. */
+  tooLarge?: { card: string | null };
   overlay: boolean;
   hasShort: boolean;
   onClose: () => void;
-  onOpenGraph: (workId: string) => void;
+  onOpenGraph: (workId: string, card?: string) => void;
   onOpenShort: (name: string) => void;
 }) {
   const { t } = useTranslation();
-  const st = standingOf(member);
+  const st = standingOf(member, library);
   const key = st.kind === "left_out" ? st.reason : st.kind;
   return (
     <aside className={`ref-detail ag-panel${overlay ? " ag-panel-overlay" : ""}`} data-ui="argument-library-member-detail" data-ui-key={member.key} data-placement={overlay ? "overlay" : "side"} aria-label={t("argumentLibrary.member.label")}>
@@ -195,7 +201,16 @@ export function MemberPanel({
         {st.kind === "left_out" && st.lines.length > 0 && (
           <ul className="al-problems" data-ui="argument-library-member-problems">{st.lines.slice(0, 20).map((l, i) => <li key={i} className="mono">{l}</li>)}</ul>
         )}
+        {tooLarge && (
+          <InlineMessage tone="info" uiId="argument-library-too-large-jump">{t(tooLarge.card === null ? "argumentLibrary.tooLargeJump.paper" : "argumentLibrary.tooLargeJump.card", { card: tooLarge.card === null ? "" : localCardId(tooLarge.card) })}</InlineMessage>
+        )}
         <div className="ag-owner-actions">
+          {member.workId && tooLarge?.card != null && (
+            <ActionButton mode="text" appearance="primary" label={t("argumentLibrary.tooLargeJump.open")} tooltip={t("argumentLibrary.card.openGraphTooltip")} data-ui="open-argument-library-graph-at-card" onClick={() => onOpenGraph(member.workId as string, localCardId(tooLarge.card as string))}>
+              <Icon name="workflow" cls="ico-sm" />
+              {t("argumentLibrary.tooLargeJump.open")}
+            </ActionButton>
+          )}
           {member.workId && (
             <ActionButton mode="text" label={t("argumentLibrary.card.openGraph")} tooltip={t("argumentLibrary.card.openGraphTooltip")} data-ui="open-library-member-graph" onClick={() => onOpenGraph(member.workId as string)}>
               <Icon name="workflow" cls="ico-sm" />

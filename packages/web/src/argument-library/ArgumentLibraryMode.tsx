@@ -19,7 +19,7 @@ import { KIND_GLYPH } from "../argument/canvasModel";
 import { useElementWidth } from "../doc/auto-fold";
 import { LayeredGraphCanvas, type LayeredCanvasStash } from "../graph/LayeredGraphCanvas";
 import { Icon } from "../lib/icons";
-import { pushArgumentLibraryPaper, replaceArgumentLibraryUrl, returnToArgumentLibraryOverview } from "../lib/argument-library-route";
+import { pushArgumentLibraryPaper, replaceArgumentLibraryUrl, returnToArgumentLibraryOverview, settleOnArgumentLibraryOverview } from "../lib/argument-library-route";
 import type { LibraryRef } from "../library/types";
 import { ActionButton, InlineMessage } from "../ui";
 import { PANEL_WIDTH, panelPlacement } from "../argument/layout";
@@ -74,7 +74,7 @@ export function ArgumentLibraryMode({
   works: readonly LibraryRef[];
   onExit: () => void;
   /** Open a Work's own argument graph (the Library page's `#argument/<work id>` view). */
-  onOpenWorkGraph: (workId: string) => void;
+  onOpenWorkGraph: (workId: string, card?: string) => void;
   onPage?: (page: ArgumentLibraryPage | null) => void;
 }) {
   const { t } = useTranslation();
@@ -84,6 +84,8 @@ export function ArgumentLibraryMode({
   const [selected, setSelected] = useState<string | null>(request.card);
   const [memberDetail, setMemberDetail] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | { kind: "add" } | { kind: "remove"; key: string } | { kind: "file"; name: string }>(null);
+  /** A library too large to expand was asked for a paper (and maybe a card of it): the paper's panel says why it is not opened. */
+  const [tooLargeJump, setTooLargeJump] = useState<null | { key: string; card: string | null }>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [report, setReport] = useState<null | { tone: "info" | "warning" | "danger"; lines: string[] }>(null);
   const stash = useRef<Record<string, LayeredCanvasStash>>({});
@@ -100,6 +102,7 @@ export function ArgumentLibraryMode({
     setOpenKey(request.card ? keyOfCard(request.card) : request.key);
     setSelected(request.card);
     setMemberDetail(null);
+    setTooLargeJump(null);
   }, [request]);
 
   const read = lib.read;
@@ -133,6 +136,16 @@ export function ArgumentLibraryMode({
       replaceArgumentLibraryUrl(null);
     }
   }, [lib.loading, graph, openKey, read, members, listUsable]);
+  // A library with too many cards sends only the papers: a paper (from the address or a card jump) cannot open into cards that are
+  // not there. The overview stays, the paper's panel opens and says so; the card is reached in the paper's own argument graph.
+  useEffect(() => {
+    if (!graph?.tooLarge || openKey === null) return;
+    setTooLargeJump({ key: openKey, card: selected });
+    setOpenKey(null);
+    setSelected(null);
+    setMemberDetail(openKey);
+    settleOnArgumentLibraryOverview();
+  }, [graph, openKey, selected]);
   // a card that is gone from a newer read is not still "selected"
   useEffect(() => {
     if (graph && selected !== null && !graph.cards.some((c) => c.id === selected)) setSelected(null);
@@ -140,7 +153,8 @@ export function ArgumentLibraryMode({
 
   // ---- what the Copilot is told ----
   const phase = lib.loading ? "loading" : read === null ? "failed" : "ready";
-  const linkNotes = useMemo(() => (read !== null && read.linkList.state === "invalid" ? null : new Set((read?.notes ?? []).map((n) => n.note))), [read]);
+  // where a note on one paper came from can be told only with the link list in hand and not changed since library.json was built
+  const linkNotes = useMemo(() => (read === null || read.linkList.state !== "ok" || (read.library.state === "stale" && read.library.reasons.some((r) => r.kind === "links_changed")) ? null : read.notes), [read]);
   const notes = useMemo(() => (auditAvailable(graph) ? auditNotesOf(graph, linkNotes) : []), [graph, linkNotes]);
   const auditCount = auditAvailable(graph) ? notes.length : null;
   const page = useMemo(() => libraryPage({ phase, view, read, refreshFailed: lib.problem !== null, auditNotes: auditCount, openMember: openKey, selectedCard: selected }), [phase, view, read, lib.problem, auditCount, openKey, selected]);
@@ -172,7 +186,10 @@ export function ArgumentLibraryMode({
       if (id === null) return setSelected(null);
       if (view === "overview" && openKey === null) {
         // a paper of the overview opens into its cards (a library too large to draw its cards shows the paper's panel instead)
-        if (graph?.tooLarge) return setMemberDetail(id);
+        if (graph?.tooLarge) {
+          setTooLargeJump(null);
+          return setMemberDetail(id);
+        }
         open(id, "overview");
         return;
       }
@@ -379,6 +396,41 @@ export function ArgumentLibraryMode({
     );
   }
 
+  // the whole-library view is not "a paper opened": switching to it leaves the opened paper without a Back, so the address is
+  // the overview's and Escape/Back mean what the screen shows
+  const showPanorama = useCallback(() => {
+    if (openKey !== null) {
+      setOpenKey(null);
+      settleOnArgumentLibraryOverview();
+    }
+    setView("panorama");
+    setSelected(null);
+    setMemberDetail(null);
+  }, [openKey]);
+
+  // Back on the overview (the button, Escape, the browser's Back, the Papers switch): the keyboard goes to the paper that was
+  // open (its node, else its entry in the list), not to the page body that the vanished button left it on.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const openBefore = useRef<string | null>(openKey);
+  useEffect(() => {
+    const before = openBefore.current;
+    openBefore.current = openKey;
+    if (before === null || openKey !== null || viewRef.current !== "overview") return;
+    let frames = 0;
+    const attempt = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      const at = document.activeElement;
+      if (at && at !== document.body && at !== root && root.contains(at)) return; // the keyboard is somewhere meaningful already
+      const node = [...root.querySelectorAll<HTMLElement>('[data-ui="argument-library-node"]')].find((n) => n.getAttribute("data-node-id") === before);
+      if (node) return node.focus();
+      if (frames++ < 20) return void requestAnimationFrame(attempt);
+      [...root.querySelectorAll<HTMLElement>('[data-ui="argument-library-member"]')].find((m) => m.getAttribute("data-ui-key") === before)?.querySelector<HTMLElement>(".side-ref")?.focus();
+    };
+    requestAnimationFrame(attempt);
+  }, [openKey]);
+
   const staleOrUnknown = read && (read.library.state === "stale" || read.library.state === "unknown");
 
   // Esc, with nothing above the page (a dialog, a menu, a text field): a card panel closes and the keyboard returns to its
@@ -400,6 +452,8 @@ export function ArgumentLibraryMode({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || dialog !== null) return;
+      // only the pane the key was pressed in: with two panes (this one and the research page) the other pane's Escape is its own
+      if (!(e.target instanceof Node) || !rootRef.current?.contains(e.target)) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
       if (document.querySelector('[data-ui="command-palette"], [role="dialog"][aria-modal="true"], [role="menu"]')) return;
       if (selected !== null || memberDetail !== null) {
@@ -417,7 +471,7 @@ export function ArgumentLibraryMode({
   return (
     <div className="explore-root" ref={rootRef} tabIndex={-1} style={{ outline: "none" }} data-ui="argument-library-view" data-view={view} data-phase={phase} data-library={read?.library.state ?? "none"}>
       <div className="explore-header ag-header" data-ui="argument-library-header">
-        <ActionButton unstyled mode="icon" iconSize="small" iconName="arrow-left" className="btn icon ghost" data-ui="argument-library-return" label={t("argumentLibrary.back")} tooltip={t("argumentLibrary.backTooltip")} onClick={onExit} />
+        <ActionButton unstyled mode="icon" iconSize="small" iconName="arrow-left" className="btn icon ghost" data-ui="exit-argument-library" label={t("argumentLibrary.back")} tooltip={t("argumentLibrary.backTooltip")} onClick={onExit} />
         <div className="explore-context">
           <div className="explore-eyebrow">
             <span>{t("shell.nav.library")}</span>
@@ -455,7 +509,7 @@ export function ArgumentLibraryMode({
           {graph && !graph.tooLarge && (
             <div className="al-switch" role="group" aria-label={t("argumentLibrary.view.label")} data-ui="argument-library-view-switch">
               {(["overview", "panorama"] as const).map((v) => (
-                <button key={v} type="button" className={`al-switch-btn${view === v ? " on" : ""}`} aria-pressed={view === v} data-ui="argument-library-view-option" data-ui-key={v} onClick={() => { setView(v); setSelected(null); setMemberDetail(null); if (v === "overview" && openKey !== null) open(null); }}>
+                <button key={v} type="button" className={`al-switch-btn${view === v ? " on" : ""}`} aria-pressed={view === v} data-ui="argument-library-view-option" data-ui-key={v} onClick={() => { if (v === "panorama") return showPanorama(); setView(v); setSelected(null); setMemberDetail(null); if (openKey !== null) open(null); }}>
                   {t(`argumentLibrary.view.${v}`)}
                 </button>
               ))}
@@ -500,11 +554,11 @@ export function ArgumentLibraryMode({
           </div>
           <div className="side-reflist al-members" data-ui="argument-library-members">
             {members.map((m) => {
-              const st = standingOf(m);
+              const st = standingOf(m, read?.library);
               const inGraph = graph?.papers.some((p) => p.key === m.key) ?? false;
               return (
                 <div key={m.key} className={`al-member${openKey === m.key || memberDetail === m.key ? " sel" : ""}`} data-ui="argument-library-member" data-ui-key={m.key} data-standing={st.kind === "left_out" ? st.reason : st.kind}>
-                  <button type="button" className="side-ref" onClick={() => { if (inGraph && !graph?.tooLarge) { setView("overview"); open(m.key, openKey === null && view === "overview" ? "overview" : "paper"); } else setMemberDetail(m.key); }}>
+                  <button type="button" className="side-ref" onClick={() => { if (inGraph && !graph?.tooLarge) { setView("overview"); open(m.key, openKey === null && view === "overview" ? "overview" : "paper"); } else { setTooLargeJump(null); setMemberDetail(m.key); } }}>
                     <span className="side-ref-mark"><Icon name="book-open" cls="ico-sm" /></span>
                     <span className="side-ref-body">
                       <span className="side-ref-title">{m.label}</span>
@@ -536,7 +590,7 @@ export function ArgumentLibraryMode({
                 <div className="al-note-text">{n.note}</div>
                 <div className="ag-source-list">
                   {n.cards.map((c) => (
-                    <button key={c} type="button" className="ag-source link" data-ui="argument-library-audit-card" data-ui-key={c} onClick={() => { setView("panorama"); setSelected(c); }}>
+                    <button key={c} type="button" className="ag-source link" data-ui="argument-library-audit-card" data-ui-key={c} onClick={() => { showPanorama(); setSelected(c); }}>
                       <Icon name="git-branch" cls="ico-sm" />
                       {labelOf(keyOfCard(c))}:{localCardId(c)}
                     </button>
@@ -563,6 +617,7 @@ export function ArgumentLibraryMode({
                     </button>
                   ))}
                   {names.length > 200 && <div className="ag-hint">{t("argumentLibrary.files.more", { count: names.length - 200 })}</div>}
+                  {(read.truncatedFolders?.includes(folder) ?? false) && <div className="ag-hint" data-ui="argument-library-files-truncated">{t("argumentLibrary.files.truncated")}</div>}
                 </div>
               );
             })}
@@ -593,7 +648,7 @@ export function ArgumentLibraryMode({
           />
         )}
         {!card && detailKey !== null && memberOf(detailKey) && (
-          <MemberPanel member={memberOf(detailKey)!} overlay={overlay} hasShort={read?.shorts.includes(`${detailKey}.md`) ?? false} onClose={() => (memberDetail !== null ? setMemberDetail(null) : open(null))} onOpenGraph={onOpenWorkGraph} onOpenShort={(name) => setDialog({ kind: "file", name })} />
+          <MemberPanel member={memberOf(detailKey)!} library={read?.library} tooLarge={tooLargeJump !== null && tooLargeJump.key === detailKey ? { card: tooLargeJump.card } : undefined} overlay={overlay} hasShort={read?.shorts.includes(`${detailKey}.md`) ?? false} onClose={() => (memberDetail !== null ? setMemberDetail(null) : open(null))} onOpenGraph={onOpenWorkGraph} onOpenShort={(name) => setDialog({ kind: "file", name })} />
         )}
       </div>
 

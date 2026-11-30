@@ -235,11 +235,14 @@ function LibraryBody({
   argumentOpenRef.current = argumentWorkId !== null;
   const exploreRef = useRef(explore);
   exploreRef.current = explore;
+  /** The card of that Work's argument.json to have selected when its graph opens (the argument library's jump); null: none. */
+  const [argumentCard, setArgumentCard] = useState<string | null>(null);
   const argumentWorkRef = useRef<string | null>(null);
   argumentWorkRef.current = argumentWorkId;
   const openArgument = useCallback(
-    (workId: string, opts: { push: boolean; confirmed?: boolean }) => {
+    (workId: string, opts: { push: boolean; confirmed?: boolean; card?: string }) => {
       const show = () => {
+        setArgumentCard(opts.card ?? null);
         // one mode at a time: a hash-driven open leaves an exploration (its session stays resumable)
         // (its plain-URL history entry is skipped: this open writes the one entry the user's Back returns through)
         if (exploreRef.current.active) exploreRef.current.yieldExplore();
@@ -596,6 +599,7 @@ function LibraryBody({
         key={argumentWorkId}
         workId={argumentWorkId}
         work={refs.find((r) => r.id === argumentWorkId) ?? null}
+        initialCard={argumentCard}
         paneId={paneId}
         onExit={leaveArgument}
         onOpenDoc={onOpenDoc}
@@ -612,7 +616,7 @@ function LibraryBody({
         request={libraryMode}
         works={refs}
         onExit={leaveLibraryMode}
-        onOpenWorkGraph={(workId) => openArgument(workId, { push: true })}
+        onOpenWorkGraph={(workId, card) => openArgument(workId, { push: true, ...(card === undefined ? {} : { card }) })}
         onPage={onLibraryModePage}
       />
     );

@@ -37,9 +37,11 @@ export type MemberStanding =
   | { kind: "not_rebuilt" }
   | { kind: "left_out"; reason: "upstream_key_rule" | "check_failed" | "check_unavailable" | "dir_outside_library" | "not_regular_file"; lines: string[] }
   /** No usable `library.json`: whether the member is in it is not known. */
-  | { kind: "no_library" };
+  | { kind: "no_library" }
+  /** A `library.json` of a version this build does not know is not read, so whether the member is in it is not known either. */
+  | { kind: "unknown_version" };
 
-export function standingOf(m: LibraryMember): MemberStanding {
+export function standingOf(m: LibraryMember, library?: ReadOk["library"]): MemberStanding {
   // a reason the check gave stands whether or not library.json can be read: the check does not look at it
   if (m.leftOut && m.leftOut.reason !== "not_rebuilt") {
     return m.leftOut.reason === "check_failed"
@@ -47,7 +49,7 @@ export function standingOf(m: LibraryMember): MemberStanding {
       : { kind: "left_out", reason: m.leftOut.reason, lines: [m.leftOut.detail] };
   }
   // no readable library.json: whether the member is in it is not known (not "not yet", not "built before it joined")
-  if (m.inLibrary === null) return { kind: "no_library" };
+  if (m.inLibrary === null) return library?.state === "unknown" && library.problem === "unknown_version" ? { kind: "unknown_version" } : { kind: "no_library" };
   if (m.inLibrary === true) return { kind: "in" };
   // not in library.json, the check passed (or no reason was given): it was made before this member joined
   return { kind: "not_rebuilt" };
@@ -242,21 +244,40 @@ export function neighboursOf(graph: GraphOk, id: string): { standsOn: { id: stri
 }
 
 /**
- * Audit Notes of the library as the page counts and lists them: each distinct text once, wherever it is written, with the
- * cards it sits on. A note is `across` (the library's own, between papers) when it comes from the link list (`linkNotes`: the
- * texts of `links.json`'s `notes`, a citing paper set against the paper it cites) or names cards of more than one paper (a
- * cycle across papers); a note from one paper's `reading.json` is `within`. Only `library.json`'s cards are counted, so the
- * number is `null` where they are not drawn. With `linkNotes` null (`links.json` cannot be read) a note on one paper has no known
- * source (`across: null`).
+ * Audit Notes of the library as the page counts and lists them. `library.json` keeps a note only as text on the cards it
+ * names, so the identity of a note is rebuilt from where it came from and which cards carry it, never from the words alone:
+ *  - a note of the link list (`linkNotes`: `links.json`'s `notes`, each naming one card) is `across` and is one note per
+ *    (card, words) the list has;
+ *  - a loop across papers (`library.mjs` writes "Circular dependency across papers, through: ...", naming every card of the
+ *    loop) is `across` and one note;
+ *  - any other text is a paper's own (its `reading.json`): `within`, one note per (paper, words) naming the cards of that
+ *    paper that carry it. Two papers that wrote the same sentence are two notes. (A paper that wrote the same words as two
+ *    separate notes cannot be told from one note naming both cards: `library.json` does not keep the boundary.)
+ * With `linkNotes` null (the link list is not there, cannot be read, or has changed since `library.json` was built) a note on
+ * one paper may come from it or from the paper: its source is not known (`across: null`). Only `library.json`'s cards are
+ * counted, so the number is `null` where they are not drawn.
  */
-export function auditNotesOf(graph: GraphOk, linkNotes: ReadonlySet<string> | null = new Set()): { note: string; cards: string[]; across: boolean | null }[] {
-  const byText = new Map<string, string[]>();
-  for (const c of graph.cards) for (const n of c.audit) byText.set(n, [...(byText.get(n) ?? []), c.id]);
-  return [...byText].map(([note, cards]) => {
-    if (new Set(cards.map(keyOfCard)).size > 1) return { note, cards, across: true };
-    // with no readable link list a note that names one paper may come from it or from the paper: its source is not known
-    return { note, cards, across: linkNotes === null ? null : linkNotes.has(note) };
-  });
+export interface AuditNote {
+  note: string;
+  cards: string[];
+  across: boolean | null;
+}
+const LOOP_NOTE = /^Circular dependency across papers, through:/;
+export function auditNotesOf(graph: GraphOk, linkNotes: readonly { paper: string; card: string; note: string }[] | null = []): AuditNote[] {
+  const fromList = new Set((linkNotes ?? []).map((n) => `${n.paper}:${n.card}\u0000${n.note.trim()}`));
+  const notes = new Map<string, AuditNote>();
+  for (const c of graph.cards)
+    for (const text of new Set(c.audit)) {
+      let id: string;
+      let across: boolean | null;
+      if (LOOP_NOTE.test(text)) [id, across] = [`loop\u0000${text}`, true];
+      else if (linkNotes !== null && fromList.has(`${c.id}\u0000${text.trim()}`)) [id, across] = [`list\u0000${c.id}\u0000${text}`, true];
+      else [id, across] = [`paper\u0000${c.paper}\u0000${text}`, linkNotes === null ? null : false];
+      const have = notes.get(id);
+      if (have) have.cards.push(c.id);
+      else notes.set(id, { note: text, cards: [c.id], across });
+    }
+  return [...notes.values()];
 }
 
 /** What the page can say of the Audit Notes: the list, or that they are not available (library.json not drawn, or too large). */

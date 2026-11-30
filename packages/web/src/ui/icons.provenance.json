@@ -3263,7 +3263,7 @@
         "root stroke-linejoin round"
       ]
     },
-    "argument-library-return": {
+    "exit-argument-library": {
       "set": "dazzle-line-icons",
       "file": "arrow-left.svg",
       "originalHash": "333e6fa6e1365dee6fee297a77436397f4aea5106dcaed5bd4cb175e0e40c087",

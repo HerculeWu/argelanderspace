@@ -297,6 +297,8 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 
 九个条目，域名 `argument_library`（Copilot 工具同名，CLI 组 `argument_library`，名字不另设覆盖）：`read`、`add_member`、`remove_member`、`write_links`、`write_notes`、`rebuild`、`card`、`uses`、`references`。条目在 `contracts/src/argument-library-catalog.ts`，处理器与确认序列在 `server/src/argument-library-catalog-handlers.ts`，服务在 `argument-library-operations.ts`；数据格式、过期判断、引用计数的口径、监视与 HTTP 见 [argument-library](argument-library.md)。
 
+- **`read` 的 null（第二修复轮）**：`library.json` 的 `version` 不认识时，读取层（`readArgumentLibrary`，CLI、HTTP、Copilot 共用）不解析它：每个成员的 `inLibrary` 是 `null`，`stats.inLibrary`、`cards`、`edges`、`crossEdges` 是 `null`（答复 schema 里这几项本来可为 null 或现改为可为 null，见 `LibraryStatsSchema`），`library` 是 `{ state: "unknown", problem: "unknown_version", version }`；缺失的 `version` 照旧当作认识。`truncatedFolders` 标出列表不全的 `shorts` / `writing`。
+
 - **确认**：只有 `remove_member` 是 `card`（卡种 `argument_library_remove_member`）：成员连同它的连接与 Audit Note 离开清单，并使提案与 Paper 对它的卡片的引用悬空，这些不能由输入重建；卡上是连接数、Audit Note 数与引用计数（读不了的文件写作「至少 N 处」，不当作 0）、Work 的状态（文献库读不了写作「不知道」），`objectDigest` 绑定 `links.json` 的指纹、引用计数与 Work 状态。点击后的复核：变了答 `expired`（Copilot `changed`），读不了（链接清单、或卡上知道 Work 而文献库现在读不了）答 `error`（Copilot `{ error }`），不当作改动；细则在 [argument-library](argument-library.md)「确认卡的内容与绑定」。无工作台时 CLI 答 `workbench_required`（退出 1，零写入）；其余写不设卡（理由见 argument-library）。
 - **并发**：清单的四个写操作的指纹规则、清单不可用时的处理见 [argument-library](argument-library.md)「操作」，这里不重复。
 - **运行器**：`rebuild`、`card`、`uses` 与成员校验（`library check`）经同一个 `SciScriptRunner`（`sci run-script` / `run-script-write` 的运行器，随包脚本，护栏相同）；没有随包脚本的运行时答 `unavailable`。`rebuild` 在运行器里加论证库锁、原子，输出与直接运行随包脚本逐字节相同。CLI 本进程路径需要 Project 根（工作目录）与随包目录，`createLocalOperationRuntime` 的 `sciScripts` 接缝给出，缺它时这九个操作答 `unavailable`。

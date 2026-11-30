@@ -463,28 +463,43 @@ export const LIBRARY_FOLDER_MAX_FILES = 500;
  * The regular files in `shorts/` (or `writing/`), as paths below the folder (`labels/Key.json`), sorted, down to
  * `LIBRARY_FOLDER_MAX_DEPTH` components and at most `LIBRARY_FOLDER_MAX_FILES` of them. Folders are not listed (they cannot be
  * opened), nor are names starting with a dot or links. Only a missing folder is empty; any other failure (a file in its
- * place, no permission, a subfolder that cannot be read) is reported as it is, so the caller does not take it for "nothing
- * there".
+ * place, no permission, a subfolder that cannot be read, the folder itself or the argument library folder a symbolic link:
+ * the file route does not follow one either, so the list does not) is reported as it is, so the caller does not take it for
+ * "nothing there". `truncated`: the list is not everything there is (more files than the limit, or something below the
+ * depth the route opens).
  */
 export function listLibraryFolder(
   dataDir: string,
   folder: typeof SHORTS_DIR | typeof WRITING_DIR
-): { names: string[] } | { unreadable: string } {
+): { names: string[]; truncated?: true } | { unreadable: string } {
   const names: string[] = [];
+  let truncated = false;
   const walk = (dir: string, prefix: string, depth: number): void => {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1
     )) {
       if (e.name.startsWith(".")) continue;
-      if (e.isFile()) names.push(`${prefix}${e.name}`);
-      else if (e.isDirectory() && depth + 1 < LIBRARY_FOLDER_MAX_DEPTH)
-        walk(join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
-      if (names.length >= LIBRARY_FOLDER_MAX_FILES) return;
+      if (e.isFile()) {
+        if (names.length >= LIBRARY_FOLDER_MAX_FILES) {
+          truncated = true;
+          return;
+        }
+        names.push(`${prefix}${e.name}`);
+      } else if (e.isDirectory()) {
+        if (depth + 1 < LIBRARY_FOLDER_MAX_DEPTH)
+          walk(join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+        else if (readdirSync(join(dir, e.name)).length > 0) truncated = true; // below what the route opens
+      }
+      if (truncated && names.length >= LIBRARY_FOLDER_MAX_FILES) return;
     }
   };
   try {
-    walk(join(argumentLibraryDir(dataDir), folder), "", 0);
-    return { names: names.slice(0, LIBRARY_FOLDER_MAX_FILES).sort() };
+    const base = argumentLibraryDir(dataDir);
+    for (const path of [base, join(base, folder)]) {
+      if (lstatSync(path).isSymbolicLink()) return { unreadable: "ELOOP" };
+    }
+    walk(join(base, folder), "", 0);
+    return { names: names.sort(), ...(truncated ? { truncated: true as const } : {}) };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" && names.length === 0) return { names: [] };

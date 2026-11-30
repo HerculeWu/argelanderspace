@@ -16,7 +16,7 @@
  * - `POST /api/argument-library/rebuild`      `rebuild` (the answer carries no path of this machine).
  */
 
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   ArgumentLibraryAddRequestSchema,
@@ -26,6 +26,7 @@ import {
 import {
   argumentLibraryDir,
   isInside,
+  pinRoot,
   readLibraryJson,
   readTextUnderRoot,
   SHORTS_DIR,
@@ -271,17 +272,30 @@ export function mountArgumentLibraryPageRoutes(
     )
       return refuse("not_allowed", "only files in shorts/ and writing/ are opened");
     const root = argumentLibraryDir(deps.paths.dataDir);
+    // The folder is checked ONCE and pinned (its real path and its identity); the read compares everything with that pin, so
+    // the real folder and a link to somewhere else exchanged between this check and the open cannot lead out of it.
+    let pinned: ReturnType<typeof pinRoot> = null;
     try {
-      const realRoot = realpathSync(root);
-      if (
-        !isInside(realRoot, join(realpathSync(deps.paths.dataDir), "argument-library")) ||
-        !isInside(join(realpathSync(deps.paths.dataDir), "argument-library"), realRoot)
-      )
+      const expected = join(realpathSync(deps.paths.dataDir), "argument-library");
+      pinned = pinRoot(root, { noLink: true });
+      if (pinned !== null && !(isInside(pinned.real, expected) && isInside(expected, pinned.real)))
         return refuse("not_allowed", "the argument library folder is a link, not opened");
     } catch {
       return c.json({ ok: false, status: "not_found", detail: "there is no such file" }, 404);
     }
-    const read = readTextUnderRoot(root, parts, { maxBytes: ARGUMENT_LIBRARY_FILE_MAX_BYTES });
+    if (pinned === null) {
+      // not a folder, or a link: only a missing one is "no such file"
+      try {
+        lstatSync(root);
+      } catch {
+        return c.json({ ok: false, status: "not_found", detail: "there is no such file" }, 404);
+      }
+      return refuse("not_allowed", "the argument library folder is a link, not opened");
+    }
+    const read = readTextUnderRoot(pinned.real, parts, {
+      maxBytes: ARGUMENT_LIBRARY_FILE_MAX_BYTES,
+      pinned,
+    });
     if (read.ok)
       return c.json({ ok: true, status: "ok", name, text: read.text, bytes: read.bytes });
     return c.json(
@@ -323,8 +337,7 @@ export function mountArgumentLibraryPageRoutes(
       workUnreadable: parsed.data.workUnreadable,
     });
     if (!holds.ok) return answer(c, holds.answer);
-    if (!now.ok) return answer(c, now.answer);
-    return answer(c, await removeMemberNow(deps, now.impact));
+    return answer(c, await removeMemberNow(deps, holds.impact));
   });
 
   // The page's answer to a rebuild: what was merged and left out, never the script's own output (it names paths of this machine).

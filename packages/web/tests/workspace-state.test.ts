@@ -11,6 +11,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { argumentBus, argumentUrl, parseArgumentHash } from "../src/lib/argument-route";
+import { argumentLibraryBus, argumentLibraryUrl } from "../src/lib/argument-library-route";
 import { exploreBus } from "../src/lib/explore-route";
 import type { LeaveOrigin, LeaveVerdict } from "../src/argelander/workspace";
 import type { DocPaneHost } from "../src/doc/doc-pane-adapter";
@@ -59,6 +60,9 @@ function libraryPages(x: WorkspaceState, browser: MemoryBrowser) {
   const exploresIn: { paneId: number; seed: string }[] = [];
   const exploreExits: number[] = [];
   const exploring = new Set<number>();
+  /** Each request the argument library mode of a page was given (ticket 09), and the pane showing it. */
+  const libraryOpens: { paneId: number; key: string | null; card?: string; push: boolean }[] = [];
+  const libraryShown = new Set<number>();
   const mounted = new Map<number, () => void>();
   const mount = (paneId: number) => {
     const offs = [
@@ -78,6 +82,18 @@ function libraryPages(x: WorkspaceState, browser: MemoryBrowser) {
           open.delete(paneId);
           const at = browser.port.location();
           if (parseArgumentHash(at.hash) !== null) browser.port.push(at.pathname || "/");
+        },
+      }),
+      argumentLibraryBus.register({
+        paneId,
+        isOpen: () => libraryShown.has(paneId),
+        open: (key, opts) => {
+          libraryOpens.push({ paneId, key, push: opts.push, ...(opts.card === undefined ? {} : { card: opts.card }) });
+          libraryShown.add(paneId);
+          if (opts.push && browser.url() !== argumentLibraryUrl(key)) browser.port.push(argumentLibraryUrl(key));
+        },
+        exit: () => {
+          libraryShown.delete(paneId);
         },
       }),
       exploreBus.register({
@@ -120,6 +136,7 @@ function libraryPages(x: WorkspaceState, browser: MemoryBrowser) {
   return {
     open,
     opens,
+    libraryOpens,
     requests,
     exits,
     explores,
@@ -161,6 +178,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   // the route buses are module singletons: drop a request left pending by a test
   argumentBus.exit();
+  argumentLibraryBus.exit();
   exploreBus.exit();
   vi.unstubAllGlobals();
 });
@@ -656,6 +674,33 @@ describe("the Reader's entry (openArgumentGraph)", () => {
     t.x.openArgumentGraph("w2");
     expect(t.library.requests[t.library.requests.length - 1]).toEqual({ workId: "w2", confirmed: false, showing: "w1" });
     expect(t.leave.asks).toEqual([]);
+  });
+});
+
+describe("the research page's jump into the argument library (openArgumentLibrary)", () => {
+  it("from the only pane (a page that is not the Library, here Plan; the research page is such a page): the pane becomes the Library page, one entry is pushed, and Back returns to that page", async () => {
+    const t = await booted({ panes: [{ id: 1, view: "plan", size: 1 }], activeId: 1 });
+    expect(t.views()).toEqual(["plan"]);
+    t.x.openArgumentLibrary?.("Pang2023", "Pang2023:e1");
+    await flush();
+    expect(t.views()).toEqual(["library"]);
+    expect(t.library.libraryOpens).toEqual([{ paneId: 1, key: "Pang2023", card: "Pang2023:e1", push: true }]);
+    expect(t.browser.entries).toEqual(["/", "/#argument-library/Pang2023"]);
+    t.browser.port.back();
+    await t.browser.settle();
+    await flush();
+    expect(t.browser.url()).toBe("/");
+    expect(t.views()).toEqual(["plan"]);
+  });
+
+  it("a pane the guard keeps (unsaved work in it): nothing is opened and no entry is written", async () => {
+    const t = await booted({ panes: [{ id: 1, view: "plan", size: 1 }], activeId: 1 });
+    t.leave.answer(() => false);
+    t.x.openArgumentLibrary?.("k", "k:c");
+    await flush();
+    expect(t.views()).toEqual(["plan"]);
+    expect(t.library.libraryOpens).toEqual([]);
+    expect(t.browser.entries).toEqual(["/"]);
   });
 });
 

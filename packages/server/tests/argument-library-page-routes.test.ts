@@ -4,7 +4,7 @@
  * `links.json` the page read (a stale one writes nothing), including the page's removal with the digest of the numbers
  * its dialog showed.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   linkSync,
@@ -299,6 +299,45 @@ describe("GET /api/argument-library/file", () => {
     expect(JSON.stringify(await res.json())).not.toContain("elsewhere");
   });
 
+  // The argument library folder and a link to an outside folder exchanged atomically (`renameat2(RENAME_EXCHANGE)`) as fast as
+  // a second process can, while the route is asked for a file that both hold: the route checks the folder once and pins it,
+  // and the read must be of that folder. Needs Linux and a python3 with ctypes (skipped otherwise). Before the fix 550 of 39753
+  // requests in 40 s returned the outside file.
+  const canExchange =
+    process.platform === "linux" &&
+    spawnSync("python3", ["-c", "import ctypes;ctypes.CDLL(None).renameat2"]).status === 0;
+  test.skipIf(!canExchange)(
+    "the folder exchanged with a link to an outside one: never the outside file (bounded run)",
+    async () => {
+      put("shorts/x.md", "legit");
+      const outside = join(dirname(dataDir), "outside-library");
+      mkdirSync(join(outside, "shorts"), { recursive: true });
+      writeFileSync(join(outside, "shorts", "x.md"), "EVIL");
+      symlinkSync(outside, join(dataDir, "al-link"));
+      const py = `
+import ctypes, os, time
+libc = ctypes.CDLL(None, use_errno=True)
+os.chdir(${JSON.stringify(dataDir)})
+end = time.time() + 2.8
+while time.time() < end:
+    if libc.renameat2(-100, b"argument-library", -100, b"al-link", 2) != 0: break
+`;
+      const child = spawn("python3", ["-c", py], { stdio: "ignore" });
+      const exited = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+      let requests = 0;
+      let leaked = 0;
+      const end = Date.now() + 2700;
+      while (Date.now() < end) {
+        const res = await file("shorts/x.md");
+        requests++;
+        if ((await res.text()).includes("EVIL")) leaked++;
+      }
+      await exited;
+      expect(requests).toBeGreaterThan(50);
+      expect(leaked, `${leaked} of ${requests} requests returned the outside file`).toBe(0);
+    }
+  );
+
   test("a pipe is not opened (it would block the process), and a folder is not a file", async () => {
     mkdirSync(shorts(), { recursive: true });
     execFileSync("mkfifo", [join(shorts(), "pipe.md")]);
@@ -336,10 +375,53 @@ describe("GET /api/argument-library/file", () => {
     const read = (await (await app.request("/api/argument-library")).json()) as {
       shorts: string[];
       writing: string[];
+      truncatedFolders?: string[];
     };
     expect(read.shorts).toEqual(["a.md"]);
     expect(read.writing).toEqual(["labels/Key.json", "top.md"]);
     for (const name of read.writing) expect((await file(`writing/${name}`)).status, name).toBe(200);
+    // a file deeper than the route opens is not listed, and the list says it is not the whole story
+    expect(read.truncatedFolders).toEqual(["writing"]);
+  });
+
+  test("a folder with more files than the list takes says so (500 are listed, the rest are not, and the answer marks it)", async () => {
+    mkdirSync(shorts(), { recursive: true });
+    for (let i = 0; i < 502; i++)
+      writeFileSync(join(shorts(), `s${String(i).padStart(4, "0")}.md`), "x");
+    const exact = (await (await app.request("/api/argument-library")).json()) as {
+      shorts: string[];
+      truncatedFolders?: string[];
+    };
+    expect(exact.shorts).toHaveLength(500);
+    expect(exact.truncatedFolders).toEqual(["shorts"]);
+    // exactly 500 is the whole list: no mark
+    rmSync(join(shorts(), "s0500.md"));
+    rmSync(join(shorts(), "s0501.md"));
+    const full = (await (await app.request("/api/argument-library")).json()) as {
+      shorts: string[];
+      truncatedFolders?: string[];
+    };
+    expect(full.shorts).toHaveLength(500);
+    expect(full).not.toHaveProperty("truncatedFolders");
+  });
+
+  test("shorts/ or writing/ itself a link: not followed by the list (as the route does not), shown as unreadable, no outside name", async () => {
+    const outside = join(dirname(dataDir), "outside-names");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "secret-name.md"), "x");
+    mkdirSync(libraryDir(), { recursive: true });
+    symlinkSync(outside, join(libraryDir(), "shorts"));
+    put("writing/ok.md", "x");
+    const read = (await (await app.request("/api/argument-library")).json()) as {
+      shorts: string[];
+      writing: string[];
+      unreadableFolders?: string[];
+    };
+    expect(read.shorts).toEqual([]);
+    expect(read.unreadableFolders).toEqual(["shorts"]);
+    expect(JSON.stringify(read)).not.toContain("secret-name");
+    expect(read.writing).toEqual(["ok.md"]);
+    expect((await file("shorts/secret-name.md")).status).toBe(403);
   });
 });
 

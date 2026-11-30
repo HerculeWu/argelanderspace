@@ -276,11 +276,12 @@ export type LibraryJsonState = z.infer<typeof LibraryJsonStateSchema>;
 
 export const LibraryStatsSchema = z.object({
   members: z.number().int().nonnegative(),
-  inLibrary: z.number().int().nonnegative(),
+  /** Members that `library.json` lists; `null` when there is no library.json to ask (absent, unreadable, a version this build does not know). */
+  inLibrary: z.number().int().nonnegative().nullable(),
   leftOut: z.number().int().nonnegative(),
   links: z.number().int().nonnegative(),
   notes: z.number().int().nonnegative(),
-  /** From `library.json`; `null` without a usable one. */
+  /** From `library.json`; `null` without a usable one (also a version this build does not know: it is not parsed). */
   cards: z.number().int().nonnegative().nullable(),
   edges: z.number().int().nonnegative().nullable(),
   crossEdges: z.number().int().nonnegative().nullable(),
@@ -327,6 +328,8 @@ export const ArgumentLibraryReadResultSchema = z.union([
       writing: z.array(z.string()),
       /** Which of the two folders exist but could not be listed (their array is then empty, which is not "no files"). */
       unreadableFolders: z.array(z.enum(["shorts", "writing"])).optional(),
+      /** Which folders hold more than the list shows (more files than the limit, or files below the depth the file route opens). */
+      truncatedFolders: z.array(z.enum(["shorts", "writing"])).optional(),
     })
     .strict(),
   ArgumentLibraryFailureSchema,

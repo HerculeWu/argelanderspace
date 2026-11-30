@@ -31,8 +31,8 @@ export interface LibraryLoad {
  * The two reads are one pair of data: `read` says which members are in `library.json` and what is stale, `graph` is what
  * `library.json` holds, and one without the other from the same moment would put an old graph beside new members. So a
  * refresh replaces BOTH when both answered, and when either failed it replaces NEITHER (both stay as they were and
- * `problem` says the refresh failed, which the page shows as a banner: what is shown is not current). Only the very first
- * load, when there is nothing older to be mixed with, keeps whichever read answered.
+ * `problem` says the refresh failed, which the page shows as a banner: what is shown is not current). The very first load
+ * has nothing older to keep, so when either read fails the page holds nothing and shows the failure (never half a library).
  */
 export function useArgumentLibrary(): LibraryLoad {
   const [pair, setPair] = useState<{ read: ReadOk | null; graph: ArgumentLibraryGraphResult | null }>({ read: null, graph: null });
@@ -54,8 +54,10 @@ export function useArgumentLibrary(): LibraryLoad {
     if (!g.ok) failed ??= { kind: g.kind, detail: g.detail };
     setPair((before) => {
       if (failed === null) return { read: readOk, graph: g.ok ? g.data : null };
-      // a failed refresh keeps the pair as it was; the first load keeps whichever read answered
-      return before.read === null && before.graph === null ? { read: readOk, graph: g.ok ? g.data : null } : before;
+      // a failed refresh keeps the pair as it was. With nothing held yet (the first load) there is no pair to keep: one
+      // read without the other would say "no members" or "no cards" of a library nobody has seen, so the page shows the
+      // failure, with its reason and a retry, until both answer.
+      return before;
     });
     setProblem(failed);
     setLoading(false);
