@@ -181,7 +181,11 @@ export async function paperCheck(
   const errors = cleanLines(done.stderr, strip)
     .filter((l) => l.startsWith("error: "))
     .map((l) => l.slice("error: ".length))
-    .map((l) => (l.startsWith(`${named}: `) ? l.slice(named.length + 2) : l))
+    .map((l) =>
+      l.startsWith(`${named}: `)
+        ? l.slice(named.length + 2)
+        : l.replace(/^(?:\S*\/)?argument\.json: /, "")
+    )
     .map((l) => l.split(canonicalScriptPath(deps.projectRoot) + sep).join(""));
   if (done.status === "timeout" || done.status === "interrupted")
     return {

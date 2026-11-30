@@ -173,6 +173,8 @@ describe("GET /api/research/papers/:name/check", () => {
     expect(body.errors.join("\n")).toContain("r-orphan");
     expect(body.faults.join("\n")).toContain("the title states 26 %");
     expect(JSON.stringify(body)).not.toContain(root);
+    // the line is the finding, not the file's path in front of it
+    expect(body.errors.every((l: string) => !l.includes("argument.json:"))).toBe(true);
     // faults never appear among the errors
     expect(body.errors.some((l: string) => l.startsWith("fault:"))).toBe(false);
   });

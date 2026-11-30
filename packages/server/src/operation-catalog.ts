@@ -214,33 +214,33 @@ export const OPERATION_HANDLERS: OperationHandlers = {
     runtime.research ? proposalList(runtime.research, params) : NO_RESEARCH,
   "proposal.read": async (runtime, params) =>
     runtime.research ? proposalRead(runtime.research, params) : NO_RESEARCH,
-  "paper.list": async (runtime, params) =>
+  "paper_graph.list": async (runtime, params) =>
     runtime.research ? paperOpList(papersOf(runtime), params) : NO_PAPERS,
-  "paper.read": async (runtime, params) =>
+  "paper_graph.read": async (runtime, params) =>
     runtime.research ? paperOpRead(papersOf(runtime), params) : NO_PAPERS,
-  "paper.check": async (runtime, params, call) =>
+  "paper_graph.check": async (runtime, params, call) =>
     runtime.research
       ? paperOpCheck(papersOf(runtime), params, call.signal ?? runtime.signal)
       : NO_PAPERS,
-  "paper.shape": async (runtime, params, call) =>
+  "paper_graph.shape": async (runtime, params, call) =>
     runtime.research
       ? paperOpShape(papersOf(runtime), params, call.signal ?? runtime.signal)
       : NO_PAPERS,
-  "paper.judgements": async (runtime, params, call) =>
+  "paper_graph.judgements": async (runtime, params, call) =>
     runtime.research
       ? paperOpJudgements(papersOf(runtime), params, call.signal ?? runtime.signal)
       : NO_PAPERS,
-  "paper.create": async (runtime, params) =>
+  "paper_graph.create": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "create", params) : NO_PAPERS,
-  "paper.update": async (runtime, params) =>
+  "paper_graph.update": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "update", params) : NO_PAPERS,
-  "paper.delete": async (runtime, params) =>
+  "paper_graph.delete": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "delete", params) : NO_PAPERS,
-  "paper.add_edge": async (runtime, params) =>
+  "paper_graph.add_edge": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "add_edge", params) : NO_PAPERS,
-  "paper.remove_edge": async (runtime, params) =>
+  "paper_graph.remove_edge": async (runtime, params) =>
     runtime.research ? paperOpEdit(papersOf(runtime), "remove_edge", params) : NO_PAPERS,
-  "paper.replace": async (runtime, params) =>
+  "paper_graph.replace": async (runtime, params) =>
     runtime.research ? paperOpReplace(papersOf(runtime), params as never) : NO_PAPERS,
   "sci.run_script": (runtime, params, call) =>
     runSciOperation(runtime.sci, "run_script", params, call.signal ?? runtime.signal),

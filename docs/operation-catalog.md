@@ -156,6 +156,8 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.read` / `references` / `card` / `uses` | read | none | 论证库的读取、引用计数与卡片查询（sci-skills 对齐票 08），见「论证库领域」 |
 | `argument_library.add_member` / `write_links` / `write_notes` / `rebuild` | write | none | 链接清单的成员、连接、Audit Note 与 `library.json` 的重建（票 08） |
 | `argument_library.remove_member` | write | card | 移出成员，卡上写明会有几处引用失效（票 08） |
+| `paper_graph.list` / `read` / `check` / `shape` / `judgements` | read | none | 只读 `papers/`：Paper 列表、一篇的图与指纹、随包 `paper-argument` 的检查（`error:` 与 `fault:` 分开，图规则没跑完不算通过）、与论证库中位数并排的形状、判定是否已在图里（票 14，见 [research](research.md)「Paper」） |
+| `paper_graph.create` / `update` / `delete` / `add_edge` / `remove_edge` / `replace` | write | none | 写 Paper 的 `argument.json`：目标参数是 `--paper <文件夹名>`（argument 域的 `--work-id` 换成它），写入名 `--expected-fingerprint`；`replace` 只给没有图的 Paper 写第一张图，已有图时答 `unsupported`（确认卡尚未实现）；无 `clear`、无 undo |
 | `proposal.list` / `read` | read | none | 只读 `proposals/`：提案列表；一轮的卡片、边、记录状态、等你处理、问题类别（sci-skills 对齐票 12），见「提案领域」 |
 
 ## 探索领域与 ADS 只读搜索（票 09）
@@ -384,6 +386,17 @@ CLI 不对导航操作设 Ctrl-C 撤回；命令被中断时连接断开，serve
 | `argument_library.references` | `argument_library references` | `argument_library` · `references` | read | — |
 | `proposal.list` | `proposal list` | `proposal` · `list` | read | — |
 | `proposal.read` | `proposal read` | `proposal` · `read` | read | — |
+| `paper_graph.list` | `paper_graph list` | `paper_graph` · `list` | read | — |
+| `paper_graph.read` | `paper_graph read` | `paper_graph` · `read` | read | — |
+| `paper_graph.check` | `paper_graph check` | `paper_graph` · `check` | read | — |
+| `paper_graph.shape` | `paper_graph shape` | `paper_graph` · `shape` | read | — |
+| `paper_graph.judgements` | `paper_graph judgements` | `paper_graph` · `judgements` | read | — |
+| `paper_graph.create` | `paper_graph create` | `paper_graph` · `create` | write | — |
+| `paper_graph.update` | `paper_graph update` | `paper_graph` · `update` | write | — |
+| `paper_graph.delete` | `paper_graph delete` | `paper_graph` · `delete` | write | — |
+| `paper_graph.add_edge` | `paper_graph add-edge` | `paper_graph` · `add_edge` | write | — |
+| `paper_graph.remove_edge` | `paper_graph remove-edge` | `paper_graph` · `remove_edge` | write | — |
+| `paper_graph.replace` | `paper_graph replace` | `paper_graph` · `replace` | write | — |
 
 **`ingest --figure-dpi`**（2026-10-29 用户裁决）：该选项保留接收、说明忽略。`ingest --help` 写「accepted for compatibility and ignored (figures are kept as vector)」，不再带默认值 200；传入不报错、行为不变（[tex-pipeline](tex-pipeline.md) 里已有同一说明）。旧定位：help 写「DPI for rasterising vector figures (default 200)」，与图已改为矢量 SVG 的事实不符；原因：用户选择不接线、不移除，只改说明。
 

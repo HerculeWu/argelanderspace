@@ -328,6 +328,7 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["POST", "/api/argument-library/members"],
   ["DELETE", "/api/argument-library/members/:key"],
   ["POST", "/api/argument-library/rebuild"],
+  ["PUT", "/api/research/papers/:name/argument"],
   ["POST", "/api/writer/manuscripts"],
   ["PUT", "/api/writer/manuscripts/:id"],
   ["POST", "/api/writer/manuscripts/:id/numbering/refresh"],

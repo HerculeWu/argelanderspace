@@ -139,3 +139,12 @@ ws.startSkill?.("read-a-paper", [{ kind: "work", id: work.id, label: launchLabel
 - 技能文本在会话里是历史的一部分：以后每一轮都带着它，直到会话被压缩。长会话里它占 13–21 KB 的窗口。
 - `find-papers` 在入口里不可用（`ads_pending`），但它仍在 Copilot 自己的 `<research_skills>` 列表里，模型可以自己 `read` 它、并改用 `library search_ads` 做它的检索：入口与模型自调用在这个技能上不一致（票 02 的既有行为，待票 16 一并决定；本票不动）。
 - 「只由用户启动」的名单（六个）依据是用户审阅过的原型分组；规格原文写的是「上游改，工作台不打补丁；终验时仍未改就记为已知限制」，两者有出入，待用户确认（见票 11 评论）。
+
+## Paper（`papers/<paper>/`，sci-skills 对齐票 14）
+
+- **读取与监视**（core `research/papers.ts`）：只读 `papers/<paper>/argument.json`、`paper.md`，列出 `vN/` 与 `final/` 的存在，从不进入或写它们。有界：至多 200 个 Paper 文件夹、一个文件夹里 500 项、`argument.json` 16 MiB、`paper.md` 4 MiB；超限如实报告（`unread`、`truncated`、`totalIsLowerBound`、`too_large`），从不答「不存在」。不跟随符号链接，不打开管道；读不了、不是 UTF-8、不是 JSON、版本不认识、不合共享 schema 各按类别报告且不返回内容；只有 ENOENT 才是 absent。只差大小写（或 Unicode 形式）的文件夹：列表互相点名，按名字打开时若精确名字不在目录里则拒绝（`name_collision`）。监视：`papersFingerprint`（lstat 戳，不打开）→ WebSocket `papers.changed`，页面自动刷新。
+- **写入**：只有 `argument.json`，`writePaperArgument`：先过 schema 与 `paper.id` = 文件夹名，Paper 文件夹须已存在且是真目录（`papers/` 与文件夹不是链接），写前重读并比对内容指纹，现有文件不可用（链接、管道、不合格式、未知版本……）一律不覆盖，同目录排他临时文件加改名并保留权限位，改名前复核文件夹仍是同一个；失败不留临时文件。绝不写 `paper.md`、`vN/`、`final/`（测试逐字节断言）。Paper 里没有 `reading.json`，`paper-argument check` 也不需要，只需要可选的 `library.json` 与 `--root`。
+- **检查**：`paper-argument check` 经 sci 运行器；`error:` 与 `fault:` 分开；脚本在 schema 阶段停下或没有可读的 error 行时 `graphRules` 是 `partial` / `not_run`，状态是 `incomplete`，不显示为通过。
+- **操作**：`paper_graph` 域（见 [operation-catalog](operation-catalog.md)）。页面路由：`GET /api/research/papers`、`/:name`、`/:name/check`、`/:name/shape`，`PUT /:name/argument`（受保护的写路由）；`GET /api/research/file?paper=<name>` 只开该 Paper 的图点名的项目文件（服务端重读图核对，dataDir、点开头、链接、硬链接一律拒绝）。
+- **页面**：「研究」视图左栏 Paper 组；一篇 Paper 显示画布（复用论证图画布）、卡片（Grounds 的出处按判定、项目文件、论证库卡片、本图卡片四种形态，解析不出只显示文字）、End 的 Rank/Sentence/读者可编辑（恰一个 main 即时提示，换 main 是一次整文件保存，冲突保留输入）、检查（error 与 fault 分列）、`paper.md`（纯文本）。按钮经 `startSkill` 启动 `build-paper-argument`。
+- **未做**：整图替换/清空已有图的确认卡（`paper_graph.replace` 对已有图答 `unsupported`）、Copilot 的 `paper_graph` 工具、页面上其余卡片的编辑与增删边（只做了 End 的三项）、Version 的查看（票 15）、对 Paper 引用的失效告知。

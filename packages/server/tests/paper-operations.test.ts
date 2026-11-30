@@ -57,40 +57,40 @@ const others = (name = "tail-width") => {
 
 describe("reads", () => {
   test("list and read: counts, the fingerprint a write names, paper.md's state; text only on request", async () => {
-    const list = await run("paper.list", {});
+    const list = await run("paper_graph.list", {});
     expect(list.papers.map((p: Json) => p.name)).toContain("tail-width");
-    const read = await run("paper.read", { paper: "tail-width" });
+    const read = await run("paper_graph.read", { paper: "tail-width" });
     expect(read).toMatchObject({ ok: true, counts: { arguments: 4 }, paperMd: { state: "ok" } });
     expect(read.paperMd.text).toBeUndefined();
     expect(read.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(read.cards.find((c: Json) => c.id === "e-main")).toMatchObject({ rank: "main" });
-    const md = await run("paper.read", { paper: "tail-width", mdOffset: 0 });
+    const md = await run("paper_graph.read", { paper: "tail-width", mdOffset: 0 });
     expect(md.paperMd.text).toContain("<script>");
-    const full = await run("paper.read", { paper: "tail-width", ids: ["e-main", "zzz"] });
+    const full = await run("paper_graph.read", { paper: "tail-width", ids: ["e-main", "zzz"] });
     expect(full.cards[0].sentence).toBe("The tails are narrower with the new treatment.");
     expect(full.notFound).toEqual(["zzz"]);
   });
 
   test("a broken graph is reported by category with no fingerprint; a missing Paper is not_found", async () => {
-    const read = await run("paper.read", { paper: "schema-bad" });
+    const read = await run("paper_graph.read", { paper: "schema-bad" });
     expect(read).toMatchObject({
       ok: true,
       argument: { state: "problem", problem: { kind: "schema_invalid" } },
     });
     expect(read.fingerprint).toBeUndefined();
-    expect(await run("paper.read", { paper: "nope" })).toMatchObject({
+    expect(await run("paper_graph.read", { paper: "nope" })).toMatchObject({
       ok: false,
       status: "not_found",
     });
   });
 
   test("check: errors and faults apart; a clean Paper passes only when the graph rules ran", async () => {
-    expect(await run("paper.check", { paper: "tail-width" })).toMatchObject({
+    expect(await run("paper_graph.check", { paper: "tail-width" })).toMatchObject({
       ok: true,
       state: "pass",
       graphRules: "ran",
     });
-    const faulty = await run("paper.check", { paper: "faulty" });
+    const faulty = await run("paper_graph.check", { paper: "faulty" });
     expect(faulty.state).toBe("errors");
     expect(faulty.faults.length).toBeGreaterThan(0);
     expect(faulty.errors.every((e: string) => !e.startsWith("fault"))).toBe(true);
@@ -98,18 +98,18 @@ describe("reads", () => {
 
   test("a check that could not run is not a pass", async () => {
     runtime = { ...runtime, sci: undefined } as OperationRuntime;
-    expect(await run("paper.check", { paper: "tail-width" })).toMatchObject({
+    expect(await run("paper_graph.check", { paper: "tail-width" })).toMatchObject({
       ok: false,
       status: "unavailable",
     });
   });
 
   test("shape and judgements", async () => {
-    expect(await run("paper.shape", { paper: "tail-width" })).toMatchObject({
+    expect(await run("paper_graph.shape", { paper: "tail-width" })).toMatchObject({
       ok: true,
       thisGraph: { cards: 4 },
     });
-    const j = await run("paper.judgements", { paper: "tail-width" });
+    const j = await run("paper_graph.judgements", { paper: "tail-width" });
     expect(j.ok).toBe(true);
     expect(j.judgements.find((x: Json) => x.ref === "tail-widths/round-1:C1")).toMatchObject({
       status: "held",
@@ -119,12 +119,13 @@ describe("reads", () => {
 });
 
 describe("writes", () => {
-  const fp = async () => (await run("paper.read", { paper: "tail-width" })).fingerprint as string;
+  const fp = async () =>
+    (await run("paper_graph.read", { paper: "tail-width" })).fingerprint as string;
 
   test("update, create, add_edge, remove_edge, delete: each saved on the fingerprint, nothing else of the Paper touched", async () => {
     const before = others();
     let current = await fp();
-    const upd = await run("paper.update", {
+    const upd = await run("paper_graph.update", {
       paper: "tail-width",
       expectedFingerprint: current,
       id: "e-main",
@@ -132,7 +133,7 @@ describe("writes", () => {
     });
     expect(upd).toMatchObject({ ok: true, status: "ok" });
     current = upd.fingerprint;
-    const made = await run("paper.create", {
+    const made = await run("paper_graph.create", {
       paper: "tail-width",
       expectedFingerprint: current,
       argument: {
@@ -151,7 +152,7 @@ describe("writes", () => {
     });
     expect(made).toMatchObject({ ok: true });
     current = made.fingerprint;
-    const edge = await run("paper.add_edge", {
+    const edge = await run("paper_graph.add_edge", {
       paper: "tail-width",
       expectedFingerprint: current,
       from: made.id,
@@ -159,7 +160,7 @@ describe("writes", () => {
       role: "rebuttal",
     });
     expect(edge.ok).toBe(true);
-    const removed = await run("paper.remove_edge", {
+    const removed = await run("paper_graph.remove_edge", {
       paper: "tail-width",
       expectedFingerprint: edge.fingerprint,
       from: made.id,
@@ -167,7 +168,7 @@ describe("writes", () => {
       role: "rebuttal",
     });
     expect(removed.ok).toBe(true);
-    const del = await run("paper.delete", {
+    const del = await run("paper_graph.delete", {
       paper: "tail-width",
       expectedFingerprint: removed.fingerprint,
       id: made.id,
@@ -188,7 +189,7 @@ describe("writes", () => {
       `${JSON.stringify({ ...CLEAN_PAPER, paper: { ...CLEAN_PAPER.paper, title: "By an agent" } }, null, 2)}\n`
     );
     const bytes = readFileSync(argFile(), "utf8");
-    const out = await run("paper.update", {
+    const out = await run("paper_graph.update", {
       paper: "tail-width",
       expectedFingerprint: stale,
       id: "e-main",
@@ -201,7 +202,7 @@ describe("writes", () => {
 
   test("an edit that breaks the schema is refused and writes nothing; a broken file is never overwritten", async () => {
     const bytes = readFileSync(argFile(), "utf8");
-    const out = await run("paper.update", {
+    const out = await run("paper_graph.update", {
       paper: "tail-width",
       expectedFingerprint: await fp(),
       id: "e-main",
@@ -210,7 +211,7 @@ describe("writes", () => {
     expect(out.ok).toBe(false);
     expect(readFileSync(argFile(), "utf8")).toBe(bytes);
     const broken = readFileSync(argFile("schema-bad"), "utf8");
-    const refused = await run("paper.update", {
+    const refused = await run("paper_graph.update", {
       paper: "schema-bad",
       expectedFingerprint: null,
       id: "x",
@@ -221,8 +222,11 @@ describe("writes", () => {
   });
 
   test("replace gives a Paper with no graph its graph; one that has a graph is not replaced (no card is drawn)", async () => {
-    const graph = { ...CLEAN_PAPER, paper: { title: "Fresh" } } as Partial<SharedArgumentFile>;
-    const first = await run("paper.replace", {
+    const graph = {
+      ...CLEAN_PAPER,
+      paper: { title: "Fresh" },
+    } as unknown as Partial<SharedArgumentFile>;
+    const first = await run("paper_graph.replace", {
       paper: "draft-only",
       expectedFingerprint: null,
       graph: {
@@ -241,7 +245,7 @@ describe("writes", () => {
       "Notes before any graph exists.\n"
     );
     const bytes = readFileSync(argFile(), "utf8");
-    const again = await run("paper.replace", {
+    const again = await run("paper_graph.replace", {
       paper: "tail-width",
       expectedFingerprint: await fp(),
       graph: { arguments: CLEAN_PAPER.arguments, figures: [], edges: CLEAN_PAPER.edges },
@@ -251,7 +255,7 @@ describe("writes", () => {
   });
 
   test("a Paper that does not exist is not created", async () => {
-    const out = await run("paper.replace", {
+    const out = await run("paper_graph.replace", {
       paper: "ghost",
       expectedFingerprint: null,
       graph: { arguments: CLEAN_PAPER.arguments, figures: [], edges: CLEAN_PAPER.edges },
@@ -277,7 +281,7 @@ describe("writes", () => {
     const twin = { ...CLEAN_PAPER, paper: { ...CLEAN_PAPER.paper, id: "twin" } };
     writeFileSync(argFile("twin"), `${JSON.stringify(twin, null, 2)}\n`);
     const readTwin = (await (await app.request("/api/research/papers/twin")).json()) as Json;
-    const viaOp = await run("paper.update", {
+    const viaOp = await run("paper_graph.update", {
       paper: "tail-width",
       expectedFingerprint: await fp(),
       id: "e-main",

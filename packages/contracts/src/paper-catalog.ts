@@ -1,6 +1,6 @@
 /**
  * The `paper` entries of the operation catalog (sci-skills-alignment ticket 14; contracts「与 sci-skills 对齐」第四款): the
- * Project's Papers (`papers/<paper>/argument.json`), for the Copilot's `paper` tool and the CLI's `paper` group. The same
+ * Project's Papers (`papers/<paper>/argument.json`), for the Copilot tool and the CLI group `paper_graph`. The same
  * data the Research page's Paper view shows, and the same write of `argument.json` the page's editor makes.
  *
  * Why a domain of its own and not a `paper` parameter on `argument`: a Work's graph lives in the data directory, keyed by
@@ -78,7 +78,7 @@ export const PaperNameParamsSchema = z.strictObject({ paper: Name });
 /** An answer that is a result or a refusal; the exact fields are in the docs. */
 export const PaperResultSchema = z.object({ ok: z.boolean() }).passthrough();
 
-const DOMAIN = "paper" as const;
+const DOMAIN = "paper_graph" as const;
 
 export const PAPER_LIST_OPERATION = defineOperation({
   domain: DOMAIN,

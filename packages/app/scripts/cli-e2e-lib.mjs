@@ -834,6 +834,176 @@ export async function runCliE2E(o) {
         }
       }
 
+      // paper_graph: the Project's papers/ folder (sci-skills-alignment ticket 14): a synthetic Paper, read, checked and edited
+      // card by card on the fingerprint each answer returns; a Paper that is not there is not created
+      {
+        const pcard = (id, over = {}) => ({
+          id,
+          kind: id.startsWith("e-") ? "end" : id.startsWith("n-") ? "native" : "result",
+          title: `Title ${id}`,
+          claim: `Claim ${id}.`,
+          grounds: [{ text: "a ground", source: "n-law" }],
+          warrant: "a warrant",
+          warrant_implicit: false,
+          backing: "",
+          qualifier: "",
+          rebuttal: "",
+          sources: [],
+          cites: [],
+          ...(id.startsWith("e-")
+            ? { rank: "main", sentence: "One sentence.", reader: "Readers." }
+            : {}),
+          ...over,
+        });
+        mkdirSync(join(root, "papers", "e2e-paper"), { recursive: true });
+        writeFileSync(
+          join(root, "papers", "e2e-paper", "argument.json"),
+          JSON.stringify({
+            version: 1,
+            paper: { id: "e2e-paper", title: "An e2e paper" },
+            arguments: [pcard("n-law"), pcard("e-main")],
+            figures: [],
+            edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+          })
+        );
+        const pj = (name, value) => {
+          const file = join(root, `${mode}-paper-${name}.json`);
+          writeFileSync(file, JSON.stringify(value));
+          return file;
+        };
+        await c(["paper_graph", "list"], "paper_graph list", { code: 0 });
+        const pr = await c(["paper_graph", "read", "--paper", "e2e-paper"], "paper_graph read", {
+          code: 0,
+        });
+        const pfp = pr.json?.fingerprint;
+        check(
+          typeof pfp === "string" && pfp.length === 64,
+          tag("paper_graph read gives the fingerprint a write names"),
+          String(pfp)
+        );
+        await c(["paper_graph", "check", "--paper", "e2e-paper"], "paper_graph check", { code: 0 });
+        // the library may or may not hold a library.json here: both answers are honest, a number invented is not
+        const sh = await c(
+          ["paper_graph", "shape", "--paper", "e2e-paper"],
+          "paper_graph shape",
+          { code: [0, 1] }
+        );
+        check(
+          sh.json?.ok === true
+            ? sh.json?.thisGraph?.cards === 2
+            : sh.json?.status === "unavailable",
+          tag("paper_graph shape gives the graph's cards or says it is unavailable"),
+          JSON.stringify(sh.json).slice(0, 120)
+        );
+        // judgements reads every proposal's rounds: the broken one the next block makes is not there yet
+        rmSync(join(root, "proposals", "e2e-prop"), { recursive: true, force: true });
+        mkdirSync(join(root, "proposals"), { recursive: true });
+        await c(["paper_graph", "judgements", "--paper", "e2e-paper"], "paper_graph judgements", {
+          code: 0,
+        });
+        const up = await c(
+          [
+            "paper_graph",
+            "update",
+            "--json",
+            pj("u", {
+              paper: "e2e-paper",
+              expectedFingerprint: (
+                await c(["paper_graph", "read", "--paper", "e2e-paper"], "paper_graph read again", {
+                  code: 0,
+                })
+              ).json?.fingerprint,
+              id: "e-main",
+              patch: { sentence: "Changed." },
+            }),
+          ],
+          "paper_graph update",
+          { code: 0 }
+        );
+        const cr = await c(
+          [
+            "paper_graph",
+            "create",
+            "--json",
+            pj("c", {
+              paper: "e2e-paper",
+              expectedFingerprint: up.json?.fingerprint,
+              id: "r-x",
+              argument: (({ id: _id, ...rest }) => rest)(pcard("r-x")),
+            }),
+          ],
+          "paper_graph create",
+          { code: 0 }
+        );
+        const ae = await c(
+          [
+            "paper_graph",
+            "add-edge",
+            "--paper",
+            "e2e-paper",
+            "--expected-fingerprint",
+            cr.json?.fingerprint ?? "",
+            "--from",
+            "r-x",
+            "--to",
+            "e-main",
+            "--role",
+            "grounds",
+          ],
+          "paper_graph add-edge",
+          { code: 0 }
+        );
+        const re = await c(
+          [
+            "paper_graph",
+            "remove-edge",
+            "--paper",
+            "e2e-paper",
+            "--expected-fingerprint",
+            ae.json?.fingerprint ?? "",
+            "--from",
+            "r-x",
+            "--to",
+            "e-main",
+            "--role",
+            "grounds",
+          ],
+          "paper_graph remove-edge",
+          { code: 0 }
+        );
+        await c(
+          [
+            "paper_graph",
+            "delete",
+            "--paper",
+            "e2e-paper",
+            "--expected-fingerprint",
+            re.json?.fingerprint ?? "",
+            "--id",
+            "r-x",
+          ],
+          "paper_graph delete",
+          { code: 0 }
+        );
+        await c(
+          [
+            "paper_graph",
+            "replace",
+            "--json",
+            pj("r", {
+              paper: "e2e-ghost",
+              expectedFingerprint: null,
+              graph: {
+                arguments: [pcard("n-law"), pcard("e-main")],
+                edges: [{ from: "n-law", to: "e-main", role: "grounds" }],
+              },
+            }),
+          ],
+          "paper_graph replace of a Paper that is not there is not created",
+          { code: 1, status: "not_found" }
+        );
+      }
+
       // proposal: the Project's proposals/ folder, read only (sci-skills-alignment ticket 12): a synthetic proposal whose
       // round file is not JSON, so the answers are the reported categories (nothing is repaired, nothing is "absent"), and
       // the same answers from this process and from a running workbench
