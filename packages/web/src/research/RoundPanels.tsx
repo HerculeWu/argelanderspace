@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { mdWithMath } from "../lib/mdWithMath";
 import { useWorkspace } from "../argelander/workspace";
 import { ActionButton, Badge, Button } from "../ui";
+import { DecideControls, GoButton, JudgeControls, WriteBlocked, type WriteContext } from "./WriteControls";
 import {
   conjecturesOf,
   GOAL_ID,
@@ -112,6 +113,7 @@ export function CardDetail({
   library,
   onSelect,
   onOpen,
+  write,
 }: {
   round: ProposalRound;
   record: ProgressRecord | null;
@@ -119,6 +121,8 @@ export function CardDetail({
   library: LibraryResolution;
   onSelect: (id: string) => void;
   onOpen: (path: string) => void;
+  /** Where the user's judgement can be written from this page (ticket 13); none: the card only shows. */
+  write?: WriteContext | null;
 }) {
   const { t } = useTranslation();
   if (id === GOAL_ID) {
@@ -173,6 +177,13 @@ export function CardDetail({
         ))}
       {standing.kind === "verification" && <VerificationProgressBlock progress={standing.progress} onOpen={onOpen} />}
       {standing.kind === "conjecture" && <ConjectureProgressBlock progress={standing.progress} onOpen={onOpen} />}
+      {card.kind === "conjecture" && write && (
+        standing.kind === "conjecture" ? (
+          <JudgeControls ctx={write} conjecture={card.id} status={standing.progress.status} criterion={str(card.criterion)} result={standing.progress.result} refuting={standing.progress.refuting} />
+        ) : (
+          <WriteBlocked ctx={{ ...write, whyNot: write.whyNot ?? "no_record" }} />
+        )
+      )}
     </div>
   );
 }
@@ -435,7 +446,7 @@ export function ConjectureProgressBlock({ progress, onOpen }: { progress: Conjec
 const GROUPS = [1, 2, 3] as const;
 
 /** What waits on the user: only listed and located here, nothing is written from this page (ticket 13 adds the controls). */
-export function WaitingList({ items, state, onSelect }: { items: WaitingItem[]; state: WaitingState; onSelect: (id: string) => void }) {
+export function WaitingList({ items, state, onSelect, write }: { items: WaitingItem[]; state: WaitingState; onSelect: (id: string) => void; write?: WriteContext | null }) {
   const { t } = useTranslation();
   // "not known" is not "nothing": a record that cannot be read says so instead of an empty list
   if (state.state === "unknown") {
@@ -484,6 +495,12 @@ export function WaitingList({ items, state, onSelect }: { items: WaitingItem[]; 
                         <span className="rs-waiting-maybe" data-ui="research-waiting-maybe">{t("research.waiting.maybeDecided", { line: item.maybeDecided })}{item.maybeDecidedContinued && <> {t("research.waiting.continued")}</>}</span>
                       )}
                     </button>
+                    {write && item.type === "decision" && item.field !== undefined && <DecideControls ctx={write} verification={item.verification} field={item.field} text={item.text} />}
+                    {write && item.type === "go" && (
+                      <div className="rs-decide-bar">
+                        <GoButton ctx={write} verification={item.verification} />
+                      </div>
+                    )}
                   </li>
                 );
               })}

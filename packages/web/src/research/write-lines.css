@@ -1,0 +1,11 @@
+/* The lines a decision writes into the progress record (sci-skills-alignment ticket 13): the page's preview and the confirmation cards. */
+.rs-lines { margin: 8px 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); overflow: hidden; }
+.rs-lines-title { padding: 5px 8px; font-size: var(--fs-xs); color: var(--text-faint); border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.rs-lines-list { list-style: none; margin: 0; padding: 0; }
+.rs-lines-item { display: flex; gap: 8px; padding: 4px 8px; align-items: flex-start; }
+.rs-lines-item + .rs-lines-item { border-top: 1px solid var(--border-soft); }
+.rs-lines-no { flex: none; min-width: 44px; font-size: var(--fs-xs); color: var(--text-faint); padding-top: 1px; }
+.rs-lines-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rs-lines-before, .rs-lines-after { display: block; margin: 0; padding: 1px 4px; border-radius: 3px; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; }
+.rs-lines-before { color: var(--text-dim); background: color-mix(in srgb, var(--danger) 12%, transparent); text-decoration: line-through; }
+.rs-lines-after { color: var(--text); background: color-mix(in srgb, var(--ok) 16%, transparent); }

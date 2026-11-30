@@ -1814,7 +1814,30 @@
       "removeLibraryMemberConfirm": "Remove",
       "expiredArgumentLibrary": "The link list or the files that cite this member changed before your decision. Nothing was removed.",
       "failedArgumentLibrary": "Your decision could not be saved. Nothing was changed; try again.",
-      "unreadableArgumentLibrary": "The check made when you confirmed could not read the link list or the literature library. This is not a change you made, and nothing was removed. Try again."
+      "unreadableArgumentLibrary": "The check made when you confirmed could not read the link list or the literature library. This is not a change you made, and nothing was removed. Try again.",
+      "proposalJudge": "Record your judgement of {{target}}: {{judgement}}",
+      "proposalDecide": "Record your decision on an item of {{target}}",
+      "proposalGo": "Record your go for {{target}}",
+      "proposalMeta": "{{proposal}} · round {{round}} · {{record}}",
+      "proposalClaim": "Claim",
+      "proposalCriterion": "Criterion",
+      "proposalResult": "Result in the record",
+      "proposalItem": "Item",
+      "proposalAlso_one": "This line also takes {{count}} other item with the same text out of the waiting list.",
+      "proposalAlso_other": "This line also takes {{count}} other items with the same text out of the waiting list.",
+      "proposalWordsTitle": "Words given as yours",
+      "proposalWordsNone": "No words were given.",
+      "proposalWordsCaution": "Copilot or a command-line caller filled these in. They are not your own typing: check that it is what you said before you confirm.",
+      "proposalUndecided_one": "{{count}} item of {{target}} still waits on you; the go is written without them decided:",
+      "proposalUndecided_other": "{{count}} items of {{target}} still wait on you; the go is written without them decided:",
+      "proposalUndecidedNone": "Nothing else waits on you in {{target}}.",
+      "proposalGoRefused": "The words read like a refusal (not yet, wait, …). Look at them before you confirm.",
+      "proposalJudgeConfirm": "Write the judgement",
+      "proposalDecideConfirm": "Write the decision",
+      "proposalGoConfirm": "Write the go",
+      "expiredProposal": "The progress record changed before your decision. Nothing was written.",
+      "failedProposal": "Your decision could not be saved. Nothing was written; try again.",
+      "unreadableProposal": "The check made when you confirmed could not read the progress record. This is not a change you made, and nothing was written. Try again."
     },
     "thinkingLevels": {
       "off": "Off",
@@ -3247,7 +3270,15 @@
     "doneBodyLibraryMember": "The result went back to the command line. library.json was not rebuilt.",
     "deniedBodyLibraryMember": "The command received error code denied; the member was not removed.",
     "withdrawnBodyLibraryMember": "The member was not removed.",
-    "notDoneTitleLibraryMember": "Nothing was removed"
+    "notDoneTitleLibraryMember": "Nothing was removed",
+    "summaryProposalJudge": "Record your judgement of {{target}}: {{judgement}}",
+    "summaryProposalDecide": "Record your decision on an item of {{target}}",
+    "summaryProposalGo": "Record your go for {{target}}",
+    "doneTitleProposal": "Written to the record",
+    "doneBodyProposal": "The result went back to the command line.",
+    "deniedBodyProposal": "The command received error code denied; nothing was written.",
+    "withdrawnBodyProposal": "Nothing was written.",
+    "notDoneTitleProposal": "Nothing was written"
   },
   "tutorial": {
     "ui": {
@@ -4219,6 +4250,78 @@
       "waiting": "Waiting on you",
       "checks": "Checks",
       "record": "Record"
+    },
+    "write": {
+      "linesTitle": "Will be written to",
+      "lineNo": "line {{n}}",
+      "replaces": "replaces",
+      "added": "added line",
+      "replacedBy": "new line",
+      "review": "Review the lines…",
+      "commit": "Write to the record",
+      "back": "Back",
+      "cancel": "Cancel",
+      "done": "Written to the record. The page has read it again.",
+      "wordsLabel": "Your words (written to the record exactly as you type them)",
+      "wordsOptional": "Your words (optional)",
+      "also_one": "This line also takes {{count}} other item with the same text out of the waiting list.",
+      "also_other": "This line also takes {{count}} other items with the same text out of the waiting list.",
+      "readOnlyNote": "This round is read-only: round {{n}}'s proposal exists, and an earlier round's record is no longer changed.",
+      "status": {
+        "held": "held",
+        "failed": "failed",
+        "notDone": "not done"
+      },
+      "judge": {
+        "title": "Your judgement of {{id}}",
+        "changeTitle": "Change your judgement",
+        "choose": "Your judgement",
+        "onlyNotDone": "Its result is not in yet, so it can only be recorded as not done.",
+        "wordsPlaceholder": "In your own words, e.g. why you judge it so"
+      },
+      "decide": {
+        "open": "Decide…",
+        "label": "Your decision on this item"
+      },
+      "go": {
+        "open": "Give the go…",
+        "title": "Give the go for {{id}}",
+        "none": "Nothing else waits on you in {{id}}.",
+        "undecided_one": "{{count}} item of {{id}} still waits on you. The method says nothing is committed before it is decided; the choice is yours.",
+        "undecided_other": "{{count}} items of {{id}} still wait on you. The method says nothing is committed before they are decided; the choice is yours.",
+        "ack": "I know they are still undecided; give the go anyway.",
+        "commit": "Write the go",
+        "refused": "Your words read like a refusal (not yet, wait, …). Look at them before you write the go.",
+        "unknown": "What still waits on you in this Verification is not known, so the go is not written from here."
+      },
+      "blocked": {
+        "no_record": "There is no progress record for this round yet. The agent builds it when a work session starts (implement-proposal); nothing is written from here until then.",
+        "record_problem": "The progress record cannot be taken (see the Checks and Record tabs), so nothing is written to it from here.",
+        "proposal_problem": "This round's proposal cannot be taken, so nothing is written to its record from here.",
+        "unknown": "The proposal's folder holds more files than can be listed, so it is not known whether this round is the highest: nothing is written."
+      },
+      "problem": {
+        "changed": "The record changed since you read it (an agent may have written to it). Nothing was written and your text is kept; the page has read the record again. Check it and review the lines again.",
+        "item_changed": "The item is not what you were shown any more (the proposal or the record changed). Nothing was written; the page has read it again.",
+        "read_only": "This round is read-only.",
+        "no_record": "There is no progress record for this round: the agent builds it (implement-proposal), not this page. Nothing was written.",
+        "unreadable": "The record cannot be written to. Nothing was written.",
+        "not_allowed": "That cannot be recorded. Nothing was written.",
+        "invalid": "That cannot be written as it is. Nothing was written.",
+        "already_given": "The go is already in the record. Nothing was written.",
+        "check_failed": "The bundled progress check would not accept the new record. Nothing was written:",
+        "self_check_failed": "The line would not be read the way it is meant. Nothing was written.",
+        "undecided": "Items of this Verification still wait on you. Nothing was written.",
+        "not_found": "That is not in the record. Nothing was written.",
+        "bad_name": "That is not a proposal of this Project. Nothing was written.",
+        "unavailable": "This build cannot write a record. Nothing was written.",
+        "error": "The record could not be written. It is as it was.",
+        "unreachable": "The workbench did not answer. Whether the record changed is not known: read it again."
+      }
+    },
+    "session": {
+      "start": "Start this work session",
+      "next": "Write the next proposal"
     },
     "waiting": {
       "count": "{{n}} waiting on you",

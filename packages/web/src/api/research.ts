@@ -1,5 +1,8 @@
 import {
   type ProposalListResult,
+  type ProposalPageWriteRequest,
+  type ProposalPageWriteResult,
+  ProposalPageWriteResultSchema,
   ProposalListResultSchema,
   type ResearchFailure,
   type ResearchFileResult,
@@ -78,3 +81,28 @@ export const fetchProjectFile = (
     ResearchFileResultSchema,
     signal
   );
+
+/**
+ * The page's own write of the user's judgement, decision or go (ticket 13): `preview` plans and checks and writes nothing; the
+ * second call (no `preview`) writes. Every refusal (a changed record, a read-only round, a check that would not pass) is an
+ * answer of the contract with `ok: false`, never a thrown error; only a server that does not answer is `unreachable`.
+ */
+export async function postResearchWrite(
+  name: string,
+  round: number,
+  request: ProposalPageWriteRequest
+): Promise<ResearchRead<ProposalPageWriteResult>> {
+  try {
+    const body = await apiRequest<unknown>(`/api/research/proposals/${encodeURIComponent(name)}/rounds/${round}/write`, { method: "POST", json: request, cache: "no-store" });
+    const parsed = ProposalPageWriteResultSchema.safeParse(body);
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, kind: "unreadable", detail: "the answer is not in the expected shape", status: 200 };
+  } catch (error) {
+    if (error instanceof HttpError) {
+      const parsed = ProposalPageWriteResultSchema.safeParse(error.body);
+      if (parsed.success) return { ok: true, data: parsed.data };
+      const detail = (error.body as { detail?: unknown } | null)?.detail;
+      return { ok: false, kind: error.status === 0 ? "unreachable" : "refused", detail: typeof detail === "string" ? detail : error.code, status: error.status };
+    }
+    return { ok: false, kind: "unreachable", detail: String(error), status: 0 };
+  }
+}

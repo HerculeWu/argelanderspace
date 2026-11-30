@@ -1,0 +1,410 @@
+import type { ProposalPageWriteRequest, ProposalWriteFailure, ProposalWritePreview } from "@argelanderspace/contracts";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { postResearchWrite } from "../api/research";
+import { Button, Dialog, InlineMessage } from "../ui";
+import { RecordLines } from "./RecordLines";
+import "./write-lines.css";
+
+/**
+ * The user's three decisions, written from the page (sci-skills-alignment ticket 13; contracts第四款): a judgement on a Conjecture
+ * (inside its card), a decision on an item that waits on the user (in the waiting list) and the go (a dialog). The user is the
+ * one acting, so there is no confirmation card; what is written is shown first, as the very lines of the file, and every write
+ * names the record's fingerprint the page last read: a record that moved on is refused and the user's text is kept.
+ */
+export interface WriteContext {
+  name: string;
+  round: number;
+  /** The record's content fingerprint as the page last read it; null: there is nothing to write against. */
+  fingerprint: string | null;
+  /** Why nothing can be written here (an earlier round, no record yet, a file that cannot be taken), or null. */
+  whyNot: "read_only" | "no_record" | "record_problem" | "proposal_problem" | "unknown" | null;
+  /** The highest round, for the read-only note. */
+  latest: number;
+  /** A write went through, or the record turned out to have changed: the page reads the round again. */
+  refresh: () => void;
+}
+
+type Write = ProposalPageWriteRequest["write"];
+type Phase =
+  | { phase: "idle" }
+  | { phase: "busy" }
+  | { phase: "preview"; preview: ProposalWritePreview }
+  | { phase: "done"; line: string }
+  | { phase: "problem"; failure: ProposalWriteFailure | { ok: false; status: "unreachable"; detail: string } };
+
+/** One write: a preview of the lines, then the write itself with what the preview named. */
+function useWriteFlow(ctx: WriteContext) {
+  const [state, setState] = useState<Phase>({ phase: "idle" });
+  const seq = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const fail = (read: Awaited<ReturnType<typeof postResearchWrite>>): Phase =>
+    read.ok
+      ? read.data.ok
+        ? { phase: "idle" }
+        : { phase: "problem", failure: read.data }
+      : { phase: "problem", failure: { ok: false, status: "unreachable", detail: read.detail } };
+  const review = useCallback(
+    async (write: Write) => {
+      const mine = ++seq.current;
+      setState({ phase: "busy" });
+      const read = await postResearchWrite(ctx.name, ctx.round, { write: { ...write, expectedFingerprint: ctx.fingerprint ?? undefined } as Write, preview: true });
+      if (!alive.current || mine !== seq.current) return;
+      if (read.ok && read.data.ok && read.data.status === "preview") setState({ phase: "preview", preview: read.data });
+      else {
+        setState(fail(read));
+        // a record that moved on, or an item that is not what was shown: read the round again; the typed text stays in the form
+        if (read.ok && !read.data.ok && ["changed", "item_changed", "read_only", "no_record"].includes(read.data.status)) ctx.refresh();
+      }
+    },
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `fail` only reads its argument
+    [ctx]
+  );
+  const commit = useCallback(
+    async (write: Write, preview: ProposalWritePreview, acknowledgeUndecided: boolean) => {
+      const mine = ++seq.current;
+      setState({ phase: "busy" });
+      const read = await postResearchWrite(ctx.name, ctx.round, {
+        write: { ...write, expectedFingerprint: preview.fingerprint } as Write,
+        expectedDigest: preview.digest,
+        ...(acknowledgeUndecided ? { acknowledgeUndecided: true } : {}),
+      });
+      if (!alive.current || mine !== seq.current) return false;
+      if (read.ok && read.data.ok && read.data.status === "written") {
+        setState({ phase: "done", line: read.data.changes[read.data.changes.length - 1]?.after ?? "" });
+        ctx.refresh();
+        return true;
+      }
+      setState(fail(read));
+      if (read.ok && !read.data.ok && ["changed", "item_changed", "read_only", "no_record"].includes(read.data.status)) ctx.refresh();
+      return false;
+    },
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `fail` only reads its argument
+    [ctx]
+  );
+  const reset = useCallback(() => {
+    seq.current++;
+    setState({ phase: "idle" });
+  }, []);
+  return { state, review, commit, reset };
+}
+
+/** Why a refused write was refused, in the page's words; the server's English `detail` is kept for what has no word of its own. */
+export function WriteProblem({ failure }: { failure: ProposalWriteFailure | { ok: false; status: "unreachable"; detail: string } }) {
+  const { t } = useTranslation();
+  return (
+    <InlineMessage tone="warning" title={t(`research.write.problem.${failure.status}`, { defaultValue: failure.status })}>
+      <span data-ui="research-write-problem" data-ui-key={failure.status}>
+        {failure.status === "check_failed" && "findings" in failure && failure.findings ? (
+          <ul className="rs-problem-list mono">
+            {failure.findings.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : failure.status === "unreadable" && "kind" in failure && failure.kind ? (
+          t(`research.problem.${failure.kind}`, { defaultValue: failure.detail })
+        ) : failure.status === "read_only" && "latest" in failure && failure.latest !== undefined ? (
+          t("research.write.readOnlyNote", { n: failure.latest })
+        ) : failure.status === "no_record" || failure.status === "changed" || failure.status === "unreachable" ? null : (
+          failure.detail
+        )}
+      </span>
+    </InlineMessage>
+  );
+}
+
+/** The note that nothing can be written (an earlier round, no record yet, ...). */
+export function WriteBlocked({ ctx }: { ctx: WriteContext }) {
+  const { t } = useTranslation();
+  if (ctx.whyNot === null) return null;
+  return (
+    <p className="rs-muted rs-write-blocked" data-ui="research-write-blocked" data-ui-key={ctx.whyNot}>
+      {ctx.whyNot === "read_only" ? t("research.write.readOnlyNote", { n: ctx.latest }) : t(`research.write.blocked.${ctx.whyNot}`)}
+    </p>
+  );
+}
+
+function Preview({ preview, onWrite, onBack, writeLabel, busy, extra }: { preview: ProposalWritePreview; onWrite: () => void; onBack: () => void; writeLabel: string; busy?: boolean; extra?: React.ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <div className="rs-write-preview" data-ui="research-write-preview">
+      <RecordLines changes={preview.changes} record={preview.record} />
+      {preview.alsoDecided > 0 && (
+        <p className="rs-muted" role="status" data-ui="research-write-also">
+          {t("research.write.also", { count: preview.alsoDecided })}
+        </p>
+      )}
+      {extra}
+      <div className="rs-write-actions">
+        <Button appearance="primary" data-ui="research-write-commit" busy={busy} onClick={onWrite}>
+          {writeLabel}
+        </Button>
+        <Button data-ui="research-write-back" disabled={busy} onClick={onBack}>
+          {t("research.write.back")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ---- a judgement, inside the Conjecture's card -------------------------------------------------------------------- //
+
+export function JudgeControls({ ctx, conjecture, status, criterion, result, refuting }: { ctx: WriteContext; conjecture: string; status: string; criterion: string; result: string | null; refuting: string | null }) {
+  const { t } = useTranslation();
+  const [judgement, setJudgement] = useState<"held" | "failed" | "not done">(status === "failed" ? "failed" : status === "not done" ? "not done" : "held");
+  const [words, setWords] = useState("");
+  const { state, review, commit, reset } = useWriteFlow(ctx);
+  const id = useId();
+  const canJudge = status === "result in" || status === "held" || status === "failed";
+  const choices = (canJudge ? ["held", "failed", "not done"] : ["not done"]) as ("held" | "failed" | "not done")[];
+  const effective = choices.includes(judgement) ? judgement : "not done";
+  const write: Write = { action: "judge", name: ctx.name, round: ctx.round, conjecture, judgement: effective, words: words.trim() };
+  const judged = status === "held" || status === "failed" || status === "not done";
+  return (
+    <section className="rs-judge" aria-label={t("research.write.judge.title", { id: conjecture })} data-ui="research-judge" data-ui-key={conjecture}>
+      <h4 className="rs-progress-title">{judged ? t("research.write.judge.changeTitle") : t("research.write.judge.title", { id: conjecture })}</h4>
+      {canJudge && (
+        <div className="rs-compare" data-ui="research-judge-compare">
+          <div className="rs-compare-col" data-ui="research-judge-criterion">
+            <div className="rs-field-label">{t("research.field.criterion")}</div>
+            <div className="rs-field-body">{criterion}</div>
+          </div>
+          <div className="rs-compare-col" data-ui="research-judge-result">
+            <div className="rs-field-label">{t("research.field.result")}</div>
+            <div className="rs-field-body">{result ?? "—"}</div>
+            {refuting && <div className="rs-muted">{refuting === "met" ? t("research.refuting.met") : refuting === "not met" ? t("research.refuting.not_met") : t("research.refuting.cannot_be_read")}</div>}
+          </div>
+        </div>
+      )}
+      {ctx.whyNot !== null ? (
+        <WriteBlocked ctx={ctx} />
+      ) : state.phase === "preview" ? (
+        <Preview
+          preview={state.preview}
+          writeLabel={t("research.write.commit")}
+          onBack={reset}
+          onWrite={() => void commit(write, state.preview, false).then((ok) => ok && setWords(""))}
+        />
+      ) : (
+        <>
+          <div role="radiogroup" aria-label={t("research.write.judge.choose")} className="rs-judge-choices">
+            {choices.map((c) => (
+              <label key={c} className={`rs-judge-choice${effective === c ? " on" : ""}`}>
+                <input type="radio" name={`${id}-j`} value={c} checked={effective === c} onChange={() => setJudgement(c)} data-ui="research-judge-choice" data-ui-key={c} />
+                {t(`research.write.status.${c === "not done" ? "notDone" : c}`)}
+              </label>
+            ))}
+          </div>
+          {!canJudge && <p className="rs-muted">{t("research.write.judge.onlyNotDone")}</p>}
+          <label className="rs-write-label" htmlFor={`${id}-w`}>
+            {t("research.write.wordsLabel")}
+          </label>
+          <textarea id={`${id}-w`} className="rs-write-text" rows={2} value={words} onChange={(event) => setWords(event.target.value)} placeholder={t("research.write.judge.wordsPlaceholder")} data-ui="research-judge-words" />
+          <div className="rs-write-actions">
+            <Button appearance="primary" data-ui="research-judge-review" busy={state.phase === "busy"} disabled={words.trim() === ""} onClick={() => void review(write)}>
+              {t("research.write.review")}
+            </Button>
+          </div>
+        </>
+      )}
+      {state.phase === "problem" && <WriteProblem failure={state.failure} />}
+      {state.phase === "done" && (
+        <p className="rs-write-done" role="status" data-ui="research-write-done">
+          {t("research.write.done")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ---- a decision, under its item in the waiting list ---------------------------------------------------------------- //
+
+export function DecideControls({ ctx, verification, field, text }: { ctx: WriteContext; verification: string; field: string; text: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [decision, setDecision] = useState("");
+  const [words, setWords] = useState("");
+  const { state, review, commit, reset } = useWriteFlow(ctx);
+  const id = useId();
+  if (ctx.whyNot !== null) return null;
+  const write: Write = { action: "decide", name: ctx.name, round: ctx.round, verification, field: field as never, item: text, decision: decision.trim(), ...(words.trim() ? { words: words.trim() } : {}) };
+  if (!open)
+    return (
+      <div className="rs-decide-bar">
+        <Button data-ui="research-decide-open" data-ui-key={`${verification}:${field}`} onClick={() => setOpen(true)}>
+          {t("research.write.decide.open")}
+        </Button>
+      </div>
+    );
+  return (
+    <div className="rs-decide" data-ui="research-decide" data-ui-key={`${verification}:${field}`}>
+      {state.phase === "preview" ? (
+        <Preview preview={state.preview} writeLabel={t("research.write.commit")} onBack={reset} onWrite={() => void commit(write, state.preview, false).then((ok) => ok && (setOpen(false), setDecision(""), setWords("")))} />
+      ) : (
+        <>
+          <label className="rs-write-label" htmlFor={`${id}-d`}>
+            {t("research.write.decide.label")}
+          </label>
+          <textarea id={`${id}-d`} className="rs-write-text" rows={2} value={decision} onChange={(event) => setDecision(event.target.value)} data-ui="research-decide-text" />
+          <label className="rs-write-label" htmlFor={`${id}-w`}>
+            {t("research.write.wordsOptional")}
+          </label>
+          <input id={`${id}-w`} className="rs-write-input" value={words} onChange={(event) => setWords(event.target.value)} data-ui="research-decide-words" />
+          <div className="rs-write-actions">
+            <Button appearance="primary" data-ui="research-decide-review" busy={state.phase === "busy"} disabled={decision.trim() === ""} onClick={() => void review(write)}>
+              {t("research.write.review")}
+            </Button>
+            <Button data-ui="research-decide-cancel" onClick={() => (reset(), setOpen(false))}>
+              {t("research.write.cancel")}
+            </Button>
+          </div>
+        </>
+      )}
+      {state.phase === "problem" && <WriteProblem failure={state.failure} />}
+    </div>
+  );
+}
+
+// ---- the go, a dialog ------------------------------------------------------------------------------------------------ //
+
+/**
+ * The go dialog (prototype item 5): the page asks the server for the lines and for what of the Verification still waits on the
+ * user (the same list the waiting tab shows, with the line that may have decided an item), and says it as it is. Undecided
+ * items do not block the user (upstream's rule is for the agent): they confirm that they know, and then the go is written.
+ * What waits on the user being NOT KNOWN (a record or proposal that cannot be taken) is said so and nothing is written.
+ */
+export function GoButton({ ctx, verification }: { ctx: WriteContext; verification: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (ctx.whyNot !== null) return null;
+  return (
+    <>
+      <Button appearance="primary" data-ui="research-go-open" data-ui-key={verification} onClick={() => setOpen(true)}>
+        {t("research.write.go.open")}
+      </Button>
+      {open && <GoDialog ctx={ctx} verification={verification} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function GoDialog({ ctx, verification, onClose }: { ctx: WriteContext; verification: string; onClose: () => void }) {
+  const { t } = useTranslation();
+  const [words, setWords] = useState("");
+  const [ack, setAck] = useState(false);
+  const { state, review, commit } = useWriteFlow(ctx);
+  const id = useId();
+  const write: Write = { action: "go", name: ctx.name, round: ctx.round, verification, ...(words.trim() ? { words: words.trim() } : {}) };
+  const preview = state.phase === "preview" ? state.preview : null;
+  const undecided = preview?.undecided ?? [];
+  // the dialog opens on what the server says would be written and what still waits, and asks again when the words change
+  const [previewedFor, setPreviewedFor] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again only when the words change
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => {
+        setPreviewedFor(words.trim());
+        void review(write);
+      },
+      previewedFor === null ? 0 : 350
+    );
+    return () => window.clearTimeout(timer);
+  }, [words]);
+  const inSync = preview !== null && previewedFor === words.trim();
+  const written = state.phase === "done";
+  return (
+    <Dialog
+      title={t("research.write.go.title", { id: verification })}
+      uiId="research-go"
+      closeLabel={t("research.close")}
+      onClose={onClose}
+      width={560}
+      busy={state.phase === "busy"}
+      footer={
+        written ? (
+          <Button appearance="primary" data-ui="research-go-close" onClick={onClose}>
+            {t("research.close")}
+          </Button>
+        ) : (
+          <>
+            <Button onClick={onClose} data-ui="research-go-cancel">
+              {t("research.write.cancel")}
+            </Button>
+            <Button
+              appearance="primary"
+              data-ui="research-go-commit"
+              busy={state.phase === "busy"}
+              disabled={!inSync || (undecided.length > 0 && !ack)}
+              onClick={() => preview && void commit(write, preview, ack)}
+            >
+              {t("research.write.go.commit")}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="rs-go" data-ui="research-go-dialog">
+        {state.phase === "busy" && !preview && <p className="rs-muted">{t("research.loading")}</p>}
+        {preview && (
+          <>
+            {undecided.length === 0 ? (
+              <p data-ui="research-go-none">{t("research.write.go.none", { id: verification })}</p>
+            ) : (
+              <div data-ui="research-go-undecided">
+                <p role="status">{t("research.write.go.undecided", { id: verification, count: undecided.length })}</p>
+                <ul className="rs-go-list">
+                  {undecided.map((item) => (
+                    <li key={`${item.field ?? ""}:${item.text}`} data-ui="research-go-item">
+                      <span>{item.text}</span>
+                      {item.maybeDecided !== undefined && (
+                        <span className="rs-waiting-maybe" data-ui="research-go-maybe">
+                          {t("research.waiting.maybeDecided", { line: item.maybeDecided })}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <label className="rs-go-ack">
+                  <input type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} data-ui="research-go-ack" />
+                  {t("research.write.go.ack")}
+                </label>
+              </div>
+            )}
+            {preview.goLooksRefused && (
+              <p className="rs-write-warn" role="alert" data-ui="research-go-refused">
+                {t("research.write.go.refused")}
+              </p>
+            )}
+            <label className="rs-write-label" htmlFor={`${id}-w`}>
+              {t("research.write.wordsOptional")}
+            </label>
+            <input
+              id={`${id}-w`}
+              className="rs-write-input"
+              value={words}
+              onChange={(event) => setWords(event.target.value)}
+              data-ui="research-go-words"
+            />
+            <RecordLines changes={preview.changes} record={preview.record} />
+          </>
+        )}
+        {state.phase === "problem" && <WriteProblem failure={state.failure} />}
+        {state.phase === "problem" && ["unreadable", "not_allowed", "unavailable", "unreachable"].includes(state.failure.status) && (
+          <p className="rs-muted" data-ui="research-go-unknown">
+            {t("research.write.go.unknown")}
+          </p>
+        )}
+        {written && (
+          <p className="rs-write-done" role="status" data-ui="research-write-done">
+            {t("research.write.done")}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

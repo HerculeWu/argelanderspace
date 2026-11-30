@@ -130,6 +130,26 @@
 .rs-dangling { color: var(--danger); }
 .rs-progress { border-top: 1px solid var(--border-soft); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .rs-progress-title { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+
+/* the user's own writes (ticket 13): judgement inside the card, decision under its item, the go dialog */
+.rs-judge { border-top: 1px solid var(--border-soft); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.rs-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rs-compare-col { min-width: 0; padding: 6px 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--bg); }
+.rs-judge-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+.rs-judge-choice { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-sm); cursor: pointer; background: var(--surface); }
+.rs-judge-choice.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.rs-write-label { font-size: var(--fs-xs); color: var(--text-faint); }
+.rs-write-text, .rs-write-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-sm); resize: vertical; }
+.rs-write-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.rs-write-done { margin: 0; color: var(--ok); font-size: var(--fs-sm); }
+.rs-write-warn { margin: 6px 0 0; padding: 6px 8px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: var(--fs-sm); }
+.rs-write-blocked { margin: 0; }
+.rs-decide { margin: 6px var(--pad) 8px; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
+.rs-decide-bar { padding: 0 var(--pad) 6px; }
+.rs-go { display: flex; flex-direction: column; gap: 8px; }
+.rs-go-list { margin: 4px 0; padding-left: 18px; font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.rs-go-ack { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-sm); }
+@media (max-width: 760px) { .rs-compare { grid-template-columns: 1fr; } }
 .rs-open-item { color: var(--warn); }
 .rs-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-size: var(--fs-sm); }
 .rs-path { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-size: var(--fs-xs); overflow-wrap: anywhere; text-align: left; }

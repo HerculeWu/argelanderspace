@@ -80,6 +80,9 @@ function summaryOf(t: TFunction, card: CopilotConfirmation): string {
   if (card.action === "refresh_arxiv_source") return t("copilot.confirmation.refreshArxiv", { name: card.label });
   if (card.action === "replace_argument_graph") return t(card.mode === "clear" ? "externalRequests.summaryClearArgument" : "externalRequests.summaryReplaceArgument", { title: card.label });
   if (card.action === "argument_library_remove_member") return t("externalRequests.summaryRemoveLibraryMember", { label: card.label });
+  if (card.action === "proposal_judge") return t("externalRequests.summaryProposalJudge", { target: card.target, judgement: card.judgement });
+  if (card.action === "proposal_decide") return t("externalRequests.summaryProposalDecide", { target: card.target });
+  if (card.action === "proposal_go") return t("externalRequests.summaryProposalGo", { target: card.target });
   return card.action;
 }
 
@@ -87,6 +90,7 @@ function summaryOf(t: TFunction, card: CopilotConfirmation): string {
 function outcomeText(t: TFunction, card: CopilotConfirmation, key: "doneTitle" | "doneBody" | "deniedBody" | "withdrawnBody" | "notDoneTitle"): string {
   if (card.action === "refresh_arxiv_source") return t(`externalRequests.${key}Refresh`);
   if (card.action === "argument_library_remove_member") return t(`externalRequests.${key}LibraryMember`);
+  if (card.action === "proposal_judge" || card.action === "proposal_decide" || card.action === "proposal_go") return t(`externalRequests.${key}Proposal`);
   if (card.action !== "replace_argument_graph") return t(`externalRequests.${key}`);
   switch (key) {
     case "doneTitle": return card.mode === "clear" ? t("externalRequests.doneTitleClearArgument") : t("externalRequests.doneTitleReplaceArgument");

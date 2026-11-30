@@ -6,6 +6,7 @@ import { deleteManuscript } from "./delete-manuscript";
 import { deletePlan } from "./delete-plan";
 import type { ConfirmationCardKind, ConfirmationCardKinds } from "./kind";
 import { deleteMail, moveMail, sendMail } from "./mail";
+import { proposalDecide, proposalGo, proposalJudge } from "./proposal-write";
 import { refreshArxivSource } from "./refresh-arxiv-source";
 import { replaceArgumentGraph } from "./replace-argument-graph";
 import { replaceTextReading } from "./replace-text-reading";
@@ -25,6 +26,9 @@ export const CONFIRMATION_KINDS: ConfirmationCardKinds = {
   refresh_arxiv_source: refreshArxivSource,
   replace_argument_graph: replaceArgumentGraph,
   argument_library_remove_member: argumentLibraryRemoveMember,
+  proposal_judge: proposalJudge,
+  proposal_decide: proposalDecide,
+  proposal_go: proposalGo,
   shelf_add: shelfAdd,
   shelf_take: shelfTake,
   shelf_delete: shelfDelete,
