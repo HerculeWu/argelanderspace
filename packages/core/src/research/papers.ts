@@ -28,7 +28,7 @@
  * a guard, not a lock: a directory swapped between the last check and the rename is a window it does not close, and two
  * processes writing the same file are not supported (contracts 第四款).
  */
-import { type Dir, lstatSync, opendirSync, rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -58,57 +58,28 @@ import {
   serializeArgumentFile,
 } from "../argument-library/store.js";
 import { code, decode, problemOf, readProjectFileBytes } from "./proposals.js";
-import { versionStamp } from "./versions.js";
+import { entriesOf } from "./folder-entries.js";
+import { versionStamp } from "./version-stamp.js";
 
 const capped = (messages: string[]): Pick<ReadProblem, "messages" | "total"> => ({
   messages: messages.slice(0, 20),
   ...(messages.length > 20 ? { total: messages.length } : {}),
 });
 
-/** The names (kind-tagged) of the entries of a folder, at most `limit` of them; `more` says there were others. */
-export function entriesOf(
-  folder: string,
-  limit: number
-):
-  | { entries: { name: string; kind: "dir" | "link" | "file" | "other" }[]; more: boolean }
-  | { error: string } {
-  let dir: Dir;
-  try {
-    dir = opendirSync(folder);
-  } catch (err) {
-    return { error: code(err) };
-  }
-  const entries: { name: string; kind: "dir" | "link" | "file" | "other" }[] = [];
-  let more = false;
-  try {
-    for (;;) {
-      const entry = dir.readSync();
-      if (entry === null) break;
-      if (entries.length >= limit) {
-        more = true;
-        break;
-      }
-      entries.push({
-        name: entry.name,
-        kind: entry.isSymbolicLink()
-          ? "link"
-          : entry.isDirectory()
-            ? "dir"
-            : entry.isFile()
-              ? "file"
-              : "other",
-      });
-    }
-  } catch (err) {
-    return { error: code(err) };
-  } finally {
-    try {
-      dir.closeSync();
-    } catch {
-      /* closed already */
-    }
-  }
-  return { entries, more };
+/**
+ * The entries of a Paper's folder the watcher stamps: `final` and the newest `PAPER_LIMITS.maxVersions` `vN` (the ones the page
+ * lists), so a Paper with hundreds of Versions costs a bounded number of `lstat`s per round.
+ */
+function newestVersionEntries<T extends { name: string }>(entries: readonly T[]): T[] {
+  const numbered = entries
+    .filter((e) => PAPER_VERSION_PATTERN.test(e.name))
+    .sort(
+      (a, b) =>
+        Number(PAPER_VERSION_PATTERN.exec(a.name)?.[1]) -
+        Number(PAPER_VERSION_PATTERN.exec(b.name)?.[1])
+    )
+    .slice(-PAPER_LIMITS.maxVersions);
+  return [...numbered, ...entries.filter((e) => e.name === PAPER_FINAL_DIR)];
 }
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -311,15 +282,16 @@ export function versionsFromListing(
     | { error: string }
 ): VersionsRead {
   if ("error" in listing) return { versions: [], truncated: false, unreadable: listing.error };
-  const versions = listing.entries
+  const all = listing.entries
     .filter((e) => e.kind === "dir" && PAPER_VERSION_PATTERN.test(e.name))
     .map((e) => e.name)
     .sort(
       (a, b) =>
         Number(PAPER_VERSION_PATTERN.exec(a)?.[1]) - Number(PAPER_VERSION_PATTERN.exec(b)?.[1])
-    )
-    .slice(0, PAPER_LIMITS.maxVersions);
-  return { versions, truncated: listing.more };
+    );
+  // the NEWEST are kept; when older ones are left out the count is "at least" what is kept
+  const versions = all.slice(-PAPER_LIMITS.maxVersions);
+  return { versions, truncated: listing.more || all.length > versions.length };
 }
 
 /** Version folders among the first entries of a Paper's folder (real directories only); a folder that cannot be listed is `unreadable`, never "none". */
@@ -489,8 +461,7 @@ export function papersFingerprint(projectRoot: string): Map<string, string> {
     const versions =
       "error" in inside
         ? ["!"]
-        : inside.entries
-            .filter((e) => PAPER_VERSION_PATTERN.test(e.name) || e.name === PAPER_FINAL_DIR)
+        : newestVersionEntries(inside.entries)
             // a Version's files are read by the page (ticket 15): an edit in place changes a file's stamp, not the folder's
             .map((e) => {
               const at = join(folder, e.name);

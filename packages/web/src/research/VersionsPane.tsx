@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { fetchPaperVersionCheck } from "../api/papers";
 import type { ResearchRead } from "../api/research";
 import { mdWithMath } from "../lib/mdWithMath";
+import { useResetOnChange } from "../lib/use-reset-on-change";
 import { Badge, Button, InlineMessage, Select, Tabs } from "../ui";
 import { ProblemText } from "./RoundPanels";
 import { VersionPdfViewer } from "./VersionPdfViewer";
@@ -231,7 +232,6 @@ function OutlinePanel({
               {entry.instructions.length > 0 && (
                 <ul className="rs-pv-instructions">
                   {entry.instructions.map((line, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the lines are text of a file and may repeat; their order is their identity
                     <li key={i}>{line}</li>
                   ))}
                 </ul>
@@ -270,7 +270,6 @@ function Classification({ referee }: { referee: RefereeClassification }) {
             </h3>
             <ul>
               {group.items.map((item, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: items are text of a file and may repeat; their order is their identity
                 <li key={i}>
                   <Markdown text={item} ui="paper-version-referee-item" />
                 </li>
@@ -294,7 +293,6 @@ function ChecksPanel({ name, version, generation }: { name: string; version: str
   const [ranAt, setRanAt] = useState(generation);
   const generationNow = useRef(generation);
   generationNow.current = generation;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new generation must NOT run the scripts again; only the Version and the user's own "run again" do
   useEffect(() => {
     const abort = new AbortController();
     setResult("loading");
@@ -403,10 +401,10 @@ export function VersionsPane({
   const { t } = useTranslation();
   const wide = useWide();
   const [tab, setTab] = useState<TabValue>("outline");
-  const [pdfFile, setPdfFile] = useState<string | null>(null);
+  // the PDF chosen among several: forgotten when another Version is shown (reset while rendering, not in an effect)
+  const [pdfFile, setPdfFile] = useResetOnChange<string | null, string | null>(chosen, null);
   const shown = read?.ok && read.data.ok && read.data.version === chosen ? read.data : null;
   const effectiveTab: TabValue = wide && tab === "pdf" ? "outline" : tab;
-  useEffect(() => setPdfFile(null), [chosen]);
   // an entry asked for from the graph: its Version, and the outline tab
   useEffect(() => {
     if (!focusEntry) return;
@@ -434,6 +432,10 @@ export function VersionsPane({
   const data = list.data;
   const all = [...data.versions, ...(data.final ? [data.final] : [])];
   const summary = all.find((v) => v.name === chosen) ?? null;
+  // the page header counts the real `vN` folders; the list also shows a `vN` that is a link or a file (with its problem), so the
+  // count line says both
+  const folderCount = data.versions.filter((v) => !v.problem).length;
+  const oddCount = data.versions.length - folderCount;
 
   const finalNote = finalState === "dir" ? t("research.paper.version.finalOnlyCheck") : finalState === "unknown" ? t("research.paper.version.finalUnknown") : null;
   const buttons = (
@@ -554,7 +556,11 @@ export function VersionsPane({
         <div className="rs-pv-listwrap">
           {all.length === 0 ? (
             <p className="rs-muted rs-pad" data-ui="paper-versions-empty">
-              {data.unlisted !== undefined ? t("research.paper.version.unlisted", { code: data.unlisted }) : t("research.paper.version.none")}
+              {data.unlisted !== undefined
+                ? t("research.paper.version.unlisted", { code: data.unlisted })
+                : data.truncated
+                  ? t("research.paper.version.noneSeen")
+                  : t("research.paper.version.none")}
             </p>
           ) : (
             <ul className="rs-pv-list" data-ui="paper-version-list" aria-label={t("research.paper.version.list")}>
@@ -562,6 +568,17 @@ export function VersionsPane({
                 <VersionRow key={v.name} summary={v} on={v.name === chosen} onChoose={onChoose} />
               ))}
             </ul>
+          )}
+          {all.length > 0 && (
+            <p className="rs-muted rs-pad" data-ui="paper-versions-count">
+              {t("research.paper.version.count", { count: folderCount })}
+              {oddCount > 0 ? ` ${t("research.paper.version.countOdd", { count: oddCount })}` : ""}
+            </p>
+          )}
+          {data.olderOmitted !== undefined && (
+            <p className="rs-muted rs-pad" data-ui="paper-versions-older-omitted">
+              {t("research.paper.version.olderOmitted", { shown: data.versions.length, count: data.olderOmitted })}
+            </p>
           )}
           {data.truncated && <p className="rs-muted rs-pad" data-ui="paper-versions-truncated">{t("research.paper.version.truncated")}</p>}
           {data.unlisted !== undefined && all.length > 0 && <p className="rs-muted rs-pad">{t("research.paper.version.unlisted", { code: data.unlisted })}</p>}

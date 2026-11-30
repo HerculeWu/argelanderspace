@@ -202,6 +202,27 @@ describe("the list", () => {
     expect(ui("paper-versions-truncated").length).toBe(1);
   });
 
+  it("does not say there are no Version folders when the listing was cut and none was seen", async () => {
+    fetchPaperVersions.mockResolvedValue(listOf({ versions: [], truncated: true }));
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-empty").length).toBe(1));
+    expect(ui("paper-versions-empty")[0]?.textContent).not.toContain("no Version folders");
+    expect(ui("paper-versions-empty")[0]?.textContent).toContain("there may be some");
+  });
+
+  it("says only the newest Versions are shown, and counts the real folders apart from a vN that is a link", async () => {
+    fetchPaperVersions.mockResolvedValue(
+      listOf({ olderOmitted: 30, versions: [summary("v31"), summary("v32", { problem: { kind: "symbolic_link" }, pdfs: [] })] })
+    );
+    renderView();
+    await openVersions();
+    await waitFor(() => expect(ui("paper-versions-older-omitted").length).toBe(1));
+    expect(ui("paper-versions-older-omitted")[0]?.textContent).toContain("Only the newest 2 Versions are shown; 30 older ones are not");
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("1 Version folder");
+    expect(ui("paper-versions-count")[0]?.textContent).toContain("1 more named like one but not a folder");
+  });
+
   it("re-reads when papers.changed names this Paper", async () => {
     renderView();
     await openVersions();

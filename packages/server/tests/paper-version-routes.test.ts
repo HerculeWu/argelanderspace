@@ -4,11 +4,14 @@
  * matters most compares every byte under `papers/` and the data directory's file list before and after.
  */
 import {
+  chmodSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
+  lstatSync,
+  readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -23,6 +26,7 @@ import type { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
+import { versionRun } from "../src/paper-version-operations.js";
 import { JobRunner } from "../src/jobs.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
 import { miniPdf, writePapers, writeVersionedPaper } from "./papers-fixture.js";
@@ -67,9 +71,11 @@ function tree(dir: string): string {
   const walk = (d: string, rel: string) => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const stat = statSync(p, { throwIfNoEntry: false });
+      // `lstat` and `readlink`: a link swapped for another, or removed, must show (a followed link would hide it)
+      const stat = lstatSync(p, { throwIfNoEntry: false });
       if (!stat) continue;
-      if (stat.isDirectory()) {
+      if (stat.isSymbolicLink()) out.push(`${rel}${name} -> ${readlinkSync(p)}`);
+      else if (stat.isDirectory()) {
         out.push(`${rel}${name}/ ${stat.mtimeMs}`);
         walk(p, `${rel}${name}/`);
       } else if (stat.isFile())
@@ -213,6 +219,86 @@ describe("GET …/versions/:version/check", () => {
   });
 });
 
+describe("the check reads outline.md the way the reading does", () => {
+  const outlinePath = (v: string) => join(root, "papers", "versioned", v, "outline.md");
+  const lint = async (v: string) => {
+    const parsed = PaperVersionCheckSchema.parse((await get(`${BASE}/versions/${v}/check`)).body);
+    if (!parsed.ok) throw new Error("check");
+    return parsed.runs[0];
+  };
+  test("a symbolic link is not given to the script and is said to be a link, not 'no outline.md'", async () => {
+    writeFileSync(join(root, "outside.md"), "# x\n");
+    symlinkSync(join(root, "outside.md"), outlinePath("v3"));
+    const run = await lint("v3");
+    expect(run).toMatchObject({ command: "lint-outline", state: "not_run" });
+    expect(run?.note).toContain("symbolic link");
+    expect(run?.note).not.toContain("There is no outline.md");
+    expect(run?.note).not.toContain(root);
+  });
+  test("a file with several hard links is not given to the script either (the reading refuses it)", async () => {
+    linkSync(outlinePath("v1"), outlinePath("v3"));
+    const run = await lint("v3");
+    expect(run).toMatchObject({ state: "not_run" });
+    expect(run?.note).toContain("several hard links");
+    expect(run?.note).not.toContain(root);
+    const read = PaperVersionReadSchema.parse((await get(`${BASE}/versions/v3`)).body);
+    if (!read.ok) throw new Error("read");
+    expect(read.files["outline.md"]).toMatchObject({ state: "problem" });
+  });
+  test("a folder named outline.md is not a regular file", async () => {
+    mkdirSync(outlinePath("v3"));
+    const run = await lint("v3");
+    expect(run).toMatchObject({ state: "not_run" });
+    expect(run?.note).toContain("not a regular file");
+  });
+  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a system error is reported with its code, not as absence", async () => {
+    mkdirSync(join(root, "papers", "versioned", "v4"));
+    writeFileSync(outlinePath("v4"), "# x\n");
+    chmodSync(join(root, "papers", "versioned", "v4"), 0o000);
+    try {
+      const run = await lint("v4");
+      expect(run).toMatchObject({ state: "not_run" });
+      expect(run?.note).toContain("EACCES");
+      expect(run?.note).not.toContain("There is no outline.md");
+    } finally {
+      chmodSync(join(root, "papers", "versioned", "v4"), 0o755);
+    }
+  });
+  test("a plain absence is still said to be an absence", async () => {
+    expect((await lint("v3"))?.note).toContain("no outline.md");
+  });
+});
+
+describe("a finding is an error: line", () => {
+  const ran = (stderr: string) => ({ ok: true, status: "failed", stdout: "", stderr, stdoutTruncated: false, stderrTruncated: false }) as never;
+  test("with only error: lines every line is a finding; with other lines too, the note says which are not", () => {
+    const only = versionRun("check", ran("error: a\nerror: b\n"), []);
+    expect(only.state).toBe("findings");
+    expect(only.note).toContain("each is a problem");
+    const mixed = versionRun("check", ran("error: a\nnote: something else\n"), []);
+    expect(mixed.state).toBe("findings");
+    expect(mixed.note).not.toContain("each is a problem");
+    expect(mixed.note).toContain("not counted as findings");
+  });
+});
+
+describe("one status code per kind of failure", () => {
+  test("a Version name that is not one is bad_version (400) on every route, the PDF route included", async () => {
+    for (const path of ["", "/check", "/pdf?file=main.pdf"]) {
+      const { status, body } = await get(`${BASE}/versions/v1.bak${path}`);
+      expect(status, path).toBe(400);
+      expect(body.status, path).toBe("bad_version");
+    }
+  });
+  test("a Paper whose name differs from another only by case is name_collision (409) on every route, the PDF route included", async () => {
+    for (const path of ["/versions", "/versions/v1", "/versions/v1/check", "/versions/v1/pdf?file=build%2Fmain.pdf"]) {
+      const { status, body } = await get(`/api/research/papers/VERSIONED${path}`);
+      expect(status, path).toBe(409);
+      expect(body.status, path).toBe("name_collision");
+    }
+  });
+});
+
 describe("reading is read only", () => {
   test("no request changes a byte or a time under papers/, adds a file to the Project root or to the data directory", async () => {
     const papersBefore = tree(join(root, "papers"));
@@ -242,8 +328,7 @@ describe("reading is read only", () => {
     await app.request(`${BASE}/versions/v1/pdf?file=build%2Fmain.pdf`);
     const after = names(dataDir);
     expect(after).toEqual(before);
-    expect(after.filter((n) => /annot|reading|position|\.pdf$|docs?\//i.test(n))).toEqual(
-      before.filter((n) => /annot|reading|position|\.pdf$|docs?\//i.test(n))
-    );
+    // and no name that looks like a Doc, a sidecar or a position appeared (the lists are equal, so none can have)
+    expect(after.filter((n) => /annot|reading|position|\.pdf$|docs?\//i.test(n))).toEqual([]);
   });
 });

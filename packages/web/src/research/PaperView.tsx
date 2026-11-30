@@ -373,7 +373,7 @@ export function PaperView({
       )}
       {uses && !showVersions && !showMd && shownVersion && (
         <p className="rs-muted rs-pv-marknote" data-ui="paper-versions-marknote">
-          {t("research.paper.version.markNote", { version: shownVersion.version, listed: [...uses.keys()].length })}
+          {t("research.paper.version.markNote", { version: shownVersion.version, count: [...uses.keys()].length })}
         </p>
       )}
       <div className="rs-paper-graph" hidden={showMd || showVersions} data-ui="paper-graph">

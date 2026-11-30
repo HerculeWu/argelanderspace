@@ -4580,7 +4580,6 @@
         "check": "检查",
         "finalOnlyCheck": "final/ 已存在：那里的文本归作者所有，所以只提供检查。",
         "finalUnknown": "不知道 final/ 是否存在，所以不提供新的 Version。",
-        "markNote": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{listed}} 张）。",
         "outline": {
           "none": "这份大纲里没有找到 `#### id` 条目。",
           "listed": "图里 {{total}} 张卡片中有 {{listed}} 张被这份大纲列出。",
@@ -4615,7 +4614,14 @@
             "failed": "失败，不算通过"
           },
           "stale": "这次检查之后文件变过，结果可能已与现在的文件不符。再运行一次可看到现状。"
-        }
+        },
+        "noneSeen": "检视过的条目里没有看到 Version，但这篇 Paper 的文件夹条目多于检视上限，可能还有。",
+        "countOdd": "（另有 {{count}} 个名字像 Version 但不是文件夹）",
+        "olderOmitted": "只显示最新的 {{shown}} 个 Version，较旧的 {{count}} 个没有显示。",
+        "count_one": "{{count}} 个 Version 文件夹",
+        "count_other": "{{count}} 个 Version 文件夹",
+        "markNote_one": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。",
+        "markNote_other": "带 ¶ 的卡片被 {{version}} 的大纲列出（{{count}} 张）。"
       },
       "gone": {
         "bad_name": "不是 Paper 的名字",

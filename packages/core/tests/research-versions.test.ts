@@ -11,6 +11,8 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  lstatSync,
+  readlinkSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -19,9 +21,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PAPER_LIMITS } from "@argelanderspace/contracts";
+import { PAPER_LIMITS, versionStanding } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { papersFingerprint } from "../src/research/papers.js";
+import { papersFingerprint, versionsFromListing } from "../src/research/papers.js";
 import {
   classifyReferee,
   listVersions,
@@ -56,9 +58,11 @@ function snapshot(dir: string): string {
   const walk = (d: string, rel: string) => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const stat = statSync(p, { throwIfNoEntry: false });
+      // `lstat` and `readlink`: a link swapped for another, or removed, must show (a followed link would hide it)
+      const stat = lstatSync(p, { throwIfNoEntry: false });
       if (stat === undefined) continue;
-      if (stat.isDirectory()) {
+      if (stat.isSymbolicLink()) out.push(`${rel}${name} -> ${readlinkSync(p)}`);
+      else if (stat.isDirectory()) {
         out.push(`${rel}${name}/ ${stat.mtimeMs}`);
         walk(p, `${rel}${name}/`);
       } else if (stat.isFile())
@@ -147,7 +151,7 @@ describe("the referee's classification", () => {
   const REPORT =
     "# Referee\n\nRecommendation: major revision.\n\n## Major points\n\n1. The width claim is too strong.\n\n";
   it("groups the items by their (a)-(d) marker", () => {
-    const text = `${REPORT}## Classification\n\n- Major 1 (b): the text claims more than the card.\n- Major 2 (a) the graph is wrong here,\n  continued on a second line.\n* Minor 1 — (d) the referee misread the figure.\n- Minor 2 (c): needs a new run.\n- Minor 3 (b) another.\n`;
+    const text = `${REPORT}## Classification\n\n- (b) Major 1: the text claims more than the card.\n- (a) Major 2 the graph is wrong here,\n  continued on a second line.\n* (d) Minor 1 — the referee misread the figure.\n- (c) Minor 2: needs a new run.\n- (b) Minor 3 another.\n`;
     const result = classifyReferee(text);
     expect(result.state).toBe("parsed");
     if (result.state !== "parsed") return;
@@ -176,7 +180,7 @@ describe("the referee's classification", () => {
     expect(classifyReferee("")).toEqual({ state: "none" });
     // the section ends at the next heading of the same level: a marker below it is not read
     const after = classifyReferee(
-      `## Classification\n\n- Major 1 (a).\n\n## Notes\n\n- no marker here\n`
+      `## Classification\n\n- (a) Major 1.\n\n## Notes\n\n- no marker here\n`
     );
     expect(after.state).toBe("parsed");
   });
@@ -189,7 +193,7 @@ function tree(root: string) {
   writeFileSync(join(alpha, "v1", "REPORT.md"), "# Report\n\nsome text\n");
   writeFileSync(
     join(alpha, "v1", "REFEREE.md"),
-    "# Referee\n\n## Classification\n\n- M1 (a) wrong graph\n"
+    "# Referee\n\n## Classification\n\n- (a) M1 wrong graph\n"
   );
   writeFileSync(join(alpha, "v1", "build", "main.pdf"), "%PDF-1.4\n%fake\n");
   writeFileSync(join(alpha, "v1", "extra.pdf"), "%PDF-1.4\n");
@@ -355,11 +359,11 @@ describe("reading one Version", () => {
     }
   );
 
-  it("does not open a pipe in a file's place", () => {
+  it.skipIf(spawnSync("mkfifo", ["--version"]).error !== undefined)("does not open a pipe in a file's place", () => {
     const root = project();
     tree(root);
     const made = spawnSync("mkfifo", [join(ALPHA(root), "v2", "CALIBRATION.md")]);
-    if (made.status !== 0) return;
+    expect(made.status).toBe(0);
     const read = readVersion(root, "alpha", "v2");
     if (!read.ok) throw new Error("read");
     expect(read.files["CALIBRATION.md"]).toEqual({
@@ -424,14 +428,14 @@ describe("the PDF", () => {
     });
   });
 
-  it("a PDF over the limit is too_large, not read", () => {
+  // a sparse file, so the test does not write 64 MiB; where `truncate` is missing the test is SKIPPED, not passed
+  it.skipIf(spawnSync("truncate", ["--version"]).error !== undefined)("a PDF over the limit is too_large, not read", () => {
     const root = project();
     tree(root);
-    // a sparse file, so the test does not write 64 MiB
     const big = join(ALPHA(root), "v1", "big.pdf");
     writeFileSync(big, "");
-    spawnSync("truncate", ["-s", String(PAPER_LIMITS.versionPdfMaxBytes + 1), big]);
-    if (statSync(big).size <= PAPER_LIMITS.versionPdfMaxBytes) return;
+    expect(spawnSync("truncate", ["-s", String(PAPER_LIMITS.versionPdfMaxBytes + 1), big]).status).toBe(0);
+    expect(statSync(big).size).toBeGreaterThan(PAPER_LIMITS.versionPdfMaxBytes);
     expect(readVersionPdf(root, "alpha", "v1", "big.pdf")).toMatchObject({
       ok: false,
       status: "problem",
@@ -473,4 +477,164 @@ describe("watching", () => {
     utimesSync(pdf, later, later);
     expect(papersFingerprint(root).get("alpha")).not.toBe(edited);
   });
+});
+
+describe("a Paper with more Versions than are listed", () => {
+  const many = (root: string, n: number) => {
+    for (let i = 1; i <= n; i++) mkdirSync(join(ALPHA(root), `v${i}`), { recursive: true });
+  };
+  it("keeps the NEWEST Versions and says the older ones are not shown", () => {
+    const root = project();
+    many(root, PAPER_LIMITS.maxVersions + 30);
+    const result = listVersions(root, "alpha");
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.versions).toHaveLength(PAPER_LIMITS.maxVersions);
+    expect(result.versions[0]?.name).toBe("v31");
+    expect(result.versions.at(-1)?.name).toBe(`v${PAPER_LIMITS.maxVersions + 30}`);
+    expect(result.olderOmitted).toBe(30);
+    expect(result.truncated).not.toBe(true);
+  });
+
+  it("says nothing is omitted when every Version is listed", () => {
+    const root = project();
+    many(root, 5);
+    const result = listVersions(root, "alpha");
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.olderOmitted).toBeUndefined();
+  });
+
+  it("the Paper read keeps the newest too and turns the count into 'at least N' (the three states stay)", () => {
+    const dir = (name: string) => ({ name, kind: "dir" as const });
+    const entries = Array.from({ length: PAPER_LIMITS.maxVersions + 30 }, (_, i) => dir(`v${i + 1}`));
+    const read = versionsFromListing({ entries, more: false });
+    expect(read.versions).toHaveLength(PAPER_LIMITS.maxVersions);
+    expect(read.versions.at(-1)).toBe(`v${PAPER_LIMITS.maxVersions + 30}`);
+    expect(read.truncated).toBe(true);
+    expect(versionStanding(read)).toEqual({ state: "at_least", count: PAPER_LIMITS.maxVersions });
+    expect(versionStanding(versionsFromListing({ entries: entries.slice(0, 3), more: false }))).toEqual({ state: "exact", count: 3 });
+    const failed = versionsFromListing({ error: "EACCES" });
+    expect(versionStanding({ versions: failed.versions, versionsUnreadable: failed.unreadable })).toEqual({ state: "unknown" });
+  });
+
+  it("watches the newest Versions only (the ones the page lists): an edit in an older one is not stamped", () => {
+    const root = project();
+    many(root, PAPER_LIMITS.maxVersions + 5);
+    writeFileSync(join(ALPHA(root), "v1", "REPORT.md"), "old\n");
+    writeFileSync(join(ALPHA(root), `v${PAPER_LIMITS.maxVersions + 5}`, "REPORT.md"), "new\n");
+    const before = papersFingerprint(root).get("alpha");
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(ALPHA(root), "v1", "REPORT.md"), later, later);
+    expect(papersFingerprint(root).get("alpha")).toBe(before);
+    utimesSync(join(ALPHA(root), `v${PAPER_LIMITS.maxVersions + 5}`, "REPORT.md"), later, later);
+    expect(papersFingerprint(root).get("alpha")).not.toBe(before);
+  });
+});
+
+describe("a build/ that is not a folder", () => {
+  it("is reported by its category, not as 'this Version has no PDF'", () => {
+    const root = project();
+    const v1 = join(ALPHA(root), "v1");
+    mkdirSync(v1, { recursive: true });
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "main.pdf"), "%PDF-1.4\n");
+    symlinkSync(join(root, "elsewhere"), join(v1, "build"));
+    const listed = listVersions(root, "alpha");
+    if (!listed.ok) throw new Error("expected ok");
+    expect(listed.versions[0]?.pdfs).toEqual([{ path: "build", problem: { kind: "symbolic_link" } }]);
+    const read = readVersion(root, "alpha", "v1");
+    if (!read.ok) throw new Error("expected ok");
+    expect(read.pdfs).toEqual([{ path: "build", problem: { kind: "symbolic_link" } }]);
+    // a file named build
+    mkdirSync(join(ALPHA(root), "v2"));
+    writeFileSync(join(ALPHA(root), "v2", "build"), "x");
+    const again = listVersions(root, "alpha");
+    if (!again.ok) throw new Error("expected ok");
+    expect(again.versions[1]?.pdfs).toEqual([{ path: "build", problem: { kind: "not_regular_file" } }]);
+  });
+});
+
+describe("the classification's heading and items (final rule)", () => {
+  const head = (h: string) => `# Referee\n\n${h}\n\n- (a) the graph is wrong\n- (d) the referee erred\n`;
+  it("takes a heading that is the word Classification, in any case, with numbering or a colon", () => {
+    for (const h of ["## Classification", "## classification", "## CLASSIFICATION", "## 3. Classification", "## 3) Classification:", "### Classification:", "## **Classification**"])
+      expect(classifyReferee(head(h)).state, h).toBe("parsed");
+  });
+  it("does not take a heading that merely contains the word", () => {
+    for (const h of ["## Classification of galaxies", "## Our classification scheme", "## Misclassification", "## Classified points"])
+      expect(classifyReferee(head(h)), h).toEqual({ state: "none" });
+  });
+  it("reads a marker only at the START of a list item: 'panel (a)' inside a sentence is not one", () => {
+    const text = "## Classification\n\n- the figure in panel (a) is wrong (b)\n- (c) needs a new run\n";
+    expect(classifyReferee(text).state).toBe("unparsed");
+    const ok = classifyReferee("## Classification\n\n- (a) in panel (b) the axis is off\n- (c) new run\n");
+    expect(ok.state).toBe("parsed");
+    if (ok.state !== "parsed") return;
+    expect(ok.groups.map((g) => g.class)).toEqual(["a", "c"]);
+  });
+  it("gives an item its continuation lines, indented or lazy (not indented)", () => {
+    const text = "## Classification\n\n- (a) the graph is wrong\n  and a second line\nand a lazy line\n- (b) text\n";
+    const r = classifyReferee(text);
+    expect(r.state).toBe("parsed");
+    if (r.state !== "parsed") return;
+    expect(r.groups[0]?.items[0]).toContain("second line");
+    expect(r.groups[0]?.items[0]).toContain("lazy line");
+  });
+  it("a marker only on a continuation line does not count: an item without a leading marker is unparsed", () => {
+    expect(classifyReferee("## Classification\n\n- Major 1 text\n  (a) on the second line\n").state).toBe("unparsed");
+  });
+});
+
+describe("outline parsing is upstream's, on the edges", () => {
+  // each input is parsed by upstream's own `parseOutline` and by ours: the entries must be the same, field by field
+  const CASES: Record<string, string> = {
+    missingFields: "## S\n#### s.a\n- only instruction\n#### s.b\n",
+    dupIds: "## S · G\n#### s.a\ncards: r-a\n#### s.a\ncards: r-b\n",
+    dupField: "## S · G\n#### s.a\ncards: r-a\ncards: r-b\n- x\n",
+    cardsForms: "## S · G\n#### s.a\ncards: r-a(Claim),e-b (Sentence,  title ), n-c ()\n#### s.b\ncards: —\n#### s.c\ncards: -\n#### s.d\ncards:\n#### s.e\ncards: R-Upper, r_under, x-1, r-a.b, rr-x, r-é\n#### s.f\ncards: `r-a` and [e-b](x)\n#### s.g\nCards: r-a\n",
+    indent: "## S · G\n####   s.a  \n  cards: r-a\ncards: r-b\n  - indented instr\n- real instr\nkind: after-instr\n",
+    crlf: "## S · G\r\n#### s.a\r\ncards: r-a (Claim)\r\n- x\r\n",
+    bom: "\uFEFF## S · G\n#### s.a\ncards: r-a\n",
+    bomEntry: "\uFEFF#### s.a\ncards: r-a\n",
+    noSection: "#### s.a\ncards: r-a\n## Later · G\n#### s.b\ncards: e-b\n",
+    afterInstructionField: "## S · G\n#### s.a\ncards: r-a\n- do it\nkind: after-instruction\nrole: x\n",
+    subsections: "## S · G\n### Sub one\n#### s.a\ncards: r-a\n### Sub two\nkind: ignored\n#### s.b\ncards: e-b\n",
+    hashes: "## S · A · B\n##No space\n#####  deep\n#### s.a\ncards: r-a\n",
+    tabs: "##\tTab · G\n####\ts.a\ncards:\tr-a\n",
+    fence: "## S · G\n```\n#### not.entry\ncards: r-z\n```\n",
+    numberedInstr: "## S · G\n#### s.a\ncards: r-a\n1. numbered\n* star\n- dash\n",
+    beforeFirstSection: "#### early\ncards: r-a\n## S · G\n#### s.a\ncards: r-b\n",
+  };
+  for (const [name, text] of Object.entries(CASES))
+    it(`${name}: the same entries as upstream`, async () => {
+      const script = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../sci-skills/skills/write-paper/scripts/paper.mjs"
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: an untyped upstream module, exercised by name
+      const up: any = await import(pathToFileURL(script).href);
+      const ours = parseVersionOutline(text).entries.map((e) => ({
+        id: e.id,
+        section: e.section,
+        group: e.group,
+        line: e.line,
+        fields: Object.fromEntries(e.fields.map((f) => [f.name, f.value])),
+        order: e.fields.map((f) => f.name),
+        instructions: e.instructions,
+        cards: e.cards,
+      }));
+      const theirs = up.parseOutline(text).entries.map(
+        // biome-ignore lint/suspicious/noExplicitAny: upstream's entry
+        (e: any) => ({
+          id: e.id,
+          section: e.section?.title ?? null,
+          group: e.section?.group ?? null,
+          line: e.line,
+          fields: e.fields,
+          order: e.order,
+          instructions: e.instructions,
+          cards: up.cardList(e.fields.cards),
+        })
+      );
+      expect(ours).toEqual(theirs);
+    });
 });

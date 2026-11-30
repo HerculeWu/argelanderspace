@@ -35,8 +35,10 @@ import {
   validVersionPdfPath,
 } from "@argelanderspace/contracts";
 import { type BytesUnderRootResult, pinRoot, readBytesUnderRoot } from "./file.js";
-import { entriesOf, resolvePaperFolder } from "./papers.js";
+import { entriesOf } from "./folder-entries.js";
+import { resolvePaperFolder } from "./papers.js";
 import { code, decode, problemOf } from "./proposals.js";
+import { isPdfName } from "./version-stamp.js";
 
 type FileStatus = PaperVersionSummary["files"][PaperVersionFile];
 type TextOutcomes = Extract<PaperVersionRead, { ok: true }>["files"];
@@ -146,13 +148,17 @@ export function parseVersionOutline(text: string): PaperOutline {
 
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/;
-const MARKER = /(?<![\w])\(([abcdABCD])\)/g;
+/** The marker leads the item (`- (a) …`, `- **(a)** …`): a `(a)` inside a sentence ("panel (a)") is not one. */
+const LEADING_MARKER = /^[*_\s]*\(([abcdABCD])\)/;
+/** A heading that IS the word: `## Classification`, `## 3. Classification`, `### Classification:`; not "Classification of galaxies". */
+const CLASSIFICATION_TITLE = /^(?:\d+[.)]?\s*)?classification\s*:?$/i;
 
 /**
- * The classification in a `REFEREE.md` (see `RefereeClassificationSchema`). The heading must name it (`## Classification`,
- * `## Classified points`), the section runs to the next heading of the same or a higher level, and each list item (with its
- * indented continuation lines) must carry exactly one distinct `(a)`..`(d)` marker. Nothing is inferred from the words of an
- * item: a section that does not fit is `unparsed`, a report without one is `none`.
+ * The classification in a `REFEREE.md` (see `RefereeClassificationSchema`; the rule is written in `docs/research.md`). The
+ * heading is the single word "Classification" (any case, an optional number before and a colon after), the section runs to
+ * the next heading of the same or a higher level, and each list item (its continuation lines included, indented or lazy)
+ * must BEGIN with one `(a)`..`(d)` marker. Nothing is inferred from the words of an item: a section that does not fit is
+ * `unparsed`, a report without one is `none`.
  */
 export function classifyReferee(text: string): RefereeClassification {
   const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
@@ -160,7 +166,7 @@ export function classifyReferee(text: string): RefereeClassification {
   let level = 0;
   for (const [i, line] of lines.entries()) {
     const h = HEADING.exec(line);
-    if (h && /classif/i.test((h[2] as string).replace(/[*_`:]/g, ""))) {
+    if (h && CLASSIFICATION_TITLE.test((h[2] as string).replace(/[*_`]/g, "").trim())) {
       start = i;
       level = (h[1] as string).length;
       break;
@@ -178,15 +184,19 @@ export function classifyReferee(text: string): RefereeClassification {
   }
   const items: string[] = [];
   let open = false;
+  let afterBlank = false;
   for (const line of body) {
     const m = LIST_ITEM.exec(line);
     if (m) {
       items.push(m[1] as string);
       open = true;
+      afterBlank = false;
     } else if (line.trim() === "") {
-      // a blank line ends nothing: a list item may continue after it only when the next line is indented
-    } else if (open && /^\s+\S/.test(line)) {
+      afterBlank = true;
+    } else if (open && (!afterBlank || /^\s+\S/.test(line))) {
+      // a continuation line: indented, or lazy (a paragraph line right under the item without a blank line)
       items[items.length - 1] = `${items[items.length - 1]}\n${line.trim()}`;
+      afterBlank = false;
     } else {
       open = false;
     }
@@ -195,13 +205,13 @@ export function classifyReferee(text: string): RefereeClassification {
     return { state: "unparsed", reason: "no list item under the classification heading" };
   const groups = new Map<RefereeClass, string[]>();
   for (const [i, item] of items.entries()) {
-    const marks = new Set([...item.matchAll(MARKER)].map((m) => (m[1] as string).toLowerCase()));
-    if (marks.size !== 1)
+    const lead = LEADING_MARKER.exec(item);
+    if (lead === null)
       return {
         state: "unparsed",
-        reason: `item ${i + 1} ${marks.size === 0 ? "has no" : "has several"} (a)-(d) marker${marks.size === 0 ? "" : "s"}`,
+        reason: `item ${i + 1} does not begin with an (a)-(d) marker`,
       };
-    const cls = [...marks][0] as RefereeClass;
+    const cls = (lead[1] as string).toLowerCase() as RefereeClass;
     groups.set(cls, [...(groups.get(cls) ?? []), item]);
   }
   let truncated = false;
@@ -241,8 +251,6 @@ function fileStatus(path: string): FileStatus {
 const everyFile = <T>(make: () => T): Record<PaperVersionFile, T> =>
   Object.fromEntries(PAPER_VERSION_FILES.map((f) => [f, make()])) as Record<PaperVersionFile, T>;
 
-const isPdfName = (name: string): boolean => /\.pdf$/i.test(name) && !name.startsWith(".");
-
 /** The PDFs a Version's folder holds, from a listing: at the top and in `build/`, `main.pdf` first. */
 function pdfsOf(dir: string): { pdfs: VersionPdf[]; unlisted?: string; truncated?: boolean } {
   const top = entriesOf(dir, PAPER_LIMITS.maxVersionEntries);
@@ -262,6 +270,13 @@ function pdfsOf(dir: string): { pdfs: VersionPdf[]; unlisted?: string; truncated
   let unlisted: string | undefined;
   const found = named(top.entries, "");
   const build = top.entries.find((e) => e.name === "build" && e.kind === "dir");
+  // a `build` that is a link or not a folder is not entered; it is said so, never "this Version has no PDF"
+  const oddBuild = top.entries.find((e) => e.name === "build" && e.kind !== "dir");
+  if (oddBuild)
+    found.push({
+      path: "build",
+      problem: { kind: oddBuild.kind === "link" ? "symbolic_link" : "not_regular_file" },
+    });
   if (build) {
     const inside = entriesOf(join(dir, "build"), PAPER_LIMITS.maxVersionEntries);
     if ("error" in inside) unlisted = inside.error;
@@ -324,14 +339,16 @@ export function listVersions(projectRoot: string, paper: string): PaperVersionsR
       detail: folder.detail,
       ...(folder.problem ? { problem: folder.problem } : {}),
     };
-  const listing = entriesOf(folder.dir, 500);
+  const listing = entriesOf(folder.dir, PAPER_LIMITS.maxEntries);
   if ("error" in listing)
     return { ok: true, name: paper, versions: [], final: null, unlisted: listing.error };
-  const names = listing.entries
+  const all = listing.entries
     .filter((e) => PAPER_VERSION_PATTERN.test(e.name))
     .map((e) => e.name)
-    .sort(byNumber)
-    .slice(0, PAPER_LIMITS.maxVersions);
+    .sort(byNumber);
+  // the NEWEST are kept (the author is working on the last); the older ones left out are counted, never silently dropped
+  const names = all.slice(-PAPER_LIMITS.maxVersions);
+  const olderOmitted = all.length - names.length;
   const hasFinal = listing.entries.some((e) => e.name === PAPER_FINAL_DIR);
   return {
     ok: true,
@@ -339,6 +356,7 @@ export function listVersions(projectRoot: string, paper: string): PaperVersionsR
     versions: names.map((n) => summarize(join(folder.dir, n), n)),
     final: hasFinal ? summarize(join(folder.dir, PAPER_FINAL_DIR), PAPER_FINAL_DIR) : null,
     ...(listing.more ? { truncated: true } : {}),
+    ...(olderOmitted > 0 ? { olderOmitted } : {}),
   };
 }
 
@@ -437,7 +455,7 @@ export type VersionPdfRead =
   | { ok: true; bytes: Buffer }
   | {
       ok: false;
-      status: "bad_request" | "not_found" | "problem" | "error";
+      status: "bad_version" | "bad_request" | "bad_name" | "not_found" | "name_collision" | "problem" | "error";
       detail: string;
       problem?: ReadProblem;
     };
@@ -452,13 +470,15 @@ export function readVersionPdf(
   version: string,
   path: string
 ): VersionPdfRead {
-  if (!validVersionName(version) || !validVersionPdfPath(path))
+  if (!validVersionName(version))
+    return { ok: false, status: "bad_version", detail: "not a Version name (v<N> or final)" };
+  if (!validVersionPdfPath(path))
     return { ok: false, status: "bad_request", detail: "not a Version's PDF path" };
   const folder = resolvePaperFolder(projectRoot, paper);
   if (!folder.ok)
     return {
       ok: false,
-      status: folder.status === "not_found" ? "not_found" : "problem",
+      status: folder.status,
       detail: folder.detail,
       ...(folder.problem ? { problem: folder.problem } : {}),
     };
@@ -479,37 +499,4 @@ export function readVersionPdf(
     problem:
       outcome.state === "problem" ? outcome.problem : { kind: "unreadable", code: read.status },
   };
-}
-
-// ---------------------------------------------------------------------------------------------------------------- //
-// watching
-
-/** The `lstat` stamps of what the page shows of a Version: the six files and the PDFs at the top and in `build/` (nothing opened). */
-export function versionStamp(dir: string): string {
-  const stamp = (path: string): string => {
-    try {
-      const s = lstatSync(path, { bigint: true });
-      const kind = s.isSymbolicLink() ? "l" : s.isFile() ? "f" : s.isDirectory() ? "d" : "x";
-      return `${kind}${s.mtimeNs}:${s.size}`;
-    } catch (err) {
-      return code(err) === "ENOENT" ? "-" : "!";
-    }
-  };
-  const parts = PAPER_VERSION_FILES.map((f) => `${f}=${stamp(join(dir, f))}`);
-  const top = entriesOf(dir, PAPER_LIMITS.maxVersionEntries);
-  if ("error" in top) return [...parts, "!"].join(",");
-  for (const e of top.entries
-    .filter((x) => isPdfName(x.name))
-    .sort((a, b) => (a.name < b.name ? -1 : 1)))
-    parts.push(`${e.name}=${stamp(join(dir, e.name))}`);
-  if (top.entries.some((e) => e.name === "build" && e.kind === "dir")) {
-    const inside = entriesOf(join(dir, "build"), PAPER_LIMITS.maxVersionEntries);
-    if ("error" in inside) parts.push("build=!");
-    else
-      for (const e of inside.entries
-        .filter((x) => isPdfName(x.name))
-        .sort((a, b) => (a.name < b.name ? -1 : 1)))
-        parts.push(`build/${e.name}=${stamp(join(dir, "build", e.name))}`);
-  }
-  return parts.join(",");
 }

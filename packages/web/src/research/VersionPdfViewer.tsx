@@ -52,7 +52,6 @@ export function VersionPdfViewer({ paper, version, file, generation }: { paper: 
       })
       .catch(() => undefined);
     return () => abort.abort();
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `generation` is the signal that the file changed on disk
   }, [paper, version, file, attempt, generation]);
 
   if (state.phase === "loading")

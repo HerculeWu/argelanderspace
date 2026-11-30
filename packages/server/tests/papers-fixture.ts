@@ -236,7 +236,7 @@ export function writeVersionedPaper(root: string, name = "versioned"): void {
   );
   put(
     `${base}/v1/REFEREE.md`,
-    "# Referee report\n\nRecommendation: major revision.\n\n## Major points\n\n1. The width claim rests on one mass.\n2. The scatter is not defined.\n3. The figure does not show seeds.\n4. The comparison with earlier work is unfair.\n\n## Classification\n\n- Major 1 (b): the text claims more than its card says.\n- Major 2 (a): the graph is wrong; r-width lacks the seed card.\n- Major 3 (c): needs a new run with more seeds.\n- Major 4 (d): the referee is wrong, the comparison is in the library.\n"
+    "# Referee report\n\nRecommendation: major revision.\n\n## Major points\n\n1. The width claim rests on one mass.\n2. The scatter is not defined.\n3. The figure does not show seeds.\n4. The comparison with earlier work is unfair.\n\n## Classification\n\n- (b) Major 1: the text claims more than its card says.\n- (a) Major 2: the graph is wrong; r-width lacks the seed card.\n- (c) Major 3: needs a new run with more seeds.\n- (d) Major 4: the referee is wrong, the comparison is in the library.\n"
   );
   put(`${base}/v1/main.tex`, "\\documentclass{article}\\begin{document}x\\end{document}\n");
   put(`${base}/v1/build/main.pdf`, miniPdf(3, "Version one"));

@@ -53,7 +53,7 @@ export const fetchPaperVersions = (name: string, signal?: AbortSignal): Promise<
 export const fetchPaperVersion = (name: string, version: string, signal?: AbortSignal): Promise<ResearchRead<PaperVersionRead>> => read(versionBase(name, version), PaperVersionReadSchema, signal);
 /** The bundled `paper.mjs` findings on one Version. */
 export const fetchPaperVersionCheck = (name: string, version: string, signal?: AbortSignal): Promise<ResearchRead<PaperVersionCheck>> => read(`${versionBase(name, version)}/check`, PaperVersionCheckSchema, signal);
-/** The bytes of one Version's PDF, for the read-only viewer (nothing is stored; no Doc is made). `null` says why not. */
+/** The bytes of one Version's PDF, for the read-only viewer (nothing is stored; no Doc is made). A refusal says its HTTP status and why. */
 export async function fetchPaperVersionPdf(name: string, version: string, file: string, signal?: AbortSignal): Promise<{ ok: true; bytes: ArrayBuffer } | { ok: false; status: number; detail: string }> {
   try {
     const response = await apiRequest<Response>(`${versionBase(name, version)}/pdf?file=${encodeURIComponent(file)}`, { cache: "no-store" }, { ...(signal ? { signal } : {}), parse: "none" });

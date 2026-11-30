@@ -4581,7 +4581,6 @@
         "check": "Check",
         "finalOnlyCheck": "final/ exists: the text there is the author's, so only the check is offered.",
         "finalUnknown": "Whether final/ exists is not known, so no new Version is offered.",
-        "markNote": "Cards marked ¶ are listed by the outline of {{version}} ({{listed}} cards).",
         "outline": {
           "none": "No `#### id` entries were found in this outline.",
           "listed": "{{listed}} of the graph's {{total}} cards are listed by this outline.",
@@ -4616,7 +4615,14 @@
             "failed": "failed, not a pass"
           },
           "stale": "The files changed after this check ran, so it may no longer match them. Run it again to see their present state."
-        }
+        },
+        "noneSeen": "No Version was seen among the entries examined, but the Paper's folder holds more than are examined, so there may be some.",
+        "count_one": "{{count}} Version folder",
+        "count_other": "{{count}} Version folders",
+        "countOdd": "(and {{count}} more named like one but not a folder)",
+        "olderOmitted": "Only the newest {{shown}} Versions are shown; {{count}} older ones are not.",
+        "markNote_one": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} card).",
+        "markNote_other": "Cards marked ¶ are listed by the outline of {{version}} ({{count}} cards)."
       },
       "gone": {
         "bad_name": "Not a Paper name",

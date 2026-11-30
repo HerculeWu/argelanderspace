@@ -50,26 +50,61 @@ export const paperList = (deps: PaperOpDeps): PaperListResult => listPapers(deps
 export const paperRead = (deps: PaperOpDeps, name: string): PaperReadResult =>
   readPaper(deps.projectRoot, name);
 
-type Presence = "yes" | "no" | "other" | { unreadable: string };
-const regularFile = (path: string): Presence => {
+/**
+ * What `lstat` says a path is, in the categories the readers use (a link and a file with several hard links are not "a file":
+ * the readers refuse both). ONLY ENOENT/ENOTDIR is "absent"; any other failure is the system's code, never absence.
+ */
+export type FileState =
+  | "regular"
+  | "absent"
+  | "symbolic_link"
+  | "multiple_links"
+  | "not_regular"
+  | { unreadable: string };
+export const fileState = (path: string): FileState => {
   try {
     const stat = lstatSync(path);
-    return stat.isFile() ? "yes" : "other";
+    if (stat.isSymbolicLink()) return "symbolic_link";
+    if (!stat.isFile()) return "not_regular";
+    return stat.nlink > 1 ? "multiple_links" : "regular";
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
-    return code === "ENOENT" || code === "ENOTDIR" ? "no" : { unreadable: code };
+    return code === "ENOENT" || code === "ENOTDIR" ? "absent" : { unreadable: code };
   }
 };
 
-const prefixesOf = (projectRoot: string): string[] => [
+type Presence = "yes" | "no" | "other" | { unreadable: string };
+/** A regular file now, in three answers (a file with several hard links still counts as present here: a script may read it). */
+const regularFile = (path: string): Presence => {
+  const state = fileState(path);
+  return state === "regular" || state === "multiple_links"
+    ? "yes"
+    : state === "absent"
+      ? "no"
+      : typeof state === "object"
+        ? state
+        : "other";
+};
+
+export const prefixesOf = (projectRoot: string): string[] => [
   ...new Set([`${projectRoot}${sep}`, `${canonicalScriptPath(projectRoot)}${sep}`]),
 ];
 
-const cleanLines = (text: string, strip: readonly string[]): string[] =>
+export const cleanLines = (text: string, strip: readonly string[]): string[] =>
   text
     .split("\n")
     .map((line) => strip.reduce((acc, prefix) => acc.split(prefix).join(""), line).trimEnd())
     .filter((line) => line.trim() !== "");
+
+/** A stream the runner cut ends in a line that may be half of one: without `truncated` the text as it is, with it the whole lines only. */
+export const wholeLines = (text: string, truncated: boolean): string => {
+  if (!truncated) return text;
+  return text
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .slice(0, -1)
+    .join("\n");
+};
 
 /**
  * The lines of an `error:` list that `checkArgument` writes AFTER its schema step (upstream `paper-argument.mjs`): one pass
@@ -177,13 +212,8 @@ export async function paperCheck(
   // a stream the runner cut ends in a line that may be half of one: it is not counted as a finding, and what is listed is
   // "at least" what the script found
   const cutStream = done.stdoutTruncated || done.stderrTruncated;
-  const dropCut = (text: string, cut: boolean): string => {
-    if (!cut) return text;
-    const lines = text.split("\n").filter((l) => l.trim() !== "");
-    return lines.slice(0, -1).join("\n");
-  };
-  const stderrWhole = dropCut(done.stderr, done.stderrTruncated);
-  const stdoutWhole = dropCut(done.stdout, done.stdoutTruncated);
+  const stderrWhole = wholeLines(done.stderr, done.stderrTruncated);
+  const stdoutWhole = wholeLines(done.stdout, done.stdoutTruncated);
   const faults = cleanLines(stdoutWhole, strip)
     .filter((l) => l.startsWith("fault: "))
     .map((l) => l.slice("fault: ".length));

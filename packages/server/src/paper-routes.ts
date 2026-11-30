@@ -75,7 +75,7 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
 
   // ---- Versions (ticket 15): read only; nothing under papers/ is written, no Doc or annotation is made from a PDF ----
   const versionStatus = (status: string): 400 | 404 | 409 | 500 | 503 =>
-    status === "bad_version" || status === "bad_name"
+    status === "bad_version" || status === "bad_name" || status === "bad_request"
       ? 400
       : status === "not_found"
         ? 404
@@ -117,11 +117,7 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     if (!validPaperName(name)) return c.json(badName, 400);
     const path = c.req.query("file");
     const result = readVersionPdf(deps.projectRoot, name, c.req.param("version"), path ?? "");
-    if (!result.ok)
-      return c.json(
-        result,
-        result.status === "bad_request" ? 400 : result.status === "not_found" ? 404 : 500
-      );
+    if (!result.ok) return c.json(result, versionStatus(result.status));
     c.header("Content-Type", "application/pdf");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Content-Disposition", 'attachment; filename="version.pdf"');

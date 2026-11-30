@@ -9,7 +9,7 @@
  * page can read is never shown as a pass (`state` says which); the Project's path is taken out of the script's lines.
  */
 import { lstatSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import {
   PAPER_FINAL_DIR,
   type PaperVersionCheck,
@@ -19,31 +19,34 @@ import {
   validVersionName,
 } from "@argelanderspace/contracts";
 import { listVersions, readVersion, resolvePaperFolder } from "@argelanderspace/core";
-import type { PaperOpDeps } from "./paper-operations.js";
-import { canonicalScriptPath, runSciOperation, type SciRunResult } from "./sci-scripts.js";
+import {
+  cleanLines,
+  type FileState,
+  fileState,
+  type PaperOpDeps,
+  prefixesOf,
+  wholeLines,
+} from "./paper-operations.js";
+import { runSciOperation, type SciRunResult } from "./sci-scripts.js";
 
 export const versionList = (deps: PaperOpDeps, name: string): PaperVersionsResult =>
   listVersions(deps.projectRoot, name);
 export const versionRead = (deps: PaperOpDeps, name: string, version: string): PaperVersionRead =>
   readVersion(deps.projectRoot, name, version);
 
-const prefixesOf = (projectRoot: string): string[] => [
-  ...new Set([`${projectRoot}${sep}`, `${canonicalScriptPath(projectRoot)}${sep}`]),
-];
-
-const cleanLines = (text: string, strip: readonly string[]): string[] =>
-  text
-    .split("\n")
-    .map((line) => strip.reduce((acc, prefix) => acc.split(prefix).join(""), line).trimEnd())
-    .filter((line) => line.trim() !== "");
-
-/** Whether `path` is a regular file now (`lstat`; a link or anything else is not). */
-const isRegularFile = (path: string): boolean => {
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
+/** Why `lint-outline` was not run: the same categories the reading of `outline.md` reports (no path of the Project in the text). */
+const outlineNotRun = (state: Exclude<FileState, "regular">): string => {
+  const why =
+    state === "absent"
+      ? "There is no outline.md in this Version, so there is nothing to lint."
+      : state === "symbolic_link"
+        ? "outline.md is a symbolic link: it is not followed and not given to the script."
+        : state === "multiple_links"
+          ? "outline.md has several hard links: it is not read and not given to the script."
+          : state === "not_regular"
+            ? "outline.md is not a regular file: it is not given to the script."
+            : `outline.md cannot be looked at (${state.unreadable}): it is not given to the script.`;
+  return `${why} This is not a pass.`;
 };
 
 /** One script's answer as a run: what the page may show of it and whether it may call it a pass. */
@@ -61,17 +64,8 @@ export function versionRun(
     };
   const done = ran as Extract<SciRunResult, { stdout: string }>;
   const cut = done.stdoutTruncated || done.stderrTruncated;
-  // a stream the runner cut ends in a line that may be half of one
-  const whole = (text: string, truncated: boolean): string => {
-    if (!truncated) return text;
-    return text
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .slice(0, -1)
-      .join("\n");
-  };
-  const errors = cleanLines(whole(done.stderr, done.stderrTruncated), strip);
-  const outs = cleanLines(whole(done.stdout, done.stdoutTruncated), strip);
+  const errors = cleanLines(wholeLines(done.stderr, done.stderrTruncated), strip);
+  const outs = cleanLines(wholeLines(done.stdout, done.stdoutTruncated), strip);
   if (done.status === "timeout" || done.status === "interrupted")
     return {
       command,
@@ -98,7 +92,9 @@ export function versionRun(
       command,
       state: "findings",
       lines: errors,
-      note: "The script's own lines; each is a problem it found (or why it could not read an input).",
+      note: errors.every((l) => l.startsWith("error: "))
+        ? "The script's own lines; each is a problem it found (or why it could not read an input)."
+        : "The script's own lines. A line that starts with `error: ` is a problem it found; the other lines are what else it printed and are not counted as findings.",
     };
   return {
     command,
@@ -158,12 +154,13 @@ export async function versionCheck(
   const runs: PaperVersionRun[] = [];
   if (version !== PAPER_FINAL_DIR) {
     const outline = join(dir, "outline.md");
-    if (!isRegularFile(outline))
+    const state = fileState(outline);
+    if (state !== "regular")
       runs.push({
         command: "lint-outline",
         state: "not_run",
         lines: [],
-        note: "There is no outline.md (a regular file) in this Version, so there is nothing to lint. This is not a pass.",
+        note: outlineNotRun(state),
       });
     else
       runs.push(

@@ -371,6 +371,8 @@ export const PaperVersionsResultSchema = z.discriminatedUnion("ok", [
       truncated: z.boolean().optional(),
       /** The Paper's folder could not be listed (the system's code): the Versions are NOT KNOWN. */
       unlisted: z.string().optional(),
+      /** How many older `vN` folders are left out because only the newest `PAPER_LIMITS.maxVersions` are listed. */
+      olderOmitted: z.number().int().positive().optional(),
     })
     .strict(),
   z
