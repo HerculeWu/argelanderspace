@@ -107,8 +107,10 @@ describe("an old-format graph that cannot be read", () => {
     expect(q(container, '[data-ui="argument-legacy-unreadable"]')!.getAttribute("data-kind")).toBe("corrupt");
     expect(q(container, '[data-ui="argument-graph-empty"]')).toBeNull();
     expect(q(container, '[data-ui="create-first-argument"]')).not.toBeNull();
+    // The page the Copilot sees is published from a passive effect, which React flushes in its own macrotask after the commit
+    // that put the element in the DOM: wait for it instead of reading it right after the DOM wait (engineering.md: flake guard).
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("error"));
     const last = pages[pages.length - 1]!;
-    expect(last.phase).toBe("error");
     expect(last.note).toContain("old-format graph file is damaged");
     expect(last.note).not.toContain("an empty page, not an error");
   });
@@ -119,7 +121,7 @@ describe("an old-format graph that cannot be read", () => {
     const { container, pages } = mount();
     await waitFor(() => expect(q(container, '[data-ui="argument-legacy-unreadable"]')).not.toBeNull());
     expect(q(container, '[data-ui="argument-legacy-unreadable"]')!.getAttribute("data-kind")).toBe("error");
-    expect(pages[pages.length - 1]!.note).toContain("could not be read (a server or network failure)");
+    await waitFor(() => expect(pages[pages.length - 1]?.note).toContain("could not be read (a server or network failure)"));
   });
 
   it("an old-format file with no card in it is no graph: the Work is empty and can start one, and the empty file is mentioned", async () => {
@@ -129,14 +131,14 @@ describe("an old-format graph that cannot be read", () => {
     await waitFor(() => expect(q(container, '[data-ui="argument-graph-empty"]')).not.toBeNull());
     expect(q(container, '[data-ui="argument-legacy-empty-file"]')).not.toBeNull();
     expect(q(container, '[data-ui="create-first-argument"]')).not.toBeNull();
-    expect(pages[pages.length - 1]!.phase).toBe("empty");
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("empty"));
   });
 
   it("a Work without a cite key is an error page that does not say 'server or network failure'", async () => {
     srv.read = () => ({ status: 409, body: { detail: "no cite key" } });
     const { pages, container } = mount();
     await waitFor(() => expect(q(container, '[data-ui="argument-graph-unusable"]')).not.toBeNull());
-    expect(pages[pages.length - 1]!.phase).toBe("error");
+    await waitFor(() => expect(pages[pages.length - 1]?.phase).toBe("error"));
     expect(pages[pages.length - 1]!.note).toContain("no cite key");
   });
 });
@@ -253,7 +255,8 @@ describe("a save, a delete or a clear that leaves something pointing at nothing 
     fireEvent.click(q(document.body, '[data-ui="cancel-argument-impact"]')!);
     await waitFor(() => expect(q(document.body, '[data-ui="argument-impact-dialog"]')).toBeNull());
     expect(srv.puts).toHaveLength(0);
-    // confirming writes
+    // confirming writes; the first save is still unwinding (the button is disabled while it is) until its state update lands
+    await waitFor(() => expect((q(container, '[data-ui="save-argument"]') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(q(container, '[data-ui="save-argument"]')!);
     await waitFor(() => expect(q(document.body, '[data-ui="confirm-argument-impact"]')).not.toBeNull());
     fireEvent.click(q(document.body, '[data-ui="confirm-argument-impact"]')!);

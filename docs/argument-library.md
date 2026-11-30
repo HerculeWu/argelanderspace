@@ -1,6 +1,6 @@
 # 论证库：成员、链接清单、`library.json` 与引用计数
 
-状态：已实施（2026-11-29，sci-skills 对齐票 08）。词汇见 [CONTEXT](../CONTEXT.md)「论证」（Argument Library、Audit Note、Short），取舍见 [ADR 0016](adr/0016-sci-skills-upstream-method.md)、[ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三、七款（含 2026-11-29 局部修订）。论文文件夹里的 `argument.json` / `reading.json` 的存取见 [argument-graph](argument-graph.md)「共享 schema 的新机制」；本页只写**库级**的东西：谁是成员、成员之间怎么连、`library.json` 怎么来、它旧了怎么看出来、有多少地方引用了某个成员的卡片。页面（票 09）、Short 与校准的专门操作不在本票：它们只被监视与列出文件名。
+状态：已实施（2026-11-29 数据层与操作，2026-11-30 页面）。词汇见 [CONTEXT](../CONTEXT.md)「论证」（Argument Library、Audit Note、Short），取舍见 [ADR 0016](adr/0016-sci-skills-upstream-method.md)、[ADR 0017](adr/0017-argument-graph-shared-schema.md)，数据保护见 [contracts](contracts.md)「与 sci-skills 对齐」第一、三、七款（含 2026-11-29 局部修订）。文献文件夹里的 `argument.json` / `reading.json` 的存取见 [argument-graph](argument-graph.md)「共享 schema 的新机制」；本页只写**库级**的东西：谁是成员、成员之间怎么连、`library.json` 怎么来、它旧了怎么看出来、有多少地方引用了某个成员的卡片。页面（票 09）、Short 与校准的专门操作不在本票：它们只被监视与列出文件名。
 
 ## 一个 Project 一个论证库
 
@@ -8,8 +8,8 @@
 
 | 条目 | 谁写 | 工作台怎么对待 |
 |---|---|---|
-| `<文件夹名>/`（`argument.json`、`reading.json`、`figures/`） | `read-a-paper`、页面、`argument` 操作 | 票 04 的存取；文件夹名由引用键得出（[argument-graph](argument-graph.md) 的「文件夹命名」） |
-| **`links.json`**（链接清单） | 用户或 agent，经下列操作或直接写文件 | 本票读写，见下 |
+| `<文件夹名>/`（`argument.json`、`reading.json`、`figures/`） | `read-a-paper`、页面、`argument` 操作 | 存取见 [argument-graph](argument-graph.md)；文件夹名由引用键得出（[argument-graph](argument-graph.md) 的「文件夹命名」） |
+| **`links.json`**（链接清单） | 用户或 agent，经下列操作或直接写文件 | 读写见下 |
 | `library.json` | `library.mjs merge`（`rebuild` 或 agent 直接运行脚本） | 只读；`rebuild` 经运行器重建 |
 | `shorts/`、`writing/` | 研究技能 | 只监视、列出文件名，不读不写 |
 
@@ -74,9 +74,9 @@
 
 `read` 的 `library` 字段：`absent`（还没有）、`current`、`stale`（带 `reasons`）、`unknown`（有输入读不了，不能下结论，`unreadable` 列出）、`unreadable`（`library.json` 自己读不了）。`library.json` 的 `version` 不认识（缺失算认识，其余不是 `1` 的都不认识）时同样是 `unknown`，但此外**根本不解析它**：成员是否在其中、卡片数、边数都不知道（`null`），不比较输入，不报 `current`。**不重建、不写任何东西。**
 
-**做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入从输入出发逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（论文自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
+**做法：用内容比对，不用修改时间，也不记录输入摘要。** 理由：mtime 会在内容不变时变（复制、检出、同步），也会在内容变了时不变（恢复备份）；`library.json` 可能是 agent 直接运行随包脚本做的，没有「当时输入的摘要」可比；而 `merge` 的输出形状是 `merging.md` 写明的——每篇的卡片原样、id 加 `<key>:` 前缀，加 `references`、`audit`，边与 `cross` 标记，成员条目与身份。所以把 `library.json` 的内容与现在的输入从输入出发逐项比较（core `argument-library/library-state.ts` 的 `compareLibrary`，纯函数）：成员条目（`dir`、`label`、`year`）、身份（标题、作者、doi、arxiv、bibcode）、卡片与图表、成员内部的边、参考条目与 Audit Note（该文献自己的，再接链接清单的）、跨文献连接的集合；清单里新增的成员（`member_missing`）、`library.json` 里已不在清单的成员（`member_removed`）、被排除的成员仍留在 `library.json` 里（算 `member_removed`）。`reasons` 点名哪个成员的哪一部分变了（`member_changed` 的 `what`：`entry`/`identity`/`arguments`/`figures`/`edges`/`references`/`audit`）、`links_changed`。
 
-Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit Note 必须恰好是输入给出的（论文自己的——同一张卡在一条记录的 `cards` 里写两遍则 `merge` 写两遍，期望值也算两遍——再接链接清单的，按顺序），再接 `merge` 为跨文献环追加的那一条环说明。环说明**不靠文字前缀放行，而是算出来逐条相等比较**：core 的 `cycleNotes` 按 `library.json` 自己的边（含跨文献边）复算 `merge` 的做法——强连通分量（多于一张卡，或有自环）且其中有一条跨文献边，成员 id 排序，该分量每张卡恰得一条 `Circular dependency across papers, through: <ids>.`（一张卡只属于一个分量，所以不涉及发现顺序）；每张卡的 Audit Note 必须与期望值逐条相等，不多不少。所以用户或 agent 写了一条以该前缀开头的普通记录后又删掉、手改 `library.json` 加/删/改/重复环说明，都是 `stale`；真环仍是 `current`。每个成员读的是它自己的 `dir` 文件夹（同上）。`library.json` 的 `version` 不是 1（缺省不算一个值）时内容不能与重建结果比较，报 `unknown`（`problem: "unknown_version"`，带 `version`），不报 `current`。
+Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit Note 必须恰好是输入给出的（该文献自己的——同一张卡在一条记录的 `cards` 里写两遍则 `merge` 写两遍，期望值也算两遍——再接链接清单的，按顺序），再接 `merge` 为跨文献环追加的那一条环说明。环说明**不靠文字前缀放行，而是算出来逐条相等比较**：core 的 `cycleNotes` 按 `library.json` 自己的边（含跨文献边）复算 `merge` 的做法——强连通分量（多于一张卡，或有自环）且其中有一条跨文献边，成员 id 排序，该分量每张卡恰得一条 `Circular dependency across papers, through: <ids>.`（一张卡只属于一个分量，所以不涉及发现顺序）；每张卡的 Audit Note 必须与期望值逐条相等，不多不少。所以用户或 agent 写了一条以该前缀开头的普通记录后又删掉、手改 `library.json` 加/删/改/重复环说明，都是 `stale`；真环仍是 `current`。每个成员读的是它自己的 `dir` 文件夹（同上）。`library.json` 的 `version` 不是 1（缺省不算一个值）时内容不能与重建结果比较，报 `unknown`（`problem: "unknown_version"`，带 `version`），不报 `current`。
 
 **比较从输入出发，不是逐项双向比较**：它问「输入要求的内容是否都在 `library.json` 里、且与 `merge` 写出的一样」，不反过来问「`library.json` 里还有没有别的」。`library.json` 里**多出来的**、不属于任何被比较成员的内容——非成员的卡片或图表、`cross: false` 的额外边、卡片或成员条目上多余的字段、顶层多余的键——不参与判断（它们只可能来自手改生成文件；一条多出来的边若让 `library.json` 自己的边多出一个环，该环的说明仍按上文复算要求）。同样不参与的还有成员与连接的**顺序**：只调换 `papers` 或 `links` 的先后仍算 `current`；而一张卡自己的 Audit Note 的先后是读者看到的，按顺序比较。
 
@@ -95,11 +95,11 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - **成本（现状，不是承诺）**：计数是同步的全量扫描——出确认卡时一次，卡上每次点击时一次，`argument_library.references` 每次调用一次——要遍历 `proposals/`、`papers/` 并把每个文件整份读入、解析、遍历所有字符串；没有缓存，也不是异步的，大 Project 上会阻塞事件循环。改为异步或缓存是另一件事，需单独立项。
 - **不论是否成员都数**：引用名字里的是键，不是成员身份；不在链接清单里的键同样被数（确认卡据此如实告知）。**ghost**：名字里的卡 id 本来就不在该成员的图里的引用，也被计为「会失效」（偏多的方向，保持）。
 
-这是供票 05（重读文献前的告知）、票 07（合并 Work、文献仓取入时的告知）与本票 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
+这是论证图页面的失效告知（重读文献、改种类、删卡前）、合并 Work 与文献仓取入时的告知，以及 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
 
 ## 监视、HTTP 与 WS
 
-- **磁盘监视**（`watch.ts`）：新增一个子指纹 `argumentLibraryFilesFingerprint`，按部分给出 `library.json`、`links.json` 的 `mtimeNs:size`，以及 `shorts/`、`writing/` 里文件名加戳的列表（`writing/` 到三层、至多 500 项；点开头的临时文件忽略）。回调 `onArgumentLibraryFilesChange(parts)` 一次轮询至多一次，`parts` 排序。论文文件夹仍是票 04 的 `onArgumentLibraryChange`，两者互不重复。
+- **磁盘监视**（`watch.ts`）：新增一个子指纹 `argumentLibraryFilesFingerprint`，按部分给出 `library.json`、`links.json` 的 `mtimeNs:size`，以及 `shorts/`、`writing/` 里文件名加戳的列表（`writing/` 到三层、至多 500 项；点开头的临时文件忽略）。回调 `onArgumentLibraryFilesChange(parts)` 一次轮询至多一次，`parts` 排序。文献文件夹仍由 `onArgumentLibraryChange` 通知，两者互不重复。
 - **WS**：`argument-library.changed {parts: ("library"|"links"|"shorts"|"writing")[], at}`。服务器自己的清单写入、重建立即广播（`parts` 单项），磁盘监视看到变化再广播一次（含外部 agent 或手改；页面的重读是幂等的）。web 的 `ws-bus.ts` 表与 `ws-bus.test.ts` 的穷尽表已登记。
 - **HTTP**（供票 09 的页面）：`GET /api/argument-library`（= `read` 的答案，`no-store`，不写、不重建）、`GET /api/argument-library/references?id=<键或键:卡片>`（`id` 不合格式 400）。写操作经 `POST /api/operations/run`（CLI 用）与 Copilot 工具，页面自己的写路由属于票 09。
 
@@ -119,8 +119,8 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - **移出成员**：页面自己的确认对话框，打开时读 `removal`，写明连接数、Audit Note 数与引用计数；措辞与 Copilot 确认卡是**同一个函数**（`copilot/confirmations/library-removal-sentences.ts`，没有 Work 时也一致）；点确认时把所示数目的 `digest` 随 DELETE 送上，服务端重新计数，不符返回 `409 expired`、什么都不移除，对话框更新数目并保留「之前显示的是…」，由用户按新数目再决定。读不了的数目是「至少 N」或「不知道」。**这是两条入口，不要混为一谈**：页面的移出靠「所示数目的摘要复核」而不是确认卡；Copilot 与 CLI 的移出走确认卡（Copilot 没有发 HTTP 的业务工具，所以页面的路由 Copilot 用不到；bash 不在契约保护之内，见 contracts）。
 - **Copilot 页面上下文**：`PageContext.argumentLibrary`（模式、成员数、`links.json`/`library.json` 的状态〔`links.json` 不合格式写成 `invalid:<原因>`〕、被排除成员数、Audit Note 数、打开的成员与选中的卡片 id；长 id 截断并标记；无卡片文字），**读不了的数目是 `null`，不是 0**；模式开着时取代 Library 页的上下文，`phase: ready` 才算完整。系统提示的 Library 一句加了这个字段、`null` 与 `refreshFailed` 的含义与 `argument_library` 工具的指引。
 - **窄屏**：左栏沿用 `.lib-side` 的宽度与窗格的 `@container` 规则（250px，容器 ≤780 时 198px），不再写死；卡片面板与画布共用「窗格宽度减左栏」，放不下并排时面板是浮层且不盖住左栏；不做抽屉（那需要原型审阅）。
-- **启动研究技能的按钮（票 16，接 `ws.startSkill`）**：只有头部「建论证库」一个，启动 `build-argument-library`；纯文字按钮，对象只有论证库本身（不带当前打开的那篇成员，免得把技能引向它），没有 Copilot 面板不画，链接清单读不了时不可点；空库页上它是次级按钮（空态里的「加入成员…」是页面唯一的主按钮）。Short 缺失只显示空态，没有生成按钮，校准产物只能打开文件，与已批准的原型一致。
-- **不画的**：连接与 Audit Note 的页面编辑（待用户裁决）；`card`/`uses` 两个文本操作的页面入口（页面直接用 `library.json` 的边给出上一层与下一层）。
+- **启动研究技能的按钮（接 `ws.startSkill`）**：只有头部「建论证库」一个，启动 `build-argument-library`；纯文字按钮，对象只有论证库本身（不带当前打开的那篇成员，免得把技能引向它），没有 Copilot 面板不画，链接清单读不了时不可点；空库页上它是次级按钮（空态里的「加入成员…」是页面唯一的主按钮）。Short 缺失只显示空态，没有生成按钮，校准产物只能打开文件，与已批准的原型一致。
+- **不画的**：连接与 Audit Note 的页面编辑（只能经操作或直接写文件）；`card`/`uses` 两个文本操作的页面入口（页面直接用 `library.json` 的边给出上一层与下一层）。
 - 研究页提案里的论证库卡片引用若解析得到，显示「在论证库中打开」，经 `openArgumentLibrary(key, card)` 跳到论证库里的原卡；已开着时再次跳转也会重新选中；解析不出的仍只显示文字。从研究页跳来时，窗格变成 Library 页的方式与 `switchView` 一致：问 Library 页的离开守卫，并在被离开的历史条目上记下原视图，所以浏览器 Back 回到研究页，不是文献列表（`workspace-state.ts` 的 `openArgumentLibrary`；已有 Library 窗格时只是选中它，不记录）。
 
 ## 文件

@@ -256,10 +256,11 @@ describe("the argument library mode", () => {
     ])("%s returns from an opened paper to the overview", async (_n, act) => {
       mount({ request: { key: "a", card: null, seq: 0 } });
       await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull());
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view-option"][data-ui-key="overview"]')).not.toBeNull());
       act();
       await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull());
-      // a deep link has no entry of ours behind it: the entry is replaced by the overview's address
-      expect(window.location.hash).toBe("#argument-library");
+      // a deep link has no entry of ours behind it: the entry is replaced by the overview's address (written by an effect after the DOM change)
+      await waitFor(() => expect(window.location.hash).toBe("#argument-library"));
     });
 
     it("Escape closes an open card first (and gives the keyboard back to its node), and only the next one leaves the paper", async () => {
@@ -318,9 +319,10 @@ describe("the argument library mode", () => {
       try {
         mount({ request: { key: "a", card: null, seq: 0 } });
         await waitFor(() => expect(document.querySelector('[data-ui="library-all-papers"]')).not.toBeNull());
+        await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view-option"][data-ui-key="panorama"]')).not.toBeNull());
         fireEvent.click(document.querySelector('[data-ui="argument-library-view-option"][data-ui-key="panorama"]') as Element);
         await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view"]')?.getAttribute("data-view")).toBe("panorama"));
-        expect(window.location.hash).toBe("#argument-library");
+        await waitFor(() => expect(window.location.hash).toBe("#argument-library"));
         expect(document.querySelector('[data-ui="library-all-papers"]')).toBeNull();
         fireEvent.keyDown(document.querySelector('[data-ui="argument-library-view"]') as Element, { key: "Escape" });
         expect(back).not.toHaveBeenCalled();

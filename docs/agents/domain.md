@@ -7,13 +7,13 @@
 - 开发、设计或修改前先读 `CONTEXT.md` 和 [硬契约](../contracts.md)；实施、调试、验收另读 [工程指南](../engineering.md)。
 - 阅读本任务涉及的 ADR。当前入口：[Work 与 Doc 分离](../adr/0001-work-doc-identity.md)、[编译事实与共享 IR](../adr/0002-compiled-ir.md)、[标注内容绑定与整批归档](../adr/0003-annotation-epochs.md)、[临时探索与持久文库](../adr/0004-discovery-library-separation.md)。新 ADR 创建后同步此入口。
 - Copilot 与新增文本输入的设计决定：[UI 能力对等与结构化上下文](../adr/0005-copilot-ui-parity.md)、[可读文本接入共享 IR](../adr/0006-text-input-to-shared-ir.md)，以及局部取代 0005 能力上限的[通用文件与命令能力](../adr/0011-copilot-file-and-command-tools.md)（2026-10-16；2026-10-17 由 Copilot 票 57–59 实施）。0005、0006 这些决定本身不代表新能力已经实现。
-- 全局数据与邮件：[全局数据范围](../adr/0007-global-data-scope.md)、[邮件以远端为准与真人确认](../adr/0008-mail-remote-authority.md)。尚未实施。
-- 文献仓：[跨项目复制存取，而非全局 Library](../adr/0013-shelf-copy-not-global-library.md)（局部修订 0007「不授权全局 Library 复用」）。尚未实施。
-- 项目迁入：[agent 访谈加迁入清单，而非导入器](../adr/0014-project-intake-by-interview.md)（局部修订 0011 的随包 skill 白名单）；数据保护见 [contracts](../contracts.md)「项目迁入」。尚未实施。
-- 操作目录与外部 agent：[Copilot 与 CLI 共用一份操作目录](../adr/0015-one-operation-catalog-for-copilot-and-cli.md)（局部修订 0011 的 skill 白名单与 CLI 只读、0014 的外部 agent 只读）；数据保护见 [contracts](../contracts.md)「操作目录与外部 agent」。实施中（release-0.2）：代码形状与 CLI 派生规则见 [operation-catalog](../operation-catalog.md)。
+- 全局数据与邮件：[全局数据范围](../adr/0007-global-data-scope.md)、[邮件以远端为准与真人确认](../adr/0008-mail-remote-authority.md)。已实施（邮件与全局数据目录；各自的契约在 [contracts](../contracts.md)）。
+- 文献仓：[跨项目复制存取，而非全局 Library](../adr/0013-shelf-copy-not-global-library.md)（局部修订 0007「不授权全局 Library 复用」）。已实施（2026-10-23 起，见 [contracts](../contracts.md)「文献仓」）。
+- 项目迁入：[agent 访谈加迁入清单，而非导入器](../adr/0014-project-intake-by-interview.md)（局部修订 0011 的随包 skill 白名单）；数据保护见 [contracts](../contracts.md)「项目迁入」。已实施（2026-10-26 起）。
+- 操作目录与外部 agent：[Copilot 与 CLI 共用一份操作目录](../adr/0015-one-operation-catalog-for-copilot-and-cli.md)（局部修订 0011 的 skill 白名单与 CLI 只读、0014 的外部 agent 只读）；数据保护见 [contracts](../contracts.md)「操作目录与外部 agent」。已实施（release-0.2，2026-10-29）：代码形状与 CLI 派生规则见 [operation-catalog](../operation-catalog.md)。
 - 论证图：[属于 Work，出处只作参考](../adr/0009-argument-graph-work-owned.md)。数据与读写接口、画布、视图（发布页面上下文）、手动编辑、Work 合并跟随、CLI、Copilot 工具与确认卡、整理 skill 均已实施并经工程核查；用户终验是独立的一步，CLI 新命令的冻结面（[contracts](../contracts.md)「CLI 论证图命令冻结契约」）在其通过后生效。
-- 与 sci-skills 对齐（2026-11-28 设计访谈，尚未实施）：[研究方法以上游 sci-skills 为准，工作台是它的界面与看板](../adr/0016-sci-skills-upstream-method.md)（局部修订 0011 的随包 skill 白名单、0015 的操作说明范围）；[论证图改用共享 schema，按论证库目录的形状存放](../adr/0017-argument-graph-shared-schema.md)（局部修订 0009 的出处与格式、0015 的「冻结面不动」）。数据保护见 [contracts](../contracts.md)「与 sci-skills 对齐」（2026-11-28 获批，各款自实施落地之日起生效，落地前旧条文照旧有效）。
-- 桌面应用：[Tauri 壳加 Node sidecar，页面经本地 HTTP 加载](../adr/0010-desktop-app-tauri-node-sidecar.md)。尚未实施。
+- 与 sci-skills 对齐（2026-11-28 设计访谈；2026-11-28 至 11-30 在本地分支实施，待用户终验，落地各段见 [contracts](../contracts.md)「与 sci-skills 对齐」）：[研究方法以上游 sci-skills 为准，工作台是它的界面与看板](../adr/0016-sci-skills-upstream-method.md)（局部修订 0011 的随包 skill 白名单、0015 的操作说明范围）；[论证图改用共享 schema，按论证库目录的形状存放](../adr/0017-argument-graph-shared-schema.md)（局部修订 0009 的出处与格式、0015 的「冻结面不动」）。数据保护见 [contracts](../contracts.md)「与 sci-skills 对齐」（2026-11-28 获批，各款自实施落地之日起生效，落地前旧条文照旧有效）。
+- 桌面应用：[Tauri 壳加 Node sidecar，页面经本地 HTTP 加载](../adr/0010-desktop-app-tauri-node-sidecar.md)。已实施，机制见 [architecture](../architecture.md)「桌面宿主」「桌面壳」。
 - 应用内教程：[在独立的教程 Project 里运行](../adr/0012-in-app-tutorial-in-its-own-project.md)（含示例冻结与回归守护、示例数据的许可边界、撤回的随包离线探索缓存）。2026-10-21 由 in-app-tutorial 票 15–27 实施；用户终验另行记录。
 - 输出、票据、测试命名使用 glossary 中的规范术语；定义冲突立即指出，不漂移到被排除的同义词。
 - `CONTEXT.md` 只写领域定义，不收实现细节、规格、工作进度或工程笔记；成熟的领域词条一经确认就在获授权任务内更新。

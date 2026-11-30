@@ -2,7 +2,7 @@
 
 本页保存关键转折和证据入口，不是当前待办或执行授权。当前任务、开放/推后问题以 [本地 tracker](agents/issue-tracker.md) 为准；现行产品规则由各专题和 [contracts](contracts.md) 维护。
 
-**最近产品阶段：UI foundation 已于 2026-09-21 经用户 smoke 关闭（未另分配 Stage 编号）；下一产品阶段未指定，Stage 4.1 仍推后。**同日的领域文档迁移不是产品阶段。
+**表中最后一个已关闭的阶段：UI foundation，2026-09-21 经用户 smoke 关闭（未另分配 Stage 编号）；Stage 4.1 仍推后。sci-skills 对齐阶段自 2026-11-28 起进行，尚未经用户终验关闭。**同日的领域文档迁移不是产品阶段。
 
 ## 阶段结果
 
@@ -26,6 +26,7 @@
 | Stage 14 / 2026-09-17 | ADS similar18/useful6 临时探索、真实引用边、成功 seed 才入历史、真取消、唯一 bibcode 入库；saved-only 图＋graph v2 锁内自愈、退役旧推荐/假导出，摘要 HTML 白名单＋KaTeX。1173+1、Chrome43/43、真实 ADS17/17（18 related/6 useful/129边）、用户 smoke 通过 | `5f554ee` feat / `5a9b1cc` docs；最终方案在迁移基线 |
 | Stage 15 / 2026-09-18 | 添加时按 A/B/C 自动 arXiv 获取与同 id 原位刷新、照 upload 焊身份、持久 ingest job、失败 JSONL、附件可点击行/进度/重试、获取广告清理、隐藏开关；CLI 不动（I035）。1216+1、真实 Chrome＋网络26/26，用户 smoke 通过 | 迁移基线 `46093915` 包含最终代码、方案、inbox；其提交本身为 logs ignore 补充，不冒称 feat 提交 |
 | UI foundation / 2026-09-21 | 共享 UI primitives 与设计入口、阅读优先的文献详情、具体 Doc 来源/主位/任务分离、统一获取及精确目标的更新/删除风险确认；Plan Dialog 兼容，API/数据生命周期及冻结 CLI 不变。最终四门 1272 passed + 1 optional skip、隔离真实 Chrome/处理链、Standards/Spec 双轴审查与用户 smoke 通过 | 实现 `75b3af1`；设计权威见 [Web design](../packages/web/DESIGN.md)，私有验收过程留本地 tracker |
+| sci-skills 对齐 / 2026-11-28 起，**未关闭，待用户终验** | 研究方法以上游 sci-skills 为准、工作台是它的界面与看板（[ADR 0016](adr/0016-sci-skills-upstream-method.md)），论证图改用共享 schema 并按论证库目录存放（[ADR 0017](adr/0017-argument-graph-shared-schema.md)）。按 18 张票归并：随包固定版本的 sci-skills 与许可声明、运行随包脚本的入口、论证图的新存储与操作、`argument get` / `argument put` 退役、论证图页面切到共享 schema；Work 合并与文献仓跟随；论证库（成员、链接清单、`library.json`、Library 页的论证库模式）；Copilot 子会话与研究技能的显式启动；`proposals/` 的读取、监视、研究页与用户三类决定的写入；`papers/` 里 Paper 的论证图与 Version 的只读查看；操作说明的薄适配与 Agent 插件；全流程核查与文档收口，另有用户终验。**结果：待用户终验后填写。** | 本地票据、规格与证据在被忽略的 `.scratch/sci-skills-alignment/`（`spec.md`、票 01–22、`evidence/`），不入公开 Git，目前没有经用户确认的私有保全记录；公开去向是两篇 ADR 与 [contracts](contracts.md)「与 sci-skills 对齐」各落地段；代码在本地分支 `sci-skills-alignment`（未合并、未发布，提交哈希待终验合并后补） |
 
 表中测试数、发布或用户 smoke 均为原阶段证据，不是文档迁移的新实测。临时 `/tmp` 探针/截图不保证仍在；工具测试绿、合成 smoke、用户 smoke、阶段关闭是不同结论。
 

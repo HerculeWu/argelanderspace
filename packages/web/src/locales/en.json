@@ -1491,8 +1491,8 @@
       "cardsN_other": "{{count}} cards",
       "edgesN_one": "{{count}} edge",
       "edgesN_other": "{{count}} edges",
-      "findings_one": "{{count}} audit finding",
-      "findings_other": "{{count}} audit findings"
+      "findings_one": "{{count}} check finding",
+      "findings_other": "{{count}} check findings"
     },
     "operations": {
       "count": "{{count}} Plan actions",
