@@ -275,7 +275,10 @@ test("the guides that ship together do not contradict each other about the argum
   );
   // the graph guide says the Copilot's own file tools refuse the folder, points external agents at the plugin guide, and
   // limits its ban to the literature library itself
-  expect(graph).toContain("the Copilot reads and writes the graph through the operations below");
+  expect(graph).toContain("the Copilot writes the graph through the operations below");
+  // the shell is not guarded (ADR 0011): the guide must not say it refuses the folder
+  expect(graph).toContain("the shell is not guarded");
+  expect(graph).not.toMatch(/`write`, the shell\) refuse/);
   expect(graph).toContain("write the folder directly");
   expect(graph).toContain("`argelander-with-sci-skills`");
   expect(graph).toContain("The argument library folder is not in that rule");
