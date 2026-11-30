@@ -377,7 +377,7 @@ describe("B11: the system prompt and the launch adaptation say the same thing ab
     expect(text).not.toMatch(/never write one for them/i);
     expect(text).toMatch(/can write them on the Research page/);
     expect(text).toMatch(/only after the user said it in this conversation/);
-    expect(text).toMatch(/never write those three into a record yourself/i);
+    expect(text).toMatch(/never write those three into a record file yourself/i);
     expect(text).toMatch(/Everything else in the record/);
   });
 });
