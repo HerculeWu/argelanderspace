@@ -2179,8 +2179,7 @@
         "file_tools_off": "Needs the file and command permission",
         "no_copy": "This program has no research skills",
         "altered": "Its files differ from the pinned copy, so it is not used",
-        "unreadable": "Its files cannot be read",
-        "ads_pending": "Needs ADS search through its own script, which is not set up yet"
+        "unreadable": "Its files cannot be read"
       },
       "desc": {
         "find-papers": "Find papers through ADS and make a reading list",
@@ -4555,6 +4554,10 @@
     "title_one": "Argument library · {{count}} member",
     "title_other": "Argument library · {{count}} members",
     "loading": "Reading the argument library…",
+    "start": {
+      "build": "Build the library",
+      "buildTooltip": "Open a new Copilot conversation that starts build-argument-library on this library"
+    },
     "dismiss": "Dismiss",
     "counts": {
       "known": "{{members}} members · {{cards}} cards · {{cross}} links across papers",

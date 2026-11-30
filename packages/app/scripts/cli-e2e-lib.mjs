@@ -2153,7 +2153,10 @@ export async function runCliE2E(o) {
       });
       check(
         /\/plugin marketplace add .+\n/.test(ap.stdout) &&
-          /\/plugin install argelanderspace@argelanderspace-local/.test(ap.stdout),
+          // the earlier lines end at the install command; the one sentence ticket 16 added ends the output
+          ap.stdout.endsWith(
+            `/plugin install argelanderspace@argelanderspace-local\n\nThe research skills are not in this plugin; install them from https://github.com/HerculeWu/sci-skills with /plugin marketplace add HerculeWu/sci-skills and /plugin install sci-skills@sci-skills.\n`
+          ),
         "[legacy] agent-plugin names both commands"
       );
 
@@ -2407,6 +2410,7 @@ export async function runCliE2E(o) {
         const byFlag = {
           "--ref-id": WORK,
           "--work-id": WORK,
+          "--paper": "e2e-paper", // no such Paper folder: the answer is not_found, which is an answer
           "--doc-id": isPdf ? pdfDoc : DOC,
           "--expected-main-doc-id": DOC,
           "--library-id": "e2e-library",

@@ -66,6 +66,8 @@ describe("AdsSearchClient", () => {
     expect(url.searchParams.get("q")).toBe('author:"Hunt, E" year:2020');
     expect(url.searchParams.get("fl")).toBe("bibcode,title,author,year,pub,citation_count,doi");
     expect(url.searchParams.get("rows")).toBe("10");
+    // the same ordering ads.mjs and the workbench's own discovery client ask for (ADS relevance), stated rather than left to ADS's default
+    expect(url.searchParams.get("sort")).toBe("score desc");
     expect(call.method).toBe("GET");
     expect(call.bodyText).toBeUndefined();
     expect(call.headers.Authorization).toBe(`Bearer ${TOKEN}`);

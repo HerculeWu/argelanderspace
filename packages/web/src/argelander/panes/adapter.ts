@@ -21,7 +21,7 @@ export type PaneStatus = PageContext["status"];
  * page of the ACTIVE pane (untrusted external data: the open message and the list headers); the Research page (the open
  * proposal and round, the selected card, what waits: no file text).
  */
-export const PAGE_FIELD_KEYS = ["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"] as const satisfies readonly (keyof PageContext)[];
+export const PAGE_FIELD_KEYS = ["plan", "library", "discovery", "argument", "argumentLibrary", "reader", "pdf", "textSource", "writer", "mail", "research"] as const satisfies readonly (keyof PageContext)[];
 type PageFieldKey = (typeof PAGE_FIELD_KEYS)[number];
 /** The page fields of a PageContext; an adapter fills only its own. */
 export type PageFields = Partial<Pick<PageContext, PageFieldKey>>;

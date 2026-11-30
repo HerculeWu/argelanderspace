@@ -16,7 +16,7 @@
 
 向常规 AI 提问科研问题往往始于繁琐的复制粘贴：摘要、图表说明、论文草稿，最后再把生成的回答粘回手稿。而在 ArgelanderSpace 中，Copilot 始终处于工作现场。在阅读论文时随口询问“这个数值是如何推导的？”，它便会结合原文作答，并附带引用段落的定位跳转链接。让它将一段讨论整理成文字，段落便会直接插入手稿；让它记录一项待办核查，任务就会即刻归入计划看板。界面中人工可执行的操作，Agent 同样可以调用，生成结果均会自动落在对应的工作模块中；不可撤销的操作则会先行等待人工确认。
 
-对于偏好终端操作的用户，通过 `argelanderspace` 命令行即可让 Claude Code 等外部 Agent 接入同一项目；随附插件赋予了它们检索、阅读与整理文献的能力。详情参见 [Agent 集成文档](docs/user/agents.md)（英文）。
+对于偏好终端操作的用户，通过 `argelanderspace` 命令行即可让 Claude Code 等外部 Agent 接入同一项目；随附插件教它们使用工作台的操作，并说明 sci-skills 研究技能如何落在一个项目里（sci-skills 本体请从其自己的仓库安装）。详情参见 [Agent 集成文档](docs/user/agents.md)（英文）。
 
 ![Writer 与 Copilot：Copilot 刚在手稿中插入一段论文对比论述](docs/assets/readme/zh/writer.webp)
 

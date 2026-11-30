@@ -12,6 +12,14 @@ import { bundledAgentPluginDir } from "@argelanderspace/infra";
 import type { Command } from "commander";
 import { fail, realpathOr } from "./common.js";
 
+/**
+ * The one sentence the command adds after the two install commands (sci-skills-alignment ticket 16, approved there as the only
+ * change to this output): the plugin does not carry sci-skills, which is installed from its own repository, the way that
+ * repository's README writes it (Claude Code's two `/plugin` commands).
+ */
+export const SCI_SKILLS_LINE =
+  "The research skills are not in this plugin; install them from https://github.com/HerculeWu/sci-skills with /plugin marketplace add HerculeWu/sci-skills and /plugin install sci-skills@sci-skills.";
+
 export const AGENT_PLUGIN_MESSAGES = {
   noPlugin: "this installation does not include the Agent plugin",
 };
@@ -34,6 +42,8 @@ export function agentPluginLines(dir: string): string[] {
     "In Claude Code, run:",
     `  /plugin marketplace add ${dir}`,
     `  /plugin install ${plugin}@${marketplace}`,
+    "",
+    SCI_SKILLS_LINE,
   ];
 }
 
@@ -41,7 +51,7 @@ export function registerAgentPluginCommand(program: Command): void {
   program
     .command("agent-plugin")
     .description(
-      "Print the path of the Claude Code Agent plugin and the two commands that install it (changes no configuration)."
+      "Print the path of the Claude Code Agent plugin, the two commands that install it, and where to install the sci-skills research skills from (changes no configuration)."
     )
     .action(() => {
       try {

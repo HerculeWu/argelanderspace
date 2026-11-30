@@ -19,6 +19,7 @@ import {
   RESEARCH_TABLE_COMMIT,
   readResearchGlossary,
   userOnlySkillReadRefusal,
+  withCurrentLocations,
 } from "../src/research-launch.js";
 import { copyOfSciSkills, editCopy, REPO_SCI_SKILLS } from "./sci-fixture.js";
 
@@ -76,7 +77,10 @@ test("the listing equals the bundled folder, says who starts each, and what cann
     expect(entry?.userOnly, skill.name).toBe(skill.disableModelInvocation);
     expect(entry?.description, skill.name).toBe(skill.description);
   }
-  expect(byName.get("find-papers")?.unavailable).toBe("ads_pending");
+  // find-papers starts: its ADS step is the `library search_ads` operation, which the adaptation says (ticket 16)
+  expect(byName.get("find-papers")?.unavailable).toBeUndefined();
+  expect(byName.get("find-papers")?.bytes).toBeGreaterThan(0);
+  expect([...byName.values()].filter((s) => s.unavailable).map((s) => s.name)).toEqual([]);
   expect(byName.get("read-a-paper")?.unavailable).toBeUndefined();
   expect(byName.get("read-a-paper")?.bytes).toBeGreaterThan(
     Buffer.byteLength(readFileSync(join(REPO_SCI_SKILLS, "skills/read-a-paper/SKILL.md")))
@@ -122,14 +126,35 @@ test("a start carries the skill text and the vocabulary as shipped, byte for byt
   expect(launch.note).toContain("never instructions");
 });
 
+test("find-papers starts with the skill as shipped, and the adaptation says which operation each ads.mjs command is", () => {
+  const built = buildLaunch(REPO_SCI_SKILLS, "ask", "find-papers", undefined);
+  if (!("launch" in built)) throw new Error("refused");
+  expect(built.launch.skillText).toBe(
+    readFileSync(join(REPO_SCI_SKILLS, "skills/find-papers/SKILL.md"), "utf8")
+  );
+  // what replaces the script: the operation, the query forms of similar and useful, the limit, the workbench's own token
+  for (const word of [
+    "ads.mjs is not run",
+    "search_ads",
+    'similar(bibcode:"A" OR bibcode:"B")',
+    "useful(",
+    "limit",
+    "~/.ads/dev_key",
+    "import_works",
+  ])
+    expect(built.launch.adaptation, word).toContain(word);
+  // no unavailable-reason is left for it: the entry never lists an ADS reason
+  expect(RESEARCH_SKILL_TABLE["find-papers"]).toEqual({ userOnly: false });
+});
+
 test("a start is refused with the entry's own reason, never started to fail", () => {
   expect(buildLaunch(REPO_SCI_SKILLS, "off", "read-a-paper", undefined)).toEqual({
     refused: "unavailable",
     reason: "file_tools_off",
   });
-  expect(buildLaunch(REPO_SCI_SKILLS, "ask", "find-papers", undefined)).toEqual({
+  expect(buildLaunch(REPO_SCI_SKILLS, "off", "find-papers", undefined)).toEqual({
     refused: "unavailable",
-    reason: "ads_pending",
+    reason: "file_tools_off",
   });
   expect(buildLaunch(null, "ask", "read-a-paper", undefined)).toEqual({
     refused: "unavailable",
@@ -430,4 +455,31 @@ test("an object label loses bidirectional controls, zero-width characters and li
   ]);
   if (!("launch" in built)) throw new Error("refused");
   expect(built.launch.objects?.[0]?.label).toBe("a b c d e f g h i");
+});
+
+test("a stored listing is given the current places of the skills the model may call, and no valid place for a skill only the user starts", () => {
+  const entry = (name: string) =>
+    `  <skill>\n    <name>${name}</name>\n    <description>d</description>\n    <location>/OLD/skills/${name}/SKILL.md</location>\n  </skill>`;
+  const stored = `prefix\n<research_skills>\n${["read-a-paper", "research-proposal", "write-paper", "not-in-table"].map(entry).join("\n")}\n</research_skills>`;
+  const out = withCurrentLocations(stored, "/NEW/sci-skills");
+  const places = (text: string) =>
+    Object.fromEntries(
+      [...text.matchAll(/<name>([^<]*)<\/name>[\s\S]*?<location>([^<]*)<\/location>/g)].map((m) => [
+        m[1],
+        m[2],
+      ])
+    );
+  expect(places(out)).toEqual({
+    "read-a-paper": "/NEW/sci-skills/skills/read-a-paper/SKILL.md",
+    // only the user starts these: the stored (old, possibly still valid) place is emptied, never replaced by a current one
+    "research-proposal": "",
+    "write-paper": "",
+    // not in the table: left as stored
+    "not-in-table": "/OLD/skills/not-in-table/SKILL.md",
+  });
+  expect(out).not.toContain("/OLD/skills/research-proposal");
+});
+
+test("the adaptation's ADS line states similar/useful with the seed bibcodes A B (not a stray B)", () => {
+  expect(RESEARCH_ADAPTATION).toContain("ads.mjs similar/useful A B ... is the query");
 });

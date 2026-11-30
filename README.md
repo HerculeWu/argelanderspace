@@ -34,8 +34,9 @@ confirm.
 
 If you prefer working from a terminal, Claude Code and other agents reach the
 same project through the `argelanderspace` command, with a bundled plugin that
-teaches them how to find, read and organize papers. See
-[Agent integration](docs/user/agents.md).
+teaches them how to use the workbench's operations and how the sci-skills
+research skills meet a Project (you install sci-skills itself from its own
+repository). See [Agent integration](docs/user/agents.md).
 
 ![The Writer with the Copilot: the Copilot has just inserted a paragraph comparing two papers](docs/assets/readme/en/writer.webp)
 

@@ -619,6 +619,7 @@ function LibraryBody({
         onExit={leaveLibraryMode}
         onOpenWorkGraph={(workId, card) => openArgument(workId, { push: true, ...(card === undefined ? {} : { card }) })}
         onPage={onLibraryModePage}
+        {...(ws.startSkill ? { onStartSkill: ws.startSkill } : {})}
       />
     );
   }

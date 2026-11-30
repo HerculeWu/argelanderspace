@@ -17,6 +17,7 @@ import type { LeaveOrigin, LeaveVerdict } from "../src/argelander/workspace";
 import type { DocPaneHost } from "../src/doc/doc-pane-adapter";
 import type { LeavePort } from "../src/argelander/panes/browser";
 import { createWorkspaceState, DOC_GONE_NOTICE_MS, type WorkspaceState } from "../src/argelander/panes/workspace-state";
+import { PageContextSchema } from "@argelanderspace/contracts";
 import { PAGE_FIELD_KEYS, pageFields, type Pane } from "../src/argelander/panes";
 import type { PaneAdapter } from "../src/argelander/panes/adapter";
 import { usePreferencesState } from "../src/argelander/preferences";
@@ -3014,11 +3015,18 @@ describe("an action answers ok once the Shell has rendered its change", () => {
 });
 
 describe("the page fields of the published context", () => {
-  it("are the ten page keys in the order the Shell publishes them, each null unless a page reports it", () => {
-    expect(PAGE_FIELD_KEYS).toEqual(["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"]);
+  it("PAGE_FIELD_KEYS is the whole set of page fields of the contracts schema: every key the schema has besides the Shell's own (a field missing here is never published and its page's Copilot messages are refused)", () => {
+    const schema = PageContextSchema as unknown as { shape?: Record<string, unknown>; _def: { schema?: { shape: Record<string, unknown> } } };
+    const keys = Object.keys(schema.shape ?? schema._def.schema?.shape ?? {});
+    expect(keys.length).toBeGreaterThan(10);
+    const shell = new Set(["version", "viewId", "revision", "paneId", "view", "otherPanes", "status", "workspace"]);
+    expect([...PAGE_FIELD_KEYS].sort()).toEqual(keys.filter((k) => !shell.has(k)).sort());
+  });
+  it("are the eleven page keys in the order the Shell publishes them, each null unless a page reports it", () => {
+    expect(PAGE_FIELD_KEYS).toEqual(["plan", "library", "discovery", "argument", "argumentLibrary", "reader", "pdf", "textSource", "writer", "mail", "research"]);
     const filled = pageFields({ mail: null, plan: { selectedPlanId: null } as never });
-    expect(Object.keys(filled)).toEqual(["plan", "library", "discovery", "argument", "reader", "pdf", "textSource", "writer", "mail", "research"]);
-    expect(filled).toEqual({ plan: { selectedPlanId: null }, library: null, discovery: null, argument: null, reader: null, pdf: null, textSource: null, writer: null, mail: null, research: null });
+    expect(Object.keys(filled)).toEqual(["plan", "library", "discovery", "argument", "argumentLibrary", "reader", "pdf", "textSource", "writer", "mail", "research"]);
+    expect(filled).toEqual({ plan: { selectedPlanId: null }, library: null, discovery: null, argument: null, argumentLibrary: null, reader: null, pdf: null, textSource: null, writer: null, mail: null, research: null });
   });
 });
 

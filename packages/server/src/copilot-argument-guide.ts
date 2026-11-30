@@ -3,15 +3,17 @@
  * (`argument guide`, argument graph ticket 09). The tool's description stays short because tool schemas count against
  * every model window; this text is read once, when the user asks for a graph.
  *
- * It states the same rules as `skills/argelander-argument-graph/SKILL.md` (the external agents' version of the same
- * method: Toulmin definitions, the six steps, completeness, titles, granularity, sources, audit). The skill speaks of the
- * CLI and this text of the tool; the rules are the same words. `ARGUMENT_GUIDE_RULES` lists the key rules by an exact
- * phrase that must occur in both files; `copilot-argument-guide.test.ts` holds them to it, so neither can drift alone.
+ * The method is defined by the research skill `read-a-paper` of sci-skills (ADR 0016); this text is the Copilot's own
+ * summary of it, kept from before the operation guide `skills/argelander-argument-graph/SKILL.md` became a thin adapter
+ * (sci-skills-alignment ticket 16: that guide no longer carries any of these rules, so the two can no longer be held to one
+ * wording). `ARGUMENT_GUIDE_RULES` lists the key rules by an exact phrase that must stay in this text, so a rule is not
+ * lost by an edit; that the summary still agrees with the research skill is not tested and is open for the user to decide
+ * (retire the action in favour of the skill, or keep it).
  */
 
 /**
  * Key rules: a full sentence (or a distinctive clause of one) that must occur verbatim, apart from Markdown marks, in the
- * skill and in the guide. The list is what keeps the two texts one method: a rule changed on one side only fails the test.
+ * guide: a rule dropped by an edit fails the test.
  */
 export const ARGUMENT_GUIDE_RULES: readonly { rule: string; phrase: string }[] = [
   { rule: "Claim", phrase: "Claim: what the author wants the reader to accept." },

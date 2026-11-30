@@ -147,8 +147,8 @@ function choicesOf(option: Option): string[] | undefined {
   if (option.argChoices) return option.argChoices;
   const listed = /<([^<>]+)>/.exec(option.flags)?.[1];
   const values = listed?.split("|");
-  // `<file|->` is a source, not a choice: every value of a real list is a word or a colour
-  return values && values.length > 1 && values.every((v) => /^[#\w.-]{2,}$/.test(v))
+  // `<file|->` is a source, not a choice: every value of a real list is a word or a colour (or words: `not done`)
+  return values && values.length > 1 && values.every((v) => /^[#\w.-]{2,}(?: [#\w.-]+)*$/.test(v))
     ? values
     : undefined;
 }
@@ -217,14 +217,13 @@ export function checkSkillCommand(program: Command, argv: string[]): string[] {
         }
       }
       const choices = choicesOf(option);
-      if (
-        choices &&
-        value !== undefined &&
-        !isPlaceholder(value) &&
-        !value.includes("|") &&
-        !choices.includes(value)
-      )
-        problems.push(`${name} of "${where}" takes ${choices.join("|")}, not "${value}"`);
+      if (choices && value !== undefined && !isPlaceholder(value)) {
+        // a guide may list the choices it means (`'held|failed|not done'`): each one named must be one the option takes
+        const named = value.includes("|") ? value.split("|") : [value];
+        for (const one of named)
+          if (!isPlaceholder(one) && !choices.includes(one))
+            problems.push(`${name} of "${where}" takes ${choices.join("|")}, not "${one}"`);
+      }
       continue;
     }
     if (token.startsWith("-") && token.length > 1) {
@@ -263,8 +262,10 @@ export function extractOperationIds(markdown: string): { line: number; id: strin
       continue;
     }
     if (fence) continue;
-    for (const span of line.matchAll(/`([a-z]+\.[a-z_]+)`/g)) {
+    for (const span of line.matchAll(/`([a-z_]+\.[a-z_]+)`/g)) {
       const id = span[1] as string;
+      // `argument.json`, `library.json`: a file name that begins like a domain, not an operation
+      if (id.endsWith(".json")) continue;
       if (domains.has(id.split(".")[0] as string)) out.push({ line: i + 1, id });
     }
   }

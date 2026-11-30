@@ -488,7 +488,10 @@ const pluginDir = join(realpathSync(pkgDir), "dist/agent-plugin");
 check(
   pluginCli.status === 0 &&
     pluginCli.stdout.includes(`/plugin marketplace add ${pluginDir}\n`) &&
-    /\/plugin install argelanderspace@argelanderspace-local\n?$/.test(pluginCli.stdout),
+    // the five earlier lines are the output before the one sentence ticket 16 added, which ends it
+    pluginCli.stdout.endsWith(
+      `/plugin install argelanderspace@argelanderspace-local\n\nThe research skills are not in this plugin; install them from https://github.com/HerculeWu/sci-skills with /plugin marketplace add HerculeWu/sci-skills and /plugin install sci-skills@sci-skills.\n`
+    ),
   "installed `argelanderspace agent-plugin` prints the installed plugin path and the two commands",
   `exit ${pluginCli.status} ${pluginCli.stdout}${pluginCli.stderr}`
 );

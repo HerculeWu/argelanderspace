@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { agentPluginLines } from "../src/agent-plugin.js";
+import { agentPluginLines, SCI_SKILLS_LINE } from "../src/agent-plugin.js";
 
 const PKG = fileURLToPath(new URL("..", import.meta.url));
 let root: string;
@@ -63,7 +63,7 @@ test("it prints the installed plugin's absolute path and the two commands, and w
   const dir = join(realpathSync(join(withPlugin, "..")), "agent-plugin");
   expect(r.status).toBe(0);
   expect(r.stdout).toBe(
-    `Agent plugin: ${dir}\n\nIn Claude Code, run:\n  /plugin marketplace add ${dir}\n  /plugin install argelanderspace@some-market\n`
+    `Agent plugin: ${dir}\n\nIn Claude Code, run:\n  /plugin marketplace add ${dir}\n  /plugin install argelanderspace@some-market\n\n${SCI_SKILLS_LINE}\n`
   );
   expect(readdirSync(home)).toEqual([]);
 });
@@ -76,7 +76,27 @@ test("an installation without the plugin says so and exits 1", () => {
 });
 
 test("the lines are built from the manifests' names", () => {
-  expect(agentPluginLines(join(root, "with", "dist", "agent-plugin")).slice(-1)).toEqual([
+  expect(agentPluginLines(join(root, "with", "dist", "agent-plugin")).slice(-3)).toEqual([
     "  /plugin install argelanderspace@some-market",
+    "",
+    SCI_SKILLS_LINE,
   ]);
+});
+
+test("the added sentence is the only change to the output: the old output is its prefix, and the sentence is upstream's own install commands", () => {
+  const dir = join(root, "with", "dist", "agent-plugin");
+  const oldOutput = [
+    `Agent plugin: ${dir}`,
+    "",
+    "In Claude Code, run:",
+    `  /plugin marketplace add ${dir}`,
+    "  /plugin install argelanderspace@some-market",
+  ];
+  expect(agentPluginLines(dir).slice(0, oldOutput.length)).toEqual(oldOutput);
+  expect(agentPluginLines(dir)).toHaveLength(oldOutput.length + 2);
+  // the repository address and the two commands as the upstream README writes them for Claude Code
+  expect(SCI_SKILLS_LINE).toContain("https://github.com/HerculeWu/sci-skills");
+  expect(SCI_SKILLS_LINE).toContain("/plugin marketplace add HerculeWu/sci-skills");
+  expect(SCI_SKILLS_LINE).toContain("/plugin install sci-skills@sci-skills");
+  expect(SCI_SKILLS_LINE.split("\n")).toHaveLength(1);
 });

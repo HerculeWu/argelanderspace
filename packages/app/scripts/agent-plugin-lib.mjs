@@ -5,8 +5,12 @@
 // ticket's Comments). The marketplace root and the plugin root are the same folder, the entry's source is "./":
 //   dist/agent-plugin/.claude-plugin/marketplace.json   the marketplace (name AGENT_MARKETPLACE_NAME, one plugin)
 //   dist/agent-plugin/.claude-plugin/plugin.json        the plugin (name AGENT_PLUGIN_NAME, version = package version)
-//   dist/agent-plugin/skills/                           a copy of dist/skills made at build time (never a second source)
-// No MCP server, hooks, agents or CLI body: the plugin only carries the operation guides and uses the CLI on PATH.
+//   dist/agent-plugin/skills/                           a copy of dist/skills made at build time (never a second source),
+//                                                       plus the one guide only the plugin carries (AGENT_PLUGIN_ONLY_SKILL,
+//                                                       from the repository's agent-plugin/skills/): how an external agent's
+//                                                       sci-skills meet a Project (sci-skills-alignment ticket 16)
+// No MCP server, hooks, agents or CLI body: the plugin only carries the guides and uses the CLI on PATH. It does not carry
+// sci-skills itself: the user installs that from its own repository (the `agent-plugin` command says how).
 import {
   cpSync,
   existsSync,
@@ -21,9 +25,11 @@ import { join } from "node:path";
 export const AGENT_PLUGIN_NAME = "argelanderspace";
 export const AGENT_MARKETPLACE_NAME = "argelanderspace-local";
 export const AGENT_PLUGIN_FILES = [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"];
+/** The guide that is in the plugin and not in `dist/skills` (the Copilot never reads it): a folder of `skills/` in the plugin. */
+export const AGENT_PLUGIN_ONLY_SKILL = "argelander-with-sci-skills";
 
 const DESCRIPTION =
-  "Operation guides for ArgelanderSpace: read, search and annotate your literature library and write argument graphs through the argelanderspace command line.";
+  "Operation guides for ArgelanderSpace: read, search and annotate your literature library, write argument graphs through the argelanderspace command line, and use the sci-skills research skills in an ArgelanderSpace Project.";
 
 export function pluginManifest(version, repository) {
   return {
@@ -46,10 +52,15 @@ export function marketplaceManifest() {
   };
 }
 
-/** Build `<distDir>/agent-plugin` from `<distDir>/skills` (already copied) for `version`. */
-export function buildAgentPlugin(distDir, version, repository) {
+/**
+ * Build `<distDir>/agent-plugin` from `<distDir>/skills` (already copied) for `version`. `onlyDir`, when given, is a folder
+ * holding the plugin-only guide (`<onlyDir>/<AGENT_PLUGIN_ONLY_SKILL>/SKILL.md`), copied into the plugin's `skills/`.
+ */
+export function buildAgentPlugin(distDir, version, repository, onlyDir) {
   const skills = join(distDir, "skills");
   if (!existsSync(join(skills, "README.md"))) throw new Error("dist/skills must be built first");
+  if (onlyDir !== undefined && !existsSync(join(onlyDir, AGENT_PLUGIN_ONLY_SKILL, "SKILL.md")))
+    throw new Error(`${onlyDir} has no ${AGENT_PLUGIN_ONLY_SKILL}/SKILL.md`);
   const out = join(distDir, "agent-plugin");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(join(out, ".claude-plugin"), { recursive: true });
@@ -62,6 +73,10 @@ export function buildAgentPlugin(distDir, version, repository) {
     `${JSON.stringify(marketplaceManifest(), null, 2)}\n`
   );
   cpSync(skills, join(out, "skills"), { recursive: true });
+  if (onlyDir !== undefined)
+    cpSync(join(onlyDir, AGENT_PLUGIN_ONLY_SKILL), join(out, "skills", AGENT_PLUGIN_ONLY_SKILL), {
+      recursive: true,
+    });
 }
 
 function tree(dir) {
@@ -93,7 +108,8 @@ function readJson(file, problems) {
 /**
  * Problems with an agent-plugin folder (empty = fine): the files exist, both manifests carry the plugin and marketplace
  * names and `version`, the marketplace lists exactly this plugin at "./", and skills/ is the bundled guides
- * (`skillsDir`) file for file.
+ * (`skillsDir`) file for file plus the plugin-only guide (a folder `AGENT_PLUGIN_ONLY_SKILL` with its SKILL.md, whatever
+ * else is in it).
  */
 export function checkAgentPlugin(pluginDir, skillsDir, version) {
   const problems = [];
@@ -138,7 +154,11 @@ export function checkAgentPlugin(pluginDir, skillsDir, version) {
     else if (!readFileSync(join(skillsDir, f)).equals(readFileSync(join(pluginDir, "skills", f))))
       problems.push(`agent plugin: skills/${f} differs from the bundled guide`);
   }
+  const only = `${AGENT_PLUGIN_ONLY_SKILL}/`;
+  if (!got.includes(`${only}SKILL.md`))
+    problems.push(`agent plugin: skills/${only}SKILL.md is missing`);
   for (const f of got)
-    if (!want.includes(f)) problems.push(`agent plugin: skills/${f} is not a bundled guide`);
+    if (!want.includes(f) && !f.startsWith(only))
+      problems.push(`agent plugin: skills/${f} is not a bundled guide`);
   return problems;
 }

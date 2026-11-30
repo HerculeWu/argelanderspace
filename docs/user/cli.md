@@ -37,7 +37,8 @@ argelanderspace serve               API + web UI + WebSocket progress  [--port N
 argelanderspace tutorial            the in-app tutorial in the browser: set up or resume the tutorial
                                     folder and serve it  [--dir DIR] [--port N] [--reset]
 argelanderspace agent-plugin        print the Claude Code Agent plugin's path and the two commands that
-                                    install it (changes no configuration)
+                                    install it, and where to install the sci-skills research
+                                    skills from (changes no configuration)
 ```
 
 plus the reading commands (`search`, `list`, `read`, `show`, `ref`, `annot`,

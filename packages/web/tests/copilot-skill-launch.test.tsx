@@ -21,7 +21,7 @@ const entry = (name: string, userOnly: boolean, unavailable?: ResearchSkillListi
 const listing = (fileTools: "off" | "ask" | "auto" = "ask"): ResearchSkillListing => {
   const off = fileTools === "off" ? ("file_tools_off" as const) : undefined;
   return { version: 1, commit: "46f4b764", fileTools, skills: [
-    entry("find-papers", false, off ?? "ads_pending"), entry("read-a-paper", false, off), entry("build-argument-library", true, off), entry("calibrate-to-library", true, off),
+    entry("find-papers", false, off ?? "altered"), entry("read-a-paper", false, off), entry("build-argument-library", true, off), entry("calibrate-to-library", true, off),
     entry("research-proposal", true, off), entry("implement-proposal", true, off), entry("build-paper-argument", true, off), entry("write-paper", true, off),
   ] };
 };
@@ -84,7 +84,7 @@ test("the menu lists the skills in two groups, marks the ones only the user star
   expect(option("read-a-paper").textContent).not.toContain("Only you can start this skill");
   // not ready: still listed, grey, with the reason; choosing it does nothing
   expect(option("find-papers").getAttribute("aria-disabled")).toBe("true");
-  expect(option("find-papers").textContent).toContain("Needs ADS search through its own script");
+  expect(option("find-papers").textContent).toContain("Its files differ from the pinned copy");
   fireEvent.click(option("find-papers"));
   expect(document.querySelector('[data-ui="copilot-skill-chip"]')).toBeNull();
   expect(document.querySelector('[data-ui="copilot-skill-menu"]')).not.toBeNull();
@@ -384,7 +384,7 @@ test("a skill that cannot start (permission off, not ready) is a card that says 
   expect(created).toEqual([]); expect(sent()).toEqual([]);
   skills = listing();
   view.rerender(panel({ seq: 2, skill: "find-papers" }, "ask", openSettings));
-  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("ads_pending"));
+  await waitFor(() => expect(document.querySelector('[data-ui="copilot-skill-unavailable"]')?.getAttribute("data-reason")).toBe("altered"));
   expect(created).toEqual([]); expect(sent()).toEqual([]);
 });
 

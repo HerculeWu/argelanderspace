@@ -84,6 +84,50 @@ describe("the argument library mode", () => {
     await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "ready", mode: "panorama", members: 2, libraryState: "current" })));
   });
 
+  describe("the entry that starts a research skill (sci-skills-alignment ticket 16)", () => {
+    const build = () => document.querySelector('[data-ui="launch-build-argument-library"]') as HTMLButtonElement | null;
+
+    it("the header's build button starts build-argument-library with the library as the only object, even with a paper open; it is a plain text button and there is no button for Shorts or calibration", async () => {
+      const start = vi.fn();
+      mount({ onStartSkill: start, works: [{ id: "w-a", title: "paper a" }] });
+      await waitFor(() => expect(build()).not.toBeNull());
+      expect(build()?.querySelector("svg")).toBeNull();
+      expect(build()?.textContent?.trim().length).toBeGreaterThan(0);
+      fireEvent.click(build() as Element);
+      expect(start).toHaveBeenLastCalledWith("build-argument-library", [expect.objectContaining({ kind: "argument_library", id: "argument-library" })]);
+      // open a paper: the object list still carries the library alone
+      fireEvent.click(document.querySelector('[data-ui="argument-library-member"][data-ui-key="a"] button.side-ref') as Element);
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-view"]')?.getAttribute("data-phase")).toBe("ready"));
+      fireEvent.click(build() as Element);
+      const objects = start.mock.calls[start.mock.calls.length - 1]?.[1] as { kind: string; label?: string }[];
+      expect(objects).toHaveLength(1);
+      expect([...(objects[0]?.label ?? "")].length).toBeLessThanOrEqual(120);
+      // the approved prototype has no entry for Shorts or calibration
+      expect(document.querySelector('[data-ui="launch-write-shorts"], [data-ui="launch-calibrate-to-library"]')).toBeNull();
+    });
+
+    it("an empty library has one primary button (the add-members one); the build button is the secondary one", async () => {
+      read.mockResolvedValue(okRead({ members: [] }));
+      mount({ onStartSkill: vi.fn() });
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-empty-add"]')).not.toBeNull());
+      expect(build()).not.toBeNull();
+      const primary = [...document.querySelectorAll('[data-ui="argument-library-view"] button.ui-action--primary')];
+      expect(primary.map((b) => b.getAttribute("data-ui"))).toEqual(["argument-library-empty-add"]);
+    });
+
+    it("without a Copilot panel (no startSkill) no entry is drawn; while the link list cannot be used the entry is there and disabled", async () => {
+      mount();
+      await waitFor(() => expect(document.querySelectorAll('[data-ui="argument-library-member"]').length).toBe(2));
+      expect(build()).toBeNull();
+      cleanup();
+      read.mockResolvedValue(okRead({ linkList: { state: "invalid", reason: "not_json", problems: [] } }));
+      mount({ onStartSkill: vi.fn() });
+      await waitFor(() => expect(document.querySelector('[data-ui="argument-library-banners"]')).not.toBeNull());
+      expect(build()).not.toBeNull();
+      expect(build()?.disabled).toBe(true);
+    });
+  });
+
   it("a library.json that is stale or unknown says so; a missing or unreadable one is not an empty library", async () => {
     read.mockResolvedValue(okRead({ library: { state: "stale", fingerprint: "x", reasons: [{ kind: "links_changed" }] } }));
     mount();

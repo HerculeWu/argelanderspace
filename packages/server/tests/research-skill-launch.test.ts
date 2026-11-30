@@ -146,7 +146,8 @@ test("the entry's list is the bundled folder: who starts each, and why one canno
     "research-proposal",
     "write-paper",
   ]);
-  expect(body.skills.find((s) => s.name === "find-papers")?.unavailable).toBe("ads_pending");
+  expect(body.skills.find((s) => s.name === "find-papers")?.unavailable).toBeUndefined();
+  expect(body.skills.filter((s) => s.unavailable)).toEqual([]);
   setPermission("off");
   const off = (await (
     await H.app.request("/api/copilot/research-skills")
@@ -249,20 +250,21 @@ test("a start that cannot start is refused with its reason and writes nothing", 
     const body = (await res.json()) as { code: string; reason?: string };
     return { id, status: res.status, body };
   };
-  const findPapers = await refused("find-papers");
-  expect(findPapers.status).toBe(400);
-  // its own code: a client that does not know the reason still cannot show it as "the model lacks a capability"
-  expect(findPapers.body).toMatchObject({ code: "skill_unavailable", reason: "ads_pending" });
   setPermission("off");
   const off = await refused("read-a-paper");
+  expect(off.status).toBe(400);
+  // its own code: a client that does not know the reason still cannot show it as "the model lacks a capability"
   expect(off.body).toMatchObject({ code: "skill_unavailable", reason: "file_tools_off" });
+  // find-papers is refused for the same reason and for no other (its ADS step is an operation, not its script)
+  const offFind = await refused("find-papers");
+  expect(offFind.body).toMatchObject({ code: "skill_unavailable", reason: "file_tools_off" });
   setPermission("ask");
   const unknown = await refused("not-a-skill");
   expect(unknown.status).toBe(400);
   expect(unknown.body.code).toBe("invalid_input");
   // nothing started: no model request, no message in any of the conversations, no graph
   expect(H.seen).toHaveLength(0);
-  for (const r of [findPapers, off, unknown]) expect((await snapshot(r.id)).messages).toEqual([]);
+  for (const r of [off, offFind, unknown]) expect((await snapshot(r.id)).messages).toEqual([]);
   expect(disk(KEY)).toBeNull();
 });
 
@@ -422,11 +424,7 @@ test("every skill that can be started is given its folder every turn, and the mo
     await H.app.request("/api/copilot/research-skills")
   ).json()) as ResearchSkillListing;
   const startable = listing.skills.filter((skill) => !skill.unavailable).map((skill) => skill.name);
-  expect(startable.sort()).toEqual(
-    readdirSync(join(RESEARCH, "skills"))
-      .filter((name) => name !== "find-papers")
-      .sort()
-  );
+  expect(startable.sort()).toEqual(readdirSync(join(RESEARCH, "skills")).sort());
   for (const name of startable) {
     // a reference file the skill names by a relative path (the first one beside its SKILL.md)
     const attached = readdirSync(join(RESEARCH, "skills", name), { withFileTypes: true }).find(
@@ -625,7 +623,9 @@ test("a start never steers a running conversation (busy) and never joins a conve
 
 test("an empty conversation a refused start left can be discarded; one with messages never is", async () => {
   H.script = [() => ({ text: "never" })];
-  const { id, res } = await launch("find-papers");
+  setPermission("off");
+  const { id, res } = await launch("read-a-paper");
+  setPermission("ask");
   expect(res.status).toBe(400);
   expect((await snapshot(id)).messages).toEqual([]);
   const discard = (target: string) =>
@@ -833,4 +833,43 @@ test("a label with nothing visible left is no label: nothing empty is stored, th
     { kind: "work", id: WORK },
   ]);
   expect((await snapshot(id)).messages[0]?.launch?.objects).toEqual([{ kind: "work", id: WORK }]);
+});
+
+test("the listing of the skills the model may call gives their places as the program has them now: an older conversation's stored system message is not the source", async () => {
+  H.script = [() => ({ text: "one" })];
+  const id = await newConversation();
+  expect((await sendPlain(id, "hello")).status).toBe(202);
+  await settled(id);
+  const locations = (context: unknown): string[] =>
+    (context as TranscriptContext).messages
+      .filter((m) => m.role === "system")
+      .flatMap((m) => [...JSON.stringify(m).matchAll(/<location>([^<]+)<\/location>/g)])
+      .map((found) => found[1] as string);
+  // as the conversation began: the places in the copy it was begun with
+  expect(locations(H.seen[0]).length).toBeGreaterThanOrEqual(2);
+  expect(locations(H.seen[0]).every((place) => place.startsWith(join(RESEARCH, "skills")))).toBe(
+    true
+  );
+  // the program moved (an installation elsewhere): the stored message still says the old place, the model is given the new
+  const moved = join(H.root, "installed-elsewhere", "sci-skills");
+  cpSync(RESEARCH, moved, { recursive: true });
+  skillsDir = moved;
+  H.restart();
+  H.seen = [];
+  H.script = [() => ({ text: "two" })];
+  expect((await sendPlain(id, "again")).status).toBe(202);
+  await settled(id);
+  const seen = locations(H.seen[0]);
+  expect(seen.length).toBeGreaterThanOrEqual(2);
+  expect(seen.filter((place) => !place.startsWith(join(moved, "skills")))).toEqual([]);
+  expect(JSON.stringify((H.seen[0] as TranscriptContext).messages)).not.toContain(
+    join(RESEARCH, "skills")
+  );
+  // the stored history itself is not rewritten: the file keeps what it was begun with
+  expect(historyText()).toContain(join(RESEARCH, "skills", "read-a-paper", "SKILL.md"));
+  // and the user-only skills are listed nowhere in either (the guarantee of the explicit start)
+  for (const name of ["build-argument-library", "write-paper", "research-proposal"])
+    expect(JSON.stringify((H.seen[0] as TranscriptContext).messages)).not.toContain(
+      `<name>${name}</name>`
+    );
 });
