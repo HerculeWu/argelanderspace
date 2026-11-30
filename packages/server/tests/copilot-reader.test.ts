@@ -430,7 +430,6 @@ test("the reader tool is registered beside plan, workspace and library and nothi
     "argument",
     "argument_library",
     "proposal",
-    "paper_graph",
     "shelf",
     "subsession",
   ]);

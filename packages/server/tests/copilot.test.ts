@@ -234,7 +234,6 @@ test("actual Pi HTTP loop supplies the final offscreen task, only the plan tool,
     "argument",
     "argument_library",
     "proposal",
-    "paper_graph",
     "shelf",
     "subsession",
   ]);

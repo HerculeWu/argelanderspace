@@ -60,6 +60,10 @@ export const ARGUMENT_TOOL_READ_ACTIONS = [
   "read_reading",
   "read_legacy",
   "check",
+  /** A Paper's graph only (ticket 14): the Papers, the shape beside the library, the judgements the graph cites. */
+  "papers",
+  "shape",
+  "judgements",
 ] as const;
 export const ARGUMENT_TOOL_WRITE_ACTIONS = [
   "create",
@@ -306,11 +310,16 @@ export const ArgumentImpactSchema = z.object({
   renamed: z.array(z.string()),
   citations: CitationImpactSchema,
   /**
-   * A Paper's graph only (sci-skills-alignment ticket 14): how many Version folders (`vN/`) the Paper has. Their outlines
+   * A Paper's graph only (sci-skills-alignment ticket 14): how many Version folders (`vN/`) the Paper has, as far as known. Their outlines
    * name cards by id and no Version is read here, so the page says "N Versions are not looked into" and asks before a card
    * goes; absent on a Work's impact.
    */
   versions: z.number().int().nonnegative().optional(),
+  /**
+   * A Paper's graph only: whether `versions` is exact, "at least" (the folder holds more entries than are examined) or not
+   * known (the folder cannot be listed; then there is no `versions`). Anything but `exact` is a reason to ask first.
+   */
+  versionsState: z.enum(["exact", "at_least", "unknown"]).optional(),
   reading: z.object({
     state: z.enum(["absent", "ok", "unusable"]),
     dangling: z.object({

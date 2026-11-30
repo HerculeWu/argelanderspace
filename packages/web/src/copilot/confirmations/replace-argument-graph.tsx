@@ -52,9 +52,16 @@ function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirma
     <p data-ui="copilot-confirmation-scope">{t(clearing ? (card.object.kind === "paper" ? "copilot.confirmation.paperClearArgumentScope" : "copilot.confirmation.clearArgumentScope") : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
     {references !== null && <p data-ui="copilot-confirmation-citations">{references}</p>}
     {linkList !== null && <p data-ui="copilot-confirmation-link-list">{linkList}</p>}
-    {card.object.kind === "paper" && card.versions !== undefined && <p data-ui="copilot-confirmation-versions">{t(card.versions === 0 ? "copilot.confirmation.paperNoVersions" : "copilot.confirmation.paperVersions", { count: card.versions })}</p>}
+    {card.object.kind === "paper" && card.versionsState !== undefined && <p data-ui="copilot-confirmation-versions">{versionsLine(t, card.versionsState, card.versions)}</p>}
     {citations?.state === "unknown" && <p data-ui="copilot-confirmation-citations">{t("copilot.confirmation.argumentCitationsUnknown")}</p>}
   </>;
+}
+
+/** What the card and the page's dialog say of a Paper's Version folders: the exact number, "at least N", or that it is not known (never "none" for what was not seen). */
+export function versionsLine(t: TFunction, state: "exact" | "at_least" | "unknown", count: number | undefined): string {
+  if (state === "unknown" || count === undefined) return t("copilot.confirmation.paperVersionsUnknown");
+  if (state === "at_least") return t("copilot.confirmation.paperVersionsAtLeast", { count });
+  return t(count === 0 ? "copilot.confirmation.paperNoVersions" : "copilot.confirmation.paperVersions", { count });
 }
 
 export const replaceArgumentGraph: ConfirmationCardKind<ReplaceArgumentGraphConfirmation> = {

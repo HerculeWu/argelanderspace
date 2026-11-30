@@ -476,20 +476,20 @@ describe("one Paper written in turns through the workbench's routes", () => {
     };
     const mdBefore = readFileSync(join(root, "papers", "tail-width", "paper.md"), "utf8");
     // the file on disk is the author's formatting, not our serialisation: the first write must still be judged by its bytes
-    const read1 = await run("paper_graph.read", { paper: "tail-width" });
+    const read1 = await run("argument.read", { paper: "tail-width" });
     expect(read1.fingerprint).toMatch(/^[0-9a-f]{64}$/);
-    const up1 = await run("paper_graph.update", {
+    const up1 = await run("argument.update", {
       paper: "tail-width",
       expectedFingerprint: read1.fingerprint,
       id: "e-main",
       patch: { sentence: "First." },
     });
     expect(up1).toMatchObject({ ok: true, status: "ok" });
-    const read2 = await run("paper_graph.read", { paper: "tail-width" });
+    const read2 = await run("argument.read", { paper: "tail-width" });
     expect(read2.fingerprint).toBe(up1.fingerprint);
     const page = await withOps.request("/api/research/papers/tail-width");
     expect(((await page.json()) as Json).argument.fingerprint).toBe(up1.fingerprint);
-    const up2 = await run("paper_graph.update", {
+    const up2 = await run("argument.update", {
       paper: "tail-width",
       expectedFingerprint: read2.fingerprint,
       id: "e-main",
@@ -508,7 +508,7 @@ describe("one Paper written in turns through the workbench's routes", () => {
     });
     const saved = (await putRes.json()) as Json;
     expect(saved).toMatchObject({ ok: true, status: "saved" });
-    const up3 = await run("paper_graph.update", {
+    const up3 = await run("argument.update", {
       paper: "tail-width",
       expectedFingerprint: saved.fingerprint,
       id: "e-main",
@@ -516,7 +516,7 @@ describe("one Paper written in turns through the workbench's routes", () => {
     });
     expect(up3).toMatchObject({ ok: true, status: "ok" });
     // a stale fingerprint is still refused, with the current one named
-    const stale = await run("paper_graph.update", {
+    const stale = await run("argument.update", {
       paper: "tail-width",
       expectedFingerprint: read1.fingerprint,
       id: "e-main",

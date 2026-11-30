@@ -21,12 +21,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PAPER_LIMITS, type SharedArgumentFile } from "@argelanderspace/contracts";
+import {
+  PAPER_LIMITS,
+  type SharedArgumentFile,
+  versionStanding,
+} from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   listPapers,
   papersFingerprint,
   readPaper,
+  resolvePaperFolder,
+  versionsFromListing,
   writePaperArgument,
 } from "../src/research/papers.js";
 
@@ -287,6 +293,50 @@ describe("reading papers/", () => {
     expect(r.truncated).toBe(true);
     // argument.json is read by name, so a long folder never turns it into "absent"
     expect(r.argument.state).toBe("ok");
+  });
+
+  it("the Versions count is exact, at least N (the listing was cut) or not known (the listing failed), never 0 for what was not seen", () => {
+    const dir = (name: string) => ({ name, kind: "dir" as const });
+    expect(versionStanding({ versions: versionsFromListing({ entries: [dir("v1"), dir("v2")], more: false }).versions })).toEqual({ state: "exact", count: 2 });
+    const cut = versionsFromListing({ entries: [dir("v1")], more: true });
+    expect(versionStanding(cut)).toEqual({ state: "at_least", count: 1 });
+    const failed = versionsFromListing({ error: "EACCES" });
+    expect(failed).toEqual({ versions: [], truncated: false, unreadable: "EACCES" });
+    expect(versionStanding({ versions: failed.versions, versionsUnreadable: failed.unreadable })).toEqual({ state: "unknown" });
+  });
+
+  it.skipIf(isRoot)("a Paper folder that cannot be listed says its Versions are not known (read and list), and still reads argument.json", () => {
+    const root = project();
+    makePaper(root);
+    chmodSync(folder(root), 0o311); // traversable, not listable
+    const r = readPaper(root, "alpha");
+    if (!r.ok) throw new Error("expected ok");
+    expect(r.versionsUnreadable).toBe("EACCES");
+    expect(r.versions).toEqual([]);
+    expect(r.argument.state).toBe("ok");
+    const entry = listPapers(root).papers.find((p) => p.name === "alpha");
+    expect(entry?.versionsUnreadable).toBe("EACCES");
+    chmodSync(folder(root), 0o755);
+    const ok = readPaper(root, "alpha");
+    if (!ok.ok) throw new Error("expected ok");
+    expect(ok.versionsUnreadable).toBeUndefined();
+    expect(ok.versions).toEqual(["v1"]);
+  });
+
+  it.skipIf(isRoot)("a papers/ that cannot be listed is not 'no lookalike': the name is not resolved, and a write is refused", () => {
+    const root = project();
+    makePaper(root);
+    chmodSync(join(root, "papers"), 0o311);
+    try {
+      const r = resolvePaperFolder(root, "alpha");
+      expect(r).toMatchObject({ ok: false, status: "problem" });
+      expect(readPaper(root, "alpha")).toMatchObject({ ok: false, status: "problem" });
+      const before = readFileSync(arg(root), "utf8");
+      expect(writePaperArgument(root, "alpha", sample(), "x")).toMatchObject({ refused: { reason: "folder" } });
+      expect(readFileSync(arg(root), "utf8")).toBe(before);
+    } finally {
+      chmodSync(join(root, "papers"), 0o755);
+    }
   });
 
   it("two folders that differ only by case are both listed with each other named; opening one is refused where the exact name is not there", () => {

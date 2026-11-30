@@ -89,6 +89,7 @@ import {
   type ToolHostContext,
   type ToolResult,
 } from "./copilot-tool-kit.js";
+import { PAPER_ONLY_ACTIONS, type PaperToolContext, runPaperAction } from "./copilot-argument-paper.js";
 import { type ViewActionOutcome, viewOutcomeResult } from "./copilot-workspace-tool.js";
 import type { AsyncLock } from "./lock.js";
 import { canonicalScriptPath, runSciOperation, type SciScriptRunner } from "./sci-scripts.js";
@@ -146,7 +147,7 @@ export interface ArgumentOpDeps {
   sci?: SciScriptRunner | undefined;
 }
 
-export interface ArgumentToolContext extends ToolHostContext {
+export interface ArgumentToolContext extends PaperToolContext {
   argument: ArgumentOpDeps;
   /** Resolves only after the bound browser view reports the outcome. */
   viewAction: (action: ArgumentViewAction) => Promise<ViewActionOutcome>;
@@ -1005,6 +1006,8 @@ const parameters = Type.Object(
     action: lit(ARGUMENT_TOOL_ACTIONS),
     operationId: opt(Type.String({ minLength: 1, maxLength: 64 })),
     workId: opt(Type.String()),
+    paper: opt(Type.String()),
+    mdOffset: Type.Optional(Type.Integer({ minimum: 0 })),
     expectedFingerprint: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     id: opt(Type.String()),
     argument: loose(),
@@ -1032,6 +1035,7 @@ const description = [
   "Card fields: kind native|intro|method|result|discussion|end (id prefix n- i- m- r- d- e-), title, claim, grounds [{text, source}], warrant, warrant_implicit, backing, qualifier, rebuttal, sources [text], cites [bibcode]; end cards also rank main|secondary|side, sentence, reader. A write that does not fit the schema writes nothing.",
   "read_reading / write_reading {reading}: reading.json (Audit Notes, references). check: the bundled library check as findings. read_legacy: the old-format graph, read only.",
   "replace and clear of a Work that has a graph only REQUEST the change: the user confirms on a card, you cannot approve it; declined and expired mean nothing was written.",
+  "paper (a papers/ folder) in place of workId: the same on a Paper's graph, no undo; mdOffset reads paper.md; papers, shape, judgements read Papers.",
   "open / select {id} / exit change what the user sees. Only ok and noop are done; unknown: read to find out.",
 ].join(" ");
 
@@ -1054,6 +1058,16 @@ export function createArgumentTool(context: ArgumentToolContext) {
         });
       const { operationId: requestedId, ...rest } = params as Record<string, unknown>;
       try {
+        // A Paper of the Project, or one of the Paper-only reads: the Paper's own functions (`copilot-argument-paper.ts`)
+        if (rest.paper !== undefined || PAPER_ONLY_ACTIONS.includes(action))
+          return await runPaperAction(
+            context,
+            ARGUMENT_TOOL_NAME,
+            toolCallId,
+            rest,
+            requestedId as string | undefined,
+            signal
+          );
         if (action === "guide")
           return done(record(toolCallId, "guide", { status: "ok" }), {
             ok: true,
@@ -1935,10 +1949,18 @@ export function editedAnswer(
   };
 }
 
-/** The pure edit of every write but replace, clear and write_reading, applied to the stored file. */
-export function applyEditRequest(
-  deps: ArgumentOpDeps,
-  request: Exclude<ArgumentToolWrite, { action: "replace" | "clear" | "write_reading" }>,
+/** The edit actions a card edit applies (every write but replace, clear and write_reading). */
+export type CardEditRequest = Exclude<
+  ArgumentToolWrite,
+  { action: "replace" | "clear" | "write_reading" }
+>;
+
+/**
+ * The pure edit of one card or edge, applied to the stored file: a Work's and a Paper's graph take it alike
+ * (`paper-catalog-operations.ts` calls it with the Paper's request, which has no `undo_delete`).
+ */
+export function applyCardEdit(
+  request: Exclude<CardEditRequest, { action: "undo_delete" }>,
   file: SharedArgumentFile,
   onDeleted: (removed: RemovedCard) => void
 ): CardEditResult<object> {
@@ -1966,16 +1988,24 @@ export function applyEditRequest(
       if (result.ok) onDeleted(result.removed);
       return result;
     }
-    case "undo_delete": {
-      const entry = deps.undo.take(request.workId, request.id);
-      if (!entry) return { ok: false, rejection: { code: "not_found", id: request.id } };
-      return restoreCard(file, entry.removed);
-    }
     case "add_edge":
       return addCardEdge(file, { from: request.from, to: request.to, role: request.role });
     case "remove_edge":
       return removeCardEdge(file, { from: request.from, to: request.to, role: request.role });
   }
+}
+
+/** A Work's edit: the pure edit, plus `undo_delete` from the asker's own memory of what they deleted. */
+export function applyEditRequest(
+  deps: ArgumentOpDeps,
+  request: CardEditRequest,
+  file: SharedArgumentFile,
+  onDeleted: (removed: RemovedCard) => void
+): CardEditResult<object> {
+  if (request.action !== "undo_delete") return applyCardEdit(request, file, onDeleted);
+  const entry = deps.undo.take(request.workId, request.id);
+  if (!entry) return { ok: false, rejection: { code: "not_found", id: request.id } };
+  return restoreCard(file, entry.removed);
 }
 
 /** The answer to an undo_delete with nothing of the asker's to undo. */

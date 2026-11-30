@@ -27,7 +27,6 @@ import { ARGUMENT_TOOL_NAME, createArgumentTool } from "./copilot-argument-tool.
 import { createFileTools, type FileToolsContext } from "./copilot-file-tools.js";
 import { createLibraryTool, LIBRARY_TOOL_NAME } from "./copilot-library-tool.js";
 import { createMailTool, MAIL_TOOL_NAME } from "./copilot-mail-tool.js";
-import { createPaperTool, PAPER_TOOL_NAME } from "./copilot-paper-tool.js";
 import { createPlanTool, PLAN_TOOL_NAME, type PlanToolContext } from "./copilot-plan-tool.js";
 import { createProposalTool, PROPOSAL_TOOL_NAME } from "./copilot-proposal-tool.js";
 import { createReaderTool, READER_TOOL_NAME } from "./copilot-reader-tool.js";
@@ -283,6 +282,16 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     context: (host, deps, { workbench }) => ({
       ...host,
       argument: workbench.argument as NonNullable<Workbench["argument"]>,
+      // the Papers of the Project (ticket 14): the same tool reads and edits a Paper's graph where the Project folder is known
+      ...(workbench.research
+        ? {
+            papers: {
+              projectRoot: workbench.research.projectRoot,
+              dataDir: workbench.research.dataDir,
+              sci: workbench.sci,
+            },
+          }
+        : {}),
       viewAction: (action) => deps.viewAction(action),
       budget: deps.budget,
     }),
@@ -316,26 +325,6 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
     }),
     create: (context) => one(PROPOSAL_TOOL_NAME, createProposalTool(context)),
   } satisfies ToolEntry<Parameters<typeof createProposalTool>[0]>,
-  {
-    id: PAPER_TOOL_NAME,
-    names: [PAPER_TOOL_NAME],
-    // A Paper's argument graph (sci-skills-alignment ticket 14): wherever the workbench gives the Project folder.
-    gate: (g) => !!g.workbench?.research,
-    requires: [PLAN_TOOL_NAME],
-    host: "full",
-    context: (host, _deps, { workbench }) => {
-      const research = workbench.research as NonNullable<Workbench["research"]>;
-      return {
-        ...host,
-        papers: {
-          projectRoot: research.projectRoot,
-          dataDir: research.dataDir,
-          sci: workbench.sci,
-        },
-      };
-    },
-    create: (context) => one(PAPER_TOOL_NAME, createPaperTool(context)),
-  } satisfies ToolEntry<Parameters<typeof createPaperTool>[0]>,
   {
     id: SHELF_TOOL_NAME,
     names: [SHELF_TOOL_NAME],

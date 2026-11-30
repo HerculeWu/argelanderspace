@@ -1,14 +1,15 @@
 /**
- * The Copilot `paper_graph` tool (sci-skills-alignment ticket 14): the twelve actions run the cataloged operations over a
- * synthetic Project; replace of a graph that exists and clear are the user's card (approved, declined, no way to ask) and
+ * The Copilot `argument` tool on a Paper (sci-skills-alignment ticket 14; the user's decision of 2026-11-28: the Paper's graph
+ * is the argument domain with `paper` in place of `workId`): the actions run the cataloged operations over a synthetic
+ * Project; replace of a graph that exists and clear are the user's card (approved, declined, no way to ask) and
  * nothing the model sends can approve it; bad calls are `unsupported` and run nothing; `paper.md`, `vN/` and `final/` stay.
  */
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PAPER_TOOL_ACTIONS } from "@argelanderspace/contracts";
+import { ARGUMENT_TOOL_ACTIONS } from "@argelanderspace/contracts";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createPaperTool, PAPER_TOOL_NAME } from "../src/copilot-paper-tool.js";
+import { ARGUMENT_TOOL_NAME, createArgumentTool } from "../src/copilot-argument-tool.js";
 import type { ConfirmationOutcome } from "../src/copilot-tool-kit.js";
 import { createSciScriptRunner } from "../src/sci-scripts.js";
 import { makeDataDir } from "./helpers.js";
@@ -27,7 +28,10 @@ let journal: {
 };
 
 const tool = (opts: { confirm?: boolean } = {}) =>
-  createPaperTool({
+  createArgumentTool({
+    // a Paper's calls never touch the Works' argument store
+    argument: {} as never,
+    viewAction: async () => ({ ok: true }) as never,
     papers: {
       projectRoot: root,
       dataDir,
@@ -93,22 +97,31 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the tool's surface", () => {
-  test("its actions are the catalog's, its name the domain's, and a call the catalog does not accept runs nothing", async () => {
-    expect(PAPER_TOOL_NAME).toBe("paper_graph");
-    expect(PAPER_TOOL_ACTIONS).toContain("clear");
+  test("the Paper's reads are actions of the argument tool, and a call the catalog does not accept runs nothing", async () => {
+    expect(ARGUMENT_TOOL_NAME).toBe("argument");
+    expect(ARGUMENT_TOOL_ACTIONS).toEqual(expect.arrayContaining(["papers", "shape", "judgements"]));
     const t = tool();
     expect(await call(t, { action: "nope" })).toMatchObject({
       status: "unsupported",
       payload: { ok: false, status: "unsupported" },
     });
+    // exactly one of workId and paper: neither, or both, runs nothing
     expect(await call(t, { action: "read" })).toMatchObject({ status: "unsupported" });
+    expect(await call(t, { action: "read", paper: "tail-width", workId: "w" })).toMatchObject({
+      status: "unsupported",
+    });
+    // what a Paper has no counterpart of is not accepted with `paper`
+    for (const action of ["undo_delete", "read_reading", "read_legacy", "write_reading"])
+      expect(await call(t, { action, paper: "tail-width", id: "x" })).toMatchObject({
+        status: "unsupported",
+      });
     expect(() =>
       validateToolArguments(
         t as never,
         {
           type: "toolCall",
           id: "x",
-          name: PAPER_TOOL_NAME,
+          name: ARGUMENT_TOOL_NAME,
           arguments: { action: "bogus" },
         } as never
       )
@@ -117,9 +130,9 @@ describe("the tool's surface", () => {
 });
 
 describe("reads", () => {
-  test("list, read, check give the same answers the page and the CLI do", async () => {
+  test("papers, read, check give the same answers the page and the CLI do", async () => {
     const t = tool();
-    expect((await call(t, { action: "list" })).payload).toMatchObject({ ok: true });
+    expect((await call(t, { action: "papers" })).payload).toMatchObject({ ok: true });
     const read = await call(t, { action: "read", paper: "tail-width" });
     expect(read).toMatchObject({ status: "ok", payload: { ok: true } });
     expect(read.payload.fingerprint).toMatch(/^[0-9a-f]{64}$/);

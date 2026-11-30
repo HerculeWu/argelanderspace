@@ -305,7 +305,6 @@ test("the library tool is registered beside plan and workspace and nothing else"
     "argument",
     "argument_library",
     "proposal",
-    "paper_graph",
     "shelf",
     "subsession",
   ]);

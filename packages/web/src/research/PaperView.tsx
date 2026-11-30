@@ -7,6 +7,7 @@ import {
   ReadProblemKindSchema,
   type ResearchPaperPage,
   type SharedArgumentFile,
+  versionStanding,
 } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +27,14 @@ import { ProblemText } from "./RoundPanels";
 // ---- reading ------------------------------------------------------------------------------------------------ //
 
 type PaperRead = ResearchRead<PaperReadResult>;
+
+/** What a list row or the header says of the Versions: the number, "at least N", that it is not known, or nothing when there is none. */
+function versionsWord(t: TFunction, v: { versions: number | readonly unknown[]; truncated?: boolean | undefined; versionsUnreadable?: string | undefined }): string | null {
+  const standing = versionStanding(v);
+  if (standing.state === "unknown") return t("research.paper.versionsUnknown");
+  if (standing.count === 0 && standing.state === "exact") return null;
+  return t(standing.state === "at_least" ? "research.paper.versionsAtLeast" : "research.paper.versionsN", { count: standing.count });
+}
 
 /** The Papers list: once, and again when `papers/` changed (an external agent, or this page's own save) or the connection came back. */
 export function usePaperList() {
@@ -121,7 +130,7 @@ function PaperRow({ entry, on, onChoose }: { entry: PaperListEntry; on: boolean;
         <span className="rs-proposal-name">{entry.name}</span>
         <span className="rs-proposal-line">
           {entry.problem ? <span className="rs-proposal-problem">{t(`research.problem.${entry.problem.kind}`)}</span> : <span className={`rs-standing${entry.argument === "present" || entry.argument === "absent" ? "" : " rs-standing-unknown"}`}>{entry.argument === "present" ? t("research.paper.graph.present") : entry.argument === "absent" ? t("research.paper.graph.absent") : kindWord(t, entry.argument)}</span>}
-          {!entry.problem && entry.versions > 0 && <span>{t("research.paper.versionsN", { count: entry.versions })}</span>}
+          {!entry.problem && versionsWord(t, entry) !== null && <span>{versionsWord(t, entry)}</span>}
           {!entry.problem && entry.final && <span>{t("research.paper.final")}</span>}
         </span>
         {entry.lookalikes && <span className="rs-proposal-problem">{t("research.paper.lookalike", { names: entry.lookalikes.join(", ") })}</span>}
@@ -207,7 +216,8 @@ export function PaperView({
       fingerprint,
       cards: pageOf && pageOf.phase === "ready" ? pageOf.counts.arguments + pageOf.counts.figures : file ? file.arguments.length + file.figures.length : null,
       edges: pageOf && pageOf.phase === "ready" ? pageOf.counts.edges : file ? file.edges.length : null,
-      versions: body ? body.versions.length : null,
+      // null is not known (never 0): the folder could not be listed, or it was cut
+      versions: body && versionStanding(body).state === "exact" ? body.versions.length : null,
       selected: selectedCard ? { id: selectedCard.id.slice(0, 600), ...(selectedCard.id.length > 600 ? { idCut: true } : {}), kind: selectedCard.kind.slice(0, 40) } : null,
     };
   }, [read, name, fingerprint, pageOf, file, body, selectedCard]);
@@ -273,7 +283,7 @@ export function PaperView({
         <div className="rs-header-line">
           <h1 className="rs-title">{name}</h1>
           {file && <span className="rs-muted">{file.paper.title}</span>}
-          {data.versions.length > 0 && <Badge tone="neutral">{t("research.paper.versionsN", { count: data.versions.length })}</Badge>}
+          {versionsWord(t, data) !== null && <Badge tone="neutral">{versionsWord(t, data)}</Badge>}
           {data.final.state === "dir" && <Badge tone="neutral">{t("research.paper.final")}</Badge>}
           <span className="rs-spacer" />
           <Button onClick={() => setShowMd((v) => !v)} data-ui="paper-md-toggle" aria-pressed={showMd}>

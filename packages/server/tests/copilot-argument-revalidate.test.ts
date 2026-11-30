@@ -6,7 +6,7 @@
  * Real server (watcher, routes, Copilot host), scripted provider, temporary data directory.
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   buildArgumentPage,
@@ -103,6 +103,8 @@ beforeEach(async () => {
     deps: { makeSources: () => stubSources(), pipelines: stubPipelines() },
     watchIntervalMs: 40,
     providerSettings: settings,
+    // the Project folder the Papers live in (the default is the process's working directory)
+    projectRoot: dirname(dataDir),
   });
   base = `http://127.0.0.1:${await server.ready()}`;
 });
@@ -122,9 +124,13 @@ const copilot = (path: string, method = "GET", body?: unknown) =>
   });
 
 /** A conversation whose model asks to clear the Work's graph; resolves when the card is shown. */
-async function cardOn(workId: string, fingerprint: string) {
+async function cardOn(workId: string, fingerprint: string, paper?: string) {
   model.script.push(() => ({
-    call: { action: "clear", workId, expectedFingerprint: fingerprint },
+    call: {
+      action: "clear",
+      ...(paper === undefined ? { workId } : { paper }),
+      expectedFingerprint: fingerprint,
+    },
   }));
   const view: PageContext = {
     version: 1,
@@ -210,4 +216,35 @@ test("a Work merge that takes the Work away announces the graph and ends its pen
   expect(
     (await snapshot()).messages.flatMap((m) => m.operations ?? []).map((o) => o.status)
   ).toEqual(["expired"]);
+});
+
+test("a Paper's pending clear card ends without a click when the Paper's argument.json is changed from outside (the papers/ watcher)", async () => {
+  const root = dirname(dataDir);
+  const graph = {
+    version: 1,
+    paper: { id: "tail-width", title: "Tail widths" },
+    arguments: [
+      argument("r-a1", "result"),
+      argument("e-a2", "end", { rank: "main", sentence: "S.", reader: "R." }),
+    ],
+    figures: [],
+    edges: [{ from: "r-a1", to: "e-a2", role: "grounds" }],
+  };
+  const file = join(root, "papers", "tail-width", "argument.json");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(graph, null, 2)}\n`);
+  const read = (await (
+    await fetch(`${base}/api/research/papers/tail-width`)
+  ).json()) as { argument: { fingerprint: string } };
+  const { snapshot } = await cardOn(A, read.argument.fingerprint, "tail-width");
+  const edited = structuredClone(graph);
+  (edited.arguments[0] as { claim: string }).claim = "edited from outside";
+  writeFileSync(file, `${JSON.stringify(edited, null, 2)}\n`);
+  await vi.waitFor(async () => expect((await snapshot()).confirmations).toEqual([]), {
+    timeout: 4000,
+  });
+  expect(
+    (await snapshot()).messages.flatMap((m) => m.operations ?? []).map((o) => o.status)
+  ).toEqual(["expired"]);
+  expect(JSON.parse(readFileSync(file, "utf8")).arguments).toHaveLength(2);
 });

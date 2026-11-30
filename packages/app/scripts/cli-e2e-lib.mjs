@@ -835,7 +835,7 @@ export async function runCliE2E(o) {
         }
       }
 
-      // paper_graph: the Project's papers/ folder (sci-skills-alignment ticket 14): a synthetic Paper, read, checked and edited
+      // argument --paper: a Paper of the Project's papers/ folder (sci-skills-alignment ticket 14): a synthetic Paper, read, checked and edited
       // card by card on the fingerprint each answer returns; a Paper that is not there is not created
       {
         const pcard = (id, over = {}) => ({
@@ -874,43 +874,43 @@ export async function runCliE2E(o) {
           writeFileSync(file, JSON.stringify(value));
           return file;
         };
-        await c(["paper_graph", "list"], "paper_graph list", { code: 0 });
-        const pr = await c(["paper_graph", "read", "--paper", pp], "paper_graph read", {
+        await c(["argument", "papers"], "argument papers", { code: 0 });
+        const pr = await c(["argument", "read", "--paper", pp], "argument --paper read", {
           code: 0,
         });
         const pfp = pr.json?.fingerprint;
         check(
           typeof pfp === "string" && pfp.length === 64,
-          tag("paper_graph read gives the fingerprint a write names"),
+          tag("argument --paper read gives the fingerprint a write names"),
           String(pfp)
         );
-        await c(["paper_graph", "check", "--paper", pp], "paper_graph check", { code: 0 });
+        await c(["argument", "check", "--paper", pp], "argument --paper check", { code: 0 });
         // the library may or may not hold a library.json here: both answers are honest, a number invented is not
-        const sh = await c(["paper_graph", "shape", "--paper", pp], "paper_graph shape", {
+        const sh = await c(["argument", "shape", "--paper", pp], "argument --paper shape", {
           code: [0, 1],
         });
         check(
           sh.json?.ok === true
             ? sh.json?.thisGraph?.cards === 2
             : sh.json?.status === "unavailable",
-          tag("paper_graph shape gives the graph's cards or says it is unavailable"),
+          tag("argument --paper shape gives the graph's cards or says it is unavailable"),
           JSON.stringify(sh.json).slice(0, 120)
         );
-        // judgements reads every proposal's rounds: the broken one the next block makes is not there yet
-        rmSync(join(root, "proposals", "e2e-prop"), { recursive: true, force: true });
-        mkdirSync(join(root, "proposals"), { recursive: true });
-        await c(["paper_graph", "judgements", "--paper", pp], "paper_graph judgements", {
-          code: 0,
+        // judgements reads every proposal's rounds in the Project, including a broken round file the other track's proposal
+        // block may be holding right now: both an answer and an honest error are right, and no fixture of the other track
+        // is touched here
+        await c(["argument", "judgements", "--paper", pp], "argument --paper judgements", {
+          code: [0, 1],
         });
         const up = await c(
           [
-            "paper_graph",
+            "argument",
             "update",
             "--json",
             pj("u", {
               paper: pp,
               expectedFingerprint: (
-                await c(["paper_graph", "read", "--paper", pp], "paper_graph read again", {
+                await c(["argument", "read", "--paper", pp], "argument --paper read again", {
                   code: 0,
                 })
               ).json?.fingerprint,
@@ -918,12 +918,12 @@ export async function runCliE2E(o) {
               patch: { sentence: "Changed." },
             }),
           ],
-          "paper_graph update",
+          "argument --paper update",
           { code: 0 }
         );
         const cr = await c(
           [
-            "paper_graph",
+            "argument",
             "create",
             "--json",
             pj("c", {
@@ -933,12 +933,12 @@ export async function runCliE2E(o) {
               argument: (({ id: _id, ...rest }) => rest)(pcard("r-x")),
             }),
           ],
-          "paper_graph create",
+          "argument --paper create",
           { code: 0 }
         );
         const ae = await c(
           [
-            "paper_graph",
+            "argument",
             "add-edge",
             "--paper",
             pp,
@@ -951,12 +951,12 @@ export async function runCliE2E(o) {
             "--role",
             "grounds",
           ],
-          "paper_graph add-edge",
+          "argument --paper add-edge",
           { code: 0 }
         );
         const re = await c(
           [
-            "paper_graph",
+            "argument",
             "remove-edge",
             "--paper",
             pp,
@@ -969,12 +969,12 @@ export async function runCliE2E(o) {
             "--role",
             "grounds",
           ],
-          "paper_graph remove-edge",
+          "argument --paper remove-edge",
           { code: 0 }
         );
         await c(
           [
-            "paper_graph",
+            "argument",
             "delete",
             "--paper",
             pp,
@@ -983,12 +983,12 @@ export async function runCliE2E(o) {
             "--id",
             "r-x",
           ],
-          "paper_graph delete",
+          "argument --paper delete",
           { code: 0 }
         );
         await c(
           [
-            "paper_graph",
+            "argument",
             "replace",
             "--json",
             pj("r", {
@@ -1000,15 +1000,15 @@ export async function runCliE2E(o) {
               },
             }),
           ],
-          "paper_graph replace of a Paper that is not there is not created",
+          "argument --paper replace of a Paper that is not there is not created",
           { code: 1, status: "not_found" }
         );
         // replace and clear of a graph that exists wait for the card (the Paper as its target): none without a workbench
         {
           const fpNow = async () =>
-            (await cli(["paper_graph", "read", "--paper", pp], { dataDir })).json?.fingerprint;
+            (await cli(["argument", "read", "--paper", pp], { dataDir })).json?.fingerprint;
           const REPLACE_P = (fp) => [
-            "paper_graph",
+            "argument",
             "replace",
             "--json",
             pj("rp", {
@@ -1021,7 +1021,7 @@ export async function runCliE2E(o) {
             }),
           ];
           const CLEAR_P = (fp) => [
-            "paper_graph",
+            "argument",
             "clear",
             "--paper",
             pp,
@@ -1034,12 +1034,12 @@ export async function runCliE2E(o) {
           if (!running) {
             await c(
               REPLACE_P(fp0),
-              "paper_graph replace of a graph that exists without a workbench: workbench_required",
+              "argument --paper replace of a graph that exists without a workbench: workbench_required",
               wbRequired
             );
             await c(
               CLEAR_P(fp0),
-              "paper_graph clear of a graph that exists without a workbench: workbench_required",
+              "argument --paper clear of a graph that exists without a workbench: workbench_required",
               wbRequired
             );
             check(bytesOf() === before, tag("no Paper graph was written without a workbench"));
@@ -1058,22 +1058,22 @@ export async function runCliE2E(o) {
               mark(mode, argv, done);
               expect(tag(what), done, spec);
             };
-            await ask(REPLACE_P(fp0), "deny", "paper_graph replace denied: exit 3", {
+            await ask(REPLACE_P(fp0), "deny", "argument --paper replace denied: exit 3", {
               code: 3,
               status: "denied",
             });
             check(bytesOf() === before, tag("a denied Paper replace wrote nothing"));
-            await ask(REPLACE_P(fp0), "approve", "paper_graph replace approved: exit 0", {
+            await ask(REPLACE_P(fp0), "approve", "argument --paper replace approved: exit 0", {
               code: 0,
               status: "ok",
             });
             check(bytesOf() !== before, tag("the approved Paper replace wrote the new graph"));
             const fp1 = await fpNow();
-            await ask(CLEAR_P(fp1), "deny", "paper_graph clear denied: exit 3", {
+            await ask(CLEAR_P(fp1), "deny", "argument --paper clear denied: exit 3", {
               code: 3,
               status: "denied",
             });
-            await ask(CLEAR_P(fp1), "approve", "paper_graph clear approved: exit 0", {
+            await ask(CLEAR_P(fp1), "approve", "argument --paper clear approved: exit 0", {
               code: 0,
               status: "ok",
             });
@@ -1081,7 +1081,7 @@ export async function runCliE2E(o) {
               !existsSync(join(root, "papers", pp, "argument.json")),
               tag("the approved Paper clear removed argument.json")
             );
-            await c(CLEAR_P("none"), "paper_graph clear of a Paper with no graph: noop", {
+            await c(CLEAR_P("none"), "argument --paper clear of a Paper with no graph: noop", {
               code: 0,
               status: "noop",
             });
@@ -1093,8 +1093,10 @@ export async function runCliE2E(o) {
       // round file is not JSON, so the answers are the reported categories (nothing is repaired, nothing is "absent"), and
       // the same answers from this process and from a running workbench
       {
-        mkdirSync(join(root, "proposals", "e2e-prop"), { recursive: true });
-        writeFileSync(join(root, "proposals", "e2e-prop", "round-1.json"), "{ not json");
+        // each track builds and removes its own proposal: the other track runs at the same time on this Project folder
+        const prop = `e2e-prop-${mode}`;
+        mkdirSync(join(root, "proposals", prop), { recursive: true });
+        writeFileSync(join(root, "proposals", prop, "round-1.json"), "{ not json");
         const propList = await c(
           ["proposal", "list"],
           "proposal list: the synthetic proposal, its round reported",
@@ -1105,12 +1107,12 @@ export async function runCliE2E(o) {
         );
         check(
           propList.json?.ok === true &&
-            propList.json?.proposals?.some((p) => p.name === "e2e-prop" && p.latest === 1),
+            propList.json?.proposals?.some((p) => p.name === prop && p.latest === 1),
           tag("proposal list names the proposal and its highest round"),
           JSON.stringify(propList.json?.proposals).slice(0, 160)
         );
         const propRead = await c(
-          ["proposal", "read", "--name", "e2e-prop"],
+          ["proposal", "read", "--name", prop],
           "proposal read: a round file that is not JSON is reported by category",
           { code: 0 }
         );
@@ -1129,13 +1131,14 @@ export async function runCliE2E(o) {
           }
         );
         await c(
-          ["proposal", "read", "--name", "e2e-prop", "--round", "7"],
+          ["proposal", "read", "--name", prop, "--round", "7"],
           "proposal read of a round that is not there",
           {
             code: 1,
             status: "not_found",
           }
         );
+        rmSync(join(root, "proposals", prop), { recursive: true, force: true });
       }
 
       // argument_library: the Project's argument library (sci-skills-alignment ticket 08): the Work imported above is the

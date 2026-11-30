@@ -24,9 +24,10 @@ import {
   type SharedEdge,
   sizeOfFile,
   updateCard,
+  versionStanding,
 } from "@argelanderspace/contracts";
 import { listPapers, readPaper, type WritePaperOutcome } from "@argelanderspace/core";
-import { refusedAnswer } from "./copilot-argument-tool.js";
+import { applyCardEdit, refusedAnswer } from "./copilot-argument-tool.js";
 import {
   PAPER_UNTRUSTED,
   type PaperOpDeps,
@@ -75,7 +76,7 @@ export function paperOpList(deps: PaperOpDeps, params: { from?: number | undefin
     ...(list.totalIsLowerBound ? { totalIsLowerBound: true } : {}),
     more: Math.max(0, list.papers.length - from - shown.length),
     unread: list.unread,
-    note: `argument is "present", "absent" or the category of why argument.json cannot be taken (never "absent" for anything but a missing file); a Paper past the first ${PAPER_OP_LIMITS.papers} listed is read by its name. ${PAPER_UNTRUSTED}`,
+    note: `argument is "present", "absent" or the category of why argument.json cannot be taken (never "absent" for anything but a missing file); versions is a count only while versionsUnreadable is absent (then it is not known) and truncated is absent (then it is at least); a Paper past the first ${PAPER_OP_LIMITS.papers} listed is read by its name. ${PAPER_UNTRUSTED}`,
   };
 }
 
@@ -96,8 +97,11 @@ export function paperOpRead(
     status: "ok" as const,
     paper: params.paper,
     versions: read.versions,
+    // exact, at_least (the folder holds more entries than are examined) or unknown (it cannot be listed: `versions` is then empty
+    // because nothing was seen, not because there are none)
+    versionsState: versionStanding(read).state,
+    ...(read.versionsUnreadable !== undefined ? { versionsUnreadable: read.versionsUnreadable } : {}),
     final: read.final.state,
-    ...(read.truncated ? { versionsPartial: true } : {}),
   };
   const mdFrom = params.mdOffset;
   const paperMd =
@@ -302,54 +306,9 @@ export function paperOpEdit(
         currentFingerprint: currentFingerprint ?? NONE,
       };
     let deleted: RemovedCard | undefined;
-    let result: CardEditResult<object>;
-    switch (action) {
-      case "create": {
-        const r = request as { argument?: unknown; figure?: unknown; id?: string };
-        result =
-          (r.argument === undefined) === (r.figure === undefined)
-            ? {
-                ok: false,
-                rejection: {
-                  code: "invalid",
-                  problems: [
-                    {
-                      path: "",
-                      message: "create takes exactly one of argument (a card) and figure",
-                    },
-                  ],
-                  more: 0,
-                },
-              }
-            : r.argument
-              ? createArgumentCard(base, r.argument as never, r.id)
-              : createFigureCard(base, r.figure as never, r.id);
-        break;
-      }
-      case "update":
-        result = updateCard(base, request.id as string, request.patch as CardPatch);
-        break;
-      case "delete": {
-        const d = deleteCard(base, request.id as string);
-        if (d.ok) deleted = d.removed;
-        result = d;
-        break;
-      }
-      case "add_edge":
-        result = addCardEdge(base, {
-          from: request.from,
-          to: request.to,
-          role: request.role,
-        } as SharedEdge);
-        break;
-      case "remove_edge":
-        result = removeCardEdge(base, {
-          from: request.from,
-          to: request.to,
-          role: request.role,
-        } as SharedEdge);
-        break;
-    }
+    const result = applyCardEdit({ action, ...request } as never, base, (removed) => {
+      deleted = removed;
+    });
     if (!result.ok) return refusedAnswer(result.rejection);
     const outcome = paperWrite(deps, name, result.file, currentFingerprint);
     const failed = writeFailure(outcome, name, deps);

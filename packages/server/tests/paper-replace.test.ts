@@ -1,5 +1,5 @@
 /**
- * `paper_graph.replace` and `paper_graph.clear` (sci-skills-alignment ticket 14): the Paper's whole-graph write waits for the
+ * `argument.replace` and `argument.clear` (sci-skills-alignment ticket 14): the Paper's whole-graph write waits for the
  * `replace_argument_graph` card with the Paper as its target. Synthetic Project; `paper.md`, `vN/` and `final/` are asserted
  * byte for byte unchanged after every outcome.
  */
@@ -13,7 +13,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { CopilotConfirmationSchema, type SharedArgumentFile } from "@argelanderspace/contracts";
+import {
+  CopilotArgumentReplaceConfirmationSchema,
+  CopilotConfirmationSchema,
+  type SharedArgumentFile,
+} from "@argelanderspace/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createConfirmationKinds } from "../src/copilot-confirmations/index.js";
 import { ExternalRequestQueue } from "../src/external-requests.js";
@@ -57,7 +61,7 @@ const others = (name: string) => {
   return out;
 };
 const fingerprintOf = async (runtime: OperationRuntime, paper = "tail-width") =>
-  (await run(runtime, "paper_graph.read", { paper })).fingerprint as string;
+  (await run(runtime, "argument.read", { paper })).fingerprint as string;
 const pc = (id: string) => ({
   id,
   kind: id.startsWith("e-") ? "end" : "native",
@@ -95,14 +99,14 @@ function withCards() {
 describe("a Paper that has no graph", () => {
   test("replace writes at once; clear answers noop; neither asks", async () => {
     const runtime = runtimeOf();
-    const clear = await run(runtime, "paper_graph.clear", {
+    const clear = await run(runtime, "argument.clear", {
       paper: "draft-only",
       expectedFingerprint: null,
     });
     expect(clear).toMatchObject({ ok: true, status: "noop" });
     expect(existsSync(argFile("draft-only"))).toBe(false);
     const mdBefore = others("draft-only");
-    const put = await run(runtime, "paper_graph.replace", {
+    const put = await run(runtime, "argument.replace", {
       paper: "draft-only",
       expectedFingerprint: null,
       graph: graphOf(),
@@ -120,8 +124,8 @@ describe("a Paper that has a graph", () => {
     const before = readFileSync(argFile("tail-width"), "utf8");
     const rest = others("tail-width");
     for (const [id, params] of [
-      ["paper_graph.replace", { paper: "tail-width", expectedFingerprint: fp, graph: graphOf() }],
-      ["paper_graph.clear", { paper: "tail-width", expectedFingerprint: fp }],
+      ["argument.replace", { paper: "tail-width", expectedFingerprint: fp, graph: graphOf() }],
+      ["argument.clear", { paper: "tail-width", expectedFingerprint: fp }],
     ] as const) {
       expect(await run(runtime, id, params)).toMatchObject({
         ok: false,
@@ -136,20 +140,20 @@ describe("a Paper that has a graph", () => {
     const { runtime, queue } = withCards();
     const fp = await fingerprintOf(runtime);
     expect(
-      await run(runtime, "paper_graph.clear", {
+      await run(runtime, "argument.clear", {
         paper: "tail-width",
         expectedFingerprint: "0".repeat(64),
       })
     ).toMatchObject({ ok: false, status: "conflict", currentFingerprint: fp });
     expect(
-      await run(runtime, "paper_graph.replace", {
+      await run(runtime, "argument.replace", {
         paper: "tail-width",
         expectedFingerprint: fp,
         graph: { arguments: [], edges: [] },
       })
     ).toMatchObject({ ok: false, status: "invalid" });
     expect(
-      await run(runtime, "paper_graph.replace", {
+      await run(runtime, "argument.replace", {
         paper: "tail-width",
         expectedFingerprint: fp,
         graph: { ...graphOf(), paper: { id: "other" } },
@@ -163,7 +167,7 @@ describe("a Paper that has a graph", () => {
     const fp = await fingerprintOf(runtime);
     const before = JSON.parse(readFileSync(argFile("tail-width"), "utf8")) as SharedArgumentFile;
     const rest = others("tail-width");
-    const waiting = run(runtime, "paper_graph.replace", {
+    const waiting = run(runtime, "argument.replace", {
       paper: "tail-width",
       expectedFingerprint: fp,
       graph: graphOf(["n-x", "n-y"]),
@@ -200,7 +204,7 @@ describe("a Paper that has a graph", () => {
     const { runtime, queue, cardShown } = withCards();
     const fp = await fingerprintOf(runtime);
     const rest = others("tail-width");
-    const waiting = run(runtime, "paper_graph.clear", {
+    const waiting = run(runtime, "argument.clear", {
       paper: "tail-width",
       expectedFingerprint: fp,
     });
@@ -216,7 +220,7 @@ describe("a Paper that has a graph", () => {
     expect(existsSync(argFile("tail-width"))).toBe(false);
     expect(others("tail-width")).toEqual(rest);
     // reading it now says there is no graph, not an error
-    expect(await run(runtime, "paper_graph.read", { paper: "tail-width" })).toMatchObject({
+    expect(await run(runtime, "argument.read", { paper: "tail-width" })).toMatchObject({
       ok: true,
     });
   });
@@ -225,7 +229,7 @@ describe("a Paper that has a graph", () => {
     const { runtime, queue, cardShown } = withCards();
     const fp = await fingerprintOf(runtime);
     const before = readFileSync(argFile("tail-width"), "utf8");
-    const waiting = run(runtime, "paper_graph.clear", {
+    const waiting = run(runtime, "argument.clear", {
       paper: "tail-width",
       expectedFingerprint: fp,
     });
@@ -237,7 +241,7 @@ describe("a Paper that has a graph", () => {
   test("the file changes while the card waits: expired, nothing written (the card is spent)", async () => {
     const { runtime, queue, cardShown } = withCards();
     const fp = await fingerprintOf(runtime);
-    const waiting = run(runtime, "paper_graph.replace", {
+    const waiting = run(runtime, "argument.replace", {
       paper: "tail-width",
       expectedFingerprint: fp,
       graph: graphOf(),
@@ -255,7 +259,7 @@ describe("a Paper that has a graph", () => {
   test("a Version folder appearing while the card waits ends it too (the digest binds the Versions)", async () => {
     const { runtime, queue, cardShown } = withCards();
     const fp = await fingerprintOf(runtime);
-    const waiting = run(runtime, "paper_graph.clear", {
+    const waiting = run(runtime, "argument.clear", {
       paper: "tail-width",
       expectedFingerprint: fp,
     });
@@ -270,7 +274,7 @@ describe("a Paper that has a graph", () => {
     for (const how of ["gone", "unreadable"] as const) {
       const { runtime, queue, cardShown } = withCards();
       const fp = await fingerprintOf(runtime);
-      const waiting = run(runtime, "paper_graph.clear", {
+      const waiting = run(runtime, "argument.clear", {
         paper: "tail-width",
         expectedFingerprint: fp,
       });
@@ -294,11 +298,8 @@ describe("a Paper that has a graph", () => {
     const runtime = runtimeOf({ confirm: new ExternalRequestQueue({ onChanged: () => {} }) });
     const before = readFileSync(argFile("schema-bad"), "utf8");
     for (const [id, params] of [
-      ["paper_graph.clear", { paper: "schema-bad", expectedFingerprint: "none" }],
-      [
-        "paper_graph.replace",
-        { paper: "schema-bad", expectedFingerprint: "none", graph: graphOf() },
-      ],
+      ["argument.clear", { paper: "schema-bad", expectedFingerprint: "none" }],
+      ["argument.replace", { paper: "schema-bad", expectedFingerprint: "none", graph: graphOf() }],
     ] as const)
       expect(await run(runtime, id, params)).toMatchObject({ ok: false, status: "error" });
     expect(readFileSync(argFile("schema-bad"), "utf8")).toBe(before);
@@ -312,7 +313,7 @@ describe("the card kind's check at the click", () => {
     const runtime = runtimeOf();
     const fp = await fingerprintOf(runtime);
     const { runtime: carded, queue, cardShown } = withCards();
-    const waiting = run(carded, "paper_graph.clear", {
+    const waiting = run(carded, "argument.clear", {
       paper: "tail-width",
       expectedFingerprint: fp,
     });
@@ -336,5 +337,64 @@ describe("the card kind's check at the click", () => {
     expect(await kind.check(card)).toMatchObject({ error: expect.any(String) });
     await queue.decide(request.id, "deny");
     await waiting;
+  });
+});
+
+describe("the Versions standing on the card: exact, at least N, or not known", () => {
+  const cardOf = async (runtimeAndCards: ReturnType<typeof withCards>) => {
+    const { runtime, queue, cardShown } = runtimeAndCards;
+    const fp = await fingerprintOf(runtime);
+    const waiting = run(runtime, "argument.clear", {
+      paper: "tail-width",
+      expectedFingerprint: fp,
+    });
+    const request = await cardShown();
+    const card = request.card as Json;
+    await queue.decide(request.id, "deny");
+    await waiting;
+    return card;
+  };
+  test("a folder whose entries are all examined says exact, and the card validates", async () => {
+    const card = await cardOf(withCards());
+    expect(card).toMatchObject({ versions: 1, versionsState: "exact" });
+    expect(CopilotArgumentReplaceConfirmationSchema.safeParse(card).success).toBe(true);
+  });
+  test("a folder with more entries than are examined says at least N, and the digest differs from the exact card's", async () => {
+    const exact = await cardOf(withCards());
+    for (let i = 0; i < 520; i++)
+      writeFileSync(join(dirOf("tail-width"), `x-${String(i).padStart(4, "0")}.txt`), "");
+    const cut = await cardOf(withCards());
+    expect(cut).toMatchObject({ versionsState: "at_least" });
+    expect(CopilotArgumentReplaceConfirmationSchema.safeParse(cut).success).toBe(true);
+    expect(cut.versions).toBeGreaterThanOrEqual(1);
+    expect(cut.objectDigest).not.toBe(exact.objectDigest);
+  });
+  test.skipIf(process.getuid?.() === 0)(
+    "a folder that cannot be listed says not known, with no count, and the card is still shown (never 0 Versions)",
+    async () => {
+      chmodSync(dirOf("tail-width"), 0o311);
+      try {
+        const card = await cardOf(withCards());
+        expect(card).toMatchObject({ versionsState: "unknown" });
+        expect(card).not.toHaveProperty("versions");
+        expect(CopilotArgumentReplaceConfirmationSchema.safeParse(card).success).toBe(true);
+      } finally {
+        chmodSync(dirOf("tail-width"), 0o755);
+      }
+    }
+  );
+  test("the folder becoming listable between the card and the click expires the card (the digest binds the standing)", async () => {
+    const { runtime, queue, cardShown } = withCards();
+    const fp = await fingerprintOf(runtime);
+    const waiting = run(runtime, "argument.clear", {
+      paper: "tail-width",
+      expectedFingerprint: fp,
+    });
+    const request = await cardShown();
+    for (let i = 0; i < 520; i++)
+      writeFileSync(join(dirOf("tail-width"), `y-${String(i).padStart(4, "0")}.txt`), "");
+    await queue.decide(request.id, "approve");
+    expect(await waiting).toMatchObject({ ok: false, status: "expired" });
+    expect(existsSync(argFile("tail-width"))).toBe(true);
   });
 });

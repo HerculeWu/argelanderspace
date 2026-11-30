@@ -167,6 +167,10 @@ test("the group lists the catalog commands next to the retired get and put", () 
     "replace",
     "clear",
     "write-reading",
+    // a Paper's own reads (ticket 14): the rest take --paper in place of --work-id
+    "papers",
+    "shape",
+    "judgements",
     "help",
   ]);
   // object parameters are options that take JSON text (ticket 07), and --json still takes the whole object

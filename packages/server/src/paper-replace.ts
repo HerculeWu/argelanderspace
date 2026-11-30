@@ -1,7 +1,7 @@
 /**
- * Replacing or clearing a Paper's whole graph while it has one (sci-skills-alignment ticket 14): `paper_graph.replace` and
- * `paper_graph.clear`, the shared confirmation sequence (`confirmed-operation.ts`) on the `replace_argument_graph` card with
- * the Paper as its target (`object: { kind: "paper", id }`, `versions`, no `citations`). The wording of the card, the digest
+ * Replacing or clearing a Paper's whole graph while it has one (sci-skills-alignment ticket 14): `argument.replace` (with `paper`) and
+ * `argument.clear`, the shared confirmation sequence (`confirmed-operation.ts`) on the `replace_argument_graph` card with
+ * the Paper as its target (`object: { kind: "paper", id }`, `versions` and `versionsState`, no `citations`). The wording of the card, the digest
  * rule and the three-state check at the click are the Work's; what differs is what the card is bound to: the content
  * fingerprint of the Paper's `argument.json` and the number of Version folders (a Version's outline names cards by id and no
  * Version is read here, so the card says that and never "nothing refers to these cards").
@@ -17,6 +17,8 @@ import {
   proposedFile,
   type SharedArgumentFile,
   sizeOfFile,
+  type VersionStanding,
+  versionStanding,
 } from "@argelanderspace/contracts";
 import { clearPaperArgument, readPaper, writePaperArgument } from "@argelanderspace/core";
 import { cardChannel } from "./confirm-card.js";
@@ -81,7 +83,7 @@ type Described =
       ok: true;
       fingerprint: string;
       size: ArgumentGraphSize;
-      versions: number;
+      versions: VersionStanding;
       objectDigest: string;
     }
   | { ok: false; kind: "absent" | "error"; detail: string };
@@ -102,12 +104,13 @@ export function describePaperTarget(projectRoot: string, name: string): Describe
       kind: "error",
       detail: `argument.json cannot be taken (${read.argument.problem.kind})`,
     };
-  const versions = read.versions.length;
+  const versions = versionStanding(read);
   return {
     ok: true,
     fingerprint: read.argument.fingerprint,
     size: sizeOfFile(read.argument.file as SharedArgumentFile),
     versions,
+    // the Version standing is bound too: a folder that could not be listed and one that can are different cards
     objectDigest: digest({ fingerprint: read.argument.fingerprint, versions }),
   };
 }
@@ -216,7 +219,8 @@ export function paperReplaceOperation(
                 mode: request.action === "clear" ? "clear" : "replace",
                 current: now.size,
                 next: sizeOf(proposed),
-                versions: now.versions,
+                versionsState: now.versions.state,
+                ...(now.versions.state === "unknown" ? {} : { versions: now.versions.count }),
                 baseRev: 0,
                 objectDigest: now.objectDigest,
               },
@@ -286,7 +290,7 @@ export function paperReplaceOperation(
 }
 
 /**
- * `paper_graph.replace` / `paper_graph.clear` for the CLI and the workbench's operation route: the card goes in the external
+ * `argument.replace` / `argument.clear` with `paper` for the CLI and the workbench's operation route: the card goes in the external
  * requests queue. Without a running workbench there is no place to show it: `workbench_required`, nothing written (a Paper
  * without a graph, and a refusal that needs no card, are answered before this matters).
  */

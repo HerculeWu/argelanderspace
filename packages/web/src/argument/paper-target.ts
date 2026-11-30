@@ -11,7 +11,7 @@
  * The check keeps its two kinds apart: an `error:` line is a finding of severity `error` (the graph is not acceptable), a
  * `fault:` line one of severity `warning` and source `paper_fault` (a card to put to the element tests again).
  */
-import type { ArgumentFolderRead, PaperCheckResult, SharedArgumentFile } from "@argelanderspace/contracts";
+import { type ArgumentFolderRead, type PaperCheckResult, type SharedArgumentFile, versionStanding } from "@argelanderspace/contracts";
 import type { ArgumentCheck, ArgumentCheckLoad, ArgumentFileLoad, ArgumentFileWrite } from "../api/argument";
 import { fetchPaper, fetchPaperCheck, putPaperArgument } from "../api/papers";
 import { apiRequest, HttpError } from "../api/request";
@@ -107,7 +107,9 @@ export function paperTarget(name: string): ArgumentTarget {
           gone: [...ask.gone],
           renamed: [...ask.renamed],
           citations: { state: "not_member", broken: 0, unreadable: 0 },
-          versions: read.data.versions.length,
+          // the Versions: how many as far as known; not known (or cut) is a reason the page asks before it writes
+          ...(versionStanding(read.data).state === "unknown" ? {} : { versions: read.data.versions.length }),
+          versionsState: versionStanding(read.data).state,
           reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } },
         },
       };

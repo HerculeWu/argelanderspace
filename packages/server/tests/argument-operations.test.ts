@@ -155,6 +155,10 @@ test("the catalog holds the argument operations, and not the interface actions o
     "replace",
     "clear",
     "write_reading",
+    // a Paper's own reads (ticket 14)
+    "papers",
+    "shape",
+    "judgements",
   ]);
   for (const ui of ["select", "exit", "guide", "select_argument", "exit_argument_graph"])
     expect(names).not.toContain(ui);

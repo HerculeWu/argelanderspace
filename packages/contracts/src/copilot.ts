@@ -587,14 +587,34 @@ export const CopilotArgumentReplaceConfirmationSchema = z
     /** How many references of an argument library stop resolving (Q32); `unknown` until the library data layer says. */
     citations: CitationImpactSchema.optional(),
     /**
-     * A Paper's card only: how many Version folders (`vN/`) the Paper has. Their outlines name cards by id, and no Version is
-     * read here, so the card says "at least none are broken, N Versions are not looked into", never that nothing refers to the
-     * cards. Absent on a Work's card (and on every card written before Papers had one).
+     * A Paper's card only: how many Version folders (`vN/`) the Paper has, as far as it is known (absent when it is not).
+     * Their outlines name cards by id, and no Version is read here, so the card says "N Versions are not looked into", never
+     * that nothing refers to the cards.
      */
     versions: z.number().int().min(0).optional(),
+    /**
+     * A Paper's card only: whether `versions` is exact, "at least" (the folder holds more entries than are examined) or not
+     * known (the folder cannot be listed: then there is no `versions`, and the card says so, never "0 Versions"). The digest
+     * binds it.
+     */
+    versionsState: z.enum(["exact", "at_least", "unknown"]).optional(),
     objectDigest: z.string().min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((card, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (card.object.kind === "work") {
+      // a Work's card (and every card written before Papers had one) carries the library's citation standing
+      if (card.citations === undefined) issue("a Work's card carries citations");
+      if (card.versions !== undefined || card.versionsState !== undefined)
+        issue("a Work's card has no Versions");
+      return;
+    }
+    if (card.citations !== undefined) issue("a Paper's card has no citations");
+    if (card.versionsState === undefined) issue("a Paper's card carries versionsState");
+    else if ((card.versionsState === "unknown") !== (card.versions === undefined))
+      issue("versions is given exactly when the Versions are known");
+  });
 export type CopilotArgumentReplaceConfirmation = z.infer<
   typeof CopilotArgumentReplaceConfirmationSchema
 >;
@@ -826,7 +846,11 @@ export const OperationConfirmationSchema = z.discriminatedUnion("action", [
       /** A Paper's folder name (ticket 14). Records written before it have `workId` only and still parse. */
       paper: z.string().min(1).optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((record, ctx) => {
+      if ((record.workId === undefined) === (record.paper === undefined))
+        ctx.addIssue({ code: "custom", message: "exactly one of workId and paper names the target" });
+    }),
   z
     .object({
       ...OperationConfirmationBase,

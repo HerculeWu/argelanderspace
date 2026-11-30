@@ -920,7 +920,6 @@ test("instructions inside a PDF are content: they give no tool call authority, c
     "argument",
     "argument_library",
     "library",
-    "paper_graph",
     "plan",
     "proposal",
     "reader",

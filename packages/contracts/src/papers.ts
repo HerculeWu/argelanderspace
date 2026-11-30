@@ -61,6 +61,8 @@ export const PaperListEntrySchema = z
     final: z.boolean(),
     /** The folder holds more entries than the reader examines: `versions` and `final` are "at least". */
     truncated: z.boolean().optional(),
+    /** The folder could not be listed (the system's code): `versions` is NOT KNOWN (it says 0 only because nothing was seen). */
+    versionsUnreadable: z.string().optional(),
   })
   .strict();
 export type PaperListEntry = z.infer<typeof PaperListEntrySchema>;
@@ -106,6 +108,8 @@ export const PaperReadResultSchema = z.discriminatedUnion("ok", [
       versions: z.array(z.string()),
       final: FileState.or(z.object({ state: z.literal("dir") }).strict()),
       truncated: z.boolean().optional(),
+      /** The folder could not be listed (the system's code): the Versions are NOT KNOWN, `versions` is empty. */
+      versionsUnreadable: z.string().optional(),
     })
     .strict(),
   z
@@ -118,6 +122,25 @@ export const PaperReadResultSchema = z.discriminatedUnion("ok", [
     .strict(),
 ]);
 export type PaperReadResult = z.infer<typeof PaperReadResultSchema>;
+
+/**
+ * How many Version folders a Paper has, as well as the read knows: an exact number, "at least N" (the folder holds more
+ * entries than are examined), or not known (the folder cannot be listed). Never 0 for what was not seen.
+ */
+export type VersionStanding =
+  | { state: "exact"; count: number }
+  | { state: "at_least"; count: number }
+  | { state: "unknown" };
+
+export function versionStanding(read: {
+  versions: number | readonly unknown[];
+  truncated?: boolean | undefined;
+  versionsUnreadable?: string | undefined;
+}): VersionStanding {
+  if (read.versionsUnreadable !== undefined) return { state: "unknown" };
+  const count = typeof read.versions === "number" ? read.versions : read.versions.length;
+  return { state: read.truncated ? "at_least" : "exact", count };
+}
 
 /** `papers/` changed (an external agent, a hand edit, or this workbench's own write): the page reads again. */
 export const WsPapersChangedSchema = z.object({

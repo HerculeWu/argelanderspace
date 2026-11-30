@@ -217,7 +217,15 @@ export function resolvePaperFolder(projectRoot: string, name: string): PaperFold
       ? { ok: false, status: "not_found", detail: "there is no papers/ folder" }
       : { ok: false, status: "problem", detail: "papers/ cannot be used", problem: root.problem };
   const listing = entriesOf(join(projectRoot, PAPERS_DIR), PAPER_LIMITS.maxPaperNames);
-  if (!("error" in listing) && !listing.more) {
+  // a folder that cannot be listed cannot be checked for a lookalike: that is not "there is none"
+  if ("error" in listing)
+    return {
+      ok: false,
+      status: "problem",
+      detail: `papers/ cannot be listed (${listing.error}), so it is not known whether another folder differs from "${name}" only by case or Unicode form; nothing was opened`,
+      problem: { kind: "unreadable", code: listing.error },
+    };
+  if (!listing.more) {
     const names = listing.entries.map((e) => e.name);
     if (!names.includes(name)) {
       // the same name listed in another Unicode form is a macOS volume's spelling of THIS folder only when it is canonically
@@ -283,10 +291,22 @@ function paperMdOf(dir: string): ReadOutcome<{ text: string; bytes: number }> {
     : text;
 }
 
-/** Version folders among the first entries of a Paper's folder (real directories only). */
-function versionsOf(dir: string): { versions: string[]; truncated: boolean } {
-  const listing = entriesOf(dir, PAPER_LIMITS.maxEntries);
-  if ("error" in listing) return { versions: [], truncated: false };
+/** What a Paper's folder listing says about its Version folders: the names found, whether the listing was cut, or that it could not be taken. */
+export interface VersionsRead {
+  versions: string[];
+  /** The folder holds more entries than the reader examines: the count is "at least". */
+  truncated: boolean;
+  /** The folder could not be listed (the system's code): the count is NOT KNOWN, and `versions` is empty. */
+  unreadable?: string;
+}
+
+/** The Version folders (real directories named `vN`) of a listing of a Paper's folder, by number. */
+export function versionsFromListing(
+  listing:
+    | { entries: { name: string; kind: "dir" | "link" | "file" | "other" }[]; more: boolean }
+    | { error: string }
+): VersionsRead {
+  if ("error" in listing) return { versions: [], truncated: false, unreadable: listing.error };
   const versions = listing.entries
     .filter((e) => e.kind === "dir" && PAPER_VERSION_PATTERN.test(e.name))
     .map((e) => e.name)
@@ -296,6 +316,11 @@ function versionsOf(dir: string): { versions: string[]; truncated: boolean } {
     )
     .slice(0, PAPER_LIMITS.maxVersions);
   return { versions, truncated: listing.more };
+}
+
+/** Version folders among the first entries of a Paper's folder (real directories only); a folder that cannot be listed is `unreadable`, never "none". */
+function versionsOf(dir: string): VersionsRead {
+  return versionsFromListing(entriesOf(dir, PAPER_LIMITS.maxEntries));
 }
 
 // ---------------------------------------------------------------------------------------------------------------- //
@@ -368,7 +393,7 @@ function paperEntry(projectRoot: string, name: string): PaperListEntry {
       versions: 0,
       final: false,
     };
-  const { versions, truncated } = versionsOf(dir);
+  const { versions, truncated, unreadable } = versionsOf(dir);
   const arg = readArgumentAt(join(dir, PAPER_ARGUMENT_FILE));
   const md = paperMdOf(dir);
   return {
@@ -378,6 +403,7 @@ function paperEntry(projectRoot: string, name: string): PaperListEntry {
     versions: versions.length,
     final: finalOf(dir).state === "dir",
     ...(truncated ? { truncated: true } : {}),
+    ...(unreadable !== undefined ? { versionsUnreadable: unreadable } : {}),
   };
 }
 
@@ -393,7 +419,7 @@ export function readPaper(projectRoot: string, name: string): PaperReadResult {
     };
   const arg = readArgumentAt(join(folder.dir, PAPER_ARGUMENT_FILE));
   const md = paperMdOf(folder.dir);
-  const { versions, truncated } = versionsOf(folder.dir);
+  const { versions, truncated, unreadable } = versionsOf(folder.dir);
   return {
     ok: true,
     name,
@@ -405,6 +431,7 @@ export function readPaper(projectRoot: string, name: string): PaperReadResult {
     versions,
     final: finalOf(folder.dir),
     ...(truncated ? { truncated: true } : {}),
+    ...(unreadable !== undefined ? { versionsUnreadable: unreadable } : {}),
   };
 }
 
