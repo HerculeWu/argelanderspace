@@ -29,4 +29,4 @@ status: accepted
 
 重新讨论的条件：sci-skills 不再由同一位用户维护，或其文件格式需要工作台无法在上游推动的改动。
 
-来源：2026-11-28 sci-skills 对齐设计访谈 Q1、Q3–Q5、Q11–Q18、Q23–Q24、Q27，用户全部采纳推荐答案。规格见本地 `.scratch/sci-skills-alignment/spec.md`。尚未实施。
+来源：2026-11-28 sci-skills 对齐设计访谈 Q1、Q3–Q5、Q11–Q18、Q23–Q24、Q27，用户全部采纳推荐答案。规格见本地 `.scratch/sci-skills-alignment/spec.md`。状态更新（2026-11-30）：已在本地分支实施，待用户终验；落地各段见 [contracts](../contracts.md)「与 sci-skills 对齐」。决定内容与批准日期不变。

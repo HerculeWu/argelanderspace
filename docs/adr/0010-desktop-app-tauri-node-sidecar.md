@@ -26,4 +26,4 @@ status: accepted
 - 关闭窗口即退出并优雅关停 server，单实例，不驻留托盘。
 - TeX 不随包；没有编译沙箱的平台（macOS、Windows）上 Copilot 不触发编译，见 [writer](../writer.md)。（2026-10-16 由 [ADR 0011](0011-copilot-file-and-command-tools.md) 修订：后半句不再成立，没有编译沙箱的平台上 Copilot 也能触发编译；TeX 不随包不变。）
 
-来源：2026-10-13 桌面应用设计访谈，用户对 Q2、Q3、Q20、Q24、Q32、Q35 的明确答复。本决定规定方向，尚未实施。
+来源：2026-10-13 桌面应用设计访谈，用户对 Q2、Q3、Q20、Q24、Q32、Q35 的明确答复。本决定规定方向。状态更新（2026-11-30）：已实施，机制见 [architecture](../architecture.md)「桌面宿主」「桌面壳」；决定内容与批准日期不变。

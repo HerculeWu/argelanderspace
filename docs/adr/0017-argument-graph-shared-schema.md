@@ -29,4 +29,4 @@ status: accepted
 - 引用键可能含 `&` 与非 ASCII 字母；arXiv 论文发表后 ADS 换了 bibcode，key 仍是当初分配的那个。
 - PDF Doc 的出处大多解析不出跳转，只剩文字。
 
-来源：2026-11-28 sci-skills 对齐设计访谈 Q2、Q6–Q10、Q21–Q22、Q29–Q32；Q7 由用户改定为「不设新标识，用 bibcode」。规格见本地 `.scratch/sci-skills-alignment/spec.md`。尚未实施；在实施之前，[argument-graph](../argument-graph.md) 描述的仍是现行实现。
+来源：2026-11-28 sci-skills 对齐设计访谈 Q2、Q6–Q10、Q21–Q22、Q29–Q32；Q7 由用户改定为「不设新标识，用 bibcode」。规格见本地 `.scratch/sci-skills-alignment/spec.md`。状态更新（2026-11-30）：已在本地分支实施，待用户终验；[argument-graph](../argument-graph.md) 描述现行实现。决定内容与批准日期不变。

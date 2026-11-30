@@ -23,4 +23,4 @@ status: accepted
 - Zotero 笔记、PDF 内嵌批注不转成工作台标注；要做需另行设计显式迁移，标注契约不因迁入放宽。
 - 教程层仍不进入用户自己的 Project（[ADR 0012](0012-in-app-tutorial-in-its-own-project.md)）：教程第 9 章只介绍迁入并导航出去，迁入的引导由新 Project 里的 Copilot 接过。
 
-来源：2026-10-26 项目迁入设计访谈 Q1–Q21（用户采纳推荐答案，Q9 补充 Overleaf），用户 2026-10-26 批准本 ADR；规格见本地 `.scratch/project-intake/spec.md`。尚未实施。
+来源：2026-10-26 项目迁入设计访谈 Q1–Q21（用户采纳推荐答案，Q9 补充 Overleaf），用户 2026-10-26 批准本 ADR；规格见本地 `.scratch/project-intake/spec.md`。状态更新（2026-11-30）：已实施，随包说明 `skills/argelander-project-intake`；决定内容与批准日期不变。
