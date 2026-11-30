@@ -189,6 +189,11 @@
 /* ---- the Paper view (ticket 14) ---- */
 .rs-paper { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .rs-paper .rs-round { flex: 1; min-height: 0; }
+/* the argument page (ticket 06) fills what is left under the Paper's header */
+.rs-paper-graph { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.rs-paper-graph[hidden] { display: none; }
+.rs-paper-graph > .explore-root { flex: 1; min-height: 0; height: auto; }
+.rs-paper-md-pane { flex: 1; min-height: 0; overflow: auto; }
 .rs-paper-canvas { flex: 1; min-height: 360px; display: flex; min-width: 0; }
 .rs-paper-canvas > * { flex: 1; min-width: 0; }
 .rs-card-title { margin: 0 0 2px; font-size: 15px; }

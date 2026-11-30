@@ -319,8 +319,8 @@ describe("the card kind's check at the click", () => {
     const request = await cardShown();
     const card = CopilotConfirmationSchema.parse({
       ...request.card,
-      id: "c1",
-      runId: "r1",
+      id: "11111111-1111-4111-8111-111111111111",
+      runId: "22222222-2222-4222-8222-222222222222",
       toolCallId: "t1",
     });
     if (card.action !== "replace_argument_graph") throw new Error("wrong card");

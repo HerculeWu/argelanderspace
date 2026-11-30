@@ -1770,6 +1770,7 @@
       "replaceArgument": "Replace the argument graph",
       "clearArgument": "Clear the argument graph",
       "replaceArgumentScope": "The existing {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges will be replaced by {{nextArguments}} arguments, {{nextFigures}} figure cards and {{nextEdges}} edges.",
+      "paperClearArgumentScope": "All {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges of this Paper's argument.json will be deleted (paper.md, the Versions and final/ stay). This cannot be undone.",
       "clearArgumentScope": "All {{currentArguments}} arguments, {{currentFigures}} figure cards and {{currentEdges}} edges of this work will be deleted. This cannot be undone.",
       "argumentCitationsMember_one": "{{count}} reference in proposals and Papers to {{cards}} will stop resolving.",
       "argumentCitationsMember_other": "{{count}} references in proposals and Papers to {{cards}} will stop resolving.",

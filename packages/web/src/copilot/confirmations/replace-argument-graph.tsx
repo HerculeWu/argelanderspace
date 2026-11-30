@@ -49,7 +49,7 @@ function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirma
   return <>
     <h3 data-ui="copilot-confirmation-title">{t(clearing ? "copilot.confirmation.clearArgument" : "copilot.confirmation.replaceArgument")}</h3>
     <p data-ui="copilot-confirmation-work">{card.label}</p>
-    <p data-ui="copilot-confirmation-scope">{t(clearing ? "copilot.confirmation.clearArgumentScope" : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
+    <p data-ui="copilot-confirmation-scope">{t(clearing ? (card.object.kind === "paper" ? "copilot.confirmation.paperClearArgumentScope" : "copilot.confirmation.clearArgumentScope") : "copilot.confirmation.replaceArgumentScope", { currentArguments: card.current.arguments, currentFigures: card.current.figures, currentEdges: card.current.edges, nextArguments: card.next.arguments, nextFigures: card.next.figures, nextEdges: card.next.edges })}</p>
     {references !== null && <p data-ui="copilot-confirmation-citations">{references}</p>}
     {linkList !== null && <p data-ui="copilot-confirmation-link-list">{linkList}</p>}
     {card.object.kind === "paper" && card.versions !== undefined && <p data-ui="copilot-confirmation-versions">{t(card.versions === 0 ? "copilot.confirmation.paperNoVersions" : "copilot.confirmation.paperVersions", { count: card.versions })}</p>}
