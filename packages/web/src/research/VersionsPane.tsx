@@ -491,7 +491,7 @@ export function VersionsPane({
     const top = row.offsetTop - ul.offsetTop;
     if (top < ul.scrollTop) ul.scrollTop = top;
     else if (top + row.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = top + row.offsetHeight - ul.clientHeight;
-  }, [chosen, list]);
+  }, [chosen, list, read]);
   // an entry asked for from the graph: its Version, and the outline tab
   useEffect(() => {
     if (!focusEntry) return;
