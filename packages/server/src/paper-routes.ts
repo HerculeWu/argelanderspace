@@ -3,6 +3,7 @@
  *
  * - `GET /api/research/papers`: the Papers under `papers/`, bounded, each with what its folder holds;
  * - `GET /api/research/papers/:name`: one Paper (its graph with the content fingerprint, `paper.md` as text, the Versions);
+ * - `POST /api/research/papers/:name/outline-impact`: how many outline entries of the Versions list the card ids in the body (read only);
  * - `GET /api/research/papers/:name/check` and `/shape`: the bundled `paper-argument.mjs` check and shape;
  * - `DELETE /api/research/papers/:name/argument?expected_fingerprint=…`: the page's Clear (removes `argument.json` only, on the
  *   fingerprint the page read; the page asks its own dialog first and checks again at the click);
@@ -13,8 +14,14 @@
  *
  * Answers are never cached. What a Paper holds is a file's content: the page shows it as text.
  */
-import { validPaperName } from "@argelanderspace/contracts";
-import { clearPaperArgument, readPaper, readVersionPdf } from "@argelanderspace/core";
+import { PAPER_LIMITS, validPaperName } from "@argelanderspace/contracts";
+import {
+  clearPaperArgument,
+  outlineImpact,
+  readPaper,
+  readVersionPdf,
+  resolvePaperFolder,
+} from "@argelanderspace/core";
 import {
   type PaperOpDeps,
   paperCheck,
@@ -71,6 +78,45 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     const result = await paperShape(deps, name, c.req.raw.signal);
     if (result.ok) return c.json(result);
     return c.json(result, statusOf(result.status));
+  });
+
+  // What a change that removes or renames cards would leave dangling in the Versions' outlines (ticket 22): READ ONLY. The same
+  // count (`outlineImpact`) the replace/clear card is made from; a POST only because the ids are in the body (a clear names every card).
+  app.post("/api/research/papers/:name/outline-impact", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const name = c.req.param("name");
+    if (!validPaperName(name)) return c.json(badName, 400);
+    // a Paper that is not there is 404 like on every other Paper route (the page treats it as a request that failed, never as "not known")
+    const folder = resolvePaperFolder(deps.projectRoot, name);
+    if (!folder.ok && folder.status === "not_found")
+      return c.json({ ok: false, status: "not_found", detail: folder.detail }, 404);
+    const tooBig = () =>
+      c.json({ ok: false, status: "bad_request", detail: "the body is too big" }, 413);
+    if (Number(c.req.header("content-length") ?? 0) > PAPER_LIMITS.maxImpactBodyBytes)
+      return tooBig();
+    const text = await c.req.text();
+    if (text.length > PAPER_LIMITS.maxImpactBodyBytes) return tooBig();
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return c.json({ ok: false, status: "bad_request", detail: "the body is not JSON" }, 400);
+    }
+    const ids = (body as { ids?: unknown } | null)?.ids;
+    if (
+      !Array.isArray(ids) ||
+      ids.length > PAPER_LIMITS.maxImpactIds ||
+      !ids.every((id) => typeof id === "string" && id !== "")
+    )
+      return c.json(
+        {
+          ok: false,
+          status: "bad_request",
+          detail: `send { ids: [card ids] }, at most ${PAPER_LIMITS.maxImpactIds}`,
+        },
+        400
+      );
+    return c.json(await outlineImpact(deps.projectRoot, name, ids as string[]));
   });
 
   // ---- Versions (ticket 15): read only; nothing under papers/ is written, no Doc or annotation is made from a PDF ----

@@ -38,6 +38,8 @@ export interface ArgumentTargetTexts {
   readonly emptyHint?: ParseKeys;
   /** A figure card that names an image file this page cannot show (`{{file}}`). */
   readonly figureNoImage?: ParseKeys;
+  /** What the confirmation dialog says when the question "what would this leave dangling" got no answer (the request failed). */
+  readonly impactFailed?: ParseKeys;
 }
 
 export interface ArgumentTarget {

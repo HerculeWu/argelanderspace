@@ -29,7 +29,11 @@ import type {
   FileToolAllowClass,
   OperationConfirmation,
 } from "@argelanderspace/contracts";
-import { OPERATION_CONFIRMATION_TYPE, subsessionCallId } from "@argelanderspace/contracts";
+import {
+  CopilotConfirmationSchema,
+  OPERATION_CONFIRMATION_TYPE,
+  subsessionCallId,
+} from "@argelanderspace/contracts";
 import {
   type ConfirmationKind,
   type ConfirmationKinds,
@@ -158,6 +162,16 @@ export class ConfirmationLifecycle<L extends ConfirmationSubject> {
           ...confirmationCard(kind, randomUUID(), state.runId, entry),
           ...(sub ? { subsession: sub.id } : {}),
         } as CopilotConfirmation;
+        // A card that does not fit its own schema is never saved or shown (the port throws, and the tool answers a system error
+        // with nothing written): the page parses the conversation's cards by it.
+        const fits = CopilotConfirmationSchema.safeParse(confirmation);
+        if (!fits.success)
+          throw new Error(
+            `the confirmation card does not fit its schema (${fits.error.issues
+              .slice(0, 3)
+              .map((issue) => `${issue.path.join(".") || "card"}: ${issue.message}`)
+              .join("; ")})`
+          );
         // Saved before the card exists: whatever the user sees can be explained by the record after a restart.
         this.host.durableAppend(
           loaded,

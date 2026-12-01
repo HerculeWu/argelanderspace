@@ -1,6 +1,5 @@
-import type { ExternalRequest } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dismissExternalRequest, fetchExternalRequests } from "../api/external-requests";
+import { dismissExternalRequest, type ExternalRequestItem, fetchExternalRequests } from "../api/external-requests";
 import { bus } from "../api/ws-instance";
 
 /**
@@ -8,8 +7,8 @@ import { bus } from "../api/ws-instance";
  * whenever the server says it changed and on every reconnect (a change may have been missed while the socket was down).
  * Nothing is kept across a reload: the queue lives in the workbench process.
  */
-export function useExternalRequests(): { requests: ExternalRequest[]; refresh: () => Promise<void>; dismiss: (id: string) => Promise<void> } {
-  const [requests, setRequests] = useState<ExternalRequest[]>([]);
+export function useExternalRequests(): { requests: ExternalRequestItem[]; refresh: () => Promise<void>; dismiss: (id: string) => Promise<void> } {
+  const [requests, setRequests] = useState<ExternalRequestItem[]>([]);
   // Reads can answer out of order: only the newest one's answer is shown.
   const sent = useRef(0);
   const applied = useRef(0);

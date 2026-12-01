@@ -14,10 +14,11 @@
  * - nothing is persisted: a restarted workbench has no requests, and the CLI of the old one was told it was interrupted.
  */
 import { randomUUID } from "node:crypto";
-import type {
-  CopilotConfirmation,
-  ExternalRequest,
-  ExternalRequestClient,
+import {
+  type CopilotConfirmation,
+  CopilotConfirmationSchema,
+  type ExternalRequest,
+  type ExternalRequestClient,
 } from "@argelanderspace/contracts";
 
 /** How long a withdrawn entry that is not the first of the queue stays visible (struck through) before it goes. */
@@ -32,11 +33,15 @@ export type ExternalCardFields = DistributiveOmit<
   "id" | "runId" | "toolCallId"
 >;
 
-export type ExternalAnswer = "approved" | "denied" | "withdrawn";
+export type ExternalAnswer = "approved" | "denied" | "withdrawn" | "invalid";
 
-/** What `ask` gives the operation: the answer, and the way to report how the approved operation ended. */
+/**
+ * What `ask` gives the operation: the answer, and the way to report how the approved operation ended. `invalid`: the card
+ * does not fit its own schema, so it was never queued or shown (`detail` says where); nothing was asked.
+ */
 export interface ExternalAsk {
   answer: ExternalAnswer;
+  detail?: string;
   /** Report the operation's result (call exactly once after `approved`; ignored otherwise). */
   settle(result: unknown): void;
 }
@@ -95,6 +100,19 @@ export class ExternalRequestQueue {
     if (this.entries.filter((entry) => entry.view.state === "pending").length >= this.max)
       return null;
     const id = randomUUID();
+    // Nothing that does not fit its own schema reaches the queue: the page parses the whole list, and one card it cannot read
+    // must never be able to hide the others.
+    const card = { ...input.card, id, runId: id, toolCallId: "external" } as CopilotConfirmation;
+    const fits = CopilotConfirmationSchema.safeParse(card);
+    if (!fits.success)
+      return Promise.resolve({
+        answer: "invalid",
+        detail: fits.error.issues
+          .slice(0, 3)
+          .map((issue) => `${issue.path.join(".") || "card"}: ${issue.message}`)
+          .join("; "),
+        settle: () => {},
+      });
     return new Promise<ExternalAsk>((resolve) => {
       let settle: (result: unknown) => void = () => {};
       const result = new Promise<unknown>((done) => {
@@ -107,7 +125,7 @@ export class ExternalRequestQueue {
           state: "pending",
           receivedAt: this.now().toISOString(),
           client: input.client ?? null,
-          card: { ...input.card, id, runId: id, toolCallId: "external" } as CopilotConfirmation,
+          card,
         },
         answer: (answer) => {
           if (answered) return;

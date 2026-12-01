@@ -1,8 +1,8 @@
-import type { CopilotConfirmation, ExternalRequest } from "@argelanderspace/contracts";
+import type { CopilotConfirmation } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { decideExternalRequest } from "../api/external-requests";
+import { decideExternalRequest, type ExternalRequestItem } from "../api/external-requests";
 import { type ConfirmationGuards, kindOf } from "../copilot/confirmations";
 import { Icon } from "../lib/icons";
 import { Button } from "../ui";
@@ -23,7 +23,7 @@ export const RESULT_MS = 4500;
 type Result = { tone: "ok" | "warn"; title: string; body: string };
 
 export interface ExternalRequestsModel {
-  requests: ExternalRequest[];
+  requests: ExternalRequestItem[];
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
   expand: () => void;
@@ -75,7 +75,8 @@ const waited = (since: string, now: number) => {
 };
 
 /** One line naming what a request asks, for the queue and the folded bar. */
-function summaryOf(t: TFunction, card: CopilotConfirmation): string {
+function summaryOf(t: TFunction, card: CopilotConfirmation | null): string {
+  if (card === null) return t("externalRequests.summaryUnreadable");
   if (card.action === "delete_doc") return t("copilot.confirmation.deleteDoc", { id: card.object.id });
   if (card.action === "refresh_arxiv_source") return t("copilot.confirmation.refreshArxiv", { name: card.label });
   if (card.action === "replace_argument_graph") return t(card.mode === "clear" ? "externalRequests.summaryClearArgument" : "externalRequests.summaryReplaceArgument", { title: card.label });
@@ -125,8 +126,24 @@ export function ExternalRequestsDock({ model, guards, openDocId, onDocDeleted }:
   useEffect(() => () => { if (resultTimer.current !== null) window.clearTimeout(resultTimer.current); }, []);
 
   const front = requests[0];
-  const decide = async (request: ExternalRequest, decision: "approve" | "deny") => {
+  const decide = async (request: ExternalRequestItem, decision: "approve" | "deny") => {
     if (guard.current) return;
+    // a request this page cannot read is only ever denied (closed), never approved
+    if (request.card === null) {
+      if (decision === "approve") return;
+      guard.current = true; setBusy(true);
+      try {
+        await decideExternalRequest(request.id, "deny");
+        if (alive.current) show({ tone: "ok", title: t("externalRequests.deniedTitle"), body: t("externalRequests.unreadableDenied") });
+      } catch {
+        if (alive.current) show({ tone: "warn", title: t("externalRequests.failedTitle"), body: t("externalRequests.failedBody") });
+      } finally {
+        guard.current = false;
+        if (alive.current) setBusy(false);
+        void refresh();
+      }
+      return;
+    }
     const kind = kindOf(request.card);
     if (!kind) return;
     // The page's own guard first, the one Copilot's card asks: the open Doc's leave guard (unsaved drafts). A refusal
@@ -173,11 +190,12 @@ export function ExternalRequestsDock({ model, guards, openDocId, onDocDeleted }:
       <Button data-ui="external-requests-toggle" onClick={() => setCollapsed(false)}>{t("externalRequests.expand")}</Button>
     </div>
   </div>;
-  const kind = kindOf(front.card);
+  const frontCard = front.card;
+  const kind = frontCard === null ? null : kindOf(frontCard);
   const withdrawn = front.state === "withdrawn";
   const rest = requests.slice(1);
   return <div className="external-requests-dock" data-ui="external-requests-dock" role="region" aria-label={t("externalRequests.region")}>
-    <section className={withdrawn ? "external-request withdrawn" : "external-request"} data-ui="external-request" data-action={front.card.action} data-state={front.state} aria-label={t("externalRequests.source")}>
+    <section className={withdrawn ? "external-request withdrawn" : "external-request"} data-ui="external-request" data-action={frontCard?.action ?? "unreadable"} data-state={front.state} aria-label={t("externalRequests.source")}>
       <div className="external-request-source">
         <Icon name="square-terminal" />
         <strong>{t("externalRequests.source")}</strong>
@@ -187,17 +205,19 @@ export function ExternalRequestsDock({ model, guards, openDocId, onDocDeleted }:
         {!withdrawn && <Button data-ui="external-requests-toggle" onClick={() => setCollapsed(true)}>{t("externalRequests.collapse")}</Button>}
       </div>
       {withdrawn
-        ? <div className="external-request-message warn" role="status" data-ui="external-request-withdrawn"><Icon name="triangle-alert" /><div><strong>{t("externalRequests.withdrawnTitle")}</strong>{outcomeText(t, front.card, "withdrawnBody")}</div></div>
+        ? <div className="external-request-message warn" role="status" data-ui="external-request-withdrawn"><Icon name="triangle-alert" /><div><strong>{t("externalRequests.withdrawnTitle")}</strong>{frontCard === null ? t("externalRequests.unreadableWithdrawn") : outcomeText(t, frontCard, "withdrawnBody")}</div></div>
         : <>
           {front.client && <div className="external-request-command" data-ui="external-request-command">{front.client.commandLine}</div>}
           <div className="external-request-wait" data-ui="external-request-wait">{t("externalRequests.wait", { time: waited(front.receivedAt, now) })}</div>
         </>}
-      {kind && <div className="copilot-confirmation" data-ui="copilot-confirmation" data-action={front.card.action}>
-        <kind.Body card={front.card} />
-        {!withdrawn && front.card.action === "delete_doc" && openDocId === front.card.object.id && <div className="copilot-confirmation-warn" role="status" data-ui="external-request-open-doc"><Icon name="triangle-alert" />{t("externalRequests.openDoc")}</div>}
+      {frontCard === null && !withdrawn && <div className="external-request-message warn" role="status" data-ui="external-request-unreadable"><Icon name="triangle-alert" /><div><strong>{t("externalRequests.unreadableTitle")}</strong>{t("externalRequests.unreadableBody")}</div></div>}
+      {frontCard === null && !withdrawn && <div className="external-request-foot"><Button data-ui="external-request-unreadable-close" disabled={busy} onClick={() => void decide(front, "deny")}>{t("externalRequests.unreadableClose")}</Button></div>}
+      {frontCard !== null && kind && <div className="copilot-confirmation" data-ui="copilot-confirmation" data-action={frontCard.action}>
+        <kind.Body card={frontCard} />
+        {!withdrawn && frontCard.action === "delete_doc" && openDocId === frontCard.object.id && <div className="copilot-confirmation-warn" role="status" data-ui="external-request-open-doc"><Icon name="triangle-alert" />{t("externalRequests.openDoc")}</div>}
         {!withdrawn && <div className="copilot-confirmation-actions">
           <Button data-ui="external-request-deny" disabled={busy} onClick={() => void decide(front, "deny")}>{t("externalRequests.deny")}</Button>
-          <Button appearance="primary" tone={kind.toneOf ? kind.toneOf(front.card) : kind.tone} data-ui="external-request-approve" disabled={busy} onClick={() => void decide(front, "approve")}>{kind.confirmLabel(t, front.card)}</Button>
+          <Button appearance="primary" tone={kind.toneOf ? kind.toneOf(frontCard) : kind.tone} data-ui="external-request-approve" disabled={busy} onClick={() => void decide(front, "approve")}>{kind.confirmLabel(t, frontCard)}</Button>
         </div>}
       </div>}
       {withdrawn && <div className="external-request-foot"><Button data-ui="external-request-dismiss" onClick={() => void dismiss(front.id)}>{t("externalRequests.close")}</Button></div>}

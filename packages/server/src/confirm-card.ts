@@ -17,7 +17,7 @@ import type { OperationCall, OperationRuntime } from "./operation-catalog.js";
 
 export type CardRefusal = {
   ok: false;
-  status: "rejected" | "interrupted" | "denied";
+  status: "rejected" | "interrupted" | "denied" | "error";
   detail: string;
 };
 
@@ -42,6 +42,15 @@ async function askCard(
       },
     };
   const asked = await waiting;
+  if (asked.answer === "invalid")
+    return {
+      approved: false,
+      refusal: {
+        ok: false,
+        status: "error",
+        detail: `the confirmation card does not fit its schema (${asked.detail ?? "unknown"}); it was not shown and nothing was ${nothing}`,
+      },
+    };
   if (asked.answer === "withdrawn")
     return {
       approved: false,

@@ -17,6 +17,7 @@
  */
 import { z } from "zod";
 import { ARGUMENT_GRAPH_LIMITS, ArgumentEdgeRoleSchema } from "./argument-graph.js";
+import { OutlineImpactSchema } from "./papers.js";
 
 const L = ARGUMENT_GRAPH_LIMITS;
 const WorkId = z.string().min(1).max(500);
@@ -320,6 +321,11 @@ export const ArgumentImpactSchema = z.object({
    * known (the folder cannot be listed; then there is no `versions`). Anything but `exact` is a reason to ask first.
    */
   versionsState: z.enum(["exact", "at_least", "unknown"]).optional(),
+  /**
+   * A Paper's graph only (ticket 22): how many outline entries of the Versions list the cards that go (or get a new id), and
+   * from which Versions; absent on a Work's impact. When present it, not `versions`, decides whether to ask first.
+   */
+  outline: OutlineImpactSchema.optional(),
   reading: z.object({
     state: z.enum(["absent", "ok", "unusable"]),
     dangling: z.object({

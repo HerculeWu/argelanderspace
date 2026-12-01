@@ -53,6 +53,16 @@ export const PAPER_LIMITS = {
   maxOutlineEntries: 2000,
   /** Items of the referee's classification returned. */
   maxClassifiedItems: 500,
+  /** Outline entries listed (id and section) in one outline-impact answer; the count itself is not cut by this. */
+  maxImpactEntries: 30,
+  /** Versions named as "not read" in one outline-impact answer (the rest are counted). */
+  maxImpactUnread: 10,
+  /** All the `outline.md` files of one outline-impact count together, at most this big (more: the Versions left are "not read"). */
+  outlineImpactMaxBytes: 16 * 1024 * 1024,
+  /** Card ids one outline-impact request may name (a graph of the largest `argument.json` has fewer cards than this). */
+  maxImpactIds: 200000,
+  /** The body of one outline-impact request, at most this big (an id has no length limit of its own: upstream has none). */
+  maxImpactBodyBytes: 24 * 1024 * 1024,
 } as const;
 
 const FileState = z.discriminatedUnion("state", [
@@ -609,3 +619,86 @@ export const PaperVersionCheckSchema = z.discriminatedUnion("ok", [
     .strict(),
 ]);
 export type PaperVersionCheck = z.infer<typeof PaperVersionCheckSchema>;
+
+// ---- What a change to a Paper's graph does to the Versions' outlines (sci-skills-alignment ticket 22) ----------------- //
+
+/** Why a Version's outline was not (wholly) read: its folder or file cannot be taken, it is too big, not text, cut at the entry limit, or past the total byte budget. */
+export const OutlineUnreadReasonSchema = z.enum([
+  "folder",
+  "unreadable",
+  "too_large",
+  "not_utf8",
+  "entries_cut",
+  "budget",
+]);
+export type OutlineUnreadReason = z.infer<typeof OutlineUnreadReasonSchema>;
+
+const OutlineImpactBase = {
+  /**
+   * `exact`: every Version's outline was read whole, `count` is the number. `at_least`: `count` is what was read, and the
+   * Versions in `unread` (and `olderOmitted`) were not read whole. `unknown`: the Paper's folder could not be listed, nothing
+   * is known (no `count`).
+   */
+  state: z.enum(["exact", "at_least", "unknown"]),
+  /** Outline entries (across Versions, `final` included) whose `cards` field lists at least one of the asked card ids. */
+  count: z.number().int().nonnegative().optional(),
+  /** The Versions that have such entries, `final` first, then newest first, with how many entries each. */
+  versions: z.array(z.object({ version: z.string(), count: z.number().int().positive() }).strict()),
+  /** The Versions whose outline was not read whole (a Version without `outline.md` is not here: it has no entries). */
+  unread: z.array(z.object({ version: z.string(), reason: OutlineUnreadReasonSchema }).strict()),
+  /** Versions in `unread` beyond the ones named. */
+  unreadOmitted: z.number().int().positive().optional(),
+  /** `vN` folders older than the newest `maxVersions`, which were not examined. */
+  olderOmitted: z.number().int().positive().optional(),
+  /** The Paper's folder holds more entries than are listed, so there may be Versions not looked at. */
+  listingCut: z.literal(true).optional(),
+};
+
+const outlineImpactStanding = (
+  o: { state: string; count?: number | undefined },
+  ctx: z.RefinementCtx
+) => {
+  if ((o.state === "unknown") !== (o.count === undefined))
+    ctx.addIssue({ code: "custom", message: "count is given exactly when the Versions are known" });
+};
+
+/** What the page shows: the counts and the listed entries (bounded). */
+export const OutlineImpactSchema = z
+  .object({
+    ...OutlineImpactBase,
+    entries: z.array(
+      z
+        .object({
+          version: z.string(),
+          id: z.string(),
+          section: z.string().nullable(),
+          subsection: z.string().nullable(),
+          /** The asked card ids this entry lists. */
+          cards: z.array(z.string()),
+        })
+        .strict()
+    ),
+    /** Entries counted but not listed. */
+    entriesOmitted: z.number().int().positive().optional(),
+  })
+  .strict()
+  .superRefine(outlineImpactStanding);
+export type OutlineImpact = z.infer<typeof OutlineImpactSchema>;
+
+/**
+ * What a confirmation card carries (and its digest binds): the same counts without the entry list, and nothing that grows with
+ * the graph (the cards that were counted are not named: a clear of a graph of thousands of cards must still be a card that fits
+ * its schema). The check at the click and the background recheck derive the set again, on the server, from the file as it is
+ * now and what the operation removes (`paper-replace.ts`).
+ */
+export const OutlineImpactCardSchema = z
+  .object({ ...OutlineImpactBase })
+  .strict()
+  .superRefine(outlineImpactStanding);
+export type OutlineImpactCard = z.infer<typeof OutlineImpactCardSchema>;
+
+/** The card's outline field of a count: the counts without the entries. */
+export function outlineImpactCard(impact: OutlineImpact): OutlineImpactCard {
+  const { entries: _entries, entriesOmitted: _omitted, ...rest } = impact;
+  return rest;
+}

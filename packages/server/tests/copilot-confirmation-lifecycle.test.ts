@@ -47,14 +47,14 @@ function conversation(entries: Entry[] = []): FakeLoaded {
       updatedAt: "",
       model: null,
       sessionId: "s1",
-      run: { id: "run-1", status: "running", error: null },
+      run: { id: "00000000-0000-4000-8000-0000000000a1", status: "running", error: null },
     },
     manager: { getEntries: () => entries },
     fileAllow: { command: false, write: false },
   };
 }
 const run = (over: Partial<ConfirmationRun> = {}): ConfirmationRun => ({
-  runId: "run-1",
+  runId: "00000000-0000-4000-8000-0000000000a1",
   stopRequested: false,
   navViewId: "view-1",
   ...over,
@@ -167,6 +167,18 @@ describe("ConfirmationLifecycle", () => {
       expect(h.loaded.record.run?.status).toBe("running");
     });
 
+    it("a card that does not fit its own schema is never saved or shown: the port throws, nothing is appended", async () => {
+      const h = harness();
+      // the plan card needs a non-negative count: this one does not fit
+      const bad = { ...request(), impact: { tasks: -1, openTasks: 1 } } as never;
+      expect(() => h.lifecycle.port(h.loaded, run()).request(bad)).toThrow(
+        /does not fit its schema/
+      );
+      expect(h.log).toEqual([]);
+      expect(h.lifecycle.shown(h.loaded)).toEqual([]);
+      expect(h.loaded.record.run?.status).toBe("running");
+    });
+
     it("is expired at once after Stop or shutdown, writing nothing", async () => {
       const h = harness();
       await expect(
@@ -205,7 +217,7 @@ describe("ConfirmationLifecycle", () => {
       const [card] = h.lifecycle.shown(h.loaded);
       expect(card).toMatchObject({
         action: "delete_plan",
-        runId: "run-1",
+        runId: "00000000-0000-4000-8000-0000000000a1",
         subsession: SUB,
         toolCallId: `sub:${SUB}:call-9`,
       });
@@ -446,8 +458,8 @@ describe("ConfirmationLifecycle", () => {
 
     it("shutdown ends every card; Stop ends only the cards of its run", async () => {
       const h = harness();
-      const a = run({ runId: "run-1" });
-      const b = run({ runId: "run-2" });
+      const a = run({ runId: "00000000-0000-4000-8000-0000000000a1" });
+      const b = run({ runId: "00000000-0000-4000-8000-0000000000a2" });
       h.ask(a, "call-1");
       h.ask(b, "call-2");
       h.lifecycle.expireRun(a);
@@ -476,7 +488,7 @@ describe("ConfirmationLifecycle", () => {
       h.ask(state);
       h.loaded.record = {
         ...h.loaded.record,
-        run: { id: "run-1", status: "stopping", error: null },
+        run: { id: "00000000-0000-4000-8000-0000000000a1", status: "stopping", error: null },
       };
       h.log.length = 0;
       h.lifecycle.expireRun(state);

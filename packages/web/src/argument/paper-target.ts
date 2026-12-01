@@ -5,15 +5,16 @@
  * checked by the bundled `paper-argument check` (`GET .../check`) and told about by `papers.changed`.
  *
  * What a Paper does not have: a `reading.json` (a kind change renames cards in the graph alone), an old-format graph, figures
- * served from a `figures/` folder. What it has instead: Versions, whose outlines name cards by id. They are never read here,
- * so what a change would break is told as the number of Version folders ("N Versions, not looked into"), never as zero.
+ * served from a `figures/` folder. What it has instead: Versions, whose outlines name cards by id. They are counted, not shown here (the Versions view shows them),
+ * so what a change would break is the number of outline entries that list the cards (ticket 22: `POST .../outline-impact`, the
+ * count the replace/clear card is made from), exact, "at least" or not known, never zero for what was not read.
  *
  * The check keeps its two kinds apart: an `error:` line is a finding of severity `error` (the graph is not acceptable), a
  * `fault:` line one of severity `warning` and source `paper_fault` (a card to put to the element tests again).
  */
 import { type ArgumentFolderRead, type PaperCheckResult, type SharedArgumentFile, versionStanding } from "@argelanderspace/contracts";
 import type { ArgumentCheck, ArgumentCheckLoad, ArgumentFileLoad, ArgumentFileWrite } from "../api/argument";
-import { fetchPaper, fetchPaperCheck, putPaperArgument } from "../api/papers";
+import { fetchPaper, fetchPaperCheck, fetchPaperOutlineImpact, putPaperArgument } from "../api/papers";
 import { apiRequest, HttpError } from "../api/request";
 import { onPapersChanged } from "../api/ws";
 import type { ArgumentTarget } from "./target";
@@ -63,6 +64,7 @@ export function paperTarget(name: string): ArgumentTarget {
       emptyTitle: "research.paper.texts.emptyTitle",
       emptyHint: "research.paper.texts.emptyHint",
       figureNoImage: "research.paper.texts.figureNoImage",
+      impactFailed: "research.paper.texts.impactFailed",
     },
     async readFile(signal): Promise<ArgumentFileLoad> {
       const read = await fetchPaper(name, signal);
@@ -105,8 +107,13 @@ export function paperTarget(name: string): ArgumentTarget {
       return { kind: "ok", check: checkOfPaper(result.data, known) };
     },
     async impact(ask, signal) {
-      const read = await fetchPaper(name, signal);
+      // the cards that go dangling are the ones that go AND the old ids of those that get a new one (a kind change)
+      const ids = [...new Set([...ask.gone, ...ask.renamed])];
+      const [read, counted] = await Promise.all([fetchPaper(name, signal), fetchPaperOutlineImpact(name, ids, signal)]);
       if (!read.ok || !read.data.ok) return { kind: "error", unreachable: !read.ok && read.kind === "unreachable" };
+      // no answer to the count is not an answer of "not known": the server did not say its folder cannot be listed (that is
+      // `state: "unknown"` in an answer); the request failed (500, no connection, a refusal), so the dialog says so
+      if (!counted.ok) return { kind: "error", unreachable: counted.kind === "unreachable" };
       return {
         kind: "ok",
         impact: {
@@ -114,9 +121,11 @@ export function paperTarget(name: string): ArgumentTarget {
           gone: [...ask.gone],
           renamed: [...ask.renamed],
           citations: { state: "not_member", broken: 0, unreadable: 0 },
-          // the Versions: how many as far as known; not known (or cut) is a reason the page asks before it writes
+          // the Version folders, as far as known (the card says the same beside the entries)
           ...(versionStanding(read.data).state === "unknown" ? {} : { versions: read.data.versions.length }),
           versionsState: versionStanding(read.data).state,
+          // the outline entries that list these cards; a count that could not be asked is "not known", never zero
+          outline: counted.data,
           reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } },
         },
       };

@@ -29,6 +29,8 @@ const dels: string[] = [];
 let versions: string[] = [];
 /** What else the read says of the Versions: `truncated` (at least N) or `versionsUnreadable` (not known). */
 let versionsExtra: Record<string, unknown> = {};
+/** What the outline-entry count answers (ticket 22): by default no outline lists any card, exactly. */
+let outlineNow: Record<string, unknown> = { state: "exact", count: 0, versions: [], unread: [], entries: [] };
 const FP0 = "a".repeat(64);
 vi.mock("../src/api/papers", () => ({
   fetchPapers: async () => ({ ok: false, kind: "unreachable", detail: "", status: 0 }),
@@ -44,6 +46,7 @@ vi.mock("../src/api/papers", () => ({
       final: { state: "absent" },
     },
   }),
+  fetchPaperOutlineImpact: async () => ({ ok: true, data: outlineNow }),
   fetchPaperCheck: async () => ({ ok: true, data: { ok: true, name: "x", fingerprint: FP0, state: "pass", errors: [], faults: [], graphRules: "ran", library: "checked", note: "" } }),
   putPaperArgument: async (_name: string, argument: SharedArgumentFile, expected: string | null) => {
     puts.push({ argument, expected_fingerprint: expected });
@@ -63,6 +66,7 @@ beforeEach(() => {
   dels.length = 0;
   versions = [];
   versionsExtra = {};
+  outlineNow = { state: "exact", count: 0, versions: [], unread: [], entries: [] };
   served = sharedFile();
   vi.stubGlobal(
     "fetch",
@@ -243,12 +247,13 @@ describe("clearing and the first card", () => {
 });
 
 describe("a Paper with Versions", () => {
-  it("deleting a card first says the Versions' outlines are not looked into, and writes only after the person agrees", async () => {
+  it("deleting a card first says how many outline entries list it, and writes only after the person agrees", async () => {
     versions = ["v1", "v2"];
+    outlineNow = { state: "exact", count: 3, versions: [{ version: "v2", count: 2 }, { version: "v1", count: 1 }], unread: [], entries: [] };
     const container = await open("e-side");
     fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/2 Version folders/);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/3 outline entries in this Paper's Versions list this card \(v2: 2, v1: 1\)/);
     expect(puts).toEqual([]);
     const agree = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((b) => /delete|remove|save/i.test(b.textContent ?? "") && !/cancel/i.test(b.textContent ?? ""));
     fireEvent.click(agree!);
@@ -259,20 +264,22 @@ describe("a Paper with Versions", () => {
   it("a folder that could not be listed is NOT 'no Versions': deleting a card asks, and says it is not known", async () => {
     versions = [];
     versionsExtra = { versionsUnreadable: "EACCES" };
+    outlineNow = { state: "unknown", versions: [], unread: [], entries: [] };
     const container = await open("e-side");
     fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/not known whether this Paper has Version folders/);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/not known which outline entries of this Paper's Versions list this card/);
     expect(puts).toEqual([]);
   });
 
-  it("a folder cut at the reader's bound says at least N and asks", async () => {
+  it("a count that could not be made whole says at least N, names what was not read, and asks", async () => {
     versions = ["v1", "v2"];
     versionsExtra = { truncated: true };
+    outlineNow = { state: "at_least", count: 2, versions: [{ version: "v2", count: 2 }], unread: [{ version: "v1", reason: "too_large" }], entries: [] };
     const container = await open("e-side");
     fireEvent.click(q(container, '[data-ui="delete-argument"]')!);
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/at least 2 Version folders/);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/At least 2 outline entries[\s\S]*Not read whole: v1 \(outline.md is too large\)/);
     expect(puts).toEqual([]);
   });
 });

@@ -16,6 +16,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  OutlineImpactSchema,
+  PAPER_LIMITS,
   PaperCheckResultSchema,
   PaperListResultSchema,
   PaperReadResultSchema,
@@ -25,10 +27,12 @@ import type { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { statusDirFor } from "../src/deps.js";
+import { ExternalRequestQueue } from "../src/external-requests.js";
 import { JobRunner } from "../src/jobs.js";
+import { type OperationRuntime, runCatalogOperation } from "../src/operation-catalog.js";
 import { startWatcher, type Watcher } from "../src/watch.js";
 import { makeDataDir, stubPipelines, stubSources } from "./helpers.js";
-import { CLEAN_PAPER, writePapers } from "./papers-fixture.js";
+import { CLEAN_PAPER, VERSION_OUTLINE, writePapers } from "./papers-fixture.js";
 import { writeSampleProject } from "./research-fixture.js";
 import { REPO_SCI_SKILLS } from "./sci-fixture.js";
 
@@ -565,5 +569,145 @@ describe("DELETE /api/research/papers/:name/argument (the page's Clear)", () => 
     ).toEqual(rest);
     // nothing to remove now: a conflict, not a success
     expect(await del("tail-width", "1".repeat(64))).toMatchObject({ status: 409 });
+  });
+});
+
+describe("POST /api/research/papers/:name/outline-impact (ticket 22)", () => {
+  const post = async (name: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await app.request(`/api/research/papers/${name}/outline-impact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Json };
+  };
+  beforeEach(() => writeFileSync(join(paperDir(), "v1", "outline.md"), VERSION_OUTLINE));
+
+  test("counts the entries that list the cards, answers in the contract's shape, and writes nothing", async () => {
+    const before = snapshot();
+    const { status, body } = await post("tail-width", { ids: ["e-main", "r-width"] });
+    expect(status).toBe(200);
+    expect(OutlineImpactSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      state: "exact",
+      count: 3,
+      versions: [{ version: "v1", count: 3 }],
+      entries: [
+        { version: "v1", id: "intro.stake", section: "Introduction", cards: ["e-main"] },
+        { version: "v1", id: "results.width", section: "Results", cards: ["r-width"] },
+        { version: "v1", id: "conclusions.main", cards: ["e-main"] },
+      ],
+    });
+    expect(snapshot()).toEqual(before);
+  });
+
+  test("a Paper that does not exist is 404 not_found like on every other Paper route, never a count", async () => {
+    const { status, body } = await post("no-such-paper", { ids: ["e-main"] });
+    expect(status).toBe(404);
+    expect(body).toMatchObject({ ok: false, status: "not_found" });
+    expect(body).not.toHaveProperty("count");
+    expect(body).not.toHaveProperty("state");
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "a Paper whose folder cannot be listed is not known, never zero",
+    async () => {
+      chmodSync(join(root, "papers", "tail-width"), 0o311);
+      try {
+        const { status, body } = await post("tail-width", { ids: ["e-main"] });
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ state: "unknown" });
+        expect(body).not.toHaveProperty("count");
+      } finally {
+        chmodSync(join(root, "papers", "tail-width"), 0o755);
+      }
+    }
+  );
+
+  test("an id has no length limit of its own (upstream has none): a long id is counted, not refused", async () => {
+    const long = `r-${"x".repeat(5000)}`;
+    const { status, body } = await post("tail-width", { ids: [long, "e-main"] });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ state: "exact", count: 2 });
+  });
+
+  test("a bad name, a body that is not { ids: [strings] }, too many ids and a cross-site request are refused", async () => {
+    expect((await post(".hidden", { ids: [] })).status).toBe(400);
+    expect((await post("tail-width", "{nope")).status).toBe(400);
+    expect((await post("tail-width", { ids: "e-main" })).status).toBe(400);
+    expect((await post("tail-width", { ids: [1] })).status).toBe(400);
+    expect(
+      (await post("tail-width", { ids: Array(PAPER_LIMITS.maxImpactIds + 1).fill("x") })).status
+    ).toBe(400);
+    expect(
+      (await post("tail-width", { ids: ["e-main"] }, { Origin: "http://evil.example" })).status
+    ).toBe(403);
+  });
+
+  test("the page's count and the confirmation card's are the same number from the same start (clear and replace)", async () => {
+    const queue = new ExternalRequestQueue({ onChanged: () => {} });
+    const runtime = {
+      research: { projectRoot: root, dataDir, researchSkillsDir: REPO_SCI_SKILLS },
+      confirm: queue,
+    } as unknown as OperationRuntime;
+    const read = (await runCatalogOperation(
+      runtime,
+      "argument.read" as never,
+      { paper: "tail-width" } as never,
+      {}
+    )) as Json;
+    const one = (id: string) => ({
+      id,
+      kind: id.startsWith("e-") ? "end" : "native",
+      title: `Title ${id}`,
+      claim: `Claim ${id}.`,
+      grounds: [{ text: "a ground" }],
+      warrant: "a warrant",
+      warrant_implicit: false,
+      backing: "",
+      qualifier: "",
+      rebuttal: "",
+      sources: [],
+      cites: [],
+      ...(id.startsWith("e-")
+        ? { rank: "main", sentence: "One sentence.", reader: "Readers." }
+        : {}),
+    });
+    const replacement = {
+      arguments: [one("n-law"), one("n-new"), one("e-top")],
+      edges: [
+        { from: "n-law", to: "e-top", role: "grounds" },
+        { from: "n-new", to: "e-top", role: "grounds" },
+      ],
+    };
+    for (const [action, graph, gone] of [
+      ["clear", undefined, ["e-main", "e-side", "n-law", "r-width"]],
+      ["replace", replacement, ["e-main", "e-side", "r-width"]],
+    ] as const) {
+      const waiting = runCatalogOperation(
+        runtime,
+        `argument.${action}` as never,
+        {
+          paper: "tail-width",
+          expectedFingerprint: read.fingerprint,
+          ...(graph ? { graph } : {}),
+        } as never,
+        {}
+      );
+      let request = queue.list()[0];
+      for (let i = 0; i < 200 && !request; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        request = queue.list()[0];
+      }
+      const card = request?.card as Json;
+      const page = (await post("tail-width", { ids: gone })).body;
+      expect(card.outline.count).toBe(page.count);
+      expect(card.outline.state).toBe(page.state);
+      expect(card.outline.versions).toEqual(page.versions);
+      expect(card.outline.unread).toEqual(page.unread);
+      expect(card.outline.count).toBe(3);
+      if (request) await queue.decide(request.id, "deny");
+      await waiting;
+    }
   });
 });

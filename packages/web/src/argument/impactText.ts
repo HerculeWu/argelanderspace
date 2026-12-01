@@ -7,13 +7,16 @@
  */
 import type { ArgumentImpact } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
-import { citationsLine, linkListLine, versionsLine } from "../copilot/confirmations/replace-argument-graph";
+import { citationsLine, linkListLine, outlineLines, versionsLine } from "../copilot/confirmations/replace-argument-graph";
 
 /** Whether anything is, or may be, left dangling: any count above zero, or a count that is not known. */
 export function impactNeedsAsking(impact: ArgumentImpact): boolean {
   const c = impact.citations;
-  // a Paper's Versions: some, or not all known (the folder was cut or could not be listed), is a reason to ask
-  if ((impact.versions ?? 0) > 0 || (impact.versionsState !== undefined && impact.versionsState !== "exact")) return true;
+  // a Paper's Versions (ticket 22): an outline entry that lists a card that goes, or a count that is not whole (an outline not read,
+  // Versions not examined, a folder that could not be listed), is a reason to ask; a whole count of zero is not
+  if (impact.outline !== undefined) {
+    if (impact.outline.state !== "exact" || (impact.outline.count ?? 0) > 0) return true;
+  } else if ((impact.versions ?? 0) > 0 || (impact.versionsState !== undefined && impact.versionsState !== "exact")) return true;
   if (c.state === "unknown") return true;
   if ((c.broken ?? 0) > 0 || (c.unreadable ?? 0) > 0) return true;
   if (c.state === "member" && ((c.links ?? 0) > 0 || (c.notes ?? 0) > 0)) return true;
@@ -26,8 +29,9 @@ export function impactNeedsAsking(impact: ArgumentImpact): boolean {
 export function impactLines(t: TFunction, impact: ArgumentImpact, cards: string): string[] {
   const lines: string[] = [];
   const c = impact.citations;
-  // a Paper: the Versions' outlines name cards by id and are not read here, so some may cite what goes
-  if ((impact.versions ?? 0) > 0 || (impact.versionsState !== undefined && impact.versionsState !== "exact"))
+  // a Paper: the outline entries of its Versions that list what goes (ticket 22); from an answer without the count, the Version folders
+  if (impact.outline !== undefined) lines.push(...outlineLines(t, impact.outline, cards));
+  else if ((impact.versions ?? 0) > 0 || (impact.versionsState !== undefined && impact.versionsState !== "exact"))
     lines.push(versionsLine(t, impact.versionsState ?? "exact", impact.versions));
   if (c.state === "unknown") lines.push(t("copilot.confirmation.argumentCitationsUnknown"));
   else {
