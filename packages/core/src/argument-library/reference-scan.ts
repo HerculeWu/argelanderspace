@@ -70,7 +70,7 @@ const DEFAULTS: ReferenceScanTuning = {
   sliceMs: 10,
   totalMs: 20_000,
   racyMs: 2_000,
-  cacheFiles: 4_096,
+  cacheFiles: 20_000,
   cacheNames: 1_000_000,
   now: () => Date.now(),
   workerUrl: WORKER_URL,
@@ -133,18 +133,32 @@ function intern(name: string): string {
   return name;
 }
 
-const live = new Set<Worker>();
-/** Counts the closings: a scan that began before one is over (it finishes as `scan_failed`), one that begins after is not. */
-let epoch = 0;
+/**
+ * One workbench's scans: the workers it has running, the closings it has had, and the scans it is sharing among its callers.
+ * What is remembered of the files (above) is shared by every scope of the process, since it is keyed by what a file is; the
+ * scans are not, so one workbench closing ends only its own.
+ */
+export interface ReferenceScanScope {
+  readonly live: Set<Worker>;
+  /** Counts the closings: a scan that began before one is over (it finishes as `scan_failed`), one that begins after is not. */
+  epoch: number;
+  readonly slots: Map<string, Slot>;
+}
+export function createReferenceScanScope(): ReferenceScanScope {
+  return { live: new Set(), epoch: 0, slots: new Map() };
+}
+/** What a caller that names no scope (a one-shot process, a test) uses. */
+const defaultScope = createReferenceScanScope();
 
 /**
- * End the worker at work and let the scans under way finish as `scan_failed` (the workbench is closing). A scan that begins
- * afterwards runs normally: several workbenches may live and die in one process (tests, the desktop app).
+ * End the workers of one scope at work and let its scans under way finish as `scan_failed` (that workbench is closing).
+ * A scan that begins afterwards runs normally, and the scans of any other scope are not touched: several workbenches may
+ * live and die in one process (tests, the desktop app).
  */
-export function stopReferenceScans(): void {
-  epoch += 1;
-  for (const w of [...live]) void w.terminate().catch(() => undefined);
-  live.clear();
+export function stopReferenceScans(scope: ReferenceScanScope = defaultScope): void {
+  scope.epoch += 1;
+  for (const w of [...scope.live]) void w.terminate().catch(() => undefined);
+  scope.live.clear();
 }
 /** Kept for the tests' symmetry; a closing no longer outlives the scans it ended. */
 export function resumeReferenceScans(): void {}
@@ -156,8 +170,8 @@ const stampOf = (st: BigIntStats): string =>
   `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}:${st.dev}`;
 
 /** One scan of a Project folder, start to end. */
-async function scan(projectRoot: string): Promise<ScannedEntry[]> {
-  const myEpoch = epoch;
+async function scan(projectRoot: string, scope: ReferenceScanScope): Promise<ScannedEntry[]> {
+  const myEpoch = scope.epoch;
   counters.scans += 1;
   const started = tuning.now();
   const deadline = started + tuning.totalMs;
@@ -219,7 +233,7 @@ async function scan(projectRoot: string): Promise<ScannedEntry[]> {
   }
   if (jobs.length === 0) return result;
   counters.read += jobs.length;
-  const answers = await runWorker(jobs, deadline, myEpoch);
+  const answers = await runWorker(jobs, deadline, myEpoch, scope);
   for (const [id, slot] of slots) {
     const base = result[slot.index] as ScannedEntry;
     const answered = answers.get(id);
@@ -244,11 +258,16 @@ async function scan(projectRoot: string): Promise<ScannedEntry[]> {
 type Answers = Map<number, FileScan> & { failure: "too_slow" | "scan_failed" };
 
 /** Hand the jobs to one worker; resolves with what came back by the deadline (or the worker's end), and why the rest did not. */
-function runWorker(jobs: ScanJob[], deadline: number, myEpoch: number): Promise<Answers> {
+function runWorker(
+  jobs: ScanJob[],
+  deadline: number,
+  myEpoch: number,
+  scope: ReferenceScanScope
+): Promise<Answers> {
   const answers = new Map<number, FileScan>() as Answers;
   answers.failure = "scan_failed";
   return new Promise((resolve) => {
-    if (myEpoch !== epoch) return resolve(answers);
+    if (myEpoch !== scope.epoch) return resolve(answers);
     let done = false;
     let worker: Worker | undefined;
     const finish = (failure: "too_slow" | "scan_failed") => {
@@ -257,7 +276,7 @@ function runWorker(jobs: ScanJob[], deadline: number, myEpoch: number): Promise<
       clearTimeout(timer);
       answers.failure = failure;
       if (worker) {
-        live.delete(worker);
+        scope.live.delete(worker);
         void worker.terminate().catch(() => undefined);
       }
       resolve(answers);
@@ -271,7 +290,7 @@ function runWorker(jobs: ScanJob[], deadline: number, myEpoch: number): Promise<
         // one file is parsed at a time: this is the biggest file's tree, not the Project's total
         resourceLimits: { maxOldGenerationSizeMb: 1024 },
       });
-      live.add(worker);
+      scope.live.add(worker);
     } catch {
       finish("scan_failed");
       return;
@@ -288,21 +307,23 @@ function runWorker(jobs: ScanJob[], deadline: number, myEpoch: number): Promise<
   });
 }
 
-interface Slot {
+export interface Slot {
   running: Promise<ScannedEntry[]> | null;
   pending: Promise<ScannedEntry[]> | null;
 }
-const slots = new Map<string, Slot>();
-
 /**
  * The Project's reference files, scanned. Concurrent callers share scans without ever getting an answer that started before
  * their call (see the top of this file).
  */
-export function scanReferenceEntries(projectRoot: string): Promise<ScannedEntry[]> {
+export function scanReferenceEntries(
+  projectRoot: string,
+  scope: ReferenceScanScope = defaultScope
+): Promise<ScannedEntry[]> {
+  const slots = scope.slots;
   const slot = slots.get(projectRoot) ?? { running: null, pending: null };
   slots.set(projectRoot, slot);
   const start = (): Promise<ScannedEntry[]> => {
-    const run = scan(projectRoot).finally(() => {
+    const run = scan(projectRoot, scope).finally(() => {
       if (slot.running === run) slot.running = null;
       if (slot.running === null && slot.pending === null) slots.delete(projectRoot);
     });
@@ -326,15 +347,17 @@ export function scanReferenceEntries(projectRoot: string): Promise<ScannedEntry[
 /** {@link readReferenceCount} without holding the event loop. */
 export async function readReferenceCountAsync(
   projectRoot: string,
-  target: ReferenceTarget
+  target: ReferenceTarget,
+  scope?: ReferenceScanScope
 ): Promise<ReferenceCount> {
-  return countFromScan(await scanReferenceEntries(projectRoot), target);
+  return countFromScan(await scanReferenceEntries(projectRoot, scope), target);
 }
 
 /** {@link readReferenceProfile} without holding the event loop. */
 export async function readReferenceProfileAsync(
   projectRoot: string,
-  key: string
+  key: string,
+  scope?: ReferenceScanScope
 ): Promise<ReferenceProfile> {
-  return profileFromScan(await scanReferenceEntries(projectRoot), key);
+  return profileFromScan(await scanReferenceEntries(projectRoot, scope), key);
 }

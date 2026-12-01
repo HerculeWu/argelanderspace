@@ -242,6 +242,7 @@ export interface ArgumentFolderState {
 function readReading(file: string): {
   reading: ArgumentReading;
   fingerprint: string | null;
+  bytes: Buffer | null;
 } {
   let bytes: Buffer | null;
   try {
@@ -251,9 +252,10 @@ function readReading(file: string): {
     return {
       reading: { state: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
       fingerprint: null,
+      bytes: null,
     };
   }
-  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null };
+  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null, bytes: null };
   const fingerprint = argumentFingerprint(bytes);
   let data: unknown;
   try {
@@ -262,10 +264,11 @@ function readReading(file: string): {
     return {
       reading: { state: "invalid", problems: ["reading.json is not valid JSON"] },
       fingerprint,
+      bytes,
     };
   }
   const parsed = ReadingFileSchema.safeParse(data);
-  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint };
+  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint, bytes };
   return {
     reading: {
       state: "invalid",
@@ -274,6 +277,7 @@ function readReading(file: string): {
         .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
     },
     fingerprint,
+    bytes,
   };
 }
 
@@ -317,6 +321,27 @@ export function readArgumentFolder(dataDir: string, key: string): ArgumentFolder
  * name). The caller has judged that the path is a folder of the argument library.
  */
 export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderState {
+  return readArgumentFolderBytesAt(dir, key).state;
+}
+
+/** A folder read once, with the exact bytes of the two files `state` was made from (`null`: there is none, or it could not be read). */
+export interface ArgumentFolderRead {
+  state: ArgumentFolderState;
+  argumentBytes: Buffer | null;
+  readingBytes: Buffer | null;
+}
+
+/**
+ * {@link readArgumentFolder} that also hands back the bytes it read, so a caller that copies the two files (the Shelf's add)
+ * copies exactly what was checked and never reads a file a second time, without a limit.
+ */
+export function readArgumentFolderBytes(dataDir: string, key: string): ArgumentFolderRead {
+  const folder = argumentFolderName(key);
+  assertNoLookalike(dataDir, folder);
+  return readArgumentFolderBytesAt(join(argumentLibraryDir(dataDir), folder), key);
+}
+
+function readArgumentFolderBytesAt(dir: string, key: string): ArgumentFolderRead {
   const folder = basename(dir);
   const file = join(dir, ARGUMENT_FILE);
   const bytes = readBytes(file);
@@ -326,12 +351,16 @@ export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderSt
       : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) };
   const reading = readReading(join(dir, READING_FILE));
   return {
-    key,
-    folder,
-    argument,
-    reading: reading.reading,
-    readingFingerprint: reading.fingerprint,
-    figures: listFigures(join(dir, FIGURES_DIR)),
+    state: {
+      key,
+      folder,
+      argument,
+      reading: reading.reading,
+      readingFingerprint: reading.fingerprint,
+      figures: listFigures(join(dir, FIGURES_DIR)),
+    },
+    argumentBytes: bytes,
+    readingBytes: reading.bytes,
   };
 }
 

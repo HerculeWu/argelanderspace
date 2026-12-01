@@ -4081,6 +4081,7 @@
       "incomplete": "a file it needs is missing",
       "not_a_regular_file": "a file or folder is a link or not a plain file",
       "unreadable": "a file could not be read (permissions or I/O)",
+      "too_large": "the file is over {{limit}}, the size the workbench reads, so it was not read",
       "bad_file_name": "a figure has a name the Shelf does not carry (a backslash, or longer than 255 bytes)",
       "invalid": "its reading text, metadata or source is damaged or of a later version",
       "asset_mismatch": "an image or asset is missing or does not match its record",
@@ -4769,6 +4770,7 @@
       "refreshFailed": "The library could not be read again ({{detail}}). Everything shown, the members and the cards alike, is from the last successful read and is not current.",
       "readFailed": "The argument library could not be read ({{detail}}).",
       "linksInvalid": {
+        "too_large": "links.json is over the {{limit}} limit, so it was not read. It is neither repaired nor overwritten; make the file smaller by hand.",
         "unreadable": "links.json cannot be read. It is neither repaired nor overwritten; fix the file by hand.",
         "not_json": "links.json is not valid JSON. It is neither repaired nor overwritten; fix the file by hand.",
         "shape": "links.json does not have the link list format. It is neither repaired nor overwritten; fix the file by hand."
@@ -4783,7 +4785,7 @@
       "unknownVersion": "library.json has version {{version}}, which this build does not know, so it is not shown as current; what is shown may not be the latest.",
       "libraryUnreadable": {
         "unreadable": "library.json cannot be read.",
-        "too_large": "library.json is over the 64 MiB limit, so it was not read: the library is not drawn and whether it is up to date is not known.",
+        "too_large": "library.json is over the {{limit}} limit, so it was not read: the library is not drawn and whether it is up to date is not known.",
         "not_json": "library.json is not valid JSON.",
         "shape": "library.json does not have the library format."
       },
@@ -4830,7 +4832,8 @@
       "check_failed": "Left out: the check failed",
       "check_unavailable": "Left out: the check could not run",
       "dir_outside_library": "Left out: folder not allowed",
-      "not_regular_file": "Left out: not a regular file"
+      "not_regular_file": "Left out: not a regular file",
+      "too_large": "Left out: file too large"
     },
     "standingHint": {
       "in": "This member's cards are in library.json.",
@@ -4841,7 +4844,8 @@
       "check_failed": "The script's check found these problems in the member's folder (its own lines):",
       "check_unavailable": "The check could not be run:",
       "dir_outside_library": "The member's dir does not name a folder inside the argument library. Fix it in links.json by hand:",
-      "not_regular_file": "argument.json or reading.json is not a regular file; it was not opened:"
+      "not_regular_file": "argument.json or reading.json is not a regular file; it was not opened:",
+      "too_large": "argument.json or reading.json is over the read limit; it was not opened. Its name and the limit:"
     },
     "work": {
       "none": "No Work carries this key (merged away or deleted)",
@@ -4899,6 +4903,7 @@
       "label": "Member of the argument library"
     },
     "titleUnknown": "Argument library",
+    "linksInvalidDisabled": "links.json cannot be used, so this is not available until it is fixed.",
     "allPapers": "All papers",
     "allPapersTooltip": "Close this paper and show every paper of the library",
     "terms": {

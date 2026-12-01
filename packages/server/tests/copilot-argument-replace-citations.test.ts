@@ -7,6 +7,7 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tuneReferenceScan } from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   addReference,
@@ -39,7 +40,10 @@ import {
 beforeEach(async () => {
   await setup({ appOptions: (_host, fixture) => ({ projectRoot: fixture.root }) });
 });
-afterEach(teardown);
+afterEach(async () => {
+  tuneReferenceScan();
+  await teardown();
+});
 
 const seeded = async () => (await userPuts(fileOfIds(["a", "b"]), null)).fingerprint;
 /** `r-x` feeding the main End `e-top`: `e-top` survives a replace, `r-a` and `r-b` do not. */
@@ -131,6 +135,24 @@ describe("the Copilot card's citations", () => {
     await until(id, ["completed"]);
     expect(bytes()).toBe(before);
     expect((await operations(id)).map((o) => o.status)).toEqual(["error"]);
+  });
+
+  test("a count that did not finish at the click is a system error, not a change: nothing written, the card is not spent", async () => {
+    const fp = await seeded();
+    setCitationScenario(H.root, H.dataDir, KEY, "member");
+    H.script = [
+      () => call("replace", { expectedFingerprint: fp, graph: replacement }),
+      () => ({ text: "done" }),
+    ];
+    const view = viewing();
+    const id = await start(view);
+    const shown = await card(id);
+    const before = bytes();
+    tuneReferenceScan({ totalMs: -1 }); // every file of the count is "too slow": the number is not known now
+    expect((await answer(shown, view, "approve")).status).toBeGreaterThanOrEqual(400);
+    await until(id, ["completed"]);
+    expect(bytes()).toBe(before);
+    expect((await operations(id)).map((o) => o.status)).toEqual(["error"]); // never "expired"
   });
 
   test("a card drawn with an unreadable link list stays valid while it stays unreadable, and with it fixed it is a change", async () => {

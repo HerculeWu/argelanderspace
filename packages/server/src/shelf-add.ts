@@ -48,7 +48,9 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   isShelfRelativePath,
+  readLimitText,
   SHELF_EXCLUDED_WORK_FIELDS,
   type SharedArgumentFile,
   type ShelfAddPreviewRequest,
@@ -83,7 +85,7 @@ import {
   loadAnnotationsFile,
   loadStoredDocIr,
   PdfContentChangedError,
-  readArgumentFolder,
+  readArgumentFolderBytes,
   readLegacyArgumentGraph,
   readPdfAnnotationsFile,
   readPdfMetadataIfPresent,
@@ -165,7 +167,9 @@ const refusal = (
 class ItemProblem extends Error {
   constructor(
     readonly item: ShelfItem,
-    readonly problem: ShelfItemProblem
+    readonly problem: ShelfItemProblem,
+    /** With `too_large`: the limit the file is over, in bytes. */
+    readonly limit?: number
   ) {
     super(`${item.kind} ${problem}`);
   }
@@ -220,6 +224,7 @@ const ITEM_DETAIL: Record<ShelfItemProblem, string> = {
   not_a_regular_file:
     "has a link or something other than a plain file or folder where a file is expected",
   unreadable: "could not be read",
+  too_large: "is over the size the workbench reads and was not read",
   bad_file_name: "has a name the Shelf does not carry (a backslash, or longer than 255 bytes)",
   invalid: "is damaged or of a later version",
   asset_mismatch:
@@ -254,8 +259,16 @@ const itemRefusal = (err: ItemProblem): ShelfAnswer =>
   refusal(
     500,
     "item_unreadable",
-    `${itemName(err.item)} ${ITEM_DETAIL[err.problem]}; nothing was written to the Shelf`,
-    { item: err.item, problem: err.problem }
+    `${itemName(err.item)} ${
+      err.problem === "too_large" && err.limit !== undefined
+        ? `is over the ${readLimitText(err.limit)} read limit and was not read`
+        : ITEM_DETAIL[err.problem]
+    }; nothing was written to the Shelf`,
+    {
+      item: err.item,
+      problem: err.problem,
+      ...(err.problem === "too_large" && err.limit !== undefined ? { limit_bytes: err.limit } : {}),
+    }
   );
 
 /** The bibliography snapshot: every field of the Work but the project's own (contracts `SHELF_EXCLUDED_WORK_FIELDS`). */
@@ -453,6 +466,12 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
       // A Work whose id cannot name a file has no old-format graph; any other failure is not "none"
       if (err instanceof ArgumentGraphFileError && err.kind === "unsafe_id")
         return { kind: "none" };
+      if (err instanceof ArgumentGraphFileError && err.problem?.reason === "too_large")
+        throw new ItemProblem(
+          { kind: "argument_graph", path: err.problem.file },
+          "too_large",
+          err.problem.limit
+        );
       throw new ItemProblem(
         item,
         err instanceof ArgumentGraphFileError
@@ -464,17 +483,20 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
     }
   };
   if (key === null || key === "") return legacyOnly(); // no cite key: no folder can be its graph
-  let folder: ReturnType<typeof readArgumentFolder>;
+  let folder: ReturnType<typeof readArgumentFolderBytes>;
   try {
-    folder = readArgumentFolder(paths.dataDir, key);
+    folder = readArgumentFolderBytes(paths.dataDir, key);
   } catch (err) {
     if (err instanceof ArgumentLibraryFileError) {
       if (err.kind === "unsafe_key") return legacyOnly();
+      // over the read limit: told as such, with the file and the limit, never "damaged"
+      if (err.problem.reason === "too_large")
+        throw new ItemProblem(named(err.problem.file), "too_large", err.problem.limit);
       throw new ItemProblem(item, err.problem.reason === "unreadable" ? "unreadable" : "invalid");
     }
     throw new ItemProblem(item, problemOf(err, "unreadable"));
   }
-  if (folder.argument === null) return legacyOnly();
+  if (folder.state.argument === null) return legacyOnly();
   const dir = argumentFolderPath(paths.dataDir, key);
   // The folder itself is only read when it is a real directory: a link is refused, as the Work merge refuses it.
   try {
@@ -483,16 +505,24 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
     if (err instanceof ItemProblem) throw err;
     throw new ItemProblem(item, problemOf(err, "unreadable"));
   }
-  const read = (file: string): Buffer | null => {
-    try {
-      return readRegularFile(file);
-    } catch (err) {
-      throw new ItemProblem(item, problemOf(err, "unreadable"));
-    }
-  };
-  const argument = read(join(dir, "argument.json"));
+  // The two files are the bytes of the one bounded read above (a file over its limit never got this far, and nothing is
+  // read a second time without a limit); a figure is read bounded by the figure limit.
+  const argument = folder.argumentBytes;
   if (argument === null) throw new ItemProblem(item, "unreadable"); // gone between the two reads
-  const reading = read(join(dir, "reading.json"));
+  if (folder.state.reading.state === "unreadable") {
+    const code = folder.state.reading.code;
+    if (code === "ETOOBIG")
+      throw new ItemProblem(
+        named("reading.json"),
+        "too_large",
+        ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+      );
+    throw new ItemProblem(
+      item,
+      code === "ENOENT" || code === "ENOTDIR" ? "incomplete" : "unreadable"
+    );
+  }
+  const reading = folder.readingBytes;
   if (reading !== null) {
     try {
       JSON.parse(reading.toString("utf8"));
@@ -534,7 +564,18 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
       leftOutNames.push(name);
       continue;
     }
-    const bytes = read(path);
+    let bytes: Buffer | null;
+    try {
+      bytes = readRegularFile(path, ARGUMENT_LIBRARY_READ_LIMITS.figureBytes);
+    } catch (err) {
+      if (errnoOf(err) === "ETOOBIG")
+        throw new ItemProblem(
+          named(`figures/${name}`),
+          "too_large",
+          ARGUMENT_LIBRARY_READ_LIMITS.figureBytes
+        );
+      throw new ItemProblem(named(`figures/${name}`), problemOf(err, "unreadable"));
+    }
     if (bytes === null) throw new ItemProblem(named(`figures/${name}`), "unreadable");
     figures.push({ name, bytes });
   }
@@ -543,7 +584,7 @@ function carryGraph(paths: LibraryPaths, work: Work): CarriedGraph {
     input: { key, argument, reading, figures },
     leftOut,
     leftOutNames,
-    leftOutCited: citedAmong(leftOutNames, folder.argument.file),
+    leftOutCited: citedAmong(leftOutNames, folder.state.argument.file),
   };
 }
 

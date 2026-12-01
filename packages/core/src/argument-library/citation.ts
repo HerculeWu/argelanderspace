@@ -8,7 +8,7 @@
  */
 import type { CitationImpact, Link, Note } from "@argelanderspace/contracts";
 import { readLinkList } from "./link-list.js";
-import { readReferenceProfileAsync } from "./reference-scan.js";
+import { type ReferenceScanScope, readReferenceProfileAsync } from "./reference-scan.js";
 import { brokenBy, type ReferenceProfile, readReferenceProfile } from "./references.js";
 
 /**
@@ -95,11 +95,12 @@ export function citationStandingAt(
 export async function citationStandingAtAsync(
   dataDir: string,
   projectRoot: string,
-  key: string
+  key: string,
+  scope?: ReferenceScanScope
 ): Promise<CitationStanding> {
   const list = readLinkList(dataDir);
   if (list.state === "invalid") return { state: "unknown" };
-  const profile = await readReferenceProfileAsync(projectRoot, key);
+  const profile = await readReferenceProfileAsync(projectRoot, key, scope);
   // the link list is read once more after the wait: a change made meanwhile is what the answer says
   return standingOf(readLinkList(dataDir), profile, key);
 }

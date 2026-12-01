@@ -44,7 +44,7 @@ import {
   parseCatalogCall,
   proposedFile,
   type RemovedCard,
-  readLimitText,
+  readLimitSentence,
   removeCardEdge,
   restoreCard,
   type SharedArgument,
@@ -56,6 +56,7 @@ import {
 } from "@argelanderspace/contracts";
 import {
   type ArgumentFolderState,
+  ArgumentGraphFileError,
   ArgumentLibraryFileError,
   argumentFolderPath,
   readArgumentFolder,
@@ -179,9 +180,25 @@ type Loaded =
   | { kind: "no_key" }
   | { kind: "unreadable"; problem: string };
 
-/** What an unreadable argument folder is called in an answer: the kind, except that "over the read limit" is said as such. */
+/**
+ * What an unreadable argument folder is called in an answer: the kind, except that "over the read limit" is said as such
+ * and names the file (`too_large:argument.json`), so every answer can say which file and what limit.
+ */
 function problemOf(error: ArgumentLibraryFileError): string {
-  return error.problem.reason === "too_large" ? "too_large" : error.kind;
+  return error.problem.reason === "too_large"
+    ? `${TOO_LARGE_PREFIX}${error.problem.file}`
+    : error.kind;
+}
+
+const TOO_LARGE_PREFIX = "too_large:";
+
+/** The limit of one of the two files of a Work's argument folder, and the one sentence all three places say about it. */
+function tooLargeSentence(file: string): string {
+  const limit =
+    file === "reading.json"
+      ? ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+      : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes;
+  return readLimitSentence(file, limit);
 }
 
 /** The Work and its stored argument folder (the page's GET); a file that cannot be read is a system error, never "no graph". */
@@ -224,9 +241,20 @@ export const sizeOf = (file: SharedArgumentFile | null): ArgumentGraphSize => ({
 const countsOf = (file: SharedArgumentFile | null) =>
   file ? sizeOfFile(file) : { arguments: 0, figures: 0, edges: 0 };
 
+/** What is said when the places that cite the cards could not all be counted at the click (the count ran out of time or failed): not a change. */
+export const REFERENCE_SCAN_UNFINISHED =
+  "the count of the places that cite this Work's cards did not finish, so it is not known whether the card is still right; nothing was changed";
+
 /** Which object a confirmation could not be built (or re-checked) for: said apart by the entrances that word it. */
 export class TargetUnreadable extends Error {
-  constructor(readonly object: "library" | "cite_key" | "argument_file" | "argument_library") {
+  constructor(
+    readonly object:
+      | "library"
+      | "cite_key"
+      | "argument_file"
+      | "argument_library"
+      | "reference_scan"
+  ) {
     super(
       object === "library"
         ? "the library could not be read"
@@ -234,7 +262,9 @@ export class TargetUnreadable extends Error {
           ? "the Work has no cite key yet"
           : object === "argument_library"
             ? "the argument library's link list could not be read"
-            : "the argument file could not be read"
+            : object === "reference_scan"
+              ? REFERENCE_SCAN_UNFINISHED
+              : "the argument file could not be read"
     );
   }
 }
@@ -254,6 +284,8 @@ export async function describeArgumentTarget(
   size: ArgumentGraphSize;
   objectDigest: string;
   citations: CitationImpact;
+  /** The count of the citing files did not finish (some were `too_slow` or `scan_failed`): the numbers are not facts about the files. */
+  scanIncomplete: boolean;
 } | null> {
   const loaded = loadForTool(deps, workId);
   if (loaded.kind === "no_work") return null;
@@ -277,6 +309,7 @@ export async function describeArgumentTarget(
       citations: standing.state === "unknown" ? standing.state : standing,
     }),
     citations: citationImpactOf(standing, surviving),
+    scanIncomplete: standing.state !== "unknown" && (standing.profile.incomplete ?? 0) > 0,
   };
 }
 
@@ -1184,8 +1217,8 @@ export function unavailableAnswer(state: UnavailableState): {
               ? "the Work's cite key cannot be used as an argument folder name; nothing was changed. Tell the user"
               : state.problem === "name_collision"
                 ? "another argument folder would be taken for this Work's on this filesystem; nothing was changed. Tell the user"
-                : state.problem === "too_large"
-                  ? `a file of the Work's argument folder (argument.json or reading.json) is over the ${readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes)} read limit and was not read; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`
+                : state.problem.startsWith(TOO_LARGE_PREFIX)
+                  ? `${tooLargeSentence(state.problem.slice(TOO_LARGE_PREFIX.length))}; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`
                   : `the Work's argument file is unreadable (${state.problem}); it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`,
     },
   };
@@ -1343,7 +1376,11 @@ export function readingAnswer(
       payload: {
         ok: false,
         status: "error",
-        detail: `reading.json exists but could not be read (${state.reading.code}); it is not an absent file and nothing was changed. Tell the user; do not try to work around it`,
+        detail: `${
+          state.reading.code === "ETOOBIG"
+            ? tooLargeSentence("reading.json")
+            : `reading.json exists but could not be read (${state.reading.code})`
+        }; it is not an absent file and nothing was changed. Tell the user; do not try to work around it`,
       },
     };
   const fingerprint = fingerprintText(state.readingFingerprint);
@@ -1505,7 +1542,10 @@ export async function checkAnswer(
       findings.push({
         severity: "error",
         source: "workbench",
-        message: `reading.json exists but cannot be read (${(loaded.state.reading as { code: string }).code})`,
+        message:
+          (loaded.state.reading as { code: string }).code === "ETOOBIG"
+            ? tooLargeSentence("reading.json")
+            : `reading.json exists but cannot be read (${(loaded.state.reading as { code: string }).code})`,
         cards: [],
       });
       note =
@@ -1596,14 +1636,19 @@ export function legacyAnswer(
   let graph: ArgumentGraph | null;
   try {
     graph = readLegacyArgumentGraph(deps.dataDir, workId);
-  } catch {
+  } catch (error) {
+    const big =
+      error instanceof ArgumentGraphFileError && error.problem?.reason === "too_large"
+        ? error.problem
+        : null;
     return {
       status: "error",
       payload: {
         ok: false,
         status: "error",
-        detail:
-          "the Work's old-format argument file is unreadable; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it",
+        detail: big
+          ? `${readLimitSentence(big.file, big.limit)}; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`
+          : "the Work's old-format argument file is unreadable; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it",
       },
     };
   }
@@ -1776,6 +1821,16 @@ export async function writeReadingAnswer(
   } catch (error) {
     if (error instanceof ArgumentLibraryFileError) {
       // Which file it is matters: the model must not go and look at argument.json for a reading.json problem.
+      if (error.kind === "corrupt" && error.problem.reason === "too_large")
+        return {
+          status: "error",
+          label: loaded.work.title,
+          payload: {
+            ok: false,
+            status: "error",
+            detail: `${tooLargeSentence(error.problem.file)}; it is not an empty file and nothing was written. Tell the user; do not try to work around it`,
+          },
+        };
       if (error.kind === "corrupt")
         return {
           status: "error",
@@ -1786,7 +1841,7 @@ export async function writeReadingAnswer(
             detail: `the Work's reading.json exists but cannot be used (${error.problem.reason}); it is not an empty file and nothing was written. Tell the user; do not try to work around it`,
           },
         };
-      return unavailableAnswer({ kind: "unreadable", problem: error.kind });
+      return unavailableAnswer({ kind: "unreadable", problem: problemOf(error) });
     }
     return {
       status: "unknown",
@@ -2302,6 +2357,17 @@ export function argumentReplaceOperation(
             answer: {
               kind: "recheck_failed",
               cause: new TargetUnreadable("argument_library"),
+              label: state.label,
+            },
+          };
+        // The count did not finish now (too slow, or the scan failed): the numbers differ because of the count, not
+        // because the references changed. A system problem, never an expiry; the card is not spent.
+        if (again?.scanIncomplete)
+          return {
+            ok: false,
+            answer: {
+              kind: "recheck_failed",
+              cause: new TargetUnreadable("reference_scan"),
               label: state.label,
             },
           };

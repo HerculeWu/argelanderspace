@@ -124,14 +124,19 @@ function countFile(
 ): ReferenceFile {
   const loaded = loadFile(absolute, kind);
   if (!loaded.ok) return { kind, path: relative, count: null, problem: loaded.problem };
-  return {
-    kind,
-    path: relative,
-    count:
-      kind === "proposal"
-        ? countInProposal(loaded.parsed, target)
-        : countInPaperArgument(loaded.parsed, target),
-  };
+  try {
+    return {
+      kind,
+      path: relative,
+      count:
+        kind === "proposal"
+          ? countInProposal(loaded.parsed, target)
+          : countInPaperArgument(loaded.parsed, target),
+    };
+  } catch {
+    // the walk of a file never takes the others with it (as in the scan's worker)
+    return { kind, path: relative, count: null, problem: "unreadable" };
+  }
 }
 
 function entries(dir: string): Dirent[] | null {
@@ -238,10 +243,12 @@ export function countFromScan(
 export function profileFromScan(scanned: readonly ScannedEntry[], key: string): ReferenceProfile {
   const cards = new Map<string, number>();
   let unknown = 0;
+  let incomplete = 0;
   const prefix = `${key}:`;
   for (const entry of scanned) {
     if (entry.problem || !entry.names) {
       unknown += 1;
+      if (isScanGap(entry.problem)) incomplete += 1;
       continue;
     }
     for (const [name, places] of entry.names)
@@ -250,7 +257,7 @@ export function profileFromScan(scanned: readonly ScannedEntry[], key: string): 
         cards.set(card, (cards.get(card) ?? 0) + places);
       }
   }
-  return profileOf(key, cards, unknown);
+  return profileOf(key, cards, unknown, incomplete);
 }
 
 function summarizeCount(files: ReferenceFile[], target: ReferenceTarget): ReferenceCount {
@@ -268,11 +275,17 @@ function summarizeCount(files: ReferenceFile[], target: ReferenceTarget): Refere
   };
 }
 
-function profileOf(key: string, cards: Map<string, number>, unknown: number): ReferenceProfile {
+function profileOf(
+  key: string,
+  cards: Map<string, number>,
+  unknown: number,
+  incomplete = 0
+): ReferenceProfile {
   return {
     key,
     cards: Object.fromEntries([...cards].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     unknown,
+    ...(incomplete > 0 ? { incomplete } : {}),
   };
 }
 
@@ -299,7 +312,17 @@ export interface ReferenceProfile {
   cards: Record<string, number>;
   /** Files that could not be read or do not have the format. */
   unknown: number;
+  /**
+   * Of `unknown`, the files the SCAN did not get to or lost (`too_slow`, `scan_failed`): not a fact about the files but about
+   * the moment, so a check that finds the number different because of them cannot say the references changed. Absent when
+   * there were none (so a profile of a finished scan is exactly what it always was).
+   */
+  incomplete?: number;
 }
+
+/** A file that was not counted because the scan did not finish, not because of what the file is. */
+export const isScanGap = (problem: CountProblem | undefined): boolean =>
+  problem === "too_slow" || problem === "scan_failed";
 
 export function readReferenceProfile(projectRoot: string, key: string): ReferenceProfile {
   const cards = new Map<string, number>();
@@ -315,15 +338,22 @@ export function readReferenceProfile(projectRoot: string, key: string): Referenc
       unknown += 1;
       continue;
     }
-    const names =
-      entry.kind === "proposal"
-        ? namesInProposal(loaded.parsed)
-        : namesInPaperArgument(loaded.parsed);
-    for (const name of names)
-      if (name.startsWith(prefix) && name.length > prefix.length) {
-        const card = name.slice(prefix.length);
-        cards.set(card, (cards.get(card) ?? 0) + 1);
-      }
+    const mine = new Map<string, number>();
+    try {
+      const names =
+        entry.kind === "proposal"
+          ? namesInProposal(loaded.parsed)
+          : namesInPaperArgument(loaded.parsed);
+      for (const name of names)
+        if (name.startsWith(prefix) && name.length > prefix.length) {
+          const card = name.slice(prefix.length);
+          mine.set(card, (mine.get(card) ?? 0) + 1);
+        }
+    } catch {
+      unknown += 1; // this file's walk failed: it is unknown, the files after it are read as usual
+      continue;
+    }
+    for (const [card, places] of mine) cards.set(card, (cards.get(card) ?? 0) + places);
   }
   return profileOf(key, cards, unknown);
 }

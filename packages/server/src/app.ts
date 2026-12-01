@@ -49,6 +49,7 @@ import {
   AnnotationsFileSchema,
   ARGUMENT_FOLDER_UNREADABLE_PREFIX,
   ARGUMENT_GRAPH_UNREADABLE_PREFIX,
+  ARGUMENT_LIBRARY_READ_LIMITS,
   ArgumentFolderPutRequestSchema,
   DEFAULT_COPILOT_FILE_TOOLS,
   DOCUMENT_BUSY,
@@ -75,6 +76,7 @@ import {
   argumentFolderPath,
   argumentLibraryDir,
   buildWriterExport,
+  createReferenceScanScope,
   DocumentAssetError,
   discoverLiterature,
   healGraph,
@@ -90,6 +92,7 @@ import {
   manuscriptDir,
   normArxiv,
   PdfContentChangedError,
+  type ReferenceScanScope,
   readDocumentAsset,
   readManuscriptAsset,
   readPdfMetadataIfPresent,
@@ -230,6 +233,11 @@ export const CLI_JOB_WAIT_MS = 240_000;
 
 export interface AppDeps {
   paths: LibraryPaths;
+  /**
+   * This workbench's reference scans (core `createReferenceScanScope`); the host that closes the workbench stops them
+   * (`stopReferenceScans(scope)`) without touching another workbench's. Absent: the app makes its own, never stopped.
+   */
+  referenceScans?: ReferenceScanScope | undefined;
   /** The plan page's status dir (holds `plans.json`); `statusDirFor(dataDir)`. */
   statusDir: string;
   /** Sources factory: `offline` toggles remote enrichment (Crossref/OpenAlex). */
@@ -526,6 +534,8 @@ export function createApp(deps: AppDeps): Hono {
   const argumentGraphLock = new AsyncLock();
   /** Writes of the shared-schema argument folders (ADR 0017): own lock, beside the old graph's. */
   const argumentLibraryLock = new AsyncLock();
+  // this workbench's reference scans: closing the workbench ends these and no other's (`server.ts`)
+  const referenceScans = deps.referenceScans ?? createReferenceScanScope();
   /** Writer manuscript writes: own lock (Stage 10; mirrors planLock). */
   const writerLock = new AsyncLock();
   /** The §8 delete↔job lifecycle lock (see doc-mutations.ts). */
@@ -966,6 +976,7 @@ export function createApp(deps: AppDeps): Hono {
     projectRoot,
     lock: argumentLibraryLock,
     sci: sciRunner,
+    scans: referenceScans,
     onChanged: (part) =>
       broadcast({
         type: "argument-library.changed",
@@ -1749,7 +1760,19 @@ export function createApp(deps: AppDeps): Hono {
     if (err instanceof ArgumentGraphFileError) {
       if (err.kind === "unsafe_id")
         return detail("work id cannot be used for an argument graph", 400);
-      return detail(`${ARGUMENT_GRAPH_UNREADABLE_PREFIX} (${err.kind})`, 500);
+      const failure = detail(`${ARGUMENT_GRAPH_UNREADABLE_PREFIX} (${err.kind})`, 500);
+      // over the read limit: the file's own name and the limit, never a path (the same body as the argument file's)
+      if (err.problem?.reason === "too_large")
+        return {
+          status: failure.status,
+          body: {
+            ...failure.body,
+            reason: "too_large",
+            file: err.problem.file,
+            limit_bytes: err.problem.limit,
+          },
+        };
+      return failure;
     }
     return detail("argument graph could not be accessed", 500);
   };
@@ -2098,7 +2121,22 @@ export function createApp(deps: AppDeps): Hono {
         return c.json(e.body, e.status);
       }
       case "unreadable": {
-        const e = detail(`${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (${outcome.problem})`, 500);
+        // "too_large:<file>": the same body the GET route gives (the file's name and the limit, never a path)
+        const [problem, file] = outcome.problem.split(":");
+        const e = detail(`${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (${problem})`, 500);
+        if (problem === "too_large" && file !== undefined)
+          return c.json(
+            {
+              ...e.body,
+              reason: "too_large",
+              file,
+              limit_bytes:
+                file === "reading.json"
+                  ? ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+                  : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes,
+            },
+            e.status
+          );
         return c.json(e.body, e.status);
       }
       case "refused":
@@ -2194,7 +2232,7 @@ export function createApp(deps: AppDeps): Hono {
     ".webp": "image/webp",
     ".svg": "image/svg+xml",
   };
-  const FIGURE_MAX_BYTES = 25 * 1024 * 1024;
+  const FIGURE_MAX_BYTES = ARGUMENT_LIBRARY_READ_LIMITS.figureBytes;
   app.get("/api/works/:workId/argument/figure", async (c) => {
     const notFound = () => c.json(detail("figure not found", 404).body, 404);
     const resolved = workCiteKey(c.req.param("workId"));

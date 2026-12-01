@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LibraryMember } from "@argelanderspace/contracts";
+import { ARGUMENT_LIBRARY_READ_LIMITS, type LibraryMember, readLimitText } from "@argelanderspace/contracts";
 import { rebuildLibrary } from "../api/argument-library";
 import { KIND_GLYPH } from "../argument/canvasModel";
 import { useElementWidth } from "../doc/auto-fold";
@@ -248,7 +248,7 @@ export function ArgumentLibraryMode({
   // a refresh that failed keeps the last read, as a pair, and says so where it cannot be missed: nothing shown is current
   if (lib.problem) banners.push(<InlineMessage key="problem" tone={read ? "danger" : "warning"} uiId="argument-library-read-problem">{t(read ? "argumentLibrary.banner.refreshFailed" : "argumentLibrary.banner.readFailed", { detail: lib.problem.detail })}{" "}<ActionButton mode="text" label={t("common.retry")} data-ui="retry-argument-library" onClick={() => void lib.reload()}>{t("common.retry")}</ActionButton></InlineMessage>);
   if (read) {
-    if (read.linkList.state === "invalid") banners.push(<InlineMessage key="links" tone="danger" uiId="argument-library-links-invalid">{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`)} {read.linkList.problems.slice(0, 3).join("; ")}</InlineMessage>);
+    if (read.linkList.state === "invalid") banners.push(<InlineMessage key="links" tone="danger" uiId="argument-library-links-invalid">{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`, { limit: readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes) })} {read.linkList.reason === "shape" ? read.linkList.problems.slice(0, 3).join("; ") : ""}</InlineMessage>);
     const lj = read.library;
     if (lj.state === "stale") {
       const s = staleSummary(lj.reasons);
@@ -256,7 +256,7 @@ export function ArgumentLibraryMode({
     } else if (lj.state === "unknown") {
       banners.push(<InlineMessage key="unknown" tone="warning" uiId="argument-library-unknown">{lj.problem === "unknown_version" ? t("argumentLibrary.banner.unknownVersion", { version: String(lj.version ?? "?") }) : t("argumentLibrary.banner.unknown", { count: lj.unreadable.length })}</InlineMessage>);
     } else if (lj.state === "unreadable") {
-      banners.push(<InlineMessage key="unreadable" tone="danger" uiId="argument-library-unreadable">{t(`argumentLibrary.banner.libraryUnreadable.${lj.reason}`)}</InlineMessage>);
+      banners.push(<InlineMessage key="unreadable" tone="danger" uiId="argument-library-unreadable">{t(`argumentLibrary.banner.libraryUnreadable.${lj.reason}`, { limit: readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes) })}</InlineMessage>);
     } else if (lj.state === "absent" && read.members.length > 0) {
       banners.push(<InlineMessage key="absent" tone="info" uiId="argument-library-absent">{t("argumentLibrary.banner.absent")}</InlineMessage>);
     }
@@ -291,7 +291,7 @@ export function ArgumentLibraryMode({
       <div className="empty-state" role="alert" data-ui="argument-library-links-unknown">
         <Icon name="info" cls="ico-lg" />
         <h3>{t("argumentLibrary.state.linksInvalidTitle")}</h3>
-        <p>{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`)}</p>
+        <p>{t(`argumentLibrary.banner.linksInvalid.${read.linkList.reason}`, { limit: readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes) })}</p>
       </div>
     );
   } else if (read.members.length === 0 && read.linkList.state !== "invalid") {
@@ -310,7 +310,7 @@ export function ArgumentLibraryMode({
       <div className="empty-state" role="alert" data-ui="argument-library-graph-unreadable">
         <Icon name="info" cls="ico-lg" />
         <h3>{t("argumentLibrary.state.graphUnreadableTitle")}</h3>
-        <p>{t(`argumentLibrary.banner.libraryUnreadable.${lib.graph.reason}`)}</p>
+        <p>{t(`argumentLibrary.banner.libraryUnreadable.${lib.graph.reason}`, { limit: readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes) })}</p>
       </div>
     );
   } else if (lib.graph?.state === "unknown_version") {
@@ -507,7 +507,7 @@ export function ArgumentLibraryMode({
               {t("argumentLibrary.allPapers")}
             </ActionButton>
           )}
-          {total && listUsable && total.members > 0 && (
+          {total && listUsable && total.members !== null && total.members > 0 && (
             <span className="history-count mono" data-ui="argument-library-counts">
               {total.cards === null || lib.graph?.state === "unknown_version" ? t("argumentLibrary.counts.unknown", { members: total.members }) : t("argumentLibrary.counts.known", { members: total.members, cards: total.cards, cross: total.crossEdges ?? 0 })}
             </span>
@@ -528,19 +528,19 @@ export function ArgumentLibraryMode({
             </div>
           )}
           {read && (
-            <ActionButton mode="text" label={t("argumentLibrary.add.open")} tooltip={t("argumentLibrary.add.openTooltip")} data-ui="argument-library-add-member" disabled={read.linkList.state === "invalid"} onClick={() => setDialog({ kind: "add" })}>
+            <ActionButton mode="text" label={t("argumentLibrary.add.open")} tooltip={read.linkList.state === "invalid" ? t("argumentLibrary.linksInvalidDisabled") : t("argumentLibrary.add.openTooltip")} data-ui="argument-library-add-member" disabled={read.linkList.state === "invalid"} onClick={() => setDialog({ kind: "add" })}>
               <Icon name="plus" cls="ico-sm" />
               {t("argumentLibrary.add.open")}
             </ActionButton>
           )}
           {read && read.members.length > 0 && (
-            <ActionButton mode="text" appearance={needsRebuild ? "primary" : "secondary"} label={t("argumentLibrary.rebuild.action")} tooltip={t("argumentLibrary.rebuild.tooltip")} data-ui="rebuild-argument-library" busy={rebuilding} busyLabel={t("argumentLibrary.rebuild.busy")} disabled={read.linkList.state === "invalid"} onClick={() => void doRebuild()}>
+            <ActionButton mode="text" appearance={needsRebuild ? "primary" : "secondary"} label={t("argumentLibrary.rebuild.action")} tooltip={read.linkList.state === "invalid" ? t("argumentLibrary.linksInvalidDisabled") : t("argumentLibrary.rebuild.tooltip")} data-ui="rebuild-argument-library" busy={rebuilding} busyLabel={t("argumentLibrary.rebuild.busy")} disabled={read.linkList.state === "invalid"} onClick={() => void doRebuild()}>
               <Icon name="refresh-cw" cls="ico-sm" />
               {t("argumentLibrary.rebuild.action")}
             </ActionButton>
           )}
           {onStartSkill && read && (
-            <ActionButton mode="text" appearance="secondary" label={t("argumentLibrary.start.build")} tooltip={t("argumentLibrary.start.buildTooltip")} data-ui="launch-build-argument-library" disabled={read.linkList.state === "invalid"} onClick={() => startSkill("build-argument-library")}>
+            <ActionButton mode="text" appearance="secondary" label={t("argumentLibrary.start.build")} tooltip={read.linkList.state === "invalid" ? t("argumentLibrary.linksInvalidDisabled") : t("argumentLibrary.start.buildTooltip")} data-ui="launch-build-argument-library" disabled={read.linkList.state === "invalid"} onClick={() => startSkill("build-argument-library")}>
               {t("argumentLibrary.start.build")}
             </ActionButton>
           )}

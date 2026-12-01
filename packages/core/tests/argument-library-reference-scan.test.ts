@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { citationStandingAt, citationStandingAtAsync } from "../src/argument-library/citation.js";
 import {
   clearReferenceScanCache,
+  createReferenceScanScope,
   readReferenceCountAsync,
   readReferenceProfileAsync,
   referenceScanCounters,
@@ -459,4 +460,73 @@ describe("concurrent scans", () => {
     const sync = readReferenceCount(root, { key: "K" });
     expect(scanned.length).toBeGreaterThanOrEqual(sync.files.length);
   });
+});
+
+describe("one bad file does not take the others with it", () => {
+  const deepJson = (depth: number) =>
+    `{"version":1,"cards":[{"kind":"library","id":"K:e"}],"x":${"[".repeat(depth)}"\`K:e\`"${"]".repeat(depth)}}`;
+
+  it("a file nested far deeper than any stack is a finished answer, not a throw; the files after it are counted", async () => {
+    const root = project();
+    for (let i = 0; i < 4; i++) put(root, `proposals/a${i}/round-1.json`, round("K:e"));
+    put(root, "proposals/b-deep/round-1.json", deepJson(300_000));
+    for (let i = 0; i < 4; i++) put(root, `proposals/c${i}/round-1.json`, round("K:e"));
+    const sync = readReferenceCount(root, { key: "K" }); // never throws
+    const profile = readReferenceProfile(root, "K");
+    const async_ = await readReferenceCountAsync(root, { key: "K" });
+    expect(profile.cards.e).toBeGreaterThanOrEqual(8);
+    for (const answer of [sync, async_]) {
+      // the eight ordinary files each cite K:e three times (the card and two mentions), whatever the deep one yields
+      const others = answer.files.filter((f) => !f.path.includes("b-deep"));
+      expect(others).toHaveLength(8);
+      expect(others.every((f) => f.count === 3 && f.problem === undefined)).toBe(true);
+      const deep = answer.files.find((f) => f.path.includes("b-deep"));
+      expect(deep === undefined || deep.count === null || typeof deep.count === "number").toBe(
+        true
+      );
+    }
+    expect(async_).toEqual(sync);
+  });
+});
+
+describe("a scope is one workbench", () => {
+  it("closing one scope ends its scans only: another scope's scan under way finishes with its real answer", async () => {
+    const root = project();
+    for (let i = 0; i < 60; i++) put(root, `proposals/p${i}/round-1.json`, round("K:e", "K:f"));
+    const mine = createReferenceScanScope();
+    const other = createReferenceScanScope();
+    const theirs = readReferenceCountAsync(root, { key: "K" }, other);
+    const closed = readReferenceCountAsync(root, { key: "K" }, mine);
+    stopReferenceScans(mine); // "the first workbench closes"
+    const [done, ended] = await Promise.all([theirs, closed]);
+    expect(done).toEqual(readReferenceCount(root, { key: "K" }));
+    expect(done.unknown).toBe(0);
+    expect(ended.files.every((f) => f.problem === "scan_failed")).toBe(true);
+    // the closed scope is usable again afterwards (a scan that begins after the closing is not affected by it)
+    const again = await readReferenceCountAsync(root, { key: "K" }, mine);
+    expect(again.unknown).toBe(0);
+  });
+
+  it("the default scope's closing does not end a scan of a scope of its own", async () => {
+    const root = project();
+    for (let i = 0; i < 40; i++) put(root, `proposals/p${i}/round-1.json`, round("K:e"));
+    const own = createReferenceScanScope();
+    const pending = readReferenceCountAsync(root, { key: "K" }, own);
+    stopReferenceScans();
+    expect((await pending).unknown).toBe(0);
+  });
+});
+
+describe("the memory holds a big Project", () => {
+  it("a Project of 5000 files is remembered whole: the second scan reads none of them again", async () => {
+    const root = project();
+    for (let i = 0; i < 5000; i++) put(root, `proposals/p${i}/round-1.json`, round("K:e"));
+    // old enough for the memory to take them
+    for (let i = 0; i < 5000; i++) age(root, `proposals/p${i}/round-1.json`);
+    tuneReferenceScan({ racyMs: 0, totalMs: 120_000 });
+    await readReferenceCountAsync(root, { key: "K" });
+    referenceScanCounters(true);
+    await readReferenceCountAsync(root, { key: "K" });
+    expect(referenceScanCounters()).toMatchObject({ read: 0, hits: 5000 });
+  }, 120_000);
 });

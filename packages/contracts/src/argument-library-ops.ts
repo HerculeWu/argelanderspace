@@ -68,7 +68,7 @@ export const LinkListStateSchema = z.discriminatedUnion("state", [
     state: z.literal("invalid"),
     /** The SHA-256 of the bytes when they could be read at all; `null` when the file could not be read. */
     fingerprint: z.string().nullable(),
-    reason: z.enum(["unreadable", "not_json", "shape"]),
+    reason: z.enum(["unreadable", "too_large", "not_json", "shape"]),
     problems: z.array(z.string()),
   }),
 ]);
@@ -216,6 +216,11 @@ export const MemberLeftOutSchema = z.discriminatedUnion("reason", [
    * never opened (a pipe would block the read), and `library check` is not run on the folder.
    */
   z.object({ reason: z.literal("not_regular_file"), detail: z.string() }),
+  /**
+   * The member's `argument.json` or `reading.json` is over the read limit (`ARGUMENT_LIBRARY_READ_LIMITS`): it is never
+   * opened and `library check` is not run on the folder; `detail` names the file and the limit.
+   */
+  z.object({ reason: z.literal("too_large"), detail: z.string() }),
 ]);
 export type MemberLeftOut = z.infer<typeof MemberLeftOutSchema>;
 
@@ -281,13 +286,17 @@ export const LibraryJsonStateSchema = z.discriminatedUnion("state", [
 ]);
 export type LibraryJsonState = z.infer<typeof LibraryJsonStateSchema>;
 
+/**
+ * `members`, `inLibrary`, `leftOut`, `links` and `notes` are `null` when the link list cannot be read (it is over its read
+ * limit, damaged or not a regular file): what it holds is not known, which is not "none".
+ */
 export const LibraryStatsSchema = z.object({
-  members: z.number().int().nonnegative(),
+  members: z.number().int().nonnegative().nullable(),
   /** Members that `library.json` lists; `null` when there is no library.json to ask (absent, unreadable, a version this build does not know). */
   inLibrary: z.number().int().nonnegative().nullable(),
-  leftOut: z.number().int().nonnegative(),
-  links: z.number().int().nonnegative(),
-  notes: z.number().int().nonnegative(),
+  leftOut: z.number().int().nonnegative().nullable(),
+  links: z.number().int().nonnegative().nullable(),
+  notes: z.number().int().nonnegative().nullable(),
   /** From `library.json`; `null` without a usable one (also a version this build does not know: it is not parsed). */
   cards: z.number().int().nonnegative().nullable(),
   edges: z.number().int().nonnegative().nullable(),

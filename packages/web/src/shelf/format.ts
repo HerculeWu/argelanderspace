@@ -1,4 +1,4 @@
-import type { ShelfItemProblem } from "@argelanderspace/contracts";
+import { readLimitText, type ShelfItemProblem } from "@argelanderspace/contracts";
 import type { TFunction } from "i18next";
 import { refusalParts, type ShelfFailure } from "../api/shelf";
 
@@ -38,6 +38,7 @@ const PROBLEMS: readonly ShelfItemProblem[] = [
   "incomplete",
   "not_a_regular_file",
   "unreadable",
+  "too_large",
   "bad_file_name",
   "invalid",
   "asset_mismatch",
@@ -81,7 +82,8 @@ export function shelfFailureLines(f: ShelfFailure, t: Translate, op: "add" | "ta
               ? t("shelf.fail.itemGraph")
               : t("shelf.fail.itemLibrary");
       const path = item && "path" in item && item.path ? t("shelf.fail.itemPath", { path: item.path }) : "";
-      const why = problem && PROBLEMS.includes(problem) ? t(`shelf.problem.${problem}`) : t("shelf.problem.unknown");
+      const limit = typeof f.body.limit_bytes === "number" ? readLimitText(f.body.limit_bytes) : "";
+      const why = problem && PROBLEMS.includes(problem) ? t(`shelf.problem.${problem}`, { limit }) : t("shelf.problem.unknown");
       lines.push(t("shelf.fail.item", { what, path, why }));
       break;
     }

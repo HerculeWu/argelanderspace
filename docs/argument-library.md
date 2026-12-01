@@ -94,10 +94,14 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - **读取上限**：一个提案或 Paper 文件超过 **32 MB**（core `REFERENCE_FILE_MAX_BYTES`；真实的 `round-N.json`、`argument.json` 远小于它）不读入内存：`readRegularFile` 在读之前用打开的句柄的 `fstat` 大小判断，超限抛 `ETOOBIG`，计为未知、原因 `too_large`，从不当 0；读的过程中涨过上限同样算。工作台自己写的 `argument.json`、`reading.json`、`links.json`、`library.json` 各有读取上限，见下文「工作台自写文件的读取上限」。
 - **做法：异步、缓存、有总时间上限**（票 19；core `argument-library/reference-scan.ts` 与 worker 文件 `reference-scan-worker.js`）。确认卡的出卡、卡上每次点击的复核、待决卡随变化的复查、`argument_library.references`、页面的移出与影响对话框都经这条异步路径数；数的**口径与结果和同步实现逐项相同**（`known`/`unknown`、每个被跳过文件的点名与原因、「至少 N」的三态；同步的 `readReferenceCount`、`readReferenceProfile` 仍在，供不经工作台、在本进程内执行的路径和测试作参照，答复不变）。
   - **不占事件循环**：列目录与每个文件的 `lstat`（大小、mtime、ctime、inode、设备）在事件循环里按约 10 ms 一片、片间让出；文件的读取、解析与遍历在**一个 worker 线程**里做（一次扫描一个；文件内读取守卫与 `readRegularFile` 相同：`lstat` 后不跟随链接、非普通文件不打开、非阻塞打开后再问句柄、在句柄上按大小判上限），worker 每读完一个文件就把它的结果（只含可能是卡名的字符串及次数）交回。主线程从不持有文件正文与解析树，内存随单个最大文件而不是总量涨。
-  - **按文件的戳缓存，只在内存**：一个文件的结果按（大小、mtimeNs、ctimeNs、inode、设备）记住，戳不变才复用，所以点击时的复核仍是「点击那一刻的文件」的数；戳变了（内容改了、只改 mtime、换了 inode）就重读，删了的不再出现，新增的读一次。刚写的文件（最新时间离扫描开始不足 2 s）**不缓存**（同一时钟刻度内的改写会保持同一个戳）。缓存有上限（4096 个文件、合计 100 万个卡名，先进先出），不落盘，关闭工作台即清。
-  - **并发的复查共用扫描**：同一 Project 同时至多一次在跑、一次在等；先到的得到在跑的，其余得到那次等着的，它在调用之后才开始，所以答案不会比问题更旧。
-  - **总时间上限 20 s**：超时则结束 worker，没读到的文件记为未知、原因 `too_slow`（「不知道：扫描太久」，计入 `unknown`），已读到的保留并进缓存，下次扫描接着走；绝不把部分数目当确数。worker 起不来或中途失败、或工作台正在关闭，没读到的文件记为未知、原因 `scan_failed`。关闭工作台时 worker 立即结束，等待中的扫描随之返回，不挂住进程。随包的 `reference-scan-worker.js` 在 `dist/` 里与 `bin.js` 并列（`copy-assets.mjs`；缺了则每个文件都是 `scan_failed`）。
+  - **按文件的戳缓存，只在内存**：一个文件的结果按（大小、mtimeNs、ctimeNs、inode、设备）记住，戳不变才复用，所以点击时的复核仍是「点击那一刻的文件」的数；戳变了（内容改了、只改 mtime、换了 inode）就重读，删了的不再出现，新增的读一次。刚写的文件（最新时间离扫描开始不足 2 s）**不缓存**（同一时钟刻度内的改写会保持同一个戳）。缓存有上限（**2 万个文件**、合计 100 万个卡名，先进先出：一个 2 万个文件的 Project 第二次扫描一个也不重读；100 万个卡名按每条约 100 字节估计，最坏不到约 100 MB），**随进程存活、键是文件戳、各工作台实例共用**（它只是「这个文件现在是什么」的记忆，谁问都一样），不落盘，进程退出即清。
+  - **并发的复查共用扫描**：同一工作台、同一 Project 同时至多一次在跑、一次在等；先到的得到在跑的，其余得到那次等着的，它在调用之后才开始，所以答案不会比问题更旧。
+  - **按工作台实例管理**：在跑的 worker、关闭计数与上面的共用槽属于一个 `ReferenceScanScope`（core `createReferenceScanScope()`；`createServer` 为自己建一个，经 `createApp({ referenceScans })` 交给论证库的各条路径，关闭时只 `stopReferenceScans(scope)` 它自己的）。同进程里关闭一个工作台只让它自己在途的扫描成为 `scan_failed`，另一个工作台的扫描照常完成；不传 scope 的调用（一次性的 CLI 进程、测试）用进程的默认 scope。
+  - **一个坏文件不拖累后面的文件**：worker 对每个文件整体包了 try/catch，遍历用显式栈（不递归），嵌套几十万层的文件也不会让栈溢出；万一仍失败，只有那一个文件记为 `unreadable`，其余照常处理。同步实现同样不抛。
+  - **点击时扫描没做完不是「变了」**：确认卡/确认框复核时，若数目因扫描没做完（`too_slow`/`scan_failed`）而与出卡时不同，复核答「系统问题」——check 返回 `{ error }`、操作答 error、零写入、卡不作废，文案说「引用的统计没有做完，不知道卡还对不对」；只有扫描完成且数目确实不同才是 `expired`。出卡时就是「至少 N」而复核时数目相同，照常可批准。与「链接清单读不了」同一口径（`replace`/`clear` 的卡、`remove_member` 的卡与页面的移出确认同此）。
+- **总时间上限 20 s**：超时则结束 worker，没读到的文件记为未知、原因 `too_slow`（「不知道：扫描太久」，计入 `unknown`），已读到的保留并进缓存，下次扫描接着走；绝不把部分数目当确数。worker 起不来或中途失败、或工作台正在关闭，没读到的文件记为未知、原因 `scan_failed`。关闭工作台时 worker 立即结束，等待中的扫描随之返回，不挂住进程。随包的 `reference-scan-worker.js` 在 `dist/` 里与 `bin.js` 并列（`copy-assets.mjs`；缺了则每个文件都是 `scan_failed`）。
   - 在审查那个夹具（2000 个约 100 KB 的提案加一个约 30 MB 的 Paper，共约 200 MB）上：同步实现单次占用事件循环约 1.97 s；异步首次扫描事件循环最大延迟 22–34 ms（总耗时约 2.3–3.2 s），文件都没变时再扫一次约 60–90 ms、最大延迟约 10 ms；进程峰值 RSS 约 490–510 MB（同步实现测得约 344 MB）——单个 30 MB Paper 的 JSON 解析在 worker 里仍要几百 MB 的堆，缓存另占，所以内存没有因此变小，变的是它不再与总量成线性、也不再在事件循环里出现。
+- **Work 合并时的影响说明仍是同步的**：合并说明里「被吸收的键的文件夹留着，它的卡被多少处引用」（core `merge.ts` `impactOf`，经 `citationStandingAt`）用的是**同步**的全量扫描，不走缓存也不走 worker：合并发生在 `LibraryStore` 保存之后的同步段里（`add-manual`、`build`，调用方是同步的，包括以 CLI 进程运行的路径），一个 Work 合并只算一次；一个很大的 Project 上它会在合并那一刻占住事件循环，数的口径与结果和异步路径逐项相同（同一份提取代码）。现在同步实现的调用方只有这条合并说明与不经工作台的测试参照。
 - **不论是否成员都数**：引用名字里的是键，不是成员身份；不在链接清单里的键同样被数（确认卡据此如实告知）。**ghost**：名字里的卡 id 本来就不在该成员的图里的引用，也被计为「会失效」（偏多的方向，保持）。
 
 这是论证图页面的失效告知（重读文献、改种类、删卡前）、合并 Work 与文献仓取入时的告知，以及 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
@@ -110,13 +114,15 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 |---|---|---|---|
 | Work 的 `argument.json`（`readBytes`） | 16 MiB | `ArgumentLibraryFileError`（`kind: "corrupt"`，`problem: {reason: "too_large", file, limit}`），与既有的「读不了」同一处置：读、写、清空、重命名后的写都抛出，**不当作「没有图」**，写入一律拒绝且零写入 | 页面：`GET/PUT /api/works/:id/argument` 答 500 `argument file is unreadable (corrupt)`，另带 `reason: "too_large"`、`file`、`limit_bytes`，页面进入「论证图文件读不了」状态；Copilot：「Work 的论证文件夹里有文件超过 16 MiB 读取上限、没读，不是空图，没有改动，告诉用户」；CLI 的论证命令经同一操作目录，口径相同 |
 | Work 的 `reading.json` | 16 MiB | 读文件夹时 `reading` 为 `unreadable`＋`code: "ETOOBIG"`（没有指纹）；`argument.json` 照常读；写 `reading.json`、重命名后同写两个文件，都像「读不了」一样拒绝 | 页面与 Copilot 把阅读记录当作读不了（既有措辞），写入被拒 |
-| 论证库成员的两个文件 | 同上 | 成员的输入读不了：`library.json` 的比较给 `unknown`（`unreadable` 点名该成员），不算 `current`；`memberFolderProblem` 另在送给随包脚本的 `check`/`merge` 之前就把超限的成员排除（`not_regular_file` 类，文字说「超过 16 MiB 上限，不打开」），因为脚本会整份读 | 成员行「被排除」并点名；`library` 状态 `unknown` |
-| `links.json` | 8 MiB | `readLinkList` 答 `invalid`＋`reason: "unreadable"`，问题文字「links.json is over the 8 MiB limit and was not read」，没有指纹；`writeLinkList` 答 `unusable`，文件不动，任何指纹都拒 | 页面与操作按「链接清单读不了、不可写」处理（既有的 `links.json could not be read` 同一条路径），不说「没有清单」 |
-| `library.json`（论证库的） | 64 MiB | `readLibraryJson` 答 `unreadable`＋`reason: "too_large"`；既不是 `absent`，也不是 `stale`/`current`；`library card`/`uses` 答 `library.json cannot be used (too_large)` | 论证库页的横幅「library.json 超过 64 MiB 上限，没有读取：不画论证库，也不知道它是否最新」 |
-| 旧格式图文件（`argument-graphs/<id>.json`，只读） | 16 MiB | `loadArgumentGraph` 抛 `ArgumentGraphFileError`（`corrupt`，`unreadable`＋`ETOOBIG`），不当作空图；不改写 | 旧图读不了的既有页面状态 |
-| Work 合并时拷贝的 `argument.json`、`reading.json`、`figures/` 里的文件 | 16 MiB、16 MiB、25 MiB | 该文件「读不了」：合并说明报 `absorbed_unreadable`（`code: ETOOBIG`），什么都不拷、不移动，幸存者的文件夹不动（Work 的合并本身照常完成） | 合并说明里点名 |
+| 论证库成员的两个文件 | 同上 | 成员的输入读不了：`library.json` 的比较给 `unknown`（`unreadable` 点名该成员），不算 `current`；`memberFolderProblem` 另在送给随包脚本的 `check`/`merge` 之前就把超限的成员排除（原因 `too_large`，自己的一类，文字点名文件与上限，不借用 `not_regular_file`；rebuild 的摘要写「key: too_large」），因为脚本会整份读 | 成员行「被排除」并点名；`library` 状态 `unknown` |
+| `links.json` | 8 MiB | `readLinkList` 答 `invalid`＋`reason: "too_large"`，问题文字「links.json is over the 8 MiB limit and was not read」；读这份清单的答复里 `stats.members`、`inLibrary`、`leftOut`、`links`、`notes` 为 `null`（不知道，不是 0；页面不显示数目，「加入成员」「重建」「建论证库」按钮禁用并说明原因），没有指纹；`writeLinkList` 答 `unusable`，文件不动，任何指纹都拒 | 页面与操作按「链接清单读不了、不可写」处理（既有的 `links.json could not be read` 同一条路径），不说「没有清单」 |
+| `library.json`（论证库的） | 64 MiB | `readLibraryJson` 答 `unreadable`＋`reason: "too_large"`；既不是 `absent`，也不是 `stale`/`current`；`library card`/`uses` 答「library.json is over the 64 MiB read limit and was not read」 | 论证库页的横幅「library.json 超过 64 MiB 上限，没有读取：不画论证库，也不知道它是否最新」 |
+| 旧格式图文件（`argument-graphs/<id>.json`，只读） | 16 MiB | `loadArgumentGraph` 抛 `ArgumentGraphFileError`（`corrupt`，`problem: {reason: "too_large", file, limit}`），不当作空图；不改写；`read_legacy` 与页面的旧图路由都点名文件与上限 | 旧图读不了的既有页面状态 |
+| Work 合并时拷贝的 `argument.json`、`reading.json`、`figures/` 里的文件；**文献仓加入/预览**读的同样三类（一份 `figures/` 的上限、合并的、文献仓的、`/figure` 路由的是同一个常量 `ARGUMENT_LIBRARY_READ_LIMITS.figureBytes`） | 16 MiB、16 MiB、25 MiB | 该文件「读不了」：合并说明报 `absorbed_unreadable`（`code: ETOOBIG`），什么都不拷、不移动，幸存者的文件夹不动（Work 的合并本身照常完成）。**文献仓**的加入与预览：整次拒绝，类别 `too_large`（不是 `invalid`），`item.path` 点名文件、答复带 `limit_bytes`，零写入；读取全带上限，且只读一遍（用做校验的同一次读取的字节拷进条目，不再无上限重读） | 合并说明、文献仓对话框里点名文件与上限 |
 
-`figures/` 的清单只是 `readdir` 的文件名，没有读文件内容，所以没有上限；上述各个文件在**写入**时没有大小检查（工作台自己写出的文件不会接近上限）。
+`figures/` 的清单只是 `readdir` 的文件名，没有读文件内容，所以没有上限；上述各个文件在**写入**时没有大小检查（工作台自己写出的文件不会接近上限）。**有界读取**：`readRegularFile` 带上限时，检查之后按**已检查的大小**读定长（不是读到 EOF），检查后文件被别的进程续写变大也不会多读；检查时大小为 0 的文件（`/proc` 一类）按块有界地读，超过上限就拒（`ETOOBIG`）。
+
+**`library.json` 的 64 MiB 与成员的 16 MiB 的关系**：随包脚本 `merge` 把各成员的卡写进同一个 `library.json`，每个成员文件至多 16 MiB 是工作台读得了的上限，而 `library.json` 是它们的合并，所以少数很大的成员合并后能让脚本写出一个工作台读不了的 `library.json`（超过 64 MiB）；那时页面如实显示「library.json 超过 64 MiB 上限」，不画图也不说它是否最新，成员与链接清单照常；解决是让成员的文件小一些再重建。
 
 ## 监视、HTTP 与 WS
 

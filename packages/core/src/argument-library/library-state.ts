@@ -132,9 +132,12 @@ export interface MemberInputs {
   };
 }
 
-/** Why a member cannot be read: its `dir` is no folder of the library (`dir`), or one of its two files is not a regular file (`file`). */
+/**
+ * Why a member cannot be read: its `dir` is no folder of the library (`dir`), one of its two files is not a regular file
+ * (`file`), or one of them is over the read limit (`too_large`).
+ */
 export interface MemberFolderProblem {
-  kind: "dir" | "file";
+  kind: "dir" | "file" | "too_large";
   message: string;
 }
 
@@ -200,7 +203,7 @@ export function memberFolderProblem(dataDir: string, dir: string): MemberFolderP
         : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes;
     if (stat.size > limit)
       return {
-        kind: "file",
+        kind: "too_large",
         message: `${JSON.stringify(dir)}: ${file} is over the ${readLimitText(limit)} limit; it is never opened`,
       };
   }

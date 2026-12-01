@@ -14,10 +14,17 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { argumentLibraryDir, libraryPaths, readLinkList } from "@argelanderspace/core";
+import { ARGUMENT_LIBRARY_READ_LIMITS } from "@argelanderspace/contracts";
+import {
+  argumentLibraryDir,
+  libraryPaths,
+  readLinkList,
+  tuneReferenceScan,
+} from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ARGUMENT_LIBRARY_HANDLERS,
@@ -1132,6 +1139,26 @@ describe("remove_member: what is looked at again after the click (changed, or an
     expect(await check(shown)).toBe("valid");
   });
 
+  test("a count that did not finish at the click is a system error, never a change; one that was as unfinished when the card was shown is as before", async () => {
+    await setUp();
+    try {
+      const shown = await card();
+      tuneReferenceScan({ totalMs: -1 }); // the scan runs out of time at once: every file is too_slow
+      expect(await check(shown)).toEqual({ error: expect.stringMatching(/did not finish/) });
+      tuneReferenceScan();
+      expect(await check(shown)).toBe("valid"); // the card was not spent: the same card is still good
+      // drawn with an unfinished count (the card says "at least N"), checked with the same unfinished count: unchanged
+      tuneReferenceScan({ totalMs: -1 });
+      const unfinished = await card();
+      expect(await check(unfinished)).toBe("valid");
+      // the count finishes and the number is really different: that is a change
+      tuneReferenceScan();
+      expect(await check(unfinished)).toBe("changed");
+    } finally {
+      tuneReferenceScan();
+    }
+  });
+
   test("a proposal or Paper file that can no longer be read moves the count's unknown figure: that is a change the card told of", async () => {
     await setUp();
     const shown = await card();
@@ -1401,6 +1428,77 @@ describe("a member's files that are not regular files never block a read", () =>
     expect(again.members[1]?.leftOut).toMatchObject({ reason: "not_regular_file" });
     expect(again.library).toMatchObject({ state: "current" });
     expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+});
+
+describe("a file over its read limit is said as too_large, with its name and the limit", () => {
+  const writeList = (keys: string[]) =>
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: keys.map((k) => ({ key: k, dir: k })), links: [], notes: [] })
+    );
+  const sparse = (path: string, bytes: number) => truncateSync(path, bytes);
+
+  test("a member's argument.json or reading.json over the limit is left out as too_large, not as a file that is not regular", async () => {
+    paper(A);
+    paper("big-arg");
+    paper("big-read");
+    sparse(
+      join(libraryDir, "big-arg", "argument.json"),
+      ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes + 1
+    );
+    sparse(
+      join(libraryDir, "big-read", "reading.json"),
+      ARGUMENT_LIBRARY_READ_LIMITS.readingBytes + 1
+    );
+    writeList([A, "big-arg", "big-read"]);
+    const result = await read();
+    for (const key of ["big-arg", "big-read"]) {
+      const left = result.members.find((m) => m.key === key)?.leftOut;
+      expect(left).toMatchObject({ reason: "too_large" });
+      expect(JSON.stringify(left)).toMatch(/16 MiB/);
+    }
+    const rebuilt = await rebuild();
+    expect(rebuilt.excluded.map((e) => [e.key, e.leftOut.reason])).toEqual([
+      ["big-arg", "too_large"],
+      ["big-read", "too_large"],
+    ]);
+  });
+
+  test("a link list that cannot be read has members, links and notes that are not known: null, not 0", async () => {
+    paper(A);
+    writeFileSync(join(libraryDir, "links.json"), "{ not json");
+    const result = await read();
+    expect(result.stats).toMatchObject({
+      members: null,
+      inLibrary: null,
+      leftOut: null,
+      links: null,
+      notes: null,
+    });
+    // an absent list is a list of nothing: zero
+    rmSync(join(libraryDir, "links.json"));
+    expect((await read()).stats).toMatchObject({ members: 0, links: 0, notes: 0 });
+    // over its limit: the same, and told as too_large
+    writeFileSync(join(libraryDir, "links.json"), "");
+    sparse(join(libraryDir, "links.json"), ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes + 1);
+    const big = await read();
+    expect(big.linkList).toMatchObject({ state: "invalid", reason: "too_large" });
+    expect(big.stats).toMatchObject({ members: null, links: null, notes: null });
+  });
+
+  test("card and uses over a library.json past its limit say so, with the file and the limit", async () => {
+    paper(A);
+    writeList([A]);
+    await rebuild();
+    sparse(join(libraryDir, "library.json"), ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes + 1);
+    for (const command of ["card", "uses"] as const) {
+      const answer = await lookup(deps, command, `${A}:e-main`);
+      expect(answer).toMatchObject({ ok: false, status: "error" });
+      expect((answer as { detail: string }).detail).toMatch(
+        /library\.json is over the 64 MiB read limit/
+      );
+    }
   });
 });
 

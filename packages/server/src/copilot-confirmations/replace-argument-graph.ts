@@ -50,6 +50,8 @@ export function replaceArgumentGraphKind(workbench: Workbench | undefined) {
         if (now && now.objectDigest === card.objectDigest) return "valid";
         if (now?.citations.state === "unknown" && card.citations?.state !== "unknown")
           return { error: new TargetUnreadable("argument_library").message };
+        // the count of the citing files did not finish now: the number moved because of the count, not the references
+        if (now?.scanIncomplete) return { error: new TargetUnreadable("reference_scan").message };
         return "changed";
       } catch (error) {
         return { error: detailOf(error) };

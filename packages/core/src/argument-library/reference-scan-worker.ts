@@ -12,7 +12,7 @@
  * What a file yields is only the names that can be a card of some paper (`<key>:<card>`, so they hold a `:`) with how many
  * places each stands in: everything a count or a profile needs, a small fraction of the file.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
 /** What a worker started for one scan carries in `workerData`. */
@@ -31,18 +31,28 @@ function* backtickedNames(text: string, pattern: RegExp): Generator<string> {
   }
 }
 
-/** Every string of a JSON value, with the path-free walk the backtick scan needs. */
+/**
+ * Every string of a JSON value, with the path-free walk the backtick scan needs, in document order. Iterative: a file nested
+ * hundreds of thousands deep (which `JSON.parse` accepts) must be walked like any other, never overflow the stack.
+ */
 function* strings(
   value: unknown,
   skip?: (owner: Record<string, unknown>, key: string) => boolean
 ): Generator<string> {
-  if (typeof value === "string") yield value;
-  else if (Array.isArray(value)) for (const item of value) yield* strings(item, skip);
-  else if (typeof value === "object" && value !== null) {
-    const owner = value as Record<string, unknown>;
-    for (const [key, item] of Object.entries(owner)) {
-      if (skip?.(owner, key)) continue;
-      yield* strings(item, skip);
+  const todo: unknown[] = [value];
+  while (todo.length > 0) {
+    const next = todo.pop();
+    if (typeof next === "string") yield next;
+    else if (Array.isArray(next)) {
+      for (let i = next.length - 1; i >= 0; i -= 1) todo.push(next[i]);
+    } else if (typeof next === "object" && next !== null) {
+      const owner = next as Record<string, unknown>;
+      const entries = Object.entries(owner);
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const [key, item] = entries[i] as [string, unknown];
+        if (skip?.(owner, key)) continue;
+        todo.push(item);
+      }
     }
   }
 }
@@ -109,6 +119,16 @@ export type FileScan =
 
 /** One file, read under the guards above, parsed, shape-checked and reduced to its card names. Never throws. */
 export function scanFile(path: string, kind: "proposal" | "paper", maxBytes: number): FileScan {
+  try {
+    return scanFileUnguarded(path, kind, maxBytes);
+  } catch {
+    // whatever a file does to the walk (a memory limit, a stack, a getter), it is that file's problem: it cannot be read
+    // into a count, and the files after it are scanned as if it had been an ordinary unreadable one
+    return { ok: false, problem: "unreadable" };
+  }
+}
+
+function scanFileUnguarded(path: string, kind: "proposal" | "paper", maxBytes: number): FileScan {
   let text: string;
   let fd: number | undefined;
   try {
@@ -120,8 +140,8 @@ export function scanFile(path: string, kind: "proposal" | "paper", maxBytes: num
     // swapped for something else since the `lstat`: `readRegularFile` refuses it with an error, which counts as unreadable
     if (!handle.isFile()) return { ok: false, problem: "unreadable" };
     if (handle.size > maxBytes) return { ok: false, problem: "too_large" };
-    const bytes = readFileSync(fd);
-    if (bytes.length > maxBytes) return { ok: false, problem: "too_large" };
+    const bytes = readBounded(fd, handle.size, maxBytes);
+    if (bytes === null) return { ok: false, problem: "too_large" };
     text = bytes.toString("utf8");
   } catch (err) {
     // a file gone since it was listed reads as unreadable, as it does in the synchronous count
@@ -150,6 +170,31 @@ export function scanFile(path: string, kind: "proposal" | "paper", maxBytes: num
   for (const name of kind === "proposal" ? namesInProposal(parsed) : namesInPaperArgument(parsed))
     if (name.includes(":")) counts.set(name, (counts.get(name) ?? 0) + 1);
   return { ok: true, names: [...counts] };
+}
+
+/** The open file's bytes up to the size its handle reported (never to the end of a file that has grown); `null`: more than `maxBytes`. */
+function readBounded(fd: number, size: number, maxBytes: number): Buffer | null {
+  if (size > 0) {
+    const out = Buffer.allocUnsafe(size);
+    let filled = 0;
+    while (filled < size) {
+      const n = readSync(fd, out, filled, size - filled, null);
+      if (n === 0) break;
+      filled += n;
+    }
+    return filled === size ? out : out.subarray(0, filled);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
+    const n = readSync(fd, chunk, 0, chunk.length, null);
+    if (n === 0) break;
+    total += n;
+    if (total > maxBytes) return null;
+    chunks.push(chunk.subarray(0, n));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 /** One job the main thread hands the worker, and what comes back for it. */

@@ -58,7 +58,7 @@ export type LinkListRead =
   | {
       state: "invalid";
       fingerprint: string | null;
-      reason: "unreadable" | "not_json" | "shape";
+      reason: "unreadable" | "too_large" | "not_json" | "shape";
       problems: string[];
     };
 
@@ -130,7 +130,7 @@ export function readLinkList(dataDir: string): LinkListRead {
     return {
       state: "invalid",
       fingerprint: null,
-      reason: "unreadable",
+      reason: code === "ETOOBIG" ? "too_large" : "unreadable",
       problems: [
         code === "ETOOBIG"
           ? `${LINK_LIST_FILE} is over the ${readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes)} limit and was not read`

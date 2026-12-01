@@ -207,7 +207,9 @@ function targetObject(cause: unknown): string {
         ? "the Work's cite key (it has none yet, so no argument folder)"
         : cause.object === "argument_library"
           ? "the argument library's link list"
-          : "the Work's argument file";
+          : cause.object === "reference_scan"
+            ? "the count of the places that cite the Work's cards"
+            : "the Work's argument file";
   return "the argument file";
 }
 

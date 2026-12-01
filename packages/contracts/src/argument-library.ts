@@ -61,9 +61,14 @@ export const ARGUMENT_LIBRARY_READ_LIMITS = {
   libraryJsonBytes: 64 * 1024 * 1024,
   /** A Work's old-format graph file (`argument-graphs/`), read only. */
   legacyGraphBytes: 16 * 1024 * 1024,
-  /** One figure file copied when a Work is merged into another. */
+  /** One figure file of a Work's `figures/`: copied by the Work merge, carried by the Shelf, shown by the figure route (one limit for all three). */
   figureBytes: 25 * 1024 * 1024,
 } as const;
+
+/** One wording of "this file is over its limit", for the CLI, Copilot and the page alike (the file is named, never its path). */
+export function readLimitSentence(file: string, bytes: number): string {
+  return `${file} is over the ${readLimitText(bytes)} read limit and was not read`;
+}
 
 /** A byte limit in whole MiB for a sentence ("16 MiB"). */
 export function readLimitText(bytes: number): string {
