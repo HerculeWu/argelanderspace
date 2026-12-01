@@ -294,6 +294,7 @@ export const TOOL_TABLE: readonly AnyToolEntry[] = Object.freeze([
         : {}),
       viewAction: (action) => deps.viewAction(action),
       budget: deps.budget,
+      researchSkillsDir: deps.researchSkillsDir,
     }),
     create: (context) => one(ARGUMENT_TOOL_NAME, createArgumentTool(context)),
   } satisfies ToolEntry<Parameters<typeof createArgumentTool>[0]>,

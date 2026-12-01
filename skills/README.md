@@ -39,7 +39,7 @@ The **research skills** are a different set, the [sci-skills](https://github.com
 | npm package | `dist/skills/` | `dist/sci-skills/` |
 | desktop package | `<resources>/skills/` | `<resources>/sci-skills/` |
 
-The Copilot reads both and lists them apart in its prompt: the research skills it may start itself, then the guides; a research skill that only the user starts is not listed. "Show the skills folder" and the copy commands below concern the guides only; copy or install sci-skills from its own repository when an external agent should use it. A research skill points to `GLOSSARY.md` and to its neighbours with relative paths, which is why the copy keeps upstream's layout.
+The Copilot reads both and lists them apart in its prompt: the research skills it may start itself, then the guides; a research skill that only the user starts is not listed. "Show the skills folder" and the copy commands below concern the guides only; copy or install sci-skills from its own repository when an external agent should use it. The Copilot's `argument` tool has a `guide` action that hands over the bundled `read-a-paper` skill and the files it points at as shipped, in parts, followed by the workbench side; for a Paper's graph it gives only the workbench side, because `build-paper-argument` is a skill the user starts. A research skill points to `GLOSSARY.md` and to its neighbours with relative paths, which is why the copy keeps upstream's layout.
 
 ## Operations and commands
 

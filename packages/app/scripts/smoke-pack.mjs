@@ -63,6 +63,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -1121,6 +1122,23 @@ try {
       researchProblems.length === 0,
       "the installed package has dist/sci-skills, byte for byte its PINNED.json",
       researchProblems.join("; ")
+    );
+    // `argument guide` (ticket 21) hands over these four files of the installed copy, read against PINNED.json: each is
+    // there, a regular file, and listed in the record (the whole copy is byte-checked above)
+    const guideFiles = [
+      "skills/read-a-paper/SKILL.md",
+      "skills/read-a-paper/elements.md",
+      "skills/read-a-paper/argument-output.md",
+      "GLOSSARY.md",
+    ];
+    const guideRecord = JSON.parse(readFileSync(join(researchDir, "PINNED.json"), "utf8"));
+    check(
+      guideFiles.every(
+        (file) =>
+          statSync(join(researchDir, file)).isFile() &&
+          guideRecord.files.some((entry) => entry.path === file)
+      ),
+      "the installed package has the four files `argument guide` hands over (read-a-paper and what it points at), each listed in PINNED.json"
     );
     const researchWhere = realpathSync(researchDir).replaceAll("\\", "/");
     // the workbench's own table (server research-launch.ts) decides who only the user starts: two listed, six not (ticket 11)

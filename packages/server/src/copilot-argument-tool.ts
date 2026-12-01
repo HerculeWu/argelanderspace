@@ -76,7 +76,7 @@ import {
   copilotRequestOf,
   runConfirmed,
 } from "./confirmed-operation.js";
-import { ARGUMENT_GUIDE } from "./copilot-argument-guide.js";
+import { guideAnswer } from "./copilot-argument-guide.js";
 import {
   PAPER_ONLY_ACTIONS,
   type PaperToolContext,
@@ -156,6 +156,8 @@ export interface ArgumentToolContext extends PaperToolContext {
   viewAction: (action: ArgumentViewAction) => Promise<ViewActionOutcome>;
   /** Bytes one more tool result may take (what the model's window has left); absent: the fixed cap alone. */
   budget?: () => number;
+  /** The bundled research skills' folder (where `guide` reads the upstream method from); absent: the program has none. */
+  researchSkillsDir?: () => string | null;
 }
 
 // ---- Reading --------------------------------------------------------------------------------------------------- //
@@ -1032,13 +1034,13 @@ const parameters = Type.Object(
 const description = [
   "Argument graph (论证图) of one Work (workId) or one Paper (paper) in the shared schema (argument.json); the page need not be open.",
   "read: fingerprint, counts, cards, figures, edges; big files come in parts (partial = the rest is NOT read: do what the note says); ids: only those cards; ids [id] + field + offset: a cut text's rest.",
-  "guide: the method for organizing a paper's graph; call it first for that, then read the body with the reader tool.",
+  "guide {offset}: upstream's research-skill method in parts (partial = the rest NOT read) + workbench rules; call it first.",
   "Writes need expectedFingerprint (the one read returned, null or none: no file); on conflict the result carries the latest file: form a new edit from it, never resend the stale one.",
   "create {argument | figure}, update {id, patch}, delete {id}, undo_delete {id}, add_edge / remove_edge {from, to, role}, replace {graph: {arguments, figures, edges}}, clear (removes argument.json).",
   "Card fields: kind native|intro|method|result|discussion|end (id prefix n- i- m- r- d- e-), title, claim, grounds [{text, source}], warrant, warrant_implicit, backing, qualifier, rebuttal, sources [text], cites [bibcode]; end cards also rank main|secondary|side, sentence, reader. A write that does not fit the schema writes nothing.",
   "read_reading / write_reading {reading}: reading.json (Audit Notes, references). check: the bundled library check as findings. read_legacy: the old-format graph, read only.",
   "replace and clear of a Work that has a graph only REQUEST the change: the user confirms on a card, you cannot approve it; declined and expired mean nothing was written.",
-  "paper (a papers/ folder) in place of workId, except on guide, open, select, exit, undo_delete, *_reading, read_legacy (no undo; paper.md stays); mdOffset reads paper.md; papers, shape, judgements read Papers.",
+  "paper (a papers/ folder) in place of workId, except on open, select, exit, undo_delete, *_reading, read_legacy (no undo; paper.md stays); mdOffset reads paper.md; papers, shape, judgements read Papers.",
   "open / select {id} / exit change what the user sees. Only ok and noop are done; unknown: read to find out.",
 ].join(" ");
 
@@ -1061,6 +1063,30 @@ export function createArgumentTool(context: ArgumentToolContext) {
         });
       const { operationId: requestedId, ...rest } = params as Record<string, unknown>;
       try {
+        // `guide` answers for a Work or a Paper itself (ticket 21): what it hands over is the bundled research skill's text
+        if (action === "guide") {
+          const room = context.budget?.();
+          const offset = typeof rest.offset === "number" ? rest.offset : 0;
+          const answer = guideAnswer({
+            root: context.researchSkillsDir?.() ?? null,
+            paper: rest.paper !== undefined,
+            offset,
+            limits: readLimits(room),
+            ...(room !== undefined ? { room } : {}),
+          });
+          return answer.ok
+            ? done(record(toolCallId, "guide", { status: "ok" }), {
+                ok: true,
+                status: "ok",
+                ...answer.payload,
+              })
+            : done(
+                record(toolCallId, "guide", {
+                  status: answer.status === "out_of_range" ? "unsupported" : "error",
+                }),
+                { ok: false, status: answer.status, ...answer.payload }
+              );
+        }
         // A Paper of the Project, or one of the Paper-only reads: the Paper's own functions (`copilot-argument-paper.ts`)
         if (rest.paper !== undefined || PAPER_ONLY_ACTIONS.includes(action))
           return await runPaperAction(
@@ -1071,12 +1097,6 @@ export function createArgumentTool(context: ArgumentToolContext) {
             requestedId as string | undefined,
             signal
           );
-        if (action === "guide")
-          return done(record(toolCallId, "guide", { status: "ok" }), {
-            ok: true,
-            status: "ok",
-            guide: ARGUMENT_GUIDE,
-          });
         if (action === "read") return await read(context, toolCallId, rest);
         if (action === "read_reading" || action === "read_legacy" || action === "check")
           return await readOther(context, toolCallId, action, rest, signal);
@@ -2444,4 +2464,4 @@ async function replaceOrClear(
 
 /** Added to the base instruction when the tool exists: short, the tool description holds the actions. */
 export const ARGUMENT_PROMPT =
-  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide holds the method. page.argument is what the Library page shows: the Work's argument file (argument read gives the same file with its fingerprint), or read only an old-format graph when the Work has no file (read_legacy). Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";
+  " The argument tool edits any Work's argument graph (论证图) in the shared schema; argument guide gives the method. page.argument is what the Library page shows: the Work's argument file (argument read gives the same file with its fingerprint), or read only an old-format graph when the Work has no file (read_legacy). Replacing or clearing a graph that has one waits for the user's card: you cannot approve it.";

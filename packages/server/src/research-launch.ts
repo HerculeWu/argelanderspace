@@ -80,7 +80,7 @@ type Problem = "altered" | "unreadable";
  * the check the `sci` runner uses). A file the record does not list, or whose bytes differ, is `altered`; one that cannot
  * be read (absent, not a regular file, too large, a system error) is `unreadable` with its errno-style class.
  */
-function pinnedTexts(
+export function pinnedTexts(
   root: string,
   files: readonly { path: string; maxBytes: number }[]
 ): { texts: Map<string, string> } | { problem: Problem; code?: string; file?: string } {
@@ -141,7 +141,7 @@ export const skillFolderOf = (root: string, skill: string): string =>
 export const RESEARCH_ADAPTATION = [
   "The skill below was written for a coding agent in a plain folder. In this workbench:",
   "- A paper's full text is never a markdown file: read it with the reader tool (reader read) on the Work's main Doc, in parts when it is large (continue from the next part until the result says complete). A Work that has only a PDF Doc is read as that PDF (the PDF material and page images); calibration counts such a Work as having no full text.",
-  "- The argument library lives under the project's data folder (argument-library/, one folder per Work named by its cite key, with library.json and links beside them). Write files in its shorts/ and writing/ folders with write and edit; everything else there is changed with the tools below, never by hand or with the shell.",
+  "- The argument library lives under the project's data folder (argument-library/, one folder per Work named by its cite key, with library.json and links beside them). Files in its shorts/ and writing/ folders are written with write and edit. A product of writing/ that has to be computed (the statistics a calibration reports) may be written by a script you run with the command tool, which writes only into writing/ (the command card shows the command). Everything else there (each paper's graph, reading.json, figures/, library.json, the link list) is changed only with the tools below, never by hand and never with a command.",
   "- A paper's argument graph is written with the argument tool (create, update, add_edge, replace; write_reading for reading.json), not with a file tool: it checks the shared schema and the fingerprint you read. argument check runs the skill's checks. The library's members, links and Audit Notes are changed with the argument_library tool.",
   "- A skill's scripts are run with the sci tool (run_script; run_script_write for library merge, progress init and proposal convert), never with node and a path.",
   '- find-papers\' ads.mjs is not run: search ADS with library search_ads. Its query is the one ads.mjs search takes, limit is --rows (1-50), and ads.mjs similar/useful A B ... is the query similar(bibcode:"A" OR bibcode:"B") / useful(...); the token is the workbench\'s own, never ~/.ads/dev_key; records carry no rank or score. Save a paper with import_works (mode bibcode) only for papers the user names.',

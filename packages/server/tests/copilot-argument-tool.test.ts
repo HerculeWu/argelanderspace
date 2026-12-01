@@ -15,7 +15,7 @@ import {
   OPERATION_JOURNAL_TYPE,
 } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ARGUMENT_GUIDE } from "../src/copilot-argument-guide.js";
+import { ARGUMENT_WORKBENCH_RULES } from "../src/copilot-argument-guide.js";
 import {
   ArgumentUndoRegistry,
   createArgumentTool,
@@ -266,11 +266,14 @@ describe("read and guide", () => {
     expect(readPayload(loaded, { room: 30_000 }).kind).toBe("ok");
   });
 
-  test("guide returns the method for the shared schema", async () => {
+  test("guide gives the workbench side (this host has no bundled research skills; the upstream text is pinned in copilot-argument-guide.test.ts)", async () => {
     const { results } = await run([() => call("guide"), () => ({ text: "ok" })]);
-    expect(results[0]).toMatchObject({ ok: true, guide: ARGUMENT_GUIDE });
-    expect(ARGUMENT_GUIDE).toContain("expectedFingerprint");
-    expect(ARGUMENT_GUIDE).not.toContain("expectedRev");
+    expect(results[0]).toMatchObject({
+      ok: true,
+      guide: { source: "workbench", rules: ARGUMENT_WORKBENCH_RULES },
+    });
+    expect(ARGUMENT_WORKBENCH_RULES).toContain("expectedFingerprint");
+    expect(ARGUMENT_WORKBENCH_RULES).not.toContain("expectedRev");
   });
 
   test("the tool offers exactly the documented actions", () => {
