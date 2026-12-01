@@ -405,11 +405,30 @@ export function listVersions(projectRoot: string, paper: string): PaperVersionsR
 // ---------------------------------------------------------------------------------------------------------------- //
 // one Version
 
-export function textOutcome(read: BytesUnderRootResult): TextOutcomes[PaperVersionFile] {
+/**
+ * Text as upstream reads a file (`readFileSync(path, "utf-8")`): a byte-order mark stays in the text as U+FEFF, which is what
+ * makes `\uFEFF#### id` on a first line not an entry for upstream's `parseOutline`. The outline is decoded this way so that
+ * the page and the impact count agree with the script.
+ */
+export function decodeKeepingBom(bytes: Buffer): ReturnType<typeof decode> {
+  try {
+    return {
+      state: "ok",
+      value: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    };
+  } catch {
+    return { state: "problem", problem: { kind: "not_utf8" } };
+  }
+}
+
+export function textOutcome(
+  read: BytesUnderRootResult,
+  keepBom = false
+): TextOutcomes[PaperVersionFile] {
   if (read.ok) {
     if (read.bytes.subarray(0, 8192).includes(0))
       return { state: "problem", problem: { kind: "not_utf8" } };
-    const text = decode(read.bytes);
+    const text = keepBom ? decodeKeepingBom(read.bytes) : decode(read.bytes);
     return text.state === "ok"
       ? { state: "ok", text: text.value, bytes: read.bytes.length }
       : { state: "problem", problem: { kind: "not_utf8" } };
@@ -494,7 +513,8 @@ export function readVersionFiles(
         readBytesUnderRoot(pinned.real, ["papers", paper, version, f], {
           maxBytes: PAPER_LIMITS.versionTextMaxBytes,
           pinned,
-        })
+        }),
+        f === "outline.md"
       ),
     ])
   ) as TextOutcomes;

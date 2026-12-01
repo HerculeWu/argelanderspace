@@ -63,7 +63,7 @@ function ReplaceArgumentGraphBody({ card }: { card: ReplaceArgumentGraphConfirma
  * how many and from which Versions; when some outline was not read whole, which; when the count is not known, that. Never zero
  * for what was not read. `cards` names the cards ("this card", "the cards of this graph").
  */
-export function outlineLines(t: TFunction, outline: Omit<OutlineImpactCard, "ids">, cards: string): string[] {
+export function outlineLines(t: TFunction, outline: OutlineImpactCard, cards: string): string[] {
   if (outline.state === "unknown") return [t("copilot.confirmation.outlineUnknown", { cards })];
   const count = outline.count ?? 0;
   const versions = outline.versions.map((v) => t("copilot.confirmation.outlineVersionPart", { version: v.version, count: v.count })).join(t("copilot.confirmation.outlineSep"));

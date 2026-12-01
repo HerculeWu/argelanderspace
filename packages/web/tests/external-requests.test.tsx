@@ -346,3 +346,38 @@ test("deny and a withdrawn request are worded for the member", async () => {
   await show({ ...libraryRequest(), state: "withdrawn" });
   await waitFor(() => expect(q("external-request-withdrawn")?.textContent).toContain("The member was not removed."));
 });
+
+// ---- a record the page cannot read does not hide the others (ticket 22 fix round) ---- //
+
+const unreadable = (n: number, state: "pending" | "withdrawn" = "pending") => ({
+  id: `00000000-0000-4000-8000-00000000000${n}`, state, receivedAt: new Date().toISOString(), client: null, card: null,
+});
+
+test("an unreadable request in front is shown as one that cannot be read; closing it denies it (never approves), and the cards behind it follow", async () => {
+  await show(unreadable(1) as never, request(2));
+  await waitFor(() => expect(q("external-request-unreadable")).not.toBeNull());
+  expect(q("external-request")?.getAttribute("data-action")).toBe("unreadable");
+  expect(q("external-request-approve")).toBeNull();
+  // the card behind it is queued and named
+  expect(q("external-request-queued")?.textContent).toContain("Permanently delete");
+  api.decide.mockResolvedValue({ state: "denied" });
+  api.list = [request(2)];
+  fireEvent.click(q("external-request-unreadable-close") as HTMLElement);
+  await waitFor(() => expect(api.decide).toHaveBeenCalledWith(unreadable(1).id, "deny"));
+  await waitFor(() => expect(q("copilot-confirmation")).not.toBeNull());
+  expect(q("external-request-unreadable")).toBeNull();
+});
+
+test("a withdrawn unreadable request is closed with dismiss", async () => {
+  await show(unreadable(1, "withdrawn") as never);
+  await waitFor(() => expect(q("external-request-dismiss")).not.toBeNull());
+  api.list = [];
+  fireEvent.click(q("external-request-dismiss") as HTMLElement);
+  await waitFor(() => expect(api.dismiss).toHaveBeenCalledWith(unreadable(1).id));
+});
+
+test("an unreadable request behind a good one is only a line of the queue", async () => {
+  await show(request(1), unreadable(2) as never);
+  await waitFor(() => expect(q("external-request-approve")).not.toBeNull());
+  expect(q("external-request-queued")?.textContent).toContain("cannot read");
+});

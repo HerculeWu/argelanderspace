@@ -170,12 +170,30 @@ describe("deleting a card", () => {
     expect(puts).toEqual([]);
   });
 
-  it("the count itself failing to arrive is not known too", async () => {
+  it("the count itself failing to arrive (the request failed) says so; it does not blame the Paper's folder, and it still asks and writes nothing", async () => {
     countFails = true;
     const container = await open("e-side");
     deleteIt(container);
     await waitFor(() => expect(dialog()).not.toBeNull());
-    expect(lines().join("\n")).toContain("It is not known which outline entries");
+    const said = lines().join("\n");
+    expect(said).toContain("got no answer (the request to the workbench failed");
+    expect(said).not.toContain("folder could not be listed");
+    expect(puts).toEqual([]);
+  });
+
+  it("the same in Chinese: the request failure is not said as a folder that cannot be listed", async () => {
+    await i18n.changeLanguage("zh-CN");
+    try {
+      countFails = true;
+      const container = await open("e-side");
+      deleteIt(container);
+      await waitFor(() => expect(dialog()).not.toBeNull());
+      const said = lines().join("\n");
+      expect(said).toContain("没有得到答复");
+      expect(said).not.toContain("列不出来");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("the click is checked against the count read again: a changed number is not executed, the dialog shows the new one, a second confirm goes through", async () => {
@@ -279,7 +297,7 @@ describe("the replace/clear card", () => {
       next: { arguments: 3, figures: 0, edges: 2 },
       versions: 2,
       versionsState: "exact",
-      outline: { state: "exact", count: 3, versions: [{ version: "v2", count: 3 }], unread: [], ids: ["e-side"] },
+      outline: { state: "exact", count: 3, versions: [{ version: "v2", count: 3 }], unread: [] },
       objectDigest: "d".repeat(64),
       ...over,
     }) as unknown as Card;
@@ -298,8 +316,8 @@ describe("the replace/clear card", () => {
   });
   it("clear says the cards of this graph; not known and at least are told, never zero", () => {
     expect(text(card({ mode: "clear" })).out[0]).toContain("list the cards of this graph");
-    expect(text(card({ outline: { state: "unknown", versions: [], unread: [], ids: [] } })).out).toEqual(["It is not known which outline entries of this Paper's Versions list cards the new graph no longer has: the Paper's folder could not be listed."]);
-    const least = text(card({ outline: { state: "at_least", count: 1, versions: [{ version: "final", count: 1 }], unread: [{ version: "v1", reason: "folder" }], olderOmitted: 2, ids: [] } }));
+    expect(text(card({ outline: { state: "unknown", versions: [], unread: [] } })).out).toEqual(["It is not known which outline entries of this Paper's Versions list cards the new graph no longer has: the Paper's folder could not be listed."]);
+    const least = text(card({ outline: { state: "at_least", count: 1, versions: [{ version: "final", count: 1 }], unread: [{ version: "v1", reason: "folder" }], olderOmitted: 2 } }));
     expect(least.out[0]).toContain("At least 1 outline entry");
     expect(least.out[1]).toBe("Not read whole: v1 (its folder cannot be taken).");
     expect(least.out[2]).toBe("2 older Version folders were not examined.");
@@ -311,6 +329,6 @@ describe("the replace/clear card", () => {
     expect(shown.versions[0]).toContain("2 Version folders. Their outlines name cards by id and are not read here");
   });
   it("a count of zero is said as zero, exactly", () => {
-    expect(text(card({ outline: { state: "exact", count: 0, versions: [], unread: [], ids: [] } })).out).toEqual(["No outline entry in this Paper's Versions lists cards the new graph no longer has."]);
+    expect(text(card({ outline: { state: "exact", count: 0, versions: [], unread: [] } })).out).toEqual(["No outline entry in this Paper's Versions lists cards the new graph no longer has."]);
   });
 });

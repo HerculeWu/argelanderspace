@@ -326,8 +326,14 @@ export async function askUser(
   let decision: ConfirmationOutcome;
   try {
     decision = await ctx.confirm.request(ask.request);
-  } catch {
-    return refuse("error", `the confirmation could not be saved; nothing was ${nothing}`);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : "";
+    return refuse(
+      "error",
+      why.startsWith("the confirmation card does not fit its schema")
+        ? `${why}; it was not shown and nothing was ${nothing}`
+        : `the confirmation could not be saved; nothing was ${nothing}`
+    );
   }
   if (decision.outcome === "approved") return { approved: true };
   if (decision.outcome === "declined")

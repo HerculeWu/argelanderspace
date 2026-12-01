@@ -15,11 +15,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PAPER_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { outlineImpact } from "../src/research/outline-impact.js";
-import { parseVersionOutline } from "../src/research/versions.js";
+import { parseVersionOutline, readVersionFiles } from "../src/research/versions.js";
 
 const tmp: string[] = [];
 const project = () => {
@@ -313,4 +314,38 @@ describe("outlineImpact: read only, bounded, not blocking", () => {
     expect(turns).toBeGreaterThan(0);
     expect(ms).toBeLessThan(20000); // measured ~0.6 s; the bound only catches a runaway
   }, 60000);
+});
+
+describe("outlineImpact and the page's outline are upstream's on a byte-order mark (ticket 22 fix round)", () => {
+  // upstream reads the file as `readFileSync(path, "utf-8")`, which keeps U+FEFF in the text: `\uFEFF#### id` on the first line is
+  // not an entry for its `parseOutline`, so it is not one here either
+  const cases: Record<string, string> = {
+    bomEntryFirst: "\uFEFF#### a\ncards: r-a\n#### b\ncards: r-a\n",
+    bomSectionFirst: "\uFEFF## A\n#### a\ncards: r-a\n",
+    bomThenBlank: "\uFEFF\n## A\n#### a\ncards: r-a\n",
+    noBom: "## A\n#### a\ncards: r-a\n",
+  };
+  for (const [name, text] of Object.entries(cases))
+    it(`${name}: the same count as upstream's, and the same entries on the page`, async () => {
+      const root = project();
+      put(root, "v1", text);
+      const script = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../sci-skills/skills/write-paper/scripts/paper.mjs"
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: an untyped upstream module, exercised by name
+      const up: any = await import(pathToFileURL(script).href);
+      const raw = readFileSync(join(root, "papers", "alpha", "v1", "outline.md"), "utf-8");
+      const theirs = up
+        .parseOutline(raw)
+        // biome-ignore lint/suspicious/noExplicitAny: upstream's entry
+        .entries.filter((e: any) =>
+          up.cardList(e.fields.cards).some((c: { id: string }) => c.id === "r-a")
+        ).length;
+      expect((await outlineImpact(root, "alpha", ["r-a"])).count).toBe(theirs);
+      const page = readVersionFiles(root, "alpha", "v1");
+      expect(page.ok && page.outline ? page.outline.entries.length : -1).toBe(
+        up.parseOutline(raw).entries.length
+      );
+    });
 });

@@ -1,6 +1,6 @@
 import type { Workbench } from "../copilot.js";
 import { describeArgumentTarget, TargetUnreadable } from "../copilot-argument-tool.js";
-import { describePaperTarget, paperObject } from "../paper-replace.js";
+import { checkPaperCard, paperObject } from "../paper-replace.js";
 import { type ConfirmationKind, detailOf } from "./kind.js";
 
 /**
@@ -36,14 +36,7 @@ export function replaceArgumentGraphKind(workbench: Workbench | undefined) {
         const research = workbench?.research;
         if (!research) return "changed";
         try {
-          // a card of before the outline was counted has no ids and keeps its old digest
-          const now = await describePaperTarget(
-            research.projectRoot,
-            card.object.id,
-            card.outline?.ids
-          );
-          if (now.ok) return now.objectDigest === card.objectDigest ? "valid" : "changed";
-          return now.kind === "absent" ? "changed" : { error: now.detail };
+          return await checkPaperCard(research.projectRoot, card.object.id, card);
         } catch (error) {
           return { error: detailOf(error) };
         }

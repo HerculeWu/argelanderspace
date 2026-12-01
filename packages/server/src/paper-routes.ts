@@ -20,6 +20,7 @@ import {
   outlineImpact,
   readPaper,
   readVersionPdf,
+  resolvePaperFolder,
 } from "@argelanderspace/core";
 import {
   type PaperOpDeps,
@@ -85,9 +86,19 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     c.header("Cache-Control", "no-store");
     const name = c.req.param("name");
     if (!validPaperName(name)) return c.json(badName, 400);
+    // a Paper that is not there is 404 like on every other Paper route (the page treats it as a request that failed, never as "not known")
+    const folder = resolvePaperFolder(deps.projectRoot, name);
+    if (!folder.ok && folder.status === "not_found")
+      return c.json({ ok: false, status: "not_found", detail: folder.detail }, 404);
+    const tooBig = () =>
+      c.json({ ok: false, status: "bad_request", detail: "the body is too big" }, 413);
+    if (Number(c.req.header("content-length") ?? 0) > PAPER_LIMITS.maxImpactBodyBytes)
+      return tooBig();
+    const text = await c.req.text();
+    if (text.length > PAPER_LIMITS.maxImpactBodyBytes) return tooBig();
     let body: unknown;
     try {
-      body = await c.req.json();
+      body = JSON.parse(text);
     } catch {
       return c.json({ ok: false, status: "bad_request", detail: "the body is not JSON" }, 400);
     }
@@ -95,7 +106,7 @@ export function mountPaperRoutes(routes: ProtectedRoutes, deps: PaperOpDeps): vo
     if (
       !Array.isArray(ids) ||
       ids.length > PAPER_LIMITS.maxImpactIds ||
-      !ids.every((id) => typeof id === "string" && id !== "" && id.length <= 200)
+      !ids.every((id) => typeof id === "string" && id !== "")
     )
       return c.json(
         {

@@ -601,11 +601,34 @@ describe("POST /api/research/papers/:name/outline-impact (ticket 22)", () => {
     expect(snapshot()).toEqual(before);
   });
 
-  test("a Paper that cannot be listed or does not exist is not known, never zero", async () => {
+  test("a Paper that does not exist is 404 not_found like on every other Paper route, never a count", async () => {
     const { status, body } = await post("no-such-paper", { ids: ["e-main"] });
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ state: "unknown" });
+    expect(status).toBe(404);
+    expect(body).toMatchObject({ ok: false, status: "not_found" });
     expect(body).not.toHaveProperty("count");
+    expect(body).not.toHaveProperty("state");
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "a Paper whose folder cannot be listed is not known, never zero",
+    async () => {
+      chmodSync(join(root, "papers", "tail-width"), 0o311);
+      try {
+        const { status, body } = await post("tail-width", { ids: ["e-main"] });
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ state: "unknown" });
+        expect(body).not.toHaveProperty("count");
+      } finally {
+        chmodSync(join(root, "papers", "tail-width"), 0o755);
+      }
+    }
+  );
+
+  test("an id has no length limit of its own (upstream has none): a long id is counted, not refused", async () => {
+    const long = `r-${"x".repeat(5000)}`;
+    const { status, body } = await post("tail-width", { ids: [long, "e-main"] });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ state: "exact", count: 2 });
   });
 
   test("a bad name, a body that is not { ids: [strings] }, too many ids and a cross-site request are refused", async () => {

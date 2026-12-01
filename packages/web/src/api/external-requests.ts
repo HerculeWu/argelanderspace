@@ -1,16 +1,43 @@
 import {
   EXTERNAL_REQUESTS_PATH,
   type ExternalRequest,
-  ExternalRequestListSchema,
+  ExternalRequestSchema,
 } from "@argelanderspace/contracts";
 import { apiRequest, HttpError } from "./request";
 
+/**
+ * A request of the list that this page cannot read (its card does not fit the schema this page knows: an older or newer server, or
+ * a card that should never have been queued). Its id and state are still known, so it can be closed: a withdrawn one is dismissed,
+ * a waiting one is denied (the command line is told `denied`; nothing is done), never approved.
+ */
+export interface UnreadableExternalRequest {
+  id: string;
+  state: "pending" | "withdrawn";
+  receivedAt: string;
+  client: null;
+  card: null;
+}
+export type ExternalRequestItem = ExternalRequest | UnreadableExternalRequest;
+
 /** The confirmation cards external agents raised through the CLI (release-0.2 ticket 04), in arrival order. */
-export async function fetchExternalRequests(): Promise<ExternalRequest[]> {
+export async function fetchExternalRequests(): Promise<ExternalRequestItem[]> {
   const body = await apiRequest<unknown>(EXTERNAL_REQUESTS_PATH, { cache: "no-store" });
-  const parsed = ExternalRequestListSchema.safeParse(body);
-  // An older or newer server's list is not guessed at: no cards is the safe reading (the CLI keeps waiting).
-  return parsed.success ? parsed.data.requests : [];
+  const list = (body as { requests?: unknown } | null)?.requests;
+  // A list that is not a list is not guessed at: no cards is the safe reading (the CLI keeps waiting). A record of it that
+  // cannot be read is one unreadable request, never the whole list gone: the cards behind it must still show.
+  if (!Array.isArray(list)) return [];
+  return list.map((raw): ExternalRequestItem => {
+    const parsed = ExternalRequestSchema.safeParse(raw);
+    if (parsed.success) return parsed.data;
+    const record = (raw !== null && typeof raw === "object" ? raw : {}) as { id?: unknown; state?: unknown; receivedAt?: unknown };
+    return {
+      id: typeof record.id === "string" ? record.id : "",
+      state: record.state === "withdrawn" ? "withdrawn" : "pending",
+      receivedAt: typeof record.receivedAt === "string" ? record.receivedAt : new Date().toISOString(),
+      client: null,
+      card: null,
+    };
+  });
 }
 
 /** How a decision ended for the page: the operation's own result when approved. */

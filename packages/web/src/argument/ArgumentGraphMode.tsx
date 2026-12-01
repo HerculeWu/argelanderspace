@@ -419,7 +419,7 @@ export function ArgumentGraphMode({
    * the person first. Nothing found: true at once, no dialog. `always` asks even then (a clear).
    */
   const confirmLoss = async (spec: { title: string; ask: { gone: string[]; renamed: string[] }; confirmLabel: string; cards: string; intro?: string[]; always?: boolean }): Promise<boolean> => {
-    const linesOf = (load: Awaited<ReturnType<typeof target.impact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t("argument.edit.impact.unknown")])];
+    const linesOf = (load: Awaited<ReturnType<typeof target.impact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t(target.texts?.impactFailed ?? "argument.edit.impact.unknown")])];
     const outlineOf = (load: Awaited<ReturnType<typeof target.impact>>): OutlineImpact | undefined => (load.kind === "ok" ? load.impact.outline : undefined);
     const first = await target.impact(spec.ask);
     if (!spec.always && first.kind === "ok" && !impactNeedsAsking(first.impact)) return true;

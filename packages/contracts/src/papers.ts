@@ -59,8 +59,10 @@ export const PAPER_LIMITS = {
   maxImpactUnread: 10,
   /** All the `outline.md` files of one outline-impact count together, at most this big (more: the Versions left are "not read"). */
   outlineImpactMaxBytes: 16 * 1024 * 1024,
-  /** Card ids one outline-impact request may name. */
-  maxImpactIds: 20000,
+  /** Card ids one outline-impact request may name (a graph of the largest `argument.json` has fewer cards than this). */
+  maxImpactIds: 200000,
+  /** The body of one outline-impact request, at most this big (an id has no length limit of its own: upstream has none). */
+  maxImpactBodyBytes: 24 * 1024 * 1024,
 } as const;
 
 const FileState = z.discriminatedUnion("state", [
@@ -684,21 +686,19 @@ export const OutlineImpactSchema = z
 export type OutlineImpact = z.infer<typeof OutlineImpactSchema>;
 
 /**
- * What a confirmation card carries (and its digest binds): the same counts without the entry list, and `ids`, the cards that
- * were counted (the old graph's ids the operation makes dangle), so that the check at the click and the background recheck can
- * count again from the card alone.
+ * What a confirmation card carries (and its digest binds): the same counts without the entry list, and nothing that grows with
+ * the graph (the cards that were counted are not named: a clear of a graph of thousands of cards must still be a card that fits
+ * its schema). The check at the click and the background recheck derive the set again, on the server, from the file as it is
+ * now and what the operation removes (`paper-replace.ts`).
  */
 export const OutlineImpactCardSchema = z
-  .object({ ...OutlineImpactBase, ids: z.array(z.string().min(1)).max(2000) })
+  .object({ ...OutlineImpactBase })
   .strict()
   .superRefine(outlineImpactStanding);
 export type OutlineImpactCard = z.infer<typeof OutlineImpactCardSchema>;
 
-/** The card's outline field of a count: the counts without the entries, with the ids counted. */
-export function outlineImpactCard(
-  impact: OutlineImpact,
-  ids: readonly string[]
-): OutlineImpactCard {
+/** The card's outline field of a count: the counts without the entries. */
+export function outlineImpactCard(impact: OutlineImpact): OutlineImpactCard {
   const { entries: _entries, entriesOmitted: _omitted, ...rest } = impact;
-  return { ...rest, ids: [...ids] };
+  return rest;
 }

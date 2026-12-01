@@ -3281,6 +3281,12 @@
     "gone": "This switch is no longer waiting for confirmation; nothing was switched."
   },
   "externalRequests": {
+    "summaryUnreadable": "An external request this page cannot read",
+    "unreadableTitle": "An external request this page cannot read. ",
+    "unreadableBody": "Its card does not fit what this page knows, so it is not shown and cannot be approved. Closing it tells the command line it was denied; nothing is done.",
+    "unreadableClose": "Close and deny",
+    "unreadableDenied": "The command line was told denied; nothing was done.",
+    "unreadableWithdrawn": "The command line left; this request could not be read and nothing was done.",
     "source": "External agent asks to confirm",
     "tag": "CLI",
     "region": "External agent requests",
@@ -4562,6 +4568,7 @@
       "collisionNotRun": "papers/ holds too many folders: whether another folder differs from this one only by case was not checked",
       "texts": {
         "clearScope": "All {{cards}}, {{figures}} and {{edges}} of this graph will be deleted. paper.md, the Versions and final/ stay. This cannot be undone.",
+        "impactFailed": "The question of what this would leave dangling in the Paper's Versions got no answer (the request to the workbench failed, so nothing is known about their outlines). It is not known which outline entries list these cards.",
         "emptyTitle": "This Paper has no argument graph yet",
         "emptyHint": "Add the main End by hand, or ask Copilot to build the graph from the Paper (the sci-skills build-paper-argument skill).",
         "figureNoImage": "This page does not show the image files of a Paper (file: {{file}})."

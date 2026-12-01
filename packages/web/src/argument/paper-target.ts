@@ -64,6 +64,7 @@ export function paperTarget(name: string): ArgumentTarget {
       emptyTitle: "research.paper.texts.emptyTitle",
       emptyHint: "research.paper.texts.emptyHint",
       figureNoImage: "research.paper.texts.figureNoImage",
+      impactFailed: "research.paper.texts.impactFailed",
     },
     async readFile(signal): Promise<ArgumentFileLoad> {
       const read = await fetchPaper(name, signal);
@@ -110,6 +111,9 @@ export function paperTarget(name: string): ArgumentTarget {
       const ids = [...new Set([...ask.gone, ...ask.renamed])];
       const [read, counted] = await Promise.all([fetchPaper(name, signal), fetchPaperOutlineImpact(name, ids, signal)]);
       if (!read.ok || !read.data.ok) return { kind: "error", unreachable: !read.ok && read.kind === "unreachable" };
+      // no answer to the count is not an answer of "not known": the server did not say its folder cannot be listed (that is
+      // `state: "unknown"` in an answer); the request failed (500, no connection, a refusal), so the dialog says so
+      if (!counted.ok) return { kind: "error", unreachable: counted.kind === "unreachable" };
       return {
         kind: "ok",
         impact: {
@@ -121,7 +125,7 @@ export function paperTarget(name: string): ArgumentTarget {
           ...(versionStanding(read.data).state === "unknown" ? {} : { versions: read.data.versions.length }),
           versionsState: versionStanding(read.data).state,
           // the outline entries that list these cards; a count that could not be asked is "not known", never zero
-          outline: counted.ok ? counted.data : { state: "unknown", versions: [], unread: [], entries: [] },
+          outline: counted.data,
           reading: { state: "absent", dangling: { notes: 0, references: 0 }, rewritten: { notes: 0, references: 0 } },
         },
       };

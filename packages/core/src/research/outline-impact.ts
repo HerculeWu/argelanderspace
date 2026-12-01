@@ -26,8 +26,12 @@ import {
 } from "@argelanderspace/contracts";
 import { pinRoot, readBytesUnderRoot } from "./file.js";
 import { resolvePaperFolder } from "./papers.js";
-import { decode } from "./proposals.js";
-import { folderProblem, parseVersionOutline, versionNamesOf } from "./versions.js";
+import {
+  decodeKeepingBom,
+  folderProblem,
+  parseVersionOutline,
+  versionNamesOf,
+} from "./versions.js";
 
 const UNKNOWN: OutlineImpact = { state: "unknown", versions: [], unread: [], entries: [] };
 
@@ -96,7 +100,7 @@ export async function outlineImpact(
       continue;
     }
     spent += read.bytes.length;
-    const text = read.bytes.subarray(0, 8192).includes(0) ? null : decode(read.bytes);
+    const text = read.bytes.subarray(0, 8192).includes(0) ? null : decodeKeepingBom(read.bytes);
     if (text === null || text.state !== "ok") {
       notRead(version, "not_utf8");
       continue;
