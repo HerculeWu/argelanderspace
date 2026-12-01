@@ -329,6 +329,7 @@ const CREATE_APP_GUARDED: Array<[string, string]> = [
   ["DELETE", "/api/argument-library/members/:key"],
   ["POST", "/api/argument-library/rebuild"],
   ["POST", "/api/research/proposals/:name/rounds/:n/write"],
+  ["POST", "/api/research/papers/:name/outline-impact"], // read only; a POST for the ids in the body, guarded like the Work's impact (ticket 22)
   ["PUT", "/api/research/papers/:name/argument"],
   ["DELETE", "/api/research/papers/:name/argument"], // the Paper page's Clear (ticket 14, second round)
   ["POST", "/api/writer/manuscripts"],

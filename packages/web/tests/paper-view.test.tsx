@@ -26,6 +26,8 @@ vi.mock("../src/api/papers", () => ({
   fetchPaper: (...a: unknown[]) => fetchPaper(...a),
   fetchPaperCheck: (...a: unknown[]) => fetchPaperCheck(...a),
   putPaperArgument: (...a: unknown[]) => putPaperArgument(...a),
+  // ticket 22: the count behind the dialogs; nothing in the Versions' outlines lists any card here
+  fetchPaperOutlineImpact: async () => ({ ok: true, data: { state: "exact", count: 0, versions: [], unread: [], entries: [] } }),
 }));
 vi.mock("../src/api/argument-library", () => ({
   fetchLibraryGraph: async () => ({ ok: true, data: { ok: true, status: "ok", state: "ok", cards: [{ id: "Alpha2020:e-main" }] } }),
