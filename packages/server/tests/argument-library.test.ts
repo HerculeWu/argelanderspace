@@ -8,10 +8,19 @@
  * argument-library-ws.test.ts.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   ARGUMENT_FOLDER_UNREADABLE_PREFIX,
+  ARGUMENT_LIBRARY_READ_LIMITS,
   ArgumentFolderReadSchema,
   type SharedArgumentFile,
 } from "@argelanderspace/contracts";
@@ -184,6 +193,31 @@ describe("GET", () => {
     expect(body.problems.length).toBeGreaterThan(0);
     expect(JSON.stringify(body)).not.toContain(dirname(dataDir));
     expect(readFileSync(join(dir, "argument.json"), "utf8")).toBe(text);
+  });
+
+  test("an argument.json over the read limit is a 500 naming the file and the limit, never the path; a PUT writes nothing", async () => {
+    const dir = argumentFolderPath(dataDir, KEY);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "argument.json");
+    writeFileSync(file, "");
+    truncateSync(file, ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes + 1);
+    const before = statSync(file, { bigint: true });
+    const res = await get(KNOWN_WORK_ID);
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toEqual({
+      detail: `${ARGUMENT_FOLDER_UNREADABLE_PREFIX} (corrupt)`,
+      reason: "too_large",
+      file: "argument.json",
+      limit_bytes: ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes,
+    });
+    for (const expected of [null, "0".repeat(64)]) {
+      const put500 = await putGraph(graph(), expected);
+      expect(put500.status).toBe(500);
+      expect(JSON.stringify(await put500.json())).not.toContain(dirname(dataDir));
+    }
+    const after = statSync(file, { bigint: true });
+    expect([after.size, after.mtimeNs, after.ino]).toEqual([before.size, before.mtimeNs, before.ino]);
   });
 
   test("not JSON and a future version are 500s with their own kind", async () => {

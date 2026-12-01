@@ -4783,6 +4783,7 @@
       "unknownVersion": "library.json has version {{version}}, which this build does not know, so it is not shown as current; what is shown may not be the latest.",
       "libraryUnreadable": {
         "unreadable": "library.json cannot be read.",
+        "too_large": "library.json is over the 64 MiB limit, so it was not read: the library is not drawn and whether it is up to date is not known.",
         "not_json": "library.json is not valid JSON.",
         "shape": "library.json does not have the library format."
       },

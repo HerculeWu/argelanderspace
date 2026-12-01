@@ -44,6 +44,32 @@ export const SHARED_ARGUMENT_TITLE_MAX: number = (() => {
 /** The `version` the schema accepts (`"version": { "const": 1 }`). A larger number is a file this build cannot read. */
 export const SHARED_ARGUMENT_VERSION = 1;
 
+/**
+ * The most the workbench reads of each file it keeps in the argument library, checked on the open handle before a byte
+ * is read (a bigger file is "cannot be read: over the limit", never absent, empty or zero, and never read into memory).
+ * One place, so the page, the CLI and Copilot (which share the operations) agree. Far above any real file; a Paper's
+ * `argument.json` has the same 16 MiB (`PAPER_LIMITS.argumentMaxBytes`).
+ */
+export const ARGUMENT_LIBRARY_READ_LIMITS = {
+  /** A Work's `argument.json`. */
+  argumentBytes: 16 * 1024 * 1024,
+  /** A Work's `reading.json` (it carries the references and Audit Notes of every card). */
+  readingBytes: 16 * 1024 * 1024,
+  /** The link list `links.json`. */
+  linkListBytes: 8 * 1024 * 1024,
+  /** The merged `library.json` (all members' cards in one file). */
+  libraryJsonBytes: 64 * 1024 * 1024,
+  /** A Work's old-format graph file (`argument-graphs/`), read only. */
+  legacyGraphBytes: 16 * 1024 * 1024,
+  /** One figure file copied when a Work is merged into another. */
+  figureBytes: 25 * 1024 * 1024,
+} as const;
+
+/** A byte limit in whole MiB for a sentence ("16 MiB"). */
+export function readLimitText(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MiB`;
+}
+
 // ---- Types (descriptive only) -------------------------------------------------------- //
 
 export type SharedArgumentKind = "native" | "intro" | "method" | "result" | "discussion" | "end";

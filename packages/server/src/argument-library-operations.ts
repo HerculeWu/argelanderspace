@@ -290,7 +290,7 @@ export async function readArgumentLibrary(
   let state:
     | ReturnType<typeof libraryJsonState>
     | { state: "absent" }
-    | { state: "unreadable"; reason: "unreadable" | "not_json" | "shape" };
+    | { state: "unreadable"; reason: "unreadable" | "too_large" | "not_json" | "shape" };
   if (library.state === "absent") state = { state: "absent" };
   else if (library.state === "unreadable") state = { state: "unreadable", reason: library.reason };
   else if (versionProblem !== null)

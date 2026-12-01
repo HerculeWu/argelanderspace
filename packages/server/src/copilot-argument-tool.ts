@@ -19,6 +19,7 @@
  */
 import {
   ARGUMENT_READ_MAX_BYTES,
+  ARGUMENT_LIBRARY_READ_LIMITS,
   ARGUMENT_READ_MAX_EDGES,
   ARGUMENT_READ_MAX_IDS,
   ARGUMENT_TOOL_ACTIONS,
@@ -43,6 +44,7 @@ import {
   parseCatalogCall,
   proposedFile,
   type RemovedCard,
+  readLimitText,
   removeCardEdge,
   restoreCard,
   type SharedArgument,
@@ -177,6 +179,11 @@ type Loaded =
   | { kind: "no_key" }
   | { kind: "unreadable"; problem: string };
 
+/** What an unreadable argument folder is called in an answer: the kind, except that "over the read limit" is said as such. */
+function problemOf(error: ArgumentLibraryFileError): string {
+  return error.problem.reason === "too_large" ? "too_large" : error.kind;
+}
+
 /** The Work and its stored argument folder (the page's GET); a file that cannot be read is a system error, never "no graph". */
 export function loadForTool(deps: ArgumentOpDeps, workId: string): Loaded {
   const work = deps.work(workId);
@@ -196,7 +203,7 @@ export function loadForTool(deps: ArgumentOpDeps, workId: string): Loaded {
   } catch (error) {
     return {
       kind: "unreadable",
-      problem: error instanceof ArgumentLibraryFileError ? error.kind : "unreadable",
+      problem: error instanceof ArgumentLibraryFileError ? problemOf(error) : "unreadable",
     };
   }
 }
@@ -965,7 +972,7 @@ export async function writeFile<T extends object>(
     return { kind: "unknown" };
   } catch (error) {
     if (error instanceof ArgumentLibraryFileError)
-      return { kind: "unreadable", problem: error.kind };
+      return { kind: "unreadable", problem: problemOf(error) };
     return { kind: "unknown" };
   }
 }
@@ -1175,7 +1182,9 @@ export function unavailableAnswer(state: UnavailableState): {
               ? "the Work's cite key cannot be used as an argument folder name; nothing was changed. Tell the user"
               : state.problem === "name_collision"
                 ? "another argument folder would be taken for this Work's on this filesystem; nothing was changed. Tell the user"
-                : `the Work's argument file is unreadable (${state.problem}); it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`,
+                : state.problem === "too_large"
+                  ? `a file of the Work's argument folder (argument.json or reading.json) is over the ${readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes)} read limit and was not read; it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`
+                  : `the Work's argument file is unreadable (${state.problem}); it is not an empty graph and nothing was changed. Tell the user; do not try to work around it`,
     },
   };
 }

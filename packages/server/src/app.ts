@@ -1826,6 +1826,18 @@ export function createApp(deps: AppDeps): Hono {
           body: { ...body.body, problems: err.problem.problems, more: err.problem.more },
         };
       }
+      if (err.problem.reason === "too_large") {
+        // the file's own name and the limit, never the machine's path
+        return {
+          status: body.status,
+          body: {
+            ...body.body,
+            reason: "too_large",
+            file: err.problem.file,
+            limit_bytes: err.problem.limit,
+          },
+        };
+      }
       if (err.problem.reason === "future_version") {
         return { status: body.status, body: { ...body.body, version: err.problem.version } };
       }

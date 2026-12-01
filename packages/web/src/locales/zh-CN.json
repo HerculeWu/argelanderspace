@@ -4783,6 +4783,7 @@
       "unknownVersion": "library.json 的版本是 {{version}}，本版本不认识，所以不显示为最新；现在看到的可能不是最新。",
       "libraryUnreadable": {
         "unreadable": "library.json 读不了。",
+        "too_large": "library.json 超过 64 MiB 上限，没有读取：不画论证库，也不知道它是否最新。",
         "not_json": "library.json 不是合法的 JSON。",
         "shape": "library.json 不是论证库的格式。"
       },

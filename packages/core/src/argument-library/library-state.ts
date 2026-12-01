@@ -33,7 +33,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { LibraryJsonState, StaleReason } from "@argelanderspace/contracts";
+import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
+  type LibraryJsonState,
+  readLimitText,
+  type StaleReason,
+} from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 import type { LinkListContent } from "./link-list.js";
 import { argumentLibraryDir, readArgumentFolderAt } from "./store.js";
@@ -49,18 +54,25 @@ const isObject = (v: unknown): v is Json =>
 export type LibraryJsonRead =
   | { state: "absent" }
   | { state: "ok"; fingerprint: string; library: Json }
-  | { state: "unreadable"; reason: "unreadable" | "not_json" | "shape" };
+  | { state: "unreadable"; reason: "unreadable" | "too_large" | "not_json" | "shape" };
 
 /** `library.json` as `library.mjs` itself reads one: JSON with `papers` and `arguments` arrays. Nothing is written. */
 export function readLibraryJson(dataDir: string): LibraryJsonRead {
   let bytes: Buffer;
   try {
     // only a regular file is opened: a pipe in its place would block the process (readRegularFile)
-    const read = readRegularFile(join(argumentLibraryDir(dataDir), LIBRARY_FILE));
+    const read = readRegularFile(
+      join(argumentLibraryDir(dataDir), LIBRARY_FILE),
+      ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes
+    );
     if (read === null) return { state: "absent" };
     bytes = read;
-  } catch {
-    return { state: "unreadable", reason: "unreadable" };
+  } catch (err) {
+    // over the limit is told apart from any other failure: it is not "absent", not "stale" and nothing of it was read
+    return {
+      state: "unreadable",
+      reason: (err as NodeJS.ErrnoException).code === "ETOOBIG" ? "too_large" : "unreadable",
+    };
   }
   let parsed: unknown;
   try {
@@ -180,6 +192,16 @@ export function memberFolderProblem(dataDir: string, dir: string): MemberFolderP
       return {
         kind: "file",
         message: `${JSON.stringify(dir)}: ${file} is not a regular file (a pipe, socket, device or folder); it is never opened`,
+      };
+    // over what the workbench reads: neither it nor the runner's check/merge (which would read the whole file) opens it
+    const limit =
+      file === "reading.json"
+        ? ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+        : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes;
+    if (stat.size > limit)
+      return {
+        kind: "file",
+        message: `${JSON.stringify(dir)}: ${file} is over the ${readLimitText(limit)} limit; it is never opened`,
       };
   }
   try {

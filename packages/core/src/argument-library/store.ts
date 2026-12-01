@@ -40,6 +40,7 @@ import {
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   type ArgumentGraph,
   type ReadingFile,
   ReadingFileSchema,
@@ -67,6 +68,8 @@ export const FIGURES_DIR = "figures";
 /** Why an existing argument file is unusable, in a form callers word themselves (the HTTP layer's fixed phrases). */
 export type ArgumentLibraryFileProblem =
   | { reason: "unreadable"; code: string }
+  /** The file is over what the workbench reads of it (see ARGUMENT_LIBRARY_READ_LIMITS); it was not read. */
+  | { reason: "too_large"; file: string; limit: number }
   | { reason: "not_json" }
   | { reason: "schema"; problems: SharedArgumentProblem[]; more: number }
   | { reason: "future_version"; version: number }
@@ -183,12 +186,30 @@ function parseArgumentBytes(bytes: Buffer, file: string): SharedArgumentFile {
   return data as SharedArgumentFile;
 }
 
-/** The bytes of a file, `null` when it does not exist; any other failure is a system error. */
+/** What the workbench reads of a Work's `argument.json` / `reading.json` at most. */
+function limitOf(file: string): number {
+  return basename(file) === READING_FILE
+    ? ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+    : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes;
+}
+
+/**
+ * The bytes of a file, `null` when it does not exist; any other failure is a system error. A file over its limit
+ * ({@link limitOf}) is refused on the open handle before a byte is read: `too_large`, not absent and not empty.
+ */
 function readBytes(file: string): Buffer | null {
+  const limit = limitOf(file);
   try {
-    return readRegularFile(file);
+    return readRegularFile(file, limit);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ETOOBIG")
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} is over the ${limit}-byte limit and was not read`,
+        { reason: "too_large", file: basename(file), limit },
+        file
+      );
     throw new ArgumentLibraryFileError(
       "corrupt",
       `argument library: ${file} could not be read: ${(err as Error).message}`,
@@ -224,7 +245,7 @@ function readReading(file: string): {
 } {
   let bytes: Buffer | null;
   try {
-    bytes = readRegularFile(file);
+    bytes = readRegularFile(file, ARGUMENT_LIBRARY_READ_LIMITS.readingBytes);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     return {
@@ -260,7 +281,8 @@ function readReading(file: string): {
 export function readReadingBytes(dataDir: string, key: string): Buffer | null {
   try {
     return readRegularFile(
-      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE)
+      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE),
+      ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
     );
   } catch {
     return null;
@@ -717,7 +739,7 @@ function errnoOf(err: unknown): string {
 
 function fingerprintOfFile(file: string): string | null {
   try {
-    const bytes = readRegularFile(file);
+    const bytes = readRegularFile(file, limitOf(file));
     return bytes === null ? null : argumentFingerprint(bytes);
   } catch {
     return null;

@@ -24,7 +24,11 @@
 
 import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ArgumentGraph, ArgumentGraphSchema } from "@argelanderspace/contracts";
+import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
+  type ArgumentGraph,
+  ArgumentGraphSchema,
+} from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 
 export const ARGUMENT_GRAPH_DIR = "argument-graphs";
@@ -159,7 +163,7 @@ export function loadArgumentGraph(dataDir: string, workId: string): ArgumentGrap
   let text: string;
   try {
     // Only a regular file is read (a pipe would block the process); no such file means "no graph yet".
-    const bytes = readRegularFile(file);
+    const bytes = readRegularFile(file, ARGUMENT_LIBRARY_READ_LIMITS.legacyGraphBytes);
     if (bytes === null) return emptyArgumentGraph(workId);
     text = bytes.toString("utf8");
   } catch (err) {

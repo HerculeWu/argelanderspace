@@ -270,7 +270,7 @@ export const LibraryJsonStateSchema = z.discriminatedUnion("state", [
     version: z.unknown().optional(),
   }),
   /** `library.json` itself cannot be used. */
-  z.object({ state: z.literal("unreadable"), reason: z.enum(["unreadable", "not_json", "shape"]) }),
+  z.object({ state: z.literal("unreadable"), reason: z.enum(["unreadable", "too_large", "not_json", "shape"]) }),
 ]);
 export type LibraryJsonState = z.infer<typeof LibraryJsonStateSchema>;
 
@@ -447,7 +447,7 @@ export const ArgumentLibraryGraphResultSchema = z.discriminatedUnion("state", [
       ok: z.literal(true),
       status: z.literal("ok"),
       state: z.literal("unreadable"),
-      reason: z.enum(["unreadable", "not_json", "shape"]),
+      reason: z.enum(["unreadable", "too_large", "not_json", "shape"]),
     })
     .strict(),
   /** `library.json` is of a version this build does not know: not parsed, not drawn (`version` is how the file writes it). */

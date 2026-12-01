@@ -33,6 +33,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   type ArgumentGraphMergeNote,
   type SharedArgumentFile,
   sharedArgumentProblems,
@@ -185,10 +186,10 @@ function adoptByCopy(
     made = true;
     // The two files are opened without following a link in the last place (a link there is "cannot be read", as in figures/),
     // and the permission bits come from the opened handle, never from the link itself or from a second look at the path.
-    const own = fromOriginal(() => readOriginalFile(join(from, ARGUMENT_FILE)));
+    const own = fromOriginal(() => readOriginalFile(join(from, ARGUMENT_FILE), ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes));
     if (own === null) throw new CopyFailure("absorbed_unreadable", "ENOENT");
     writeNewFile(join(stage, ARGUMENT_FILE), serializeArgumentFile(argument), own.mode);
-    const reading = fromOriginal(() => readOriginalFile(join(from, READING_FILE)));
+    const reading = fromOriginal(() => readOriginalFile(join(from, READING_FILE), ARGUMENT_LIBRARY_READ_LIMITS.readingBytes));
     if (reading !== null) writeNewFile(join(stage, READING_FILE), reading.bytes, reading.mode);
     let skipped = 0;
     const figuresFrom = join(from, FIGURES_DIR);
@@ -209,7 +210,7 @@ function adoptByCopy(
             skipped += 1;
             continue;
           }
-          const bytes = fromOriginal(() => readRegularFile(path));
+          const bytes = fromOriginal(() => readRegularFile(path, ARGUMENT_LIBRARY_READ_LIMITS.figureBytes));
           if (bytes === null) throw new CopyFailure("absorbed_unreadable", "ENOENT");
           writeNewFile(join(stage, FIGURES_DIR, name), bytes, st.mode);
         }
@@ -242,9 +243,12 @@ function adoptByCopy(
  * The bytes and the permission bits (of the opened handle) of one of the original's files; `null` when it is not there.
  * A link in the last place is refused (ELOOP) and so is anything that is not a plain file: such a file is not copied.
  */
-function readOriginalFile(path: string): { bytes: Buffer; mode: number } | null {
+function readOriginalFile(
+  path: string,
+  maxBytes: number
+): { bytes: Buffer; mode: number } | null {
   let mode = 0o666;
-  const bytes = readRegularFile(path, undefined, {
+  const bytes = readRegularFile(path, maxBytes, {
     noFollow: { allowMultipleLinks: true, after: (handle) => (mode = handle.mode & 0o777) },
   });
   return bytes === null ? null : { bytes, mode };
