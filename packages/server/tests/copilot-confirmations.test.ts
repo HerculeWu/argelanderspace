@@ -796,7 +796,7 @@ const golden: Golden = JSON.parse(
 const OPTIONAL_CARD_KEYS = ["subsession"];
 /** Optional keys of one kind only (a Paper's card of `replace_argument_graph` carries `versions` and `versionsState`: sci-skills-alignment ticket 14). */
 const OPTIONAL_KEYS_OF: Record<string, string[]> = {
-  replace_argument_graph: ["versions", "versionsState"],
+  replace_argument_graph: ["versions", "versionsState", "outline"],
   // the three proposal-record cards: carried only when the record already had findings
   proposal_judge: ["existingFindings"],
   proposal_decide: ["existingFindings"],
@@ -978,4 +978,60 @@ test("the card schema holds exactly one target's fields: a Work's card carries c
   expect(OperationConfirmationSchema.safeParse({ ...record, paper: "p" }).success).toBe(false);
   const { workId: _w, ...noTarget } = record;
   expect(OperationConfirmationSchema.safeParse(noTarget).success).toBe(false);
+});
+
+// ---- a Paper's card with the outline entries counted (sci-skills-alignment ticket 22): a new golden entry, the old ones untouched ---- //
+
+const outlineGolden = (
+  golden as unknown as {
+    paperGraphOutline: {
+      request: ConfirmationRequest;
+      card: Record<string, unknown>;
+      records: { requested: string; approved: string; declined: string; expired: string };
+    };
+  }
+).paperGraphOutline;
+
+test("a Paper's card with outline entries is the golden card by value, its records are the golden bytes, and the older Paper card (no outline) still parses", () => {
+  const kind = createConfirmationKinds(workbench() as never)
+    .replace_argument_graph as ConfirmationKind;
+  const card = confirmationCard(kind, golden.confirmationId, golden.runId, outlineGolden.request);
+  expect(card).toEqual(outlineGolden.card);
+  expect(CopilotConfirmationSchema.safeParse(card).success).toBe(true);
+  expect(JSON.stringify(confirmationRecord(kind, card, "requested"))).toBe(
+    outlineGolden.records.requested
+  );
+  for (const outcome of ["approved", "declined", "expired"] as const)
+    expect(JSON.stringify(confirmationRecord(kind, card, "resolved", outcome))).toBe(
+      outlineGolden.records[outcome]
+    );
+  for (const line of Object.values(outlineGolden.records))
+    expect(OperationConfirmationSchema.safeParse(JSON.parse(line)).success).toBe(true);
+  // the card of ticket 14 (no outline field) is still a card
+  expect(CopilotConfirmationSchema.safeParse(paperGolden.card).success).toBe(true);
+  expect(paperGolden.card).not.toHaveProperty("outline");
+  // a Work's card never has outline entries; a count whose state and number disagree is malformed
+  expect(
+    CopilotConfirmationSchema.safeParse({
+      ...golden.cards.replace_argument_graph,
+      outline: outlineGolden.card.outline,
+    }).success
+  ).toBe(false);
+  const outline = outlineGolden.card.outline as Record<string, unknown>;
+  const { count: _count, ...noCount } = outline;
+  expect(
+    CopilotConfirmationSchema.safeParse({ ...outlineGolden.card, outline: noCount }).success
+  ).toBe(false);
+  expect(
+    CopilotConfirmationSchema.safeParse({
+      ...outlineGolden.card,
+      outline: { ...noCount, state: "unknown" },
+    }).success
+  ).toBe(true);
+  expect(
+    CopilotConfirmationSchema.safeParse({
+      ...outlineGolden.card,
+      outline: { ...outline, state: "unknown" },
+    }).success
+  ).toBe(false);
 });

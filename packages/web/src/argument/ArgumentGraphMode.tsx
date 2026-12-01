@@ -14,7 +14,7 @@
  * A Work with only an old-format graph is shown read only, marked as such (spec Q9).
  */
 import type { OutlineUse } from "./outline-marks";
-import { type CardEditResult, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
+import { type CardEditResult, type OutlineImpact, type SharedArgument, emptyArgumentFile, nextCardId, type SharedArgumentFile, type SharedEdge, type SharedEdgeRole, addCardEdge, deleteCard, invalidRejection, restoreCard, removeCardEdge } from "@argelanderspace/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type LegacyGraphLoad, fetchLegacyGraph } from "../api/argument";
@@ -409,7 +409,7 @@ export function ArgumentGraphMode({
 
   // ---- asking before a save or a delete leaves something dangling ----------------------------------------------------------- //
   /** The question "this will leave N things pointing at nothing, go on?" being asked (the app's Dialog). */
-  const [lossAsk, setLossAsk] = useState<{ title: string; lines: string[]; changed: boolean; confirmLabel: string; resolve: (go: boolean) => void } | null>(null);
+  const [lossAsk, setLossAsk] = useState<{ title: string; lines: string[]; outline: OutlineImpact | undefined; changed: boolean; confirmLabel: string; resolve: (go: boolean) => void } | null>(null);
   const lossAskRef = useRef(lossAsk);
   lossAskRef.current = lossAsk;
   useEffect(() => () => lossAskRef.current?.resolve(false), []);
@@ -420,18 +420,24 @@ export function ArgumentGraphMode({
    */
   const confirmLoss = async (spec: { title: string; ask: { gone: string[]; renamed: string[] }; confirmLabel: string; cards: string; intro?: string[]; always?: boolean }): Promise<boolean> => {
     const linesOf = (load: Awaited<ReturnType<typeof target.impact>>): string[] => [...(spec.intro ?? []), ...(load.kind === "ok" ? impactLines(t, load.impact, spec.cards) : [t("argument.edit.impact.unknown")])];
+    const outlineOf = (load: Awaited<ReturnType<typeof target.impact>>): OutlineImpact | undefined => (load.kind === "ok" ? load.impact.outline : undefined);
     const first = await target.impact(spec.ask);
     if (!spec.always && first.kind === "ok" && !impactNeedsAsking(first.impact)) return true;
     let lines = linesOf(first);
+    let outline = outlineOf(first);
     let changed = false;
     // What the person agrees to is what they were shown: after the answer the numbers are read once more, and if they are not
     // the ones on the dialog (something cited the card in between) nothing is written; the dialog shows the new ones and asks again.
     for (;;) {
-      const go = await new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, changed, confirmLabel: spec.confirmLabel, resolve }));
+      const go = await new Promise<boolean>((resolve) => setLossAsk({ title: spec.title, lines, outline, changed, confirmLabel: spec.confirmLabel, resolve }));
       if (!go) return false;
-      const now = linesOf(await target.impact(spec.ask));
-      if (now.length === lines.length && now.every((line, i) => line === lines[i])) return true;
+      const load = await target.impact(spec.ask);
+      const now = linesOf(load);
+      const nowOutline = outlineOf(load);
+      // the sentences AND the listed entries (an entry that moved or was added without changing a count is also a change)
+      if (now.length === lines.length && now.every((line, i) => line === lines[i]) && JSON.stringify(nowOutline) === JSON.stringify(outline)) return true;
       lines = now;
+      outline = nowOutline;
       changed = true;
     }
   };
@@ -924,6 +930,19 @@ export function ArgumentGraphMode({
                 {line}
               </p>
             ))}
+            {lossAsk.outline && lossAsk.outline.entries.length > 0 && (
+              <details className="argument-impact-outline" data-ui="argument-impact-outline">
+                <summary>{t("argument.edit.impact.outlineShow", { count: lossAsk.outline.count ?? lossAsk.outline.entries.length })}</summary>
+                <ul>
+                  {lossAsk.outline.entries.map((entry, i) => (
+                    <li key={i} data-ui="argument-impact-outline-entry">
+                      {t("argument.edit.impact.outlineEntry", { version: entry.version, where: [entry.section, entry.subsection].filter((x) => x !== null).join(" / ") || "—", id: entry.id })}
+                    </li>
+                  ))}
+                  {lossAsk.outline.entriesOmitted !== undefined && <li data-ui="argument-impact-outline-more">{t("argument.edit.impact.outlineMore", { count: lossAsk.outline.entriesOmitted })}</li>}
+                </ul>
+              </details>
+            )}
           </div>
         </Dialog>
       )}

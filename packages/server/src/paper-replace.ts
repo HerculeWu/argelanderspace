@@ -13,6 +13,8 @@
  */
 import {
   type ArgumentGraphSize,
+  type OutlineImpactCard,
+  outlineImpactCard,
   type PaperReadResult,
   proposedFile,
   type SharedArgumentFile,
@@ -20,7 +22,12 @@ import {
   type VersionStanding,
   versionStanding,
 } from "@argelanderspace/contracts";
-import { clearPaperArgument, readPaper, writePaperArgument } from "@argelanderspace/core";
+import {
+  clearPaperArgument,
+  outlineImpact,
+  readPaper,
+  writePaperArgument,
+} from "@argelanderspace/core";
 import { cardChannel } from "./confirm-card.js";
 import { type CardContent, type ConfirmedOperation, runConfirmed } from "./confirmed-operation.js";
 import { GRAPH_CHANGED_ANSWER } from "./copilot-argument-tool.js";
@@ -52,6 +59,8 @@ export interface PaperReplaceState {
   file: SharedArgumentFile | null;
   label: string;
   objectDigest?: string;
+  /** The counted outline entries and ids the card showed (a card of this version always has them). */
+  outline?: OutlineImpactCard;
 }
 
 const sizeOf = (file: SharedArgumentFile | null): ArgumentGraphSize => ({
@@ -77,18 +86,45 @@ const unreadable = (read: Extract<PaperReadResult, { ok: false }>): Payload => (
   detail: read.detail,
 });
 
-/** What the card is bound to: the fingerprint of the stored file and the number of Version folders, read just now. */
+/** What the card is bound to: the fingerprint of the stored file, the Version folders and the outline entries, read just now. */
 type Described =
   | {
       ok: true;
       fingerprint: string;
       size: ArgumentGraphSize;
+      /** The ids of the stored graph's cards, arguments and figures (sorted). */
+      cardIds: string[];
       versions: VersionStanding;
+      /** The outline entries that list `gone` (absent when `gone` was not asked: a card of before ticket 22). */
+      outline?: OutlineImpactCard;
       objectDigest: string;
     }
   | { ok: false; kind: "absent" | "error"; detail: string };
 
-export function describePaperTarget(projectRoot: string, name: string): Described {
+/**
+ * The cards an operation makes dangle: all of them for a clear, the stored graph's ids the proposed one lacks for a replace
+ * (sorted, so the same operation names the same set).
+ */
+export const goneIds = (
+  current: readonly string[],
+  proposed: SharedArgumentFile | null
+): string[] => {
+  const kept = new Set(
+    proposed ? [...proposed.arguments.map((a) => a.id), ...proposed.figures.map((f) => f.id)] : []
+  );
+  return current.filter((id) => !kept.has(id)).sort();
+};
+
+/**
+ * Reads the Paper now and (when `gone` is given) counts the outline entries that list those cards. `gone` is a function of
+ * the stored graph's ids because a replace's set depends on the file read here. Asked without it, the digest is the one a card
+ * had before the outline was counted.
+ */
+export async function describePaperTarget(
+  projectRoot: string,
+  name: string,
+  gone?: ((currentIds: string[]) => string[]) | readonly string[]
+): Promise<Described> {
   const read = readPaper(projectRoot, name);
   if (!read.ok)
     return {
@@ -105,13 +141,28 @@ export function describePaperTarget(projectRoot: string, name: string): Describe
       detail: `argument.json cannot be taken (${read.argument.problem.kind})`,
     };
   const versions = versionStanding(read);
+  const file = read.argument.file as SharedArgumentFile;
+  const cardIds = [...file.arguments.map((a) => a.id), ...file.figures.map((f) => f.id)].sort();
+  const ids =
+    gone === undefined ? undefined : typeof gone === "function" ? gone(cardIds) : [...gone];
+  const outline =
+    ids === undefined
+      ? undefined
+      : outlineImpactCard(await outlineImpact(projectRoot, name, ids), ids);
   return {
     ok: true,
     fingerprint: read.argument.fingerprint,
-    size: sizeOfFile(read.argument.file as SharedArgumentFile),
+    size: sizeOfFile(file),
+    cardIds,
     versions,
-    // the Version standing is bound too: a folder that could not be listed and one that can are different cards
-    objectDigest: digest({ fingerprint: read.argument.fingerprint, versions }),
+    ...(outline ? { outline } : {}),
+    // the Version standing and the outline entries are bound too: a folder that could not be listed and one that can are
+    // different cards, and so are two counts of the entries that list the cards that go
+    objectDigest: digest({
+      fingerprint: read.argument.fingerprint,
+      versions,
+      ...(outline ? { outline } : {}),
+    }),
   };
 }
 
@@ -195,7 +246,9 @@ export function paperReplaceOperation(
         kind: "card",
         label: name,
         describe: async () => {
-          const now = describePaperTarget(deps.projectRoot, name);
+          const now = await describePaperTarget(deps.projectRoot, name, (current) =>
+            goneIds(current, proposed)
+          );
           if (!now.ok)
             return {
               ok: false,
@@ -211,6 +264,7 @@ export function paperReplaceOperation(
               file: proposed,
               label: name,
               objectDigest: now.objectDigest,
+              ...(now.outline ? { outline: now.outline } : {}),
             },
             card: {
               fields: {
@@ -221,6 +275,7 @@ export function paperReplaceOperation(
                 next: sizeOf(proposed),
                 versionsState: now.versions.state,
                 ...(now.versions.state === "unknown" ? {} : { versions: now.versions.count }),
+                ...(now.outline ? { outline: now.outline } : {}),
                 baseRev: 0,
                 objectDigest: now.objectDigest,
               },
@@ -232,7 +287,7 @@ export function paperReplaceOperation(
       };
     },
     recheck: async (state) => {
-      const now = describePaperTarget(deps.projectRoot, name);
+      const now = await describePaperTarget(deps.projectRoot, name, state.outline?.ids);
       // a file that cannot be read now is a system error, never a change; one that is gone or different is a change
       if (!now.ok && now.kind === "error")
         return {
@@ -245,11 +300,16 @@ export function paperReplaceOperation(
         };
       if (!now.ok) return { ok: false, answer: GRAPH_CHANGED_ANSWER };
       if (now.objectDigest !== state.objectDigest)
-        // the digest binds the graph and the Version folders: when the graph is the same, it was the folders that moved
+        // the digest binds the graph, the Version folders and the outline entries: when the graph is the same, it was the
+        // outlines (the entries that list these cards) or the folders that moved
         return {
           ok: false,
           answer:
-            now.fingerprint === state.fingerprint ? VERSIONS_CHANGED_ANSWER : GRAPH_CHANGED_ANSWER,
+            now.fingerprint !== state.fingerprint
+              ? GRAPH_CHANGED_ANSWER
+              : JSON.stringify(now.outline) !== JSON.stringify(state.outline)
+                ? OUTLINE_CHANGED_ANSWER
+                : VERSIONS_CHANGED_ANSWER,
         };
       return { ok: true, state };
     },
@@ -301,6 +361,14 @@ const VERSIONS_CHANGED_ANSWER = {
   status: "expired" as const,
   detail:
     "the Paper's Version folders changed after the card was shown (argument.json did not); nothing was written. Read the Paper again and ask only if it is still wanted",
+};
+
+/** The card was approved but the outline entries that list its cards are not what the card said (the graph itself is the same). */
+const OUTLINE_CHANGED_ANSWER = {
+  ok: false as const,
+  status: "expired" as const,
+  detail:
+    "the outline entries that list these cards changed after the card was shown (argument.json did not); nothing was written. Read the Paper again and ask only if it is still wanted",
 };
 
 /**

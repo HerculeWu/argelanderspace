@@ -1,4 +1,6 @@
 import {
+  type OutlineImpact,
+  OutlineImpactSchema,
   type PaperCheckResult,
   PaperCheckResultSchema,
   type PaperListResult,
@@ -93,5 +95,24 @@ export async function putPaperArgument(name: string, value: SharedArgumentFile, 
       return { kind: "error", unreachable: false, detail: b.detail ?? error.code };
     }
     return { kind: "error", unreachable: true, detail: String(error) };
+  }
+}
+
+/**
+ * How many outline entries of the Paper's Versions list these card ids (ticket 22; `POST .../outline-impact`, read only): the
+ * count behind the confirmation dialog, and the one the replace/clear card is made from. A failure keeps its kind.
+ */
+export async function fetchPaperOutlineImpact(name: string, ids: readonly string[], signal?: AbortSignal): Promise<ResearchRead<OutlineImpact>> {
+  try {
+    const body = await apiRequest<unknown>(`/api/research/papers/${encodeURIComponent(name)}/outline-impact`, { method: "POST", json: { ids } }, signal ? { signal } : {});
+    const parsed = OutlineImpactSchema.safeParse(body);
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, kind: "unreadable", detail: "the answer is not in the expected shape", status: 200 };
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === "AbortError") throw error;
+    if (error instanceof HttpError) {
+      const detail = (error.body as { detail?: unknown } | null)?.detail;
+      return { ok: false, kind: error.status === 0 ? "unreachable" : "refused", detail: typeof detail === "string" ? detail : error.code, status: error.status };
+    }
+    return { ok: false, kind: "unreachable", detail: String(error), status: 0 };
   }
 }

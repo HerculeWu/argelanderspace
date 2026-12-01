@@ -317,7 +317,7 @@ function pdfsOf(dir: string): { pdfs: VersionPdf[]; unlisted?: string; truncated
   };
 }
 
-function folderProblem(dir: string): ReadProblem | null {
+export function folderProblem(dir: string): ReadProblem | null {
   try {
     const stat = lstatSync(dir);
     if (stat.isSymbolicLink()) return { kind: "symbolic_link" };
@@ -352,6 +352,32 @@ function summarize(dir: string, name: string): PaperVersionSummary {
   };
 }
 
+/**
+ * The Version folder names of a Paper's folder, from one bounded listing: the newest `maxVersions` of `vN` (oldest first), how many
+ * older ones are left out, whether `final` is there, and whether the listing itself was cut. `unlisted` is the system's code
+ * when the folder cannot be listed (the Versions are then NOT KNOWN). Names only: nothing is opened.
+ */
+export function versionNamesOf(
+  paperDir: string
+):
+  | { names: string[]; olderOmitted: number; hasFinal: boolean; truncated: boolean }
+  | { unlisted: string } {
+  const listing = entriesOf(paperDir, PAPER_LIMITS.maxEntries);
+  if ("error" in listing) return { unlisted: listing.error };
+  const all = listing.entries
+    .filter((e) => PAPER_VERSION_PATTERN.test(e.name))
+    .map((e) => e.name)
+    .sort(byNumber);
+  // the NEWEST are kept (the author is working on the last); the older ones left out are counted, never silently dropped
+  const names = all.slice(-PAPER_LIMITS.maxVersions);
+  return {
+    names,
+    olderOmitted: all.length - names.length,
+    hasFinal: listing.entries.some((e) => e.name === PAPER_FINAL_DIR),
+    truncated: listing.more,
+  };
+}
+
 /** The Versions of one Paper and what each holds: `lstat` and names only, nothing is opened. */
 export function listVersions(projectRoot: string, paper: string): PaperVersionsResult {
   const folder = resolvePaperFolder(projectRoot, paper);
@@ -362,23 +388,16 @@ export function listVersions(projectRoot: string, paper: string): PaperVersionsR
       detail: folder.detail,
       ...(folder.problem ? { problem: folder.problem } : {}),
     };
-  const listing = entriesOf(folder.dir, PAPER_LIMITS.maxEntries);
-  if ("error" in listing)
-    return { ok: true, name: paper, versions: [], final: null, unlisted: listing.error };
-  const all = listing.entries
-    .filter((e) => PAPER_VERSION_PATTERN.test(e.name))
-    .map((e) => e.name)
-    .sort(byNumber);
-  // the NEWEST are kept (the author is working on the last); the older ones left out are counted, never silently dropped
-  const names = all.slice(-PAPER_LIMITS.maxVersions);
-  const olderOmitted = all.length - names.length;
-  const hasFinal = listing.entries.some((e) => e.name === PAPER_FINAL_DIR);
+  const found = versionNamesOf(folder.dir);
+  if ("unlisted" in found)
+    return { ok: true, name: paper, versions: [], final: null, unlisted: found.unlisted };
+  const { names, olderOmitted, hasFinal } = found;
   return {
     ok: true,
     name: paper,
     versions: names.map((n) => summarize(join(folder.dir, n), n)),
     final: hasFinal ? summarize(join(folder.dir, PAPER_FINAL_DIR), PAPER_FINAL_DIR) : null,
-    ...(listing.more ? { truncated: true } : {}),
+    ...(found.truncated ? { truncated: true } : {}),
     ...(olderOmitted > 0 ? { olderOmitted } : {}),
   };
 }
@@ -386,7 +405,7 @@ export function listVersions(projectRoot: string, paper: string): PaperVersionsR
 // ---------------------------------------------------------------------------------------------------------------- //
 // one Version
 
-function textOutcome(read: BytesUnderRootResult): TextOutcomes[PaperVersionFile] {
+export function textOutcome(read: BytesUnderRootResult): TextOutcomes[PaperVersionFile] {
   if (read.ok) {
     if (read.bytes.subarray(0, 8192).includes(0))
       return { state: "problem", problem: { kind: "not_utf8" } };

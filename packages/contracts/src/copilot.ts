@@ -36,6 +36,7 @@ import { MailAccountIdSchema } from "./mail.js";
 import { MailMessageIdSchema } from "./mail-compose.js";
 import { type MailContextSummary, MailContextSummarySchema, MailPageSchema } from "./mail-ops.js";
 import { MailAddressSchema } from "./mail-read.js";
+import { OutlineImpactCardSchema } from "./papers.js";
 import {
   type PdfContextSummary,
   PdfContextSummarySchema,
@@ -607,6 +608,12 @@ export const CopilotArgumentReplaceConfirmationSchema = z
      * binds it.
      */
     versionsState: z.enum(["exact", "at_least", "unknown"]).optional(),
+    /**
+     * A Paper's card only (ticket 22; absent on a card written before it, which still parses): how many outline entries of the
+     * Versions (`final` included) list the cards this operation makes dangle (the old graph's ids the new one lacks, all of them
+     * for a clear), from which Versions, and which Versions' outlines could not be read whole. The digest binds it.
+     */
+    outline: OutlineImpactCardSchema.optional(),
     objectDigest: z.string().min(1),
   })
   .strict()
@@ -617,6 +624,7 @@ export const CopilotArgumentReplaceConfirmationSchema = z
       if (card.citations === undefined) issue("a Work's card carries citations");
       if (card.versions !== undefined || card.versionsState !== undefined)
         issue("a Work's card has no Versions");
+      if (card.outline !== undefined) issue("a Work's card has no outline entries");
       return;
     }
     if (card.citations !== undefined) issue("a Paper's card has no citations");

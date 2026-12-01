@@ -11,8 +11,8 @@ import { type ConfirmationKind, detailOf } from "./kind.js";
  * citation of the Work's cards, `copilot-argument-tool.ts` `describeArgumentTarget`).
  *
  * The same card is a Paper's (sci-skills-alignment ticket 14): `object` is `{ kind: "paper", id }`, `id` the Paper's folder
- * name, and the digest binds the fingerprint of `papers/<name>/argument.json` and the number of Version folders
- * (`paper-replace.ts`). The click's check is the same three-state one: still what the card showed (`valid`), gone or
+ * name, and the digest binds the fingerprint of `papers/<name>/argument.json` the Version folders and the outline entries
+ * that list the cards that go (`paper-replace.ts`). The click's check is the same three-state one: still what the card showed (`valid`), gone or
  * different (`changed`), or a file that cannot be read now (`{ error }`, a system problem and never a change).
  */
 export function replaceArgumentGraphKind(workbench: Workbench | undefined) {
@@ -36,7 +36,12 @@ export function replaceArgumentGraphKind(workbench: Workbench | undefined) {
         const research = workbench?.research;
         if (!research) return "changed";
         try {
-          const now = describePaperTarget(research.projectRoot, card.object.id);
+          // a card of before the outline was counted has no ids and keeps its old digest
+          const now = await describePaperTarget(
+            research.projectRoot,
+            card.object.id,
+            card.outline?.ids
+          );
           if (now.ok) return now.objectDigest === card.objectDigest ? "valid" : "changed";
           return now.kind === "absent" ? "changed" : { error: now.detail };
         } catch (error) {

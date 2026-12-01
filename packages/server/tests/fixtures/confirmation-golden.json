@@ -1204,5 +1204,109 @@
       "declined": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"outcome\":\"declined\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
       "expired": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper\",\"baseRev\":0,\"outcome\":\"expired\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}"
     }
+  },
+
+  "paperGraphOutline": {
+    "request": {
+      "toolCallId": "call_paper_outline",
+      "action": "replace_argument_graph",
+      "paper": "tail-width",
+      "label": "tail-width",
+      "mode": "clear",
+      "current": {
+        "arguments": 4,
+        "figures": 1,
+        "edges": 5
+      },
+      "next": {
+        "arguments": 0,
+        "figures": 0,
+        "edges": 0
+      },
+      "versions": 2,
+      "versionsState": "exact",
+      "outline": {
+        "state": "at_least",
+        "count": 3,
+        "versions": [
+          {
+            "version": "final",
+            "count": 1
+          },
+          {
+            "version": "v2",
+            "count": 2
+          }
+        ],
+        "unread": [
+          {
+            "version": "v1",
+            "reason": "too_large"
+          }
+        ],
+        "ids": [
+          "e-old",
+          "r-width"
+        ]
+      },
+      "baseRev": 0,
+      "objectDigest": "paper-outline-digest"
+    },
+    "card": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "runId": "22222222-2222-4222-8222-222222222222",
+      "toolCallId": "call_paper_outline",
+      "baseRev": 0,
+      "action": "replace_argument_graph",
+      "object": {
+        "kind": "paper",
+        "id": "tail-width"
+      },
+      "label": "tail-width",
+      "mode": "clear",
+      "current": {
+        "arguments": 4,
+        "figures": 1,
+        "edges": 5
+      },
+      "next": {
+        "arguments": 0,
+        "figures": 0,
+        "edges": 0
+      },
+      "versions": 2,
+      "versionsState": "exact",
+      "outline": {
+        "state": "at_least",
+        "count": 3,
+        "versions": [
+          {
+            "version": "final",
+            "count": 1
+          },
+          {
+            "version": "v2",
+            "count": 2
+          }
+        ],
+        "unread": [
+          {
+            "version": "v1",
+            "reason": "too_large"
+          }
+        ],
+        "ids": [
+          "e-old",
+          "r-width"
+        ]
+      },
+      "objectDigest": "paper-outline-digest"
+    },
+    "records": {
+      "requested": "{\"version\":1,\"phase\":\"requested\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper_outline\",\"baseRev\":0,\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "approved": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper_outline\",\"baseRev\":0,\"outcome\":\"approved\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "declined": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper_outline\",\"baseRev\":0,\"outcome\":\"declined\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}",
+      "expired": "{\"version\":1,\"phase\":\"resolved\",\"confirmationId\":\"11111111-1111-4111-8111-111111111111\",\"runId\":\"22222222-2222-4222-8222-222222222222\",\"toolCallId\":\"call_paper_outline\",\"baseRev\":0,\"outcome\":\"expired\",\"action\":\"replace_argument_graph\",\"paper\":\"tail-width\"}"
+    }
   }
 }

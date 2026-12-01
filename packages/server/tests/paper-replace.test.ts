@@ -20,10 +20,11 @@ import {
 } from "@argelanderspace/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createConfirmationKinds } from "../src/copilot-confirmations/index.js";
+import { digest } from "../src/copilot-tool-kit.js";
 import { ExternalRequestQueue } from "../src/external-requests.js";
 import { type OperationRuntime, runCatalogOperation } from "../src/operation-catalog.js";
 import { makeDataDir } from "./helpers.js";
-import { writePapers } from "./papers-fixture.js";
+import { CLEAN_PAPER, VERSION_OUTLINE, writePapers } from "./papers-fixture.js";
 import { writeSampleProject } from "./research-fixture.js";
 import { REPO_SCI_SKILLS } from "./sci-fixture.js";
 
@@ -400,5 +401,177 @@ describe("the Versions standing on the card: exact, at least N, or not known", (
     await queue.decide(request.id, "approve");
     expect(await waiting).toMatchObject({ ok: false, status: "expired" });
     expect(existsSync(argFile("tail-width"))).toBe(true);
+  });
+});
+
+describe("the outline entries on the card (ticket 22)", () => {
+  const outlinePath = () => join(dirOf("tail-width"), "v1", "outline.md");
+  /** `tail-width` has `v1/outline.md` listing: intro.stake (e-main, n-law), results.width (r-width, e-side), conclusions.main (e-main). */
+  beforeEach(() => writeFileSync(outlinePath(), VERSION_OUTLINE));
+  const shown = async (
+    cards: ReturnType<typeof withCards>,
+    action: "clear" | "replace",
+    graph?: object
+  ) => {
+    const { runtime, queue, cardShown } = cards;
+    const fp = await fingerprintOf(runtime);
+    const waiting = run(runtime, `argument.${action}`, {
+      paper: "tail-width",
+      expectedFingerprint: fp,
+      ...(graph ? { graph } : {}),
+    });
+    return { request: await cardShown(), queue, waiting, runtime };
+  };
+
+  test("clear counts the entries that list ANY card of the graph, per Version, and names the ids it counted", async () => {
+    const { request, queue, waiting } = await shown(withCards(), "clear");
+    const card = request.card as Json;
+    expect(card.outline).toMatchObject({
+      state: "exact",
+      count: 3,
+      versions: [{ version: "v1", count: 3 }],
+      unread: [],
+      ids: ["e-main", "e-side", "n-law", "r-width"],
+    });
+    expect(card.outline).not.toHaveProperty("entries");
+    // the Version folders' count stays on the card
+    expect(card).toMatchObject({ versions: 1, versionsState: "exact" });
+    expect(CopilotArgumentReplaceConfirmationSchema.safeParse(card).success).toBe(true);
+    await queue.decide(request.id, "deny");
+    await waiting;
+  });
+
+  test("replace counts only the cards the new graph lacks; a graph that keeps every card leaves nothing dangling", async () => {
+    // the new graph keeps n-law (and adds n-new, e-top): e-main, e-side and r-width go
+    const first = await shown(withCards(), "replace", graphOf(["n-law", "n-new"]));
+    expect((first.request.card as Json).outline).toMatchObject({
+      state: "exact",
+      count: 3,
+      ids: ["e-main", "e-side", "r-width"],
+    });
+    await first.queue.decide(first.request.id, "deny");
+    await first.waiting;
+    const same = JSON.parse(readFileSync(argFile("tail-width"), "utf8"));
+    const keepAll = { arguments: same.arguments, edges: same.edges, figures: same.figures };
+    const second = await shown(withCards(), "replace", keepAll);
+    expect((second.request.card as Json).outline).toMatchObject({
+      state: "exact",
+      count: 0,
+      versions: [],
+      ids: [],
+    });
+    await second.queue.decide(second.request.id, "deny");
+    await second.waiting;
+  });
+
+  test("an outline that could not be read whole makes it at least, naming the Version; a Version with no outline.md does not", async () => {
+    mkdirSync(join(dirOf("tail-width"), "v2")); // no outline.md: zero entries, not unread
+    mkdirSync(join(dirOf("tail-width"), "v3"));
+    writeFileSync(join(dirOf("tail-width"), "v3", "outline.md"), "\u0000\u0001 not text");
+    const { request, queue, waiting } = await shown(withCards(), "clear");
+    const card = request.card as Json;
+    expect(card.outline).toMatchObject({
+      state: "at_least",
+      count: 3,
+      unread: [{ version: "v3", reason: "not_utf8" }],
+    });
+    expect(CopilotArgumentReplaceConfirmationSchema.safeParse(card).success).toBe(true);
+    await queue.decide(request.id, "deny");
+    await waiting;
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "a folder that cannot be listed says not known: no count, never 0",
+    async () => {
+      chmodSync(dirOf("tail-width"), 0o311);
+      try {
+        const { request, queue, waiting } = await shown(withCards(), "clear");
+        const card = request.card as Json;
+        expect(card.outline).toMatchObject({ state: "unknown", versions: [] });
+        expect(card.outline).not.toHaveProperty("count");
+        expect(CopilotArgumentReplaceConfirmationSchema.safeParse(card).success).toBe(true);
+        await queue.decide(request.id, "deny");
+        await waiting;
+      } finally {
+        chmodSync(dirOf("tail-width"), 0o755);
+      }
+    }
+  );
+
+  test("the card is bound to the count: an entry added after it was shown expires it, says the outline changed, writes nothing", async () => {
+    const { request, queue, waiting } = await shown(withCards(), "clear");
+    const bytes = readFileSync(argFile("tail-width"), "utf8");
+    writeFileSync(outlinePath(), `${VERSION_OUTLINE}\n#### results.more\ncards: r-width\n- more\n`);
+    const changed = others("tail-width");
+    await queue.decide(request.id, "approve");
+    const answer = await waiting;
+    expect(answer).toMatchObject({ ok: false, status: "expired" });
+    expect(answer.detail).toMatch(/outline entries that list these cards changed/);
+    expect(readFileSync(argFile("tail-width"), "utf8")).toBe(bytes);
+    expect(others("tail-width")).toEqual(changed);
+  });
+
+  test("an outline that turns unreadable after the card expires it; an entry that lists none of the cards does not", async () => {
+    const quiet = await shown(withCards(), "clear");
+    writeFileSync(
+      outlinePath(),
+      `${VERSION_OUTLINE}\n#### results.other\ncards: r-elsewhere\n- other\n`
+    );
+    await quiet.queue.decide(quiet.request.id, "approve");
+    expect(await quiet.waiting).toMatchObject({ ok: true, status: "ok" });
+
+    // the graph is cleared now: put it back, then show a card and break the outline under it
+    writeFileSync(argFile("tail-width"), JSON.stringify(JSON.parse(JSON.stringify(CLEAN_PAPER))));
+    const broken = await shown(withCards(), "clear");
+    writeFileSync(outlinePath(), "\u0000\u0001 not text");
+    await broken.queue.decide(broken.request.id, "approve");
+    expect(await broken.waiting).toMatchObject({ ok: false, status: "expired" });
+    expect(existsSync(argFile("tail-width"))).toBe(true);
+  });
+
+  test("the card kind's check recounts from the card alone; a card of before ticket 22 keeps its digest", async () => {
+    const kind = createConfirmationKinds({
+      research: { projectRoot: root, dataDir },
+    } as never).replace_argument_graph;
+    const { request, queue, waiting } = await shown(
+      withCards(),
+      "replace",
+      graphOf(["n-law", "n-new"])
+    );
+    const card = CopilotConfirmationSchema.parse({
+      ...request.card,
+      id: "11111111-1111-4111-8111-111111111111",
+      runId: "22222222-2222-4222-8222-222222222222",
+      toolCallId: "t1",
+    });
+    if (card.action !== "replace_argument_graph") throw new Error("wrong card");
+    expect(await kind.check(card)).toBe("valid");
+    const original = readFileSync(outlinePath(), "utf8");
+    writeFileSync(
+      outlinePath(),
+      original.replace("cards: e-main (Claim, Qualifier), n-law", "cards: n-law")
+    );
+    expect(await kind.check(card)).toBe("changed");
+    writeFileSync(outlinePath(), original);
+    expect(await kind.check(card)).toBe("valid");
+    // a card written before the outline was counted: no outline field, the digest of the file and the Versions alone
+    const { outline: _outline, ...old } = card;
+    const fingerprint = await fingerprintOf(runtimeOf());
+    const legacy = {
+      ...old,
+      objectDigest: digest({ fingerprint, versions: { state: "exact", count: 1 } }),
+    };
+    expect(CopilotConfirmationSchema.safeParse(legacy).success).toBe(true);
+    expect(await kind.check(legacy as never)).toBe("valid");
+    await queue.decide(request.id, "deny");
+    await waiting;
+  });
+
+  test("approved: the Paper's other files, every Version's outline included, are byte for byte what they were", async () => {
+    const { request, queue, waiting } = await shown(withCards(), "clear");
+    const rest = others("tail-width");
+    await queue.decide(request.id, "approve");
+    expect(await waiting).toMatchObject({ ok: true, status: "ok" });
+    expect(others("tail-width")).toEqual(rest);
   });
 });
