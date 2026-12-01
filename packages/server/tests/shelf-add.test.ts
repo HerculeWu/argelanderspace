@@ -17,17 +17,19 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import type {
-  AnnotationsFile,
-  ShelfAddPreviewResponse,
-  ShelfAddResponse,
-  ShelfReplaceImpact,
-  TexDocIr,
-  WsServerMessage,
+import {
+  type AnnotationsFile,
+  ARGUMENT_LIBRARY_READ_LIMITS,
+  type ShelfAddPreviewResponse,
+  type ShelfAddResponse,
+  type ShelfReplaceImpact,
+  type TexDocIr,
+  type WsServerMessage,
 } from "@argelanderspace/contracts";
 import {
   annotationsCurrentPath,
@@ -537,6 +539,50 @@ describe("adding a Work", () => {
     res = await add(body({ argumentGraph: true }));
     expect(res.status).toBe(500);
     expect(shelfEntries()).toEqual([]);
+  });
+
+  test("a graph file over its read limit stops the add and the preview as too_large, naming the file and the limit, and writes nothing", async () => {
+    const L = ARGUMENT_LIBRARY_READ_LIMITS;
+    const cases: { rel: string; limit: number; path: string; text: string }[] = [
+      { rel: "argument.json", limit: L.argumentBytes, path: "argument.json", text: "16 MiB" },
+      { rel: "reading.json", limit: L.readingBytes, path: "reading.json", text: "16 MiB" },
+      { rel: "figures/f1.png", limit: L.figureBytes, path: "figures/f1.png", text: "25 MiB" },
+    ];
+    for (const c of cases) {
+      const folder = putSharedGraph("doe2021");
+      truncateSync(join(folder, c.rel), c.limit + 1); // sparse: a read of it would be 16 or 25 MiB of memory
+      const before = digest(dataDir);
+      for (const route of ["/api/shelf/entries", "/api/shelf/entries/preview"]) {
+        const res = await call("POST", route, body({ argumentGraph: true }));
+        expect(res.status, `${c.rel} ${route}`).toBe(500);
+        const answer = (await res.json()) as {
+          code: string;
+          problem: string;
+          item: { kind: string; path?: string };
+          limit_bytes?: number;
+          detail: string;
+        };
+        expect(answer).toMatchObject({
+          code: "item_unreadable",
+          problem: "too_large",
+          item: { kind: "argument_graph", path: c.path },
+          limit_bytes: c.limit,
+        });
+        expect(answer.detail).toContain(c.text);
+        expect(answer.detail).toContain(c.path);
+        expect(answer.detail).not.toContain(dataDir);
+      }
+      expect(shelfEntries()).toEqual([]);
+      expect(digest(dataDir)).toEqual(before);
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  test("a graph file of exactly its limit is read, not refused", async () => {
+    const folder = putSharedGraph("doe2021");
+    truncateSync(join(folder, "figures", "f1.png"), ARGUMENT_LIBRARY_READ_LIMITS.figureBytes);
+    const res = await call("POST", "/api/shelf/entries/preview", body({ argumentGraph: true }));
+    expect(res.status).toBe(200);
   });
 
   test("the files left out of figures/ are NAMED, and the ones a card or a figures entry cites are told apart", async () => {

@@ -29,9 +29,11 @@ import {
   type StartupLocations,
 } from "@argelanderspace/contracts";
 import {
+  createReferenceScanScope,
   type LibraryPaths,
   LibraryStore,
   libraryPaths,
+  stopReferenceScans,
   stopVersionTextWorkers,
 } from "@argelanderspace/core";
 import {
@@ -314,8 +316,11 @@ export function createServer(opts: ServerOptions): RunningServer {
     );
   }
   const projectRoot = opts.projectRoot ?? process.cwd();
+  // this workbench's reference scans: its closing ends these and no other workbench's in the same process
+  const referenceScans = createReferenceScanScope();
   const app = createApp({
     projectRoot,
+    referenceScans,
     paths,
     statusDir,
     makeSources: opts.deps?.makeSources ?? ((offline) => realSources(paths, offline, wiring)),
@@ -535,6 +540,8 @@ export function createServer(opts: ServerOptions): RunningServer {
         providerSettings.close();
         // A Version's counts under way end with the workbench (ticket 15): no worker outlives it.
         stopVersionTextWorkers();
+        // a reference scan under way (a confirmation card counting the Project's files) ends with it too
+        stopReferenceScans(referenceScans);
         // Connections and timers of the mail watcher end before the server is reported closed.
         void Promise.all([mailWatcher?.stop(), copilot.close()]).then(
           // Every graceful step above has run; what is left is the sockets (http-close.ts).

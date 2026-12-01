@@ -25,11 +25,13 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "n
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   LINK_LIST_FILE,
   LINK_ROLES,
   type Link,
   type MemberEntry,
   type Note,
+  readLimitText,
 } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 import { argumentFingerprint, argumentLibraryDir } from "./store.js";
@@ -56,7 +58,7 @@ export type LinkListRead =
   | {
       state: "invalid";
       fingerprint: string | null;
-      reason: "unreadable" | "not_json" | "shape";
+      reason: "unreadable" | "too_large" | "not_json" | "shape";
       problems: string[];
     };
 
@@ -120,7 +122,7 @@ export function readLinkList(dataDir: string): LinkListRead {
   let bytes: Buffer;
   try {
     // only a regular file is opened: a pipe in its place would block the process (readRegularFile)
-    const read = readRegularFile(linkListPath(dataDir));
+    const read = readRegularFile(linkListPath(dataDir), ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes);
     if (read === null) return { state: "absent" };
     bytes = read;
   } catch (err) {
@@ -128,9 +130,11 @@ export function readLinkList(dataDir: string): LinkListRead {
     return {
       state: "invalid",
       fingerprint: null,
-      reason: "unreadable",
+      reason: code === "ETOOBIG" ? "too_large" : "unreadable",
       problems: [
-        `${LINK_LIST_FILE} could not be read (${typeof code === "string" ? code : "UNKNOWN"})`,
+        code === "ETOOBIG"
+          ? `${LINK_LIST_FILE} is over the ${readLimitText(ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes)} limit and was not read`
+          : `${LINK_LIST_FILE} could not be read (${typeof code === "string" ? code : "UNKNOWN"})`,
       ],
     };
   }

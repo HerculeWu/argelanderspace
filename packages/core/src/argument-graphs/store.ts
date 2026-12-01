@@ -23,8 +23,12 @@
  */
 
 import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { type ArgumentGraph, ArgumentGraphSchema } from "@argelanderspace/contracts";
+import { basename, join } from "node:path";
+import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
+  type ArgumentGraph,
+  ArgumentGraphSchema,
+} from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
 
 export const ARGUMENT_GRAPH_DIR = "argument-graphs";
@@ -38,6 +42,8 @@ const MAX_FILE_NAME = 240;
  */
 export type ArgumentGraphFileProblem =
   | { reason: "unreadable"; code: string }
+  /** The file is over what the workbench reads of it (`ARGUMENT_LIBRARY_READ_LIMITS.legacyGraphBytes`); it was not read. */
+  | { reason: "too_large"; file: string; limit: number }
   | { reason: "not_json" }
   | { reason: "schema" }
   | { reason: "future_version"; version: number }
@@ -159,11 +165,22 @@ export function loadArgumentGraph(dataDir: string, workId: string): ArgumentGrap
   let text: string;
   try {
     // Only a regular file is read (a pipe would block the process); no such file means "no graph yet".
-    const bytes = readRegularFile(file);
+    const bytes = readRegularFile(file, ARGUMENT_LIBRARY_READ_LIMITS.legacyGraphBytes);
     if (bytes === null) return emptyArgumentGraph(workId);
     text = bytes.toString("utf8");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ETOOBIG")
+      throw new ArgumentGraphFileError(
+        "corrupt",
+        `argument graph: ${file} is over the ${ARGUMENT_LIBRARY_READ_LIMITS.legacyGraphBytes}-byte limit and was not read`,
+        {
+          reason: "too_large",
+          file: basename(file),
+          limit: ARGUMENT_LIBRARY_READ_LIMITS.legacyGraphBytes,
+        },
+        file
+      );
     // A directory that cannot be searched, a plain file where the directory should be, a non-regular file, ... are
     // system errors, not an empty graph.
     throw new ArgumentGraphFileError(

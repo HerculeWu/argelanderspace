@@ -23,6 +23,12 @@ import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ReferenceCount, ReferenceFile } from "@argelanderspace/contracts";
 import { readRegularFile } from "../regular-file.js";
+import {
+  namesInPaperArgument,
+  namesInProposal,
+  paperShape,
+  proposalShape,
+} from "./reference-scan-worker.js";
 
 /**
  * The most a proposal round or a Paper's argument file may weigh to be counted: 32 MB, far above any real `round-N.json`
@@ -55,89 +61,13 @@ export function namesTarget(name: string, target: ReferenceTarget): boolean {
 }
 
 /**
- * The backticked card names of the two upstream scripts: a proposal's `CARD_REF` (`research-proposal/scripts/proposal.mjs`)
- * and a Paper's `LIBRARY_REF` (`build-paper-argument/scripts/paper-argument.mjs`). Same shape as theirs — no whitespace
- * inside the backticks, a name that starts like a URL (`//`) is not a card, the Paper pattern also refuses a leading `/` —
- * except that the key part is any run of characters other than whitespace, backtick and `:` (theirs is
- * `[A-Za-z0-9._-]+`), so a key with `&`, `+` or a non-ASCII letter, which this workbench keeps, is counted too. The
- * closing backtick is looked at, not consumed: a name the upstream pattern does not take (a key with `ö`) followed
- * directly by one it does (`` `röser2019:x`Smith2021:e-main` ``) must not eat the second one's opening backtick, so no
- * text counts fewer here than upstream counts.
+ * The patterns and the walk that find a file's card names (`namesInProposal`, `namesInPaperArgument`) and the shape checks
+ * live in `reference-scan-worker.ts`, the self-contained file the scan's worker thread runs; the synchronous count below
+ * and the worker's scan therefore cannot differ in what they count.
  */
-const CARD_REF = /`([^`\s:]+):([^`\s]+)(?=`)/g;
-const LIBRARY_REF = /`([^`\s:]+):([^`\s/][^`\s]*)(?=`)/g;
-
-/** Every backticked card name (`<key>:<card id>`) of a text. */
-function* backtickedNames(text: string, pattern: RegExp): Generator<string> {
-  for (const match of text.matchAll(pattern)) {
-    const [, key, id] = match as unknown as [string, string, string];
-    if (id.startsWith("//")) continue;
-    yield `${key}:${id}`;
-  }
-}
-
-/** Every string of a JSON value, with the path-free walk the backtick scan needs. */
-function* strings(
-  value: unknown,
-  skip?: (owner: Record<string, unknown>, key: string) => boolean
-): Generator<string> {
-  if (typeof value === "string") yield value;
-  else if (Array.isArray(value)) for (const item of value) yield* strings(item, skip);
-  else if (typeof value === "object" && value !== null) {
-    const owner = value as Record<string, unknown>;
-    for (const [key, item] of Object.entries(owner)) {
-      if (skip?.(owner, key)) continue;
-      yield* strings(item, skip);
-    }
-  }
-}
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+export { namesInPaperArgument, namesInProposal, paperShape, proposalShape };
 
 export type CountProblem = NonNullable<ReferenceFile["problem"]>;
-
-/** The shape check of a proposal round file: an object with a `cards` array, version 1 or absent. */
-export function proposalShape(value: unknown): CountProblem | null {
-  if (!isObject(value) || !Array.isArray(value.cards)) return "bad_shape";
-  if (value.version !== undefined && value.version !== 1) return "unknown_version";
-  return null;
-}
-
-/** The shape check of a Paper's argument file: an object with an `arguments` array, version 1 or absent. */
-export function paperShape(value: unknown): CountProblem | null {
-  if (!isObject(value) || !Array.isArray(value.arguments)) return "bad_shape";
-  if (value.version !== undefined && value.version !== 1) return "unknown_version";
-  return null;
-}
-
-/** Every card name a parsed `round-N.json` cites (its shape already checked), one entry per place. */
-export function* namesInProposal(round: unknown): Generator<string> {
-  const root = round as { cards: unknown[] };
-  for (const card of root.cards) {
-    if (isObject(card) && card.kind === "library" && typeof card.id === "string") yield card.id;
-  }
-  // a library card's own `id` is yielded above; everything else is text
-  const isLibraryId = (owner: Record<string, unknown>, key: string) =>
-    key === "id" && owner.kind === "library";
-  for (const text of strings(round, isLibraryId)) yield* backtickedNames(text, CARD_REF);
-}
-
-/** Every card name a parsed Paper `argument.json` cites (its shape already checked), one entry per place. */
-export function* namesInPaperArgument(argument: unknown): Generator<string> {
-  const root = argument as { arguments: unknown[] };
-  for (const card of root.arguments) {
-    if (!isObject(card)) continue;
-    if (Array.isArray(card.grounds))
-      for (const ground of card.grounds) {
-        if (isObject(ground) && typeof ground.source === "string") yield ground.source.trim();
-      }
-    if (Array.isArray(card.sources))
-      for (const source of card.sources) if (typeof source === "string") yield source.trim();
-  }
-  // a Ground's bare `source` and the `sources` list are yielded above: only the backticked forms are left in text
-  for (const text of strings(argument)) yield* backtickedNames(text, LIBRARY_REF);
-}
 
 function countNames(names: Iterable<string>, target: ReferenceTarget): number {
   let count = 0;
@@ -194,14 +124,19 @@ function countFile(
 ): ReferenceFile {
   const loaded = loadFile(absolute, kind);
   if (!loaded.ok) return { kind, path: relative, count: null, problem: loaded.problem };
-  return {
-    kind,
-    path: relative,
-    count:
-      kind === "proposal"
-        ? countInProposal(loaded.parsed, target)
-        : countInPaperArgument(loaded.parsed, target),
-  };
+  try {
+    return {
+      kind,
+      path: relative,
+      count:
+        kind === "proposal"
+          ? countInProposal(loaded.parsed, target)
+          : countInPaperArgument(loaded.parsed, target),
+    };
+  } catch {
+    // the walk of a file never takes the others with it (as in the scan's worker)
+    return { kind, path: relative, count: null, problem: "unreadable" };
+  }
 }
 
 function entries(dir: string): Dirent[] | null {
@@ -213,68 +148,119 @@ function entries(dir: string): Dirent[] | null {
     return (err as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
   }
 }
+/** One place that can hold citations: a file to read, or a folder or link that could not be looked into (`problem`). */
+export interface ReferenceEntry {
+  kind: ReferenceFile["kind"];
+  relative: string;
+  problem?: CountProblem;
+}
 
 /**
  * The files that can cite a member, found under the Project folder: `proposals/<name>/round-N.json` and
  * `papers/<paper>/argument.json`. A folder that is missing has none; one that cannot be listed is reported as an unknown
  * (its path with `unreadable`); a symbolic link in place of `proposals/`, `papers/`, a folder or a file is reported, not
  * followed; a thing with a file's name that is not a regular file (a folder, a FIFO) is an unknown too, never skipped.
+ * A generator, so the asynchronous scan can give the event loop back between entries; the synchronous reader drains it.
  */
-function referenceFiles(
-  projectRoot: string
-): { kind: ReferenceFile["kind"]; relative: string; problem?: CountProblem }[] {
-  const found: { kind: ReferenceFile["kind"]; relative: string; problem?: CountProblem }[] = [];
-  const walk = (
+export function* referenceFileEntries(projectRoot: string): Generator<ReferenceEntry> {
+  function* walk(
     top: "proposals" | "papers",
     kind: ReferenceFile["kind"],
     wanted: (file: string) => boolean
-  ) => {
+  ): Generator<ReferenceEntry> {
     try {
       if (lstatSync(join(projectRoot, top)).isSymbolicLink()) {
-        found.push({ kind, relative: top, problem: "symbolic_link" });
+        yield { kind, relative: top, problem: "symbolic_link" };
         return;
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-      found.push({ kind, relative: top, problem: "unreadable" });
+      yield { kind, relative: top, problem: "unreadable" };
       return;
     }
     const names = entries(join(projectRoot, top));
     if (names === null) {
-      found.push({ kind, relative: top, problem: "unreadable" });
+      yield { kind, relative: top, problem: "unreadable" };
       return;
     }
     for (const folder of names) {
       if (folder.isSymbolicLink()) {
-        found.push({ kind, relative: `${top}/${folder.name}`, problem: "symbolic_link" });
+        yield { kind, relative: `${top}/${folder.name}`, problem: "symbolic_link" };
         continue;
       }
       if (!folder.isDirectory()) continue;
       const inner = entries(join(projectRoot, top, folder.name));
       if (inner === null) {
-        found.push({ kind, relative: `${top}/${folder.name}`, problem: "unreadable" });
+        yield { kind, relative: `${top}/${folder.name}`, problem: "unreadable" };
         continue;
       }
       for (const file of inner) {
         if (!wanted(file.name)) continue;
         const relative = `${top}/${folder.name}/${file.name}`;
-        if (file.isFile() || file.isSymbolicLink()) found.push({ kind, relative });
-        else found.push({ kind, relative, problem: "not_regular_file" });
+        if (file.isFile() || file.isSymbolicLink()) yield { kind, relative };
+        else yield { kind, relative, problem: "not_regular_file" };
       }
     }
-  };
-  walk("proposals", "proposal", (name) => /^round-\d+\.json$/.test(name));
-  walk("papers", "paper", (name) => name === "argument.json");
-  return found;
+  }
+  yield* walk("proposals", "proposal", (name) => /^round-\d+\.json$/.test(name));
+  yield* walk("papers", "paper", (name) => name === "argument.json");
 }
 
-/** Count the citations of `target` in the Project's proposal and Paper files. Only reads. */
-export function readReferenceCount(projectRoot: string, target: ReferenceTarget): ReferenceCount {
-  const files: ReferenceFile[] = referenceFiles(projectRoot).map((entry) =>
-    entry.problem
-      ? { kind: entry.kind, path: entry.relative, count: null, problem: entry.problem }
-      : countFile(join(projectRoot, entry.relative), entry.kind, entry.relative, target)
-  );
+const referenceFiles = (projectRoot: string): ReferenceEntry[] => [
+  ...referenceFileEntries(projectRoot),
+];
+
+/**
+ * What one entry gave when it was looked at: the card names it holds (only those that can be a card, with their number of
+ * places) or why there is no count. The asynchronous scan produces these off the event loop; the two calculators below turn a
+ * list of them into exactly what the synchronous readers answer.
+ */
+export interface ScannedEntry extends ReferenceEntry {
+  names?: ReadonlyMap<string, number>;
+}
+
+/** {@link readReferenceCount} from scanned entries. */
+export function countFromScan(
+  scanned: readonly ScannedEntry[],
+  target: ReferenceTarget
+): ReferenceCount {
+  const files: ReferenceFile[] = scanned.map((entry) => {
+    if (entry.problem || !entry.names)
+      return {
+        kind: entry.kind,
+        path: entry.relative,
+        count: null,
+        problem: entry.problem ?? "unreadable",
+      };
+    let count = 0;
+    for (const [name, places] of entry.names) if (namesTarget(name, target)) count += places;
+    return { kind: entry.kind, path: entry.relative, count };
+  });
+  return summarizeCount(files, target);
+}
+
+/** {@link readReferenceProfile} from scanned entries. */
+export function profileFromScan(scanned: readonly ScannedEntry[], key: string): ReferenceProfile {
+  const cards = new Map<string, number>();
+  let unknown = 0;
+  let incomplete = 0;
+  const prefix = `${key}:`;
+  for (const entry of scanned) {
+    if (entry.problem || !entry.names) {
+      unknown += 1;
+      if (isScanGap(entry.problem)) incomplete += 1;
+      continue;
+    }
+    for (const [name, places] of entry.names)
+      if (name.startsWith(prefix) && name.length > prefix.length) {
+        const card = name.slice(prefix.length);
+        cards.set(card, (cards.get(card) ?? 0) + places);
+      }
+  }
+  return profileOf(key, cards, unknown, incomplete);
+}
+
+function summarizeCount(files: ReferenceFile[], target: ReferenceTarget): ReferenceCount {
   let known = 0;
   let unknown = 0;
   for (const file of files) {
@@ -287,6 +273,30 @@ export function readReferenceCount(projectRoot: string, target: ReferenceTarget)
     unknown,
     files: files.filter((file) => file.count !== 0),
   };
+}
+
+function profileOf(
+  key: string,
+  cards: Map<string, number>,
+  unknown: number,
+  incomplete = 0
+): ReferenceProfile {
+  return {
+    key,
+    cards: Object.fromEntries([...cards].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    unknown,
+    ...(incomplete > 0 ? { incomplete } : {}),
+  };
+}
+
+/** Count the citations of `target` in the Project's proposal and Paper files. Only reads. */
+export function readReferenceCount(projectRoot: string, target: ReferenceTarget): ReferenceCount {
+  const files: ReferenceFile[] = referenceFiles(projectRoot).map((entry) =>
+    entry.problem
+      ? { kind: entry.kind, path: entry.relative, count: null, problem: entry.problem }
+      : countFile(join(projectRoot, entry.relative), entry.kind, entry.relative, target)
+  );
+  return summarizeCount(files, target);
 }
 
 /**
@@ -302,7 +312,17 @@ export interface ReferenceProfile {
   cards: Record<string, number>;
   /** Files that could not be read or do not have the format. */
   unknown: number;
+  /**
+   * Of `unknown`, the files the SCAN did not get to or lost (`too_slow`, `scan_failed`): not a fact about the files but about
+   * the moment, so a check that finds the number different because of them cannot say the references changed. Absent when
+   * there were none (so a profile of a finished scan is exactly what it always was).
+   */
+  incomplete?: number;
 }
+
+/** A file that was not counted because the scan did not finish, not because of what the file is. */
+export const isScanGap = (problem: CountProblem | undefined): boolean =>
+  problem === "too_slow" || problem === "scan_failed";
 
 export function readReferenceProfile(projectRoot: string, key: string): ReferenceProfile {
   const cards = new Map<string, number>();
@@ -318,21 +338,24 @@ export function readReferenceProfile(projectRoot: string, key: string): Referenc
       unknown += 1;
       continue;
     }
-    const names =
-      entry.kind === "proposal"
-        ? namesInProposal(loaded.parsed)
-        : namesInPaperArgument(loaded.parsed);
-    for (const name of names)
-      if (name.startsWith(prefix) && name.length > prefix.length) {
-        const card = name.slice(prefix.length);
-        cards.set(card, (cards.get(card) ?? 0) + 1);
-      }
+    const mine = new Map<string, number>();
+    try {
+      const names =
+        entry.kind === "proposal"
+          ? namesInProposal(loaded.parsed)
+          : namesInPaperArgument(loaded.parsed);
+      for (const name of names)
+        if (name.startsWith(prefix) && name.length > prefix.length) {
+          const card = name.slice(prefix.length);
+          mine.set(card, (mine.get(card) ?? 0) + 1);
+        }
+    } catch {
+      unknown += 1; // this file's walk failed: it is unknown, the files after it are read as usual
+      continue;
+    }
+    for (const [card, places] of mine) cards.set(card, (cards.get(card) ?? 0) + places);
   }
-  return {
-    key,
-    cards: Object.fromEntries([...cards].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
-    unknown,
-  };
+  return profileOf(key, cards, unknown);
 }
 
 /** The places of the profile that cite a card not in `surviving` (every place for a clear: an empty set). */

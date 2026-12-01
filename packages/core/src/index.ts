@@ -61,6 +61,7 @@ export * from "./argument-library/fs-safe.js";
 export * from "./argument-library/library-state.js";
 export * from "./argument-library/link-list.js";
 export * from "./argument-library/merge.js";
+export * from "./argument-library/reference-scan.js";
 export * from "./argument-library/references.js";
 export * from "./argument-library/store.js";
 export * from "./documents/references.js";

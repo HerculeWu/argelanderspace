@@ -8,6 +8,7 @@
  */
 import type { CitationImpact, Link, Note } from "@argelanderspace/contracts";
 import { readLinkList } from "./link-list.js";
+import { type ReferenceScanScope, readReferenceProfileAsync } from "./reference-scan.js";
 import { brokenBy, type ReferenceProfile, readReferenceProfile } from "./references.js";
 
 /**
@@ -84,6 +85,32 @@ export function citationStandingAt(
   const list = readLinkList(dataDir);
   if (list.state === "invalid") return { state: "unknown" };
   const profile = readReferenceProfile(projectRoot, key);
+  return standingOf(list, profile, key);
+}
+
+/**
+ * {@link citationStandingAt} with the Project's files counted off the event loop (`reference-scan.ts`); the same answer. The
+ * link list is read first and a list that cannot be used ends it before any file is looked at, as in the synchronous one.
+ */
+export async function citationStandingAtAsync(
+  dataDir: string,
+  projectRoot: string,
+  key: string,
+  scope?: ReferenceScanScope
+): Promise<CitationStanding> {
+  const list = readLinkList(dataDir);
+  if (list.state === "invalid") return { state: "unknown" };
+  const profile = await readReferenceProfileAsync(projectRoot, key, scope);
+  // the link list is read once more after the wait: a change made meanwhile is what the answer says
+  return standingOf(readLinkList(dataDir), profile, key);
+}
+
+function standingOf(
+  list: ReturnType<typeof readLinkList>,
+  profile: ReferenceProfile,
+  key: string
+): CitationStanding {
+  if (list.state === "invalid") return { state: "unknown" };
   if (list.state === "absent" || !list.list.papers.some((p) => p.key === key))
     return { state: "not_member", profile };
   return { state: "member", profile, ...linkTouch(list.list, key) };

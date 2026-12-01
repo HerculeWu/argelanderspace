@@ -4,6 +4,7 @@ import {
   fstatSync,
   openSync,
   readFileSync,
+  readSync,
   type Stats,
   statSync,
 } from "node:fs";
@@ -59,16 +60,40 @@ export function readRegularFile(
       options.noFollow.after?.(handle, fd);
     }
     if (maxBytes !== undefined && handle.size > maxBytes) throw tooBig(handle.size, maxBytes);
-    const bytes = readFileSync(fd);
-    // a file that grew between the size and the read is as large as it is
-    if (maxBytes !== undefined && bytes.length > maxBytes) throw tooBig(bytes.length, maxBytes);
-    return bytes;
+    // with a limit, no more is ever read than was checked: a file that grew after the check is read up to the size the
+    // handle reported (never to the end), one that reports no size (a `/proc` file) in chunks up to the limit
+    return maxBytes === undefined ? readFileSync(fd) : readBounded(fd, handle.size, maxBytes);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** At most `maxBytes` (and, when the handle reported a size, at most that size) of the open file; `ETOOBIG` when there is more. */
+function readBounded(fd: number, size: number, maxBytes: number): Buffer {
+  if (size > 0) {
+    const out = Buffer.allocUnsafe(size);
+    let filled = 0;
+    while (filled < size) {
+      const n = readSync(fd, out, filled, size - filled, null);
+      if (n === 0) break; // shorter than it was: what is there is the file
+      filled += n;
+    }
+    return filled === size ? out : out.subarray(0, filled);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
+    const n = readSync(fd, chunk, 0, chunk.length, null);
+    if (n === 0) break;
+    total += n;
+    if (total > maxBytes) throw tooBig(total, maxBytes);
+    chunks.push(chunk.subarray(0, n));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 function tooBig(size: number, maxBytes: number): NodeJS.ErrnoException {

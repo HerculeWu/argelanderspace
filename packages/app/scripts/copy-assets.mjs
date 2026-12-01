@@ -19,6 +19,12 @@
 //    (sci-skills-alignment ticket 15) whose file version-text.ts finds by
 //    `new URL("./version-text-worker.js", import.meta.url)`; the file is self-contained (node:worker_threads only).
 //    Missing, no Version's counts can be given (the page says they were not);
+//  - packages/core/dist/argument-library/reference-scan-worker.js is copied to dist/ next to the
+//    bundle — the count of "how many places cite this paper" (confirmation cards for a replaced or cleared graph and a
+//    removed member) reads the Project's proposal and Paper files in a worker thread so the event loop is never held
+//    (sci-skills-alignment ticket 19), whose file reference-scan.ts finds by
+//    `new URL("./reference-scan-worker.js", import.meta.url)`; the file is self-contained (node:fs and
+//    node:worker_threads only). Missing, no count can be given: every file is "not known" (scan_failed);
 //  - the repository's skills/ is copied to dist/skills (the folder bundledSkillsDir finds in the npm layout,
 //    project-intake ticket 12), without test files;
 //  - the repository's sci-skills/ (the pinned upstream research skills, CC BY-NC-SA 4.0; sci-skills-alignment ticket 02)
@@ -88,6 +94,21 @@ if (!existsSync(versionTextWorkerSrc)) {
   );
 }
 copyFileSync(versionTextWorkerSrc, join(appRoot, "dist", "version-text-worker.js"));
+
+const referenceScanWorkerSrc = join(
+  repoRoot,
+  "packages",
+  "core",
+  "dist",
+  "argument-library",
+  "reference-scan-worker.js"
+);
+if (!existsSync(referenceScanWorkerSrc)) {
+  throw new Error(
+    "packages/core/dist/argument-library/reference-scan-worker.js is missing — build @argelanderspace/core first"
+  );
+}
+copyFileSync(referenceScanWorkerSrc, join(appRoot, "dist", "reference-scan-worker.js"));
 
 // The tutorial sample (in-app-tutorial ticket 16): the frozen sample project at the repository root goes to
 // dist/tutorial, where infra's bundledTutorialDir finds it in the npm and development layouts (the desktop package

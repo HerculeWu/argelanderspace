@@ -40,6 +40,7 @@ import {
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   type ArgumentGraph,
   type ReadingFile,
   ReadingFileSchema,
@@ -67,6 +68,8 @@ export const FIGURES_DIR = "figures";
 /** Why an existing argument file is unusable, in a form callers word themselves (the HTTP layer's fixed phrases). */
 export type ArgumentLibraryFileProblem =
   | { reason: "unreadable"; code: string }
+  /** The file is over what the workbench reads of it (see ARGUMENT_LIBRARY_READ_LIMITS); it was not read. */
+  | { reason: "too_large"; file: string; limit: number }
   | { reason: "not_json" }
   | { reason: "schema"; problems: SharedArgumentProblem[]; more: number }
   | { reason: "future_version"; version: number }
@@ -183,12 +186,30 @@ function parseArgumentBytes(bytes: Buffer, file: string): SharedArgumentFile {
   return data as SharedArgumentFile;
 }
 
-/** The bytes of a file, `null` when it does not exist; any other failure is a system error. */
+/** What the workbench reads of a Work's `argument.json` / `reading.json` at most. */
+function limitOf(file: string): number {
+  return basename(file) === READING_FILE
+    ? ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
+    : ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes;
+}
+
+/**
+ * The bytes of a file, `null` when it does not exist; any other failure is a system error. A file over its limit
+ * ({@link limitOf}) is refused on the open handle before a byte is read: `too_large`, not absent and not empty.
+ */
 function readBytes(file: string): Buffer | null {
+  const limit = limitOf(file);
   try {
-    return readRegularFile(file);
+    return readRegularFile(file, limit);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ETOOBIG")
+      throw new ArgumentLibraryFileError(
+        "corrupt",
+        `argument library: ${file} is over the ${limit}-byte limit and was not read`,
+        { reason: "too_large", file: basename(file), limit },
+        file
+      );
     throw new ArgumentLibraryFileError(
       "corrupt",
       `argument library: ${file} could not be read: ${(err as Error).message}`,
@@ -221,18 +242,20 @@ export interface ArgumentFolderState {
 function readReading(file: string): {
   reading: ArgumentReading;
   fingerprint: string | null;
+  bytes: Buffer | null;
 } {
   let bytes: Buffer | null;
   try {
-    bytes = readRegularFile(file);
+    bytes = readRegularFile(file, ARGUMENT_LIBRARY_READ_LIMITS.readingBytes);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     return {
       reading: { state: "unreadable", code: typeof code === "string" ? code : "UNKNOWN" },
       fingerprint: null,
+      bytes: null,
     };
   }
-  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null };
+  if (bytes === null) return { reading: { state: "absent" }, fingerprint: null, bytes: null };
   const fingerprint = argumentFingerprint(bytes);
   let data: unknown;
   try {
@@ -241,10 +264,11 @@ function readReading(file: string): {
     return {
       reading: { state: "invalid", problems: ["reading.json is not valid JSON"] },
       fingerprint,
+      bytes,
     };
   }
   const parsed = ReadingFileSchema.safeParse(data);
-  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint };
+  if (parsed.success) return { reading: { state: "ok", reading: parsed.data }, fingerprint, bytes };
   return {
     reading: {
       state: "invalid",
@@ -253,6 +277,7 @@ function readReading(file: string): {
         .map((i) => `/${i.path.join("/")} ${i.message}`.replace(/^\/ /, "the file ")),
     },
     fingerprint,
+    bytes,
   };
 }
 
@@ -260,7 +285,8 @@ function readReading(file: string): {
 export function readReadingBytes(dataDir: string, key: string): Buffer | null {
   try {
     return readRegularFile(
-      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE)
+      join(argumentLibraryDir(dataDir), argumentFolderName(key), READING_FILE),
+      ARGUMENT_LIBRARY_READ_LIMITS.readingBytes
     );
   } catch {
     return null;
@@ -295,6 +321,27 @@ export function readArgumentFolder(dataDir: string, key: string): ArgumentFolder
  * name). The caller has judged that the path is a folder of the argument library.
  */
 export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderState {
+  return readArgumentFolderBytesAt(dir, key).state;
+}
+
+/** A folder read once, with the exact bytes of the two files `state` was made from (`null`: there is none, or it could not be read). */
+export interface ArgumentFolderRead {
+  state: ArgumentFolderState;
+  argumentBytes: Buffer | null;
+  readingBytes: Buffer | null;
+}
+
+/**
+ * {@link readArgumentFolder} that also hands back the bytes it read, so a caller that copies the two files (the Shelf's add)
+ * copies exactly what was checked and never reads a file a second time, without a limit.
+ */
+export function readArgumentFolderBytes(dataDir: string, key: string): ArgumentFolderRead {
+  const folder = argumentFolderName(key);
+  assertNoLookalike(dataDir, folder);
+  return readArgumentFolderBytesAt(join(argumentLibraryDir(dataDir), folder), key);
+}
+
+function readArgumentFolderBytesAt(dir: string, key: string): ArgumentFolderRead {
   const folder = basename(dir);
   const file = join(dir, ARGUMENT_FILE);
   const bytes = readBytes(file);
@@ -304,12 +351,16 @@ export function readArgumentFolderAt(dir: string, key: string): ArgumentFolderSt
       : { file: parseArgumentBytes(bytes, file), fingerprint: argumentFingerprint(bytes) };
   const reading = readReading(join(dir, READING_FILE));
   return {
-    key,
-    folder,
-    argument,
-    reading: reading.reading,
-    readingFingerprint: reading.fingerprint,
-    figures: listFigures(join(dir, FIGURES_DIR)),
+    state: {
+      key,
+      folder,
+      argument,
+      reading: reading.reading,
+      readingFingerprint: reading.fingerprint,
+      figures: listFigures(join(dir, FIGURES_DIR)),
+    },
+    argumentBytes: bytes,
+    readingBytes: reading.bytes,
   };
 }
 
@@ -717,7 +768,7 @@ function errnoOf(err: unknown): string {
 
 function fingerprintOfFile(file: string): string | null {
   try {
-    const bytes = readRegularFile(file);
+    const bytes = readRegularFile(file, limitOf(file));
     return bytes === null ? null : argumentFingerprint(bytes);
   } catch {
     return null;

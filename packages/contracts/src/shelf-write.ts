@@ -209,6 +209,8 @@ export const SHELF_ITEM_PROBLEMS = [
   "not_a_regular_file",
   /** A file could not be read (permissions, I/O). */
   "unreadable",
+  /** A file of the argument graph is over the size the workbench reads (`ARGUMENT_LIBRARY_READ_LIMITS`): it was not read; the item's `path` names it. */
+  "too_large",
   /** A file of the argument graph's `figures/` has a name the Shelf does not carry (a backslash, more than 255 bytes): `path` names it. */
   "bad_file_name",
   /** The stored reading text, metadata or source is damaged or of a later version. */

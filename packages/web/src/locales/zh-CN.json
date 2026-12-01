@@ -4120,6 +4120,7 @@
       "incomplete": "缺少需要的文件",
       "not_a_regular_file": "有文件或目录是链接或特殊文件",
       "unreadable": "文件读不了（权限或磁盘错误）",
+      "too_large": "文件超过 {{limit}}（工作台读取的上限），没有读取",
       "bad_file_name": "有图片的文件名文献仓不收（含反斜杠，或超过 255 字节）",
       "invalid": "阅读正文、元数据或源文件已损坏或版本更新",
       "asset_mismatch": "图片或资源缺失或与记录不符",
@@ -4809,6 +4810,7 @@
       "refreshFailed": "没能重新读取论证库（{{detail}}）。现在显示的一切（成员和卡片）都是上一次成功读取的内容，不是当前的。",
       "readFailed": "读不了论证库（{{detail}}）。",
       "linksInvalid": {
+        "too_large": "links.json 超过 {{limit}} 上限，没有读取。不会被修复或覆盖，请手动把文件改小。",
         "unreadable": "links.json 读不了。它不会被修复也不会被覆盖；请手工处理这个文件。",
         "not_json": "links.json 不是合法的 JSON。它不会被修复也不会被覆盖；请手工处理这个文件。",
         "shape": "links.json 不是链接清单的格式。它不会被修复也不会被覆盖；请手工处理这个文件。"
@@ -4823,6 +4825,7 @@
       "unknownVersion": "library.json 的版本是 {{version}}，本版本不认识，所以不显示为最新；现在看到的可能不是最新。",
       "libraryUnreadable": {
         "unreadable": "library.json 读不了。",
+        "too_large": "library.json 超过 {{limit}} 上限，没有读取：不画论证库，也不知道它是否最新。",
         "not_json": "library.json 不是合法的 JSON。",
         "shape": "library.json 不是论证库的格式。"
       },
@@ -4869,7 +4872,8 @@
       "check_failed": "被排除：检查未通过",
       "check_unavailable": "被排除：检查没能运行",
       "dir_outside_library": "被排除：文件夹不合规",
-      "not_regular_file": "被排除：不是普通文件"
+      "not_regular_file": "被排除：不是普通文件",
+      "too_large": "被排除：文件过大"
     },
     "standingHint": {
       "in": "这个成员的卡片在 library.json 里。",
@@ -4880,7 +4884,8 @@
       "check_failed": "脚本的检查在这个成员的文件夹里发现了下列问题（脚本自己的行）：",
       "check_unavailable": "检查没能运行：",
       "dir_outside_library": "成员的 dir 没有指向论证库内的文件夹。请在 links.json 里手工改正：",
-      "not_regular_file": "argument.json 或 reading.json 不是普通文件；没有打开它："
+      "not_regular_file": "argument.json 或 reading.json 不是普通文件；没有打开它：",
+      "too_large": "argument.json 或 reading.json 超过读取上限，没有打开。文件名与上限："
     },
     "work": {
       "none": "没有文献带这个引用键（已被合并或删除）",
@@ -4938,6 +4943,7 @@
       "label": "论证库的成员"
     },
     "titleUnknown": "论证库",
+    "linksInvalidDisabled": "links.json 用不了，修好之前这里不能用。",
     "allPapers": "全部文献",
     "allPapersTooltip": "收起这篇，回到全部文献",
     "terms": {

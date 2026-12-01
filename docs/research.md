@@ -18,6 +18,7 @@
 | 提案文件夹数 | 200 | 列表只含前 200 个，答复里 `truncated: true` 与**准确的** `total`（文件夹总数；`proposal list` 另给 `more`＝没列出的个数、`unread`＝超出 200 因而根本没读的个数，`from` 翻页），页面注明；超出 200 的文件夹用名字读（`proposal read <name>` 与带轮次的读取都直接探测该文件夹，不经被截断的列表） |
 | 一个提案文件夹里的「相关文件」数（`round-N.json`、`round-N.progress.md`、`round-N.canvas`、`table.md`） | 500 | **先挑出相关文件再谈上限**：无关文件（任意多）不占名额；相关文件多于 500 时该提案的列表项带 `problem: too_many_entries`、`truncated: true`、standing 为「读不了」（不读、不猜最高轮），读某一轮时若它不在已列出的里面就按文件名直接探测（`round-N.json` 等），探到就读并带 `truncated: true`，探不到答 `too_many_entries`（HTTP 500，页面与 `proposal read` 同），**绝不答 `not_found` 或「没有轮次」** |
 | 轮次文件、进度记录、`table.md` 大小 | 32 MiB | `too_large`，不读 |
+| 数「几处引用会失效」时读的提案轮次文件与 Paper 的 `argument.json` | 32 MiB（core `REFERENCE_FILE_MAX_BYTES`） | 该文件计为未知（`too_large`），从不当 0；这些文件在 worker 线程里读，扫描有 20 s 总时间上限，见 [论证库](argument-library.md#引用计数) |
 | 从指针打开的文件 | 1 MiB，且为 UTF-8 文本、不含 NUL | `too_large` / `binary` |
 
 符号链接一律不跟随（文件夹或文件位置上的链接报 `symbolic_link`）；不是普通文件的条目（管道、套接字、设备）一律只做 `lstat`、不打开，读取本身再用 `readRegularFile`（非阻塞打开、对句柄再核对），所以检查之后被换成管道也不会挂住进程。提案文件夹只挑文件夹（文件夹位置上的符号链接也算，它被如实报告），`proposals/` 根下的普通文件不是提案、不占 200 个名额、也不参与指纹；文件夹里点名名字之外的文件（`notes.txt`、点开头的临时文件）不参与指纹。

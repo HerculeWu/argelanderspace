@@ -309,11 +309,11 @@ export function mountArgumentLibraryPageRoutes(
     );
   });
 
-  app.get("/api/argument-library/removal", (c) => {
+  app.get("/api/argument-library/removal", async (c) => {
     const key = c.req.query("key") ?? "";
     const fingerprint = c.req.query("fingerprint") ?? "";
     if (key === "" || fingerprint === "") return bad(c, "key and fingerprint are required");
-    const now = describeRemoval(deps, key, fingerprint);
+    const now = await describeRemoval(deps, key, fingerprint);
     return now.ok ? c.json({ ok: true, status: "ok", impact: now.impact }) : answer(c, now.answer);
   });
 
@@ -329,7 +329,7 @@ export function mountArgumentLibraryPageRoutes(
     if (!parsed.success)
       return bad(c, "the request must be {expectedFingerprint, digest, workUnreadable}");
     const key = c.req.param("key");
-    const now = describeRemoval(deps, key, parsed.data.expectedFingerprint);
+    const now = await describeRemoval(deps, key, parsed.data.expectedFingerprint);
     // What the dialog showed is checked against the files as they are now: the numbers changed, nothing is removed.
     const holds = removalStillHolds(now, {
       key,

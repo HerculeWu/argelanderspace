@@ -16,6 +16,7 @@ import {
   rebuildLibrary,
   removalStillHolds,
   removeMemberNow,
+  screenRemoval,
   type WriteResult,
   writeLinks,
   writeNotes,
@@ -65,20 +66,24 @@ export function removeMemberOperation(
 ): ConfirmedOperation<RemovalImpact, RemoveCard, Failure, WriteResult> {
   return {
     screen: () => {
-      const first = describeRemoval(deps, params.key, params.expectedFingerprint);
+      // the screen answers at once (no counting); the card's numbers come from `describe`, which counts off the event loop
+      const first = screenRemoval(deps, params.key, params.expectedFingerprint);
       if (!first.ok) return { kind: "answer", answer: first.answer };
       return {
         kind: "card",
-        label: first.impact.label,
+        label: first.entry.label ?? params.key,
         describe: async () => {
-          const again = describeRemoval(deps, params.key, params.expectedFingerprint);
+          const again = await describeRemoval(deps, params.key, params.expectedFingerprint);
           if (!again.ok) return { ok: false, answer: again.answer };
           return { ok: true, state: again.impact, card: removalCard(again.impact) };
         },
       };
     },
     recheck: async (state) => {
-      const held = removalStillHolds(describeRemoval(deps, state.key, state.fingerprint), state);
+      const held = removalStillHolds(
+        await describeRemoval(deps, state.key, state.fingerprint),
+        state
+      );
       return held.ok ? { ok: true, state } : { ok: false, answer: held.answer };
     },
     apply: async (state, gate) => {

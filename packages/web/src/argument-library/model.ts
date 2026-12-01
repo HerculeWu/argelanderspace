@@ -35,7 +35,7 @@ export const localCardId = (id: string): string => id.slice(id.indexOf(":") + 1)
 export type MemberStanding =
   | { kind: "in" }
   | { kind: "not_rebuilt" }
-  | { kind: "left_out"; reason: "upstream_key_rule" | "check_failed" | "check_unavailable" | "dir_outside_library" | "not_regular_file"; lines: string[] }
+  | { kind: "left_out"; reason: "upstream_key_rule" | "check_failed" | "check_unavailable" | "dir_outside_library" | "not_regular_file" | "too_large"; lines: string[] }
   /** No usable `library.json`: whether the member is in it is not known. */
   | { kind: "no_library" }
   /** A `library.json` of a version this build does not know is not read, so whether the member is in it is not known either. */

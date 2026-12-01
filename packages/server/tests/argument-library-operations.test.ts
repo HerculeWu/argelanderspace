@@ -14,10 +14,17 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { argumentLibraryDir, libraryPaths, readLinkList } from "@argelanderspace/core";
+import { ARGUMENT_LIBRARY_READ_LIMITS } from "@argelanderspace/contracts";
+import {
+  argumentLibraryDir,
+  libraryPaths,
+  readLinkList,
+  tuneReferenceScan,
+} from "@argelanderspace/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ARGUMENT_LIBRARY_HANDLERS,
@@ -578,11 +585,11 @@ describe("staleness (content, not modification time)", () => {
       state: "stale",
       reasons: [{ kind: "member_missing", key: "cantatgaudin2020" }],
     });
-    const removal = describeRemoval(deps, "cantatgaudin2020", fingerprint());
+    const removal = await describeRemoval(deps, "cantatgaudin2020", fingerprint());
     expect(removal.ok).toBe(true);
     if (removal.ok) await removeMemberNow(deps, removal.impact);
     expect(await state()).toMatchObject({ state: "current" });
-    const second = describeRemoval(deps, B, fingerprint());
+    const second = await describeRemoval(deps, B, fingerprint());
     if (second.ok) await removeMemberNow(deps, second.impact);
     expect(await state()).toMatchObject({
       state: "stale",
@@ -950,12 +957,12 @@ describe("references", () => {
       })
     );
     put("papers/bad/argument.json", "{");
-    const key = countReferences(deps, A);
+    const key = await countReferences(deps, A);
     expect(key).toMatchObject({ ok: true });
     expect(key.ok && key.references).toMatchObject({ known: 5, unknown: 1 });
-    const card = countReferences(deps, `${A}:e-main`);
+    const card = await countReferences(deps, `${A}:e-main`);
     expect(card.ok && card.references).toMatchObject({ known: 4, unknown: 1 });
-    expect(countReferences(deps, "")).toMatchObject({ ok: false, status: "invalid" });
+    expect(await countReferences(deps, "")).toMatchObject({ ok: false, status: "invalid" });
   });
 });
 
@@ -1080,8 +1087,8 @@ describe("remove_member: what is looked at again after the click (changed, or an
     createConfirmationKinds({ argumentLibrary: deps } as unknown as Workbench)
       .argument_library_remove_member;
   /** The card for removing A as it is now, and what the click's check says of it later. */
-  function card() {
-    const described = describeRemoval(deps, A, fingerprint());
+  async function card() {
+    const described = await describeRemoval(deps, A, fingerprint());
     if (!described.ok) throw new Error(described.answer.detail);
     return confirmationCard(
       kind() as never,
@@ -1090,13 +1097,13 @@ describe("remove_member: what is looked at again after the click (changed, or an
       copilotRequestOf(removalCard(described.impact), "call") as never
     );
   }
-  const check = (shown: ReturnType<typeof card>) => kind().check(shown as never);
+  const check = (shown: Awaited<ReturnType<typeof card>>) => kind().check(shown as never);
   const linksFile = () => join(libraryDir, "links.json");
 
   test("nothing changed: valid; the link list or the references changed, or the list is gone: changed", async () => {
     await setUp();
-    expect(await check(card())).toBe("valid");
-    const shown = card();
+    expect(await check(await card())).toBe("valid");
+    const shown = await card();
     writeFileSync(
       join(root, "proposals", "p", "round-2.json"),
       json({ version: 1, cards: [], edges: [] })
@@ -1107,20 +1114,20 @@ describe("remove_member: what is looked at again after the click (changed, or an
       json({ version: 1, cards: [{ id: `${A}:e-main`, kind: "library" }], edges: [] })
     );
     expect(await check(shown)).toBe("changed");
-    const second = card();
+    const second = await card();
     await writeNotes(deps, {
       notes: [{ paper: B, card: "e-main", note: "n" }],
       expectedFingerprint: fingerprint(),
     });
     expect(await check(second)).toBe("changed");
-    const third = card();
+    const third = await card();
     rmSync(linksFile());
     expect(await check(third)).toBe("changed");
   });
 
   test("a link list that cannot be read is a system error, never a change (and so is one that is not usable)", async () => {
     await setUp();
-    const shown = card();
+    const shown = await card();
     const bytes = readFileSync(linksFile());
     rmSync(linksFile());
     mkdirSync(linksFile()); // EISDIR on read
@@ -1132,9 +1139,29 @@ describe("remove_member: what is looked at again after the click (changed, or an
     expect(await check(shown)).toBe("valid");
   });
 
+  test("a count that did not finish at the click is a system error, never a change; one that was as unfinished when the card was shown is as before", async () => {
+    await setUp();
+    try {
+      const shown = await card();
+      tuneReferenceScan({ totalMs: -1 }); // the scan runs out of time at once: every file is too_slow
+      expect(await check(shown)).toEqual({ error: expect.stringMatching(/did not finish/) });
+      tuneReferenceScan();
+      expect(await check(shown)).toBe("valid"); // the card was not spent: the same card is still good
+      // drawn with an unfinished count (the card says "at least N"), checked with the same unfinished count: unchanged
+      tuneReferenceScan({ totalMs: -1 });
+      const unfinished = await card();
+      expect(await check(unfinished)).toBe("valid");
+      // the count finishes and the number is really different: that is a change
+      tuneReferenceScan();
+      expect(await check(unfinished)).toBe("changed");
+    } finally {
+      tuneReferenceScan();
+    }
+  });
+
   test("a proposal or Paper file that can no longer be read moves the count's unknown figure: that is a change the card told of", async () => {
     await setUp();
-    const shown = card();
+    const shown = await card();
     rmSync(join(root, "proposals", "p", "round-1.json"));
     mkdirSync(join(root, "proposals", "p", "round-1.json")); // a folder named like a round file: unknown
     expect(await check(shown)).toBe("changed");
@@ -1142,14 +1169,14 @@ describe("remove_member: what is looked at again after the click (changed, or an
 
   test("the literature library cannot be read: the card says the Work is unknown; a card that knew the Work gets an error, not a change", async () => {
     await setUp();
-    const known = card();
+    const known = await card();
     expect(known).toMatchObject({ work: { id: KNOWN_WORK_ID } });
     expect(known).toMatchObject({ workUnknown: false });
     const works = join(dataDir, "library", "library.json");
     const good = readFileSync(works);
     writeFileSync(works, "{ not json");
     expect(await check(known)).toEqual({ error: expect.stringContaining("literature library") });
-    const unknown = card();
+    const unknown = await card();
     expect(unknown).toMatchObject({ work: null, workUnknown: true });
     expect(await check(unknown)).toBe("valid"); // unreadable then and now: what the card showed
     writeFileSync(works, good);
@@ -1404,6 +1431,77 @@ describe("a member's files that are not regular files never block a read", () =>
   });
 });
 
+describe("a file over its read limit is said as too_large, with its name and the limit", () => {
+  const writeList = (keys: string[]) =>
+    writeFileSync(
+      join(libraryDir, "links.json"),
+      json({ papers: keys.map((k) => ({ key: k, dir: k })), links: [], notes: [] })
+    );
+  const sparse = (path: string, bytes: number) => truncateSync(path, bytes);
+
+  test("a member's argument.json or reading.json over the limit is left out as too_large, not as a file that is not regular", async () => {
+    paper(A);
+    paper("big-arg");
+    paper("big-read");
+    sparse(
+      join(libraryDir, "big-arg", "argument.json"),
+      ARGUMENT_LIBRARY_READ_LIMITS.argumentBytes + 1
+    );
+    sparse(
+      join(libraryDir, "big-read", "reading.json"),
+      ARGUMENT_LIBRARY_READ_LIMITS.readingBytes + 1
+    );
+    writeList([A, "big-arg", "big-read"]);
+    const result = await read();
+    for (const key of ["big-arg", "big-read"]) {
+      const left = result.members.find((m) => m.key === key)?.leftOut;
+      expect(left).toMatchObject({ reason: "too_large" });
+      expect(JSON.stringify(left)).toMatch(/16 MiB/);
+    }
+    const rebuilt = await rebuild();
+    expect(rebuilt.excluded.map((e) => [e.key, e.leftOut.reason])).toEqual([
+      ["big-arg", "too_large"],
+      ["big-read", "too_large"],
+    ]);
+  });
+
+  test("a link list that cannot be read has members, links and notes that are not known: null, not 0", async () => {
+    paper(A);
+    writeFileSync(join(libraryDir, "links.json"), "{ not json");
+    const result = await read();
+    expect(result.stats).toMatchObject({
+      members: null,
+      inLibrary: null,
+      leftOut: null,
+      links: null,
+      notes: null,
+    });
+    // an absent list is a list of nothing: zero
+    rmSync(join(libraryDir, "links.json"));
+    expect((await read()).stats).toMatchObject({ members: 0, links: 0, notes: 0 });
+    // over its limit: the same, and told as too_large
+    writeFileSync(join(libraryDir, "links.json"), "");
+    sparse(join(libraryDir, "links.json"), ARGUMENT_LIBRARY_READ_LIMITS.linkListBytes + 1);
+    const big = await read();
+    expect(big.linkList).toMatchObject({ state: "invalid", reason: "too_large" });
+    expect(big.stats).toMatchObject({ members: null, links: null, notes: null });
+  });
+
+  test("card and uses over a library.json past its limit say so, with the file and the limit", async () => {
+    paper(A);
+    writeList([A]);
+    await rebuild();
+    sparse(join(libraryDir, "library.json"), ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes + 1);
+    for (const command of ["card", "uses"] as const) {
+      const answer = await lookup(deps, command, `${A}:e-main`);
+      expect(answer).toMatchObject({ ok: false, status: "error" });
+      expect((answer as { detail: string }).detail).toMatch(
+        /library\.json is over the 64 MiB read limit/
+      );
+    }
+  });
+});
+
 describe("a confirmation card is bound to the Work it showed", () => {
   async function setUp() {
     paper(A);
@@ -1420,8 +1518,8 @@ describe("a confirmation card is bound to the Work it showed", () => {
   const kind = () =>
     createConfirmationKinds({ argumentLibrary: deps } as unknown as Workbench)
       .argument_library_remove_member;
-  function card() {
-    const described = describeRemoval(deps, A, fingerprint());
+  async function card() {
+    const described = await describeRemoval(deps, A, fingerprint());
     if (!described.ok) throw new Error(described.answer.detail);
     return confirmationCard(
       kind() as never,
@@ -1433,13 +1531,13 @@ describe("a confirmation card is bound to the Work it showed", () => {
 
   test("the Work's title or cite key changed after the card was shown: changed", async () => {
     await setUp();
-    expect(await kind().check(card() as never)).toBe("valid");
-    const shown = card();
+    expect(await kind().check((await card()) as never)).toBe("valid");
+    const shown = await card();
     editWork((w) => {
       w.title = "A different title";
     });
     expect(await kind().check(shown as never)).toBe("changed");
-    const second = card();
+    const second = await card();
     expect(await kind().check(second as never)).toBe("valid");
     editWork((w) => {
       w.cite_key = "renamed2025";

@@ -16,6 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
+  ARGUMENT_LIBRARY_READ_LIMITS,
   type ArgumentLibraryReadResult,
   keyAcceptedUpstream,
   LINK_LIST_FILE,
@@ -25,6 +26,7 @@ import {
   type MemberLeftOut,
   type Note,
   type ReferenceCount,
+  readLimitSentence,
   UPSTREAM_KEY_RULE,
 } from "@argelanderspace/contracts";
 import {
@@ -34,8 +36,10 @@ import {
   type CitationStanding,
   citationImpactOf,
   citationStandingAt,
+  citationStandingAtAsync,
   compareLibrary,
   hasProtoKey,
+  isScanGap,
   LIBRARY_FILE,
   type LibraryPaths,
   LibraryStore,
@@ -50,10 +54,11 @@ import {
   type MemberInputs,
   memberFolderProblem,
   parseReferenceTarget,
+  type ReferenceScanScope,
   readLibraryJson,
   readLinkList,
   readMemberInputs,
-  readReferenceCount,
+  readReferenceCountAsync,
   SHORTS_DIR,
   WRITING_DIR,
   writeLinkList,
@@ -72,6 +77,11 @@ export interface ArgumentLibraryDeps {
   sci?: SciScriptRunner | undefined;
   /** Told after a write changed `links.json` or `library.json`. */
   onChanged?: ((part: "links" | "library") => void) | undefined;
+  /**
+   * This workbench's reference scans (core `createReferenceScanScope`): closing it ends these and no other workbench's. Absent:
+   * the process's default scope (a one-shot CLI process).
+   */
+  scans?: ReferenceScanScope | undefined;
 }
 
 export type Failure = {
@@ -106,9 +116,11 @@ function unusable(read: { reason: string; problems: string[] }): Failure {
   const why =
     read.reason === "unreadable"
       ? "could not be read"
-      : read.reason === "not_json"
-        ? "is not valid JSON"
-        : "does not have the link list format";
+      : read.reason === "too_large"
+        ? "is over the read limit and was not read"
+        : read.reason === "not_json"
+          ? "is not valid JSON"
+          : "does not have the link list format";
   return fail(
     "error",
     `${LINK_LIST_FILE} ${why} (${read.problems.slice(0, 5).join("; ")}); it is neither reset nor repaired, and ${UNUSABLE_NOTE}`
@@ -149,6 +161,14 @@ export { type CitationStanding, citationImpactOf, type LinkTouch, linkTouch };
  */
 export function citationStanding(deps: ArgumentLibraryDeps, key: string): CitationStanding {
   return citationStandingAt(deps.paths.dataDir, deps.projectRoot, key);
+}
+
+/** {@link citationStanding} with the Project's files counted off the event loop; the same answer. */
+export function citationStandingAsync(
+  deps: ArgumentLibraryDeps,
+  key: string
+): Promise<CitationStanding> {
+  return citationStandingAtAsync(deps.paths.dataDir, deps.projectRoot, key, deps.scans);
 }
 
 // ---- running the bundled scripts --------------------------------------------------------------------- //
@@ -192,10 +212,15 @@ function screenMember(deps: ArgumentLibraryDeps, entry: MemberEntry): MemberLeft
           reason: "not_regular_file",
           detail: `${problem.message}; the member is left out of library.json and the others are merged: replace the file in the member's folder`,
         }
-      : {
-          reason: "dir_outside_library",
-          detail: `${problem.message}; the member is left out of library.json and the others are merged: fix "dir" in ${LINK_LIST_FILE}`,
-        };
+      : problem.kind === "too_large"
+        ? {
+            reason: "too_large",
+            detail: `${problem.message}; the member is left out of library.json and the others are merged: make the file smaller or replace it`,
+          }
+        : {
+            reason: "dir_outside_library",
+            detail: `${problem.message}; the member is left out of library.json and the others are merged: fix "dir" in ${LINK_LIST_FILE}`,
+          };
   return null;
 }
 
@@ -290,7 +315,7 @@ export async function readArgumentLibrary(
   let state:
     | ReturnType<typeof libraryJsonState>
     | { state: "absent" }
-    | { state: "unreadable"; reason: "unreadable" | "not_json" | "shape" };
+    | { state: "unreadable"; reason: "unreadable" | "too_large" | "not_json" | "shape" };
   if (library.state === "absent") state = { state: "absent" };
   else if (library.state === "unreadable") state = { state: "unreadable", reason: library.reason };
   else if (versionProblem !== null)
@@ -349,12 +374,19 @@ export async function readArgumentLibrary(
     links: list.state === "ok" ? list.list.links : [],
     notes: list.state === "ok" ? list.list.notes : [],
     library: state,
+    // A link list that cannot be read has members, links and notes that are not known, which is not zero of them.
     stats: {
-      members: members.length,
-      inLibrary: inLibraryKeys === null ? null : members.filter((m) => m.inLibrary === true).length,
-      leftOut: members.filter((m) => m.leftOut && m.leftOut.reason !== "not_rebuilt").length,
-      links: list.state === "ok" ? list.list.links.length : 0,
-      notes: list.state === "ok" ? list.list.notes.length : 0,
+      members: list.state === "invalid" ? null : members.length,
+      inLibrary:
+        list.state === "invalid" || inLibraryKeys === null
+          ? null
+          : members.filter((m) => m.inLibrary === true).length,
+      leftOut:
+        list.state === "invalid"
+          ? null
+          : members.filter((m) => m.leftOut && m.leftOut.reason !== "not_rebuilt").length,
+      links: list.state === "ok" ? list.list.links.length : list.state === "absent" ? 0 : null,
+      notes: list.state === "ok" ? list.list.notes.length : list.state === "absent" ? 0 : null,
       cards: counts?.cards ?? null,
       edges: counts?.edges ?? null,
       crossEdges: counts?.crossEdges ?? null,
@@ -513,12 +545,21 @@ export type RemovalDescription =
   | { ok: true; impact: RemovalImpact }
   | { ok: false; answer: Failure };
 
-/** Read what removing `key` would take away, without writing. The member must be in the list the fingerprint names. */
-export function describeRemoval(
+/**
+ * The part of {@link describeRemoval} that needs no counting: the link list read, the fingerprint compared and the member
+ * found (or the answer that says why not). Fast and synchronous, so the screen of a removal can answer at once.
+ */
+export function screenRemoval(
   deps: ArgumentLibraryDeps,
   key: string,
   expectedFingerprint: string | null
-): RemovalDescription {
+):
+  | {
+      ok: true;
+      list: Extract<ReturnType<typeof readLinkList>, { state: "ok" }>;
+      entry: MemberEntry;
+    }
+  | { ok: false; answer: Failure } {
   const list = readLinkList(deps.paths.dataDir);
   if (list.state === "invalid") return { ok: false, answer: unusable(list) };
   const fingerprint = list.state === "ok" ? list.fingerprint : null;
@@ -531,11 +572,25 @@ export function describeRemoval(
         `${JSON.stringify(key)} is not a member of the library; nothing was removed`
       ),
     };
-  const entry = list.list.papers.find((p) => p.key === key) as MemberEntry;
+  return { ok: true, list, entry: list.list.papers.find((p) => p.key === key) as MemberEntry };
+}
+
+/**
+ * Read what removing `key` would take away, without writing. The member must be in the list the fingerprint names. The
+ * Project's files are counted off the event loop (core `reference-scan.ts`), so the answer is asynchronous.
+ */
+export async function describeRemoval(
+  deps: ArgumentLibraryDeps,
+  key: string,
+  expectedFingerprint: string | null
+): Promise<RemovalDescription> {
+  const screened = screenRemoval(deps, key, expectedFingerprint);
+  if (!screened.ok) return screened;
+  const { list, entry } = screened;
   const works = loadWorks(deps);
   const workUnreadable = works === "error";
   const work = works === "error" ? undefined : works.find((w) => w.citeKey === key);
-  const references = readReferenceCount(deps.projectRoot, { key });
+  const references = await readReferenceCountAsync(deps.projectRoot, { key }, deps.scans);
   const shownWork = work ? { id: work.id, title: work.title } : null;
   const touched = linkTouch(list.list, key);
   const links = touched.links.length;
@@ -563,7 +618,7 @@ export function describeRemoval(
  */
 export function removalStillHolds(
   now: RemovalDescription,
-  shown: { key: string; digest: string; workUnreadable: boolean }
+  shown: { key: string; digest: string; workUnreadable: boolean; work?: { id: string } | null }
 ): { ok: true; impact: RemovalImpact } | { ok: false; answer: Failure } {
   if (!now.ok) {
     // the link list could not be read (or is not usable): a system error. A list that is gone, has another fingerprint
@@ -577,6 +632,20 @@ export function removalStillHolds(
       answer: fail(
         "error",
         "the literature library could not be read now, so it is not known whether the card is still right; nothing was removed"
+      ),
+    };
+  // The count did not finish now (the files left unread because the scan ran out of time or failed): the number moved
+  // because of the count, not because the references changed, unless the Work the card showed is itself another one. A
+  // system error, never an expiry; the card is not spent.
+  if (
+    now.impact.references.files.some((f) => isScanGap(f.problem)) &&
+    (shown.work === undefined || (shown.work?.id ?? null) === (now.impact.work?.id ?? null))
+  )
+    return {
+      ok: false,
+      answer: fail(
+        "error",
+        "the count of the places that cite this member did not finish, so it is not known whether the card is still right; nothing was removed"
       ),
     };
   return { ok: false, answer: CHANGED(now.impact.key) };
@@ -830,7 +899,12 @@ export async function lookup(
   if (library.state === "absent")
     return fail("not_found", "there is no library.json yet; rebuild the library first");
   if (library.state === "unreadable")
-    return fail("error", `library.json cannot be used (${library.reason})`);
+    return fail(
+      "error",
+      library.reason === "too_large"
+        ? `${readLimitSentence(LIBRARY_FILE, ARGUMENT_LIBRARY_READ_LIMITS.libraryJsonBytes)}; nothing was looked up`
+        : `library.json cannot be used (${library.reason})`
+    );
   const libraryDir = resolve(argumentLibraryDir(deps.paths.dataDir));
   const result = await deps.sci.run(
     "run_script",
@@ -853,8 +927,15 @@ export async function lookup(
 
 export type ReferencesResult = { ok: true; status: "ok"; references: ReferenceCount } | Failure;
 
-export function countReferences(deps: ArgumentLibraryDeps, id: string): ReferencesResult {
+export async function countReferences(
+  deps: ArgumentLibraryDeps,
+  id: string
+): Promise<ReferencesResult> {
   const target = parseReferenceTarget(id);
   if (target === null) return fail("invalid", "name a key (`<key>`) or a card (`<key>:<card id>`)");
-  return { ok: true, status: "ok", references: readReferenceCount(deps.projectRoot, target) };
+  return {
+    ok: true,
+    status: "ok",
+    references: await readReferenceCountAsync(deps.projectRoot, target, deps.scans),
+  };
 }
