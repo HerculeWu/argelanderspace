@@ -483,3 +483,20 @@ test("a stored listing is given the current places of the skills the model may c
 test("the adaptation's ADS line states similar/useful with the seed bibcodes A B (not a stray B)", () => {
   expect(RESEARCH_ADAPTATION).toContain("ads.mjs similar/useful A B ... is the query");
 });
+
+test("the adaptation says which files of the argument library are written how: write/edit for shorts/ and writing/, a command's script only for a computed product of writing/, the rest only through the tools", () => {
+  const line = RESEARCH_ADAPTATION.split("\n").find((l) => l.includes("argument-library/")) ?? "";
+  expect(line).toContain(
+    "Files in its shorts/ and writing/ folders are written with write and edit."
+  );
+  expect(line).toContain(
+    "A product of writing/ that has to be computed (the statistics a calibration reports) may be written by a script you run with the command tool; make it write only into writing/ (the command card shows the command)."
+  );
+  expect(line).toContain(
+    "Everything else there (each paper's graph, reading.json, figures/, library.json, the link list) is changed only with the tools below, never by hand and never with a command."
+  );
+  // the sentence this replaced no longer stands
+  expect(RESEARCH_ADAPTATION).not.toContain("never by hand or with the shell");
+  // a request to the model, not a claim that the command tool is confined
+  expect(RESEARCH_ADAPTATION).not.toContain("which writes only into writing/");
+});

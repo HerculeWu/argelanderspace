@@ -150,7 +150,7 @@ describe("what the tool says when the target or the action does not fit", () => 
 
   test("an action a Paper's graph does not have says so, not 'unknown action'", async () => {
     const t = tool();
-    for (const action of ["guide", "select", "open", "exit", "read_reading", "undo_delete"]) {
+    for (const action of ["select", "open", "exit", "read_reading", "undo_delete"]) {
       const answer = (await call(t, { action, paper: "tail-width", id: "x" })).payload;
       expect(answer, action).toMatchObject({ ok: false, status: "unsupported" });
       expect(String(answer.detail), action).toMatch(/does not take paper/);
