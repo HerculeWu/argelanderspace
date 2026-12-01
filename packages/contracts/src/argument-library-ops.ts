@@ -174,6 +174,10 @@ export const ReferenceFileSchema = z.object({
       "not_regular_file",
       /** Over the size a reference file is read at (32 MB): not read, so not counted. */
       "too_large",
+      /** The scan ran out of its total time before this file was read: not counted, so not known (never a partial number given as exact). */
+      "too_slow",
+      /** The scan itself could not run (its worker failed or the workbench was closing): not counted, so not known. */
+      "scan_failed",
     ])
     .optional(),
 });
@@ -270,7 +274,10 @@ export const LibraryJsonStateSchema = z.discriminatedUnion("state", [
     version: z.unknown().optional(),
   }),
   /** `library.json` itself cannot be used. */
-  z.object({ state: z.literal("unreadable"), reason: z.enum(["unreadable", "too_large", "not_json", "shape"]) }),
+  z.object({
+    state: z.literal("unreadable"),
+    reason: z.enum(["unreadable", "too_large", "not_json", "shape"]),
+  }),
 ]);
 export type LibraryJsonState = z.infer<typeof LibraryJsonStateSchema>;
 

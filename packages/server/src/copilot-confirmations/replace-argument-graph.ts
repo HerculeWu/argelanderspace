@@ -46,7 +46,7 @@ export function replaceArgumentGraphKind(workbench: Workbench | undefined) {
       const argument = workbench?.argument;
       if (!argument) return "changed";
       try {
-        const now = describeArgumentTarget(argument, card.object.workId);
+        const now = await describeArgumentTarget(argument, card.object.workId);
         if (now && now.objectDigest === card.objectDigest) return "valid";
         if (now?.citations.state === "unknown" && card.citations?.state !== "unknown")
           return { error: new TargetUnreadable("argument_library").message };

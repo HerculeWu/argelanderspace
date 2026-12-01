@@ -32,6 +32,7 @@ import {
   type LibraryPaths,
   LibraryStore,
   libraryPaths,
+  stopReferenceScans,
   stopVersionTextWorkers,
 } from "@argelanderspace/core";
 import {
@@ -535,6 +536,8 @@ export function createServer(opts: ServerOptions): RunningServer {
         providerSettings.close();
         // A Version's counts under way end with the workbench (ticket 15): no worker outlives it.
         stopVersionTextWorkers();
+        // a reference scan under way (a confirmation card counting the Project's files) ends with it too
+        stopReferenceScans();
         // Connections and timers of the mail watcher end before the server is reported closed.
         void Promise.all([mailWatcher?.stop(), copilot.close()]).then(
           // Every graceful step above has run; what is left is the sockets (http-close.ts).

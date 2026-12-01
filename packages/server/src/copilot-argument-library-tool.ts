@@ -153,7 +153,7 @@ export function createArgumentLibraryTool(context: ArgumentLibraryToolContext) {
           case "uses":
             return reply(await lookup(deps, parsed.op.name, call.id as string, signal));
           case "references":
-            return reply(countReferences(deps, call.id as string));
+            return reply(await countReferences(deps, call.id as string));
           default:
             break;
         }

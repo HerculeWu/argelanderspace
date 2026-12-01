@@ -90,12 +90,33 @@ Audit Note 的比较是**精确**的：一张卡在 `library.json` 里的 Audit 
 - 提案：`kind: "library"` 的卡片，其 `id` 点名目标，每张一处；以及任何文本里**反引号**中的 `<键>:<卡片 id>`，每次出现一处（库卡片自己的 `id` 字段不重复数）。反引号里的形状对齐上游脚本：提案是 `proposal.mjs` 的 `CARD_REF`，Paper 是 `paper-argument.mjs` 的 `LIBRARY_REF`——反引号内不含空白，`<卡片 id>` 以 `//` 开头的（网址）不算，Paper 一侧还排除以 `/` 开头的；与上游不同只在键的部分：上游是 `[A-Za-z0-9._-]+`，这里是除空白、反引号与 `:` 外的任意字符，所以含 `&`、`+`、非 ASCII 字母的键也能数到。
 - Paper 论证图：每个 `grounds[].source` 点名目标算一处，每个 `sources` 条目点名目标算一处，文本里反引号中的 `<键>:<卡片 id>` 每次一处。同一张卡片在两处被点名就是两处。
 - 目标是键时数该成员的所有卡片（名字以 `<键>:` 开头）；是卡片时要求整个名字相等。名字按**字符串**比较，不由键构造正则，所以含 `&`、`+`、非 ASCII 字母的键与别的键一样可靠；`Smith2021b:x` 不算 `Smith2021` 的引用。
-- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随；包括顶层的 `proposals/`、`papers/` 本身是链接）、名字像 `round-N.json` / `argument.json` 却不是普通文件（文件夹、FIFO；不打开），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`/`not_regular_file`/`too_large`）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
-- **读取上限**：一个提案或 Paper 文件超过 **32 MB**（core `REFERENCE_FILE_MAX_BYTES`；真实的 `round-N.json`、`argument.json` 远小于它）不读入内存：`readRegularFile` 在读之前用打开的句柄的 `fstat` 大小判断，超限抛 `ETOOBIG`，计为未知、原因 `too_large`，从不当 0；读的过程中涨过上限同样算。只有**引用计数**的读取设了上限；`argument.json`、`reading.json`、`links.json`、`library.json` 的读取没加（它们是工作台自己写、有 schema 的文件，各读取处对「读不了」的处置不同，统一加上限要逐处改并另议）。
-- **成本（现状，不是承诺）**：计数是同步的全量扫描——出确认卡时一次，卡上每次点击时一次，`argument_library.references` 每次调用一次——要遍历 `proposals/`、`papers/` 并把每个文件整份读入、解析、遍历所有字符串；没有缓存，也不是异步的，大 Project 上会阻塞事件循环。改为异步或缓存是另一件事，需单独立项。
+- **读不了的文件计为「未知」，不是 0**：读失败、不是 JSON、不具备该文件类的形状（提案要有 `cards` 数组，Paper 图要有 `arguments` 数组）、版本不是 1、符号链接（不跟随；包括顶层的 `proposals/`、`papers/` 本身是链接）、名字像 `round-N.json` / `argument.json` 却不是普通文件（文件夹、FIFO；不打开），都给 `count: null` 与原因（`unreadable`/`not_json`/`bad_shape`/`unknown_version`/`symbolic_link`/`not_regular_file`/`too_large`，以及扫描没做完时的 `too_slow`/`scan_failed`，见下）；结果是 `{known, unknown, files}`，真实数目至少是 `known`。目录读不了同样记一项未知。`files` 只列计数非 0 或未知的文件。
+- **读取上限**：一个提案或 Paper 文件超过 **32 MB**（core `REFERENCE_FILE_MAX_BYTES`；真实的 `round-N.json`、`argument.json` 远小于它）不读入内存：`readRegularFile` 在读之前用打开的句柄的 `fstat` 大小判断，超限抛 `ETOOBIG`，计为未知、原因 `too_large`，从不当 0；读的过程中涨过上限同样算。工作台自己写的 `argument.json`、`reading.json`、`links.json`、`library.json` 各有读取上限，见下文「工作台自写文件的读取上限」。
+- **做法：异步、缓存、有总时间上限**（票 19；core `argument-library/reference-scan.ts` 与 worker 文件 `reference-scan-worker.js`）。确认卡的出卡、卡上每次点击的复核、待决卡随变化的复查、`argument_library.references`、页面的移出与影响对话框都经这条异步路径数；数的**口径与结果和同步实现逐项相同**（`known`/`unknown`、每个被跳过文件的点名与原因、「至少 N」的三态；同步的 `readReferenceCount`、`readReferenceProfile` 仍在，供不经工作台、在本进程内执行的路径和测试作参照，答复不变）。
+  - **不占事件循环**：列目录与每个文件的 `lstat`（大小、mtime、ctime、inode、设备）在事件循环里按约 10 ms 一片、片间让出；文件的读取、解析与遍历在**一个 worker 线程**里做（一次扫描一个；文件内读取守卫与 `readRegularFile` 相同：`lstat` 后不跟随链接、非普通文件不打开、非阻塞打开后再问句柄、在句柄上按大小判上限），worker 每读完一个文件就把它的结果（只含可能是卡名的字符串及次数）交回。主线程从不持有文件正文与解析树，内存随单个最大文件而不是总量涨。
+  - **按文件的戳缓存，只在内存**：一个文件的结果按（大小、mtimeNs、ctimeNs、inode、设备）记住，戳不变才复用，所以点击时的复核仍是「点击那一刻的文件」的数；戳变了（内容改了、只改 mtime、换了 inode）就重读，删了的不再出现，新增的读一次。刚写的文件（最新时间离扫描开始不足 2 s）**不缓存**（同一时钟刻度内的改写会保持同一个戳）。缓存有上限（4096 个文件、合计 100 万个卡名，先进先出），不落盘，关闭工作台即清。
+  - **并发的复查共用扫描**：同一 Project 同时至多一次在跑、一次在等；先到的得到在跑的，其余得到那次等着的，它在调用之后才开始，所以答案不会比问题更旧。
+  - **总时间上限 20 s**：超时则结束 worker，没读到的文件记为未知、原因 `too_slow`（「不知道：扫描太久」，计入 `unknown`），已读到的保留并进缓存，下次扫描接着走；绝不把部分数目当确数。worker 起不来或中途失败、或工作台正在关闭，没读到的文件记为未知、原因 `scan_failed`。关闭工作台时 worker 立即结束，等待中的扫描随之返回，不挂住进程。随包的 `reference-scan-worker.js` 在 `dist/` 里与 `bin.js` 并列（`copy-assets.mjs`；缺了则每个文件都是 `scan_failed`）。
+  - 在审查那个夹具（2000 个约 100 KB 的提案加一个约 30 MB 的 Paper，共约 200 MB）上：同步实现单次占用事件循环约 1.97 s；异步首次扫描事件循环最大延迟 22–34 ms（总耗时约 2.3–3.2 s），文件都没变时再扫一次约 60–90 ms、最大延迟约 10 ms；进程峰值 RSS 约 490–510 MB（同步实现测得约 344 MB）——单个 30 MB Paper 的 JSON 解析在 worker 里仍要几百 MB 的堆，缓存另占，所以内存没有因此变小，变的是它不再与总量成线性、也不再在事件循环里出现。
 - **不论是否成员都数**：引用名字里的是键，不是成员身份；不在链接清单里的键同样被数（确认卡据此如实告知）。**ghost**：名字里的卡 id 本来就不在该成员的图里的引用，也被计为「会失效」（偏多的方向，保持）。
 
 这是论证图页面的失效告知（重读文献、改种类、删卡前）、合并 Work 与文献仓取入时的告知，以及 `remove_member` 的卡共用的读取层：它们自己决定怎么措辞，数在这里数。
+
+## 工作台自写文件的读取上限
+
+工作台自己写、外部写入也可能出现的文件，读取都经 `readRegularFile(file, maxBytes, …)`：在**打开的句柄**上先看大小，超限就不读（一个 1 GiB 的稀疏文件也是毫秒级返回，内存不动）。上限集中在 contracts `ARGUMENT_LIBRARY_READ_LIMITS`（Paper 的 `argument.json` 沿用 `PAPER_LIMITS.argumentMaxBytes`，同为 16 MiB）。**超限是「读不了」的一个明确类别**（`too_large`，带文件名与上限，不带本机路径）：不当作不存在、不当作空、不当作 0，与不存在、坏 JSON、符号链接（不是普通文件时的 `ENOTREGULAR`）、FIFO 各自区分。凡对「读不了」拒绝写入的规则，对超限同样适用：零写入，文件字节与 mtime 不变。
+
+| 文件 | 上限 | 超限时 | 用户看到 |
+|---|---|---|---|
+| Work 的 `argument.json`（`readBytes`） | 16 MiB | `ArgumentLibraryFileError`（`kind: "corrupt"`，`problem: {reason: "too_large", file, limit}`），与既有的「读不了」同一处置：读、写、清空、重命名后的写都抛出，**不当作「没有图」**，写入一律拒绝且零写入 | 页面：`GET/PUT /api/works/:id/argument` 答 500 `argument file is unreadable (corrupt)`，另带 `reason: "too_large"`、`file`、`limit_bytes`，页面进入「论证图文件读不了」状态；Copilot：「Work 的论证文件夹里有文件超过 16 MiB 读取上限、没读，不是空图，没有改动，告诉用户」；CLI 的论证命令经同一操作目录，口径相同 |
+| Work 的 `reading.json` | 16 MiB | 读文件夹时 `reading` 为 `unreadable`＋`code: "ETOOBIG"`（没有指纹）；`argument.json` 照常读；写 `reading.json`、重命名后同写两个文件，都像「读不了」一样拒绝 | 页面与 Copilot 把阅读记录当作读不了（既有措辞），写入被拒 |
+| 论证库成员的两个文件 | 同上 | 成员的输入读不了：`library.json` 的比较给 `unknown`（`unreadable` 点名该成员），不算 `current`；`memberFolderProblem` 另在送给随包脚本的 `check`/`merge` 之前就把超限的成员排除（`not_regular_file` 类，文字说「超过 16 MiB 上限，不打开」），因为脚本会整份读 | 成员行「被排除」并点名；`library` 状态 `unknown` |
+| `links.json` | 8 MiB | `readLinkList` 答 `invalid`＋`reason: "unreadable"`，问题文字「links.json is over the 8 MiB limit and was not read」，没有指纹；`writeLinkList` 答 `unusable`，文件不动，任何指纹都拒 | 页面与操作按「链接清单读不了、不可写」处理（既有的 `links.json could not be read` 同一条路径），不说「没有清单」 |
+| `library.json`（论证库的） | 64 MiB | `readLibraryJson` 答 `unreadable`＋`reason: "too_large"`；既不是 `absent`，也不是 `stale`/`current`；`library card`/`uses` 答 `library.json cannot be used (too_large)` | 论证库页的横幅「library.json 超过 64 MiB 上限，没有读取：不画论证库，也不知道它是否最新」 |
+| 旧格式图文件（`argument-graphs/<id>.json`，只读） | 16 MiB | `loadArgumentGraph` 抛 `ArgumentGraphFileError`（`corrupt`，`unreadable`＋`ETOOBIG`），不当作空图；不改写 | 旧图读不了的既有页面状态 |
+| Work 合并时拷贝的 `argument.json`、`reading.json`、`figures/` 里的文件 | 16 MiB、16 MiB、25 MiB | 该文件「读不了」：合并说明报 `absorbed_unreadable`（`code: ETOOBIG`），什么都不拷、不移动，幸存者的文件夹不动（Work 的合并本身照常完成） | 合并说明里点名 |
+
+`figures/` 的清单只是 `readdir` 的文件名，没有读文件内容，所以没有上限；上述各个文件在**写入**时没有大小检查（工作台自己写出的文件不会接近上限）。
 
 ## 监视、HTTP 与 WS
 

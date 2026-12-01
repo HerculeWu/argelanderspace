@@ -76,11 +76,11 @@ function addedBy(before: CitationImpact, after: CitationImpact): CitationImpact 
   };
 }
 
-export function argumentImpact(
+export async function argumentImpact(
   deps: ArgumentOpDeps,
   workId: string,
   asked: { gone: readonly string[]; renamed: readonly string[] }
-): ImpactAnswer {
+): Promise<ImpactAnswer> {
   const loaded = loadForTool(deps, workId);
   if (loaded.kind === "no_work") return { ok: false, status: 404, detail: "work not found" };
   if (loaded.kind === "no_key")
@@ -94,7 +94,7 @@ export function argumentImpact(
   const gone = [...new Set(asked.gone)].filter((id) => present.has(id));
   const renamed = [...new Set(asked.renamed)].filter((id) => present.has(id) && !gone.includes(id));
   const leaving = new Set([...gone, ...renamed]);
-  const standing = deps.citations?.(workId, loaded.key) ?? { state: "unknown" as const };
+  const standing = (await deps.citations?.(workId, loaded.key)) ?? { state: "unknown" as const };
   const surviving = new Set([...present].filter((id) => !leaving.has(id)));
   const citations = addedBy(
     citationImpactOf(standing, present),

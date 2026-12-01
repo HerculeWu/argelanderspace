@@ -133,7 +133,7 @@ describe("the card kind's check at the click", () => {
       linkList: { fingerprint: string };
     };
     const fp = read.linkList.fingerprint;
-    const described = describeRemoval(deps, "huisjes2025", fp);
+    const described = await describeRemoval(deps, "huisjes2025", fp);
     if (!described.ok) throw new Error("not described");
     const card = {
       action: "argument_library_remove_member",

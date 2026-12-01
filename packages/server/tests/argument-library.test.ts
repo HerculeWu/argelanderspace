@@ -217,7 +217,11 @@ describe("GET", () => {
       expect(JSON.stringify(await put500.json())).not.toContain(dirname(dataDir));
     }
     const after = statSync(file, { bigint: true });
-    expect([after.size, after.mtimeNs, after.ino]).toEqual([before.size, before.mtimeNs, before.ino]);
+    expect([after.size, after.mtimeNs, after.ino]).toEqual([
+      before.size,
+      before.mtimeNs,
+      before.ino,
+    ]);
   });
 
   test("not JSON and a future version are 500s with their own kind", async () => {

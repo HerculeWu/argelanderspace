@@ -98,7 +98,7 @@ describe("links.json is a named pipe", () => {
       status: "error",
     });
     expect(await rebuildLibrary(deps)).toMatchObject({ ok: false });
-    expect(describeRemoval(deps, A, null)).toMatchObject({
+    expect(await describeRemoval(deps, A, null)).toMatchObject({
       ok: false,
       answer: { status: "error" },
     });

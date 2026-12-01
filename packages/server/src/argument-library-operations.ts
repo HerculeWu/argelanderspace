@@ -34,6 +34,7 @@ import {
   type CitationStanding,
   citationImpactOf,
   citationStandingAt,
+  citationStandingAtAsync,
   compareLibrary,
   hasProtoKey,
   LIBRARY_FILE,
@@ -53,7 +54,7 @@ import {
   readLibraryJson,
   readLinkList,
   readMemberInputs,
-  readReferenceCount,
+  readReferenceCountAsync,
   SHORTS_DIR,
   WRITING_DIR,
   writeLinkList,
@@ -149,6 +150,14 @@ export { type CitationStanding, citationImpactOf, type LinkTouch, linkTouch };
  */
 export function citationStanding(deps: ArgumentLibraryDeps, key: string): CitationStanding {
   return citationStandingAt(deps.paths.dataDir, deps.projectRoot, key);
+}
+
+/** {@link citationStanding} with the Project's files counted off the event loop; the same answer. */
+export function citationStandingAsync(
+  deps: ArgumentLibraryDeps,
+  key: string
+): Promise<CitationStanding> {
+  return citationStandingAtAsync(deps.paths.dataDir, deps.projectRoot, key);
 }
 
 // ---- running the bundled scripts --------------------------------------------------------------------- //
@@ -513,12 +522,21 @@ export type RemovalDescription =
   | { ok: true; impact: RemovalImpact }
   | { ok: false; answer: Failure };
 
-/** Read what removing `key` would take away, without writing. The member must be in the list the fingerprint names. */
-export function describeRemoval(
+/**
+ * The part of {@link describeRemoval} that needs no counting: the link list read, the fingerprint compared and the member
+ * found (or the answer that says why not). Fast and synchronous, so the screen of a removal can answer at once.
+ */
+export function screenRemoval(
   deps: ArgumentLibraryDeps,
   key: string,
   expectedFingerprint: string | null
-): RemovalDescription {
+):
+  | {
+      ok: true;
+      list: Extract<ReturnType<typeof readLinkList>, { state: "ok" }>;
+      entry: MemberEntry;
+    }
+  | { ok: false; answer: Failure } {
   const list = readLinkList(deps.paths.dataDir);
   if (list.state === "invalid") return { ok: false, answer: unusable(list) };
   const fingerprint = list.state === "ok" ? list.fingerprint : null;
@@ -531,11 +549,25 @@ export function describeRemoval(
         `${JSON.stringify(key)} is not a member of the library; nothing was removed`
       ),
     };
-  const entry = list.list.papers.find((p) => p.key === key) as MemberEntry;
+  return { ok: true, list, entry: list.list.papers.find((p) => p.key === key) as MemberEntry };
+}
+
+/**
+ * Read what removing `key` would take away, without writing. The member must be in the list the fingerprint names. The
+ * Project's files are counted off the event loop (core `reference-scan.ts`), so the answer is asynchronous.
+ */
+export async function describeRemoval(
+  deps: ArgumentLibraryDeps,
+  key: string,
+  expectedFingerprint: string | null
+): Promise<RemovalDescription> {
+  const screened = screenRemoval(deps, key, expectedFingerprint);
+  if (!screened.ok) return screened;
+  const { list, entry } = screened;
   const works = loadWorks(deps);
   const workUnreadable = works === "error";
   const work = works === "error" ? undefined : works.find((w) => w.citeKey === key);
-  const references = readReferenceCount(deps.projectRoot, { key });
+  const references = await readReferenceCountAsync(deps.projectRoot, { key });
   const shownWork = work ? { id: work.id, title: work.title } : null;
   const touched = linkTouch(list.list, key);
   const links = touched.links.length;
@@ -853,8 +885,15 @@ export async function lookup(
 
 export type ReferencesResult = { ok: true; status: "ok"; references: ReferenceCount } | Failure;
 
-export function countReferences(deps: ArgumentLibraryDeps, id: string): ReferencesResult {
+export async function countReferences(
+  deps: ArgumentLibraryDeps,
+  id: string
+): Promise<ReferencesResult> {
   const target = parseReferenceTarget(id);
   if (target === null) return fail("invalid", "name a key (`<key>`) or a card (`<key>:<card id>`)");
-  return { ok: true, status: "ok", references: readReferenceCount(deps.projectRoot, target) };
+  return {
+    ok: true,
+    status: "ok",
+    references: await readReferenceCountAsync(deps.projectRoot, target),
+  };
 }

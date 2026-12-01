@@ -25,7 +25,7 @@ import {
 import { fetchArxivPdf } from "@argelanderspace/infra";
 import { type Acquisition, createAcquisition, createLockedRebuild } from "./acquisition.js";
 import { createAnnotationAccess } from "./annotations-access.js";
-import { type ArgumentLibraryDeps, citationStanding } from "./argument-library-operations.js";
+import { type ArgumentLibraryDeps, citationStandingAsync } from "./argument-library-operations.js";
 import { type ArgumentOpDeps, ArgumentUndoRegistry } from "./copilot-argument-tool.js";
 import {
   type AdapterWiring,
@@ -212,7 +212,7 @@ export function createLocalOperationRuntime(
     undo: new ArgumentUndoRegistry(),
     // what a replace or clear would break in the argument library; without the Project folder it is not known
     ...(argumentLibrary
-      ? { citations: (_workId: string, key: string) => citationStanding(argumentLibrary, key) }
+      ? { citations: (_workId: string, key: string) => citationStandingAsync(argumentLibrary, key) }
       : {}),
     sci,
   };

@@ -186,6 +186,7 @@ export function sidecarRequiredFiles(target) {
     "sidecar/app/dist/argelander.sty",
     "sidecar/app/dist/pdfium-worker.js",
     "sidecar/app/dist/version-text-worker.js",
+    "sidecar/app/dist/reference-scan-worker.js",
     // The Agent plugin (release-0.2 ticket 14) stays in the app's dist: `argelanderspace agent-plugin` from the shim
     // prints this path, so it points into the package that runs the CLI.
     "sidecar/app/dist/agent-plugin/.claude-plugin/plugin.json",

@@ -27,7 +27,7 @@ export function argumentLibraryRemoveKind(workbench: Workbench | undefined) {
       try {
         // the card was made from the link list at the fingerprint it names inside its digest: read it as it is now
         const held = removalStillHolds(
-          describeRemoval(deps, card.object.id, currentFingerprint(deps)),
+          await describeRemoval(deps, card.object.id, currentFingerprint(deps)),
           {
             key: card.object.id,
             digest: card.objectDigest,

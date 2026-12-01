@@ -142,7 +142,7 @@ import {
 } from "./argument-library-actions.js";
 import {
   type ArgumentLibraryDeps,
-  citationStanding,
+  citationStandingAsync,
   countReferences,
   readArgumentLibrary,
 } from "./argument-library-operations.js";
@@ -930,7 +930,7 @@ export function createApp(deps: AppDeps): Hono {
       }
     },
     undo: new ArgumentUndoRegistry(),
-    citations: (_workId, key) => citationStanding(argumentLibraryOps, key),
+    citations: (_workId, key) => citationStandingAsync(argumentLibraryOps, key),
     get sci() {
       return sciRunner;
     },
@@ -2027,10 +2027,10 @@ export function createApp(deps: AppDeps): Hono {
 
   // What a save that removes (`gone`) or gives a new id to (`renamed`) cards leaves dangling: the same numbers the
   // replace/clear card shows (`citationStanding`), plus what the Work's own reading.json names. Read only.
-  app.get("/api/works/:workId/argument/impact", (c) => {
+  app.get("/api/works/:workId/argument/impact", async (c) => {
     c.header("Cache-Control", "no-store");
     const workId = c.req.param("workId");
-    const answered = argumentImpact(argumentOps, workId, {
+    const answered = await argumentImpact(argumentOps, workId, {
       gone: c.req.queries("gone") ?? [],
       renamed: c.req.queries("renamed") ?? [],
     });
@@ -2061,7 +2061,7 @@ export function createApp(deps: AppDeps): Hono {
       return c.json(e.body, e.status);
     }
     const parsed = { data: { gone, renamed } };
-    const answered = argumentImpact(argumentOps, workId, parsed.data);
+    const answered = await argumentImpact(argumentOps, workId, parsed.data);
     if (!answered.ok) {
       const e = detail(answered.detail, answered.status);
       return c.json(e.body, e.status);
@@ -2120,10 +2120,10 @@ export function createApp(deps: AppDeps): Hono {
     c.header("Cache-Control", "no-store");
     return c.json(await readArgumentLibrary(argumentLibraryOps));
   });
-  app.get("/api/argument-library/references", (c) => {
+  app.get("/api/argument-library/references", async (c) => {
     c.header("Cache-Control", "no-store");
     const id = c.req.query("id") ?? "";
-    const counted = countReferences(argumentLibraryOps, id);
+    const counted = await countReferences(argumentLibraryOps, id);
     return c.json(counted, counted.ok ? 200 : 400);
   });
 

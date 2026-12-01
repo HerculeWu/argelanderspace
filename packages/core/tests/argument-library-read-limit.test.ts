@@ -22,12 +22,12 @@ import { join } from "node:path";
 import { ARGUMENT_LIBRARY_READ_LIMITS } from "@argelanderspace/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { argumentGraphPath, loadArgumentGraph } from "../src/argument-graphs/store.js";
-import { readLinkList, writeLinkList } from "../src/argument-library/link-list.js";
 import {
   memberFolderProblem,
   readLibraryJson,
   readMemberInputs,
 } from "../src/argument-library/library-state.js";
+import { readLinkList, writeLinkList } from "../src/argument-library/link-list.js";
 import {
   ArgumentLibraryFileError,
   argumentFolderPath,
@@ -167,7 +167,12 @@ describe("argument.json over its limit", () => {
     const dataDir = tmpDataDir();
     sparse(join(folderOf(dataDir), "argument.json"), L.argumentBytes + 1);
     writeFileSync(join(argumentFolderPath(dataDir, KEY), "reading.json"), "{}\n");
-    expect(readMemberInputs(dataDir, { key: KEY, dir: argumentFolderPath(dataDir, KEY).split("/").pop() as string })).toBeNull();
+    expect(
+      readMemberInputs(dataDir, {
+        key: KEY,
+        dir: argumentFolderPath(dataDir, KEY).split("/").pop() as string,
+      })
+    ).toBeNull();
   });
 
   it("the member folder check leaves an oversized file out and says so, so the runner never opens it", () => {

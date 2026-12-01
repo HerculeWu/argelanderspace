@@ -18,8 +18,8 @@
  * read and write of this tool is of that store.
  */
 import {
-  ARGUMENT_READ_MAX_BYTES,
   ARGUMENT_LIBRARY_READ_LIMITS,
+  ARGUMENT_READ_MAX_BYTES,
   ARGUMENT_READ_MAX_EDGES,
   ARGUMENT_READ_MAX_IDS,
   ARGUMENT_TOOL_ACTIONS,
@@ -147,7 +147,7 @@ export interface ArgumentOpDeps {
    * not), for a member also the links and Audit Notes on its cards, or not known. The argument-library data layer provides it (`citationStanding`); absent: the
    * card says `unknown`.
    */
-  citations?: (workId: string, key: string) => CitationStanding;
+  citations?: (workId: string, key: string) => CitationStanding | Promise<CitationStanding>;
   /** Runs the bundled `library check` for the `check` action; absent: only the workbench's own findings. */
   sci?: SciScriptRunner | undefined;
 }
@@ -243,18 +243,18 @@ export class TargetUnreadable extends Error {
  * What a confirmation binds: the stored file as it is now, and the folder it lives in (the Work's cite key): the same
  * bytes under another key, a folder copied or moved to a new key, are another object and the card expires.
  */
-export function describeArgumentTarget(
+export async function describeArgumentTarget(
   deps: ArgumentOpDeps,
   workId: string,
   /** The card ids the graph will have after a replace (absent: none, as for a clear); only the shown impact depends on it, never the digest. */
   surviving?: ReadonlySet<string>
-): {
+): Promise<{
   fingerprint: string | null;
   label: string;
   size: ArgumentGraphSize;
   objectDigest: string;
   citations: CitationImpact;
-} | null {
+} | null> {
   const loaded = loadForTool(deps, workId);
   if (loaded.kind === "no_work") return null;
   if (loaded.kind === "library_error") throw new TargetUnreadable("library");
@@ -262,7 +262,9 @@ export function describeArgumentTarget(
   if (loaded.kind === "unreadable") throw new TargetUnreadable("argument_file");
   // The citations are bound whole (every card's count and the files that could not be read), not only the number the
   // card shows: a change to any of them, replaced graph or not, is a change of what the user was told.
-  const standing: CitationStanding = deps.citations?.(workId, loaded.key) ?? { state: "unknown" };
+  const standing: CitationStanding = (await deps.citations?.(workId, loaded.key)) ?? {
+    state: "unknown",
+  };
   return {
     fingerprint: loaded.fingerprint,
     label: loaded.work.title,
@@ -2247,9 +2249,9 @@ export function argumentReplaceOperation(
         kind: "card",
         label: info.title,
         describe: async () => {
-          let described: ReturnType<typeof describeArgumentTarget>;
+          let described: Awaited<ReturnType<typeof describeArgumentTarget>>;
           try {
-            described = describeArgumentTarget(deps, workId, cardIdsOf(proposed));
+            described = await describeArgumentTarget(deps, workId, cardIdsOf(proposed));
           } catch (cause) {
             return { ok: false, answer: { kind: "unreadable", cause } };
           }
@@ -2284,9 +2286,9 @@ export function argumentReplaceOperation(
     },
     recheck: async (state) => {
       // Approved: the click is the commit. Check once more that it is the file the card showed.
-      let again: ReturnType<typeof describeArgumentTarget>;
+      let again: Awaited<ReturnType<typeof describeArgumentTarget>>;
       try {
-        again = describeArgumentTarget(deps, workId);
+        again = await describeArgumentTarget(deps, workId);
       } catch (cause) {
         return { ok: false, answer: { kind: "recheck_failed", cause, label: state.label } };
       }
