@@ -378,7 +378,7 @@ describe("a scan that cannot finish says so", () => {
     expect(count.unknown).toBe(5);
     expect(count.files.every((f) => f.count === null && f.problem === "too_slow")).toBe(true);
     const profile = await readReferenceProfileAsync(root, "K");
-    expect(profile).toEqual({ key: "K", cards: {}, unknown: 5 });
+    expect(profile).toEqual({ key: "K", cards: {}, unknown: 5, incomplete: 5 });
   });
 
   it("the files read before the limit keep their counts, the rest are too_slow (at least N)", async () => {

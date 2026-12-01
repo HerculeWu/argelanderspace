@@ -181,7 +181,7 @@ describe("argument.json over its limit", () => {
     sparse(join(folder, "argument.json"), L.argumentBytes + 1);
     const name = folder.split("/").pop() as string;
     const problem = memberFolderProblem(dataDir, name);
-    expect(problem?.kind).toBe("file");
+    expect(problem?.kind).toBe("too_large");
     expect(problem?.message).toContain("argument.json is over the 16 MiB limit");
     expect(problem?.message).not.toContain(dataDir);
     truncateSync(join(folder, "argument.json"), 10);
@@ -250,7 +250,7 @@ describe("links.json over its limit", () => {
     expect(result).toEqual({
       state: "invalid",
       fingerprint: null,
-      reason: "unreadable",
+      reason: "too_large",
       problems: ["links.json is over the 8 MiB limit and was not read"],
     });
     expect(rssGrowth).toBeLessThan(NO_BIG_READ);
@@ -265,7 +265,7 @@ describe("links.json over its limit", () => {
     const before = snapshot(file);
     for (const expected of [null, "0".repeat(64)])
       expect(writeLinkList(dataDir, expected, (raw) => raw)).toEqual({
-        unusable: expect.objectContaining({ state: "invalid", reason: "unreadable" }),
+        unusable: expect.objectContaining({ state: "invalid", reason: "too_large" }),
       });
     expect(snapshot(file)).toBe(before);
     expect(readdirSync(argumentLibraryDir(dataDir))).toEqual(["links.json"]);
@@ -298,7 +298,7 @@ describe("library.json over its limit", () => {
 });
 
 describe("the old-format graph file over its limit", () => {
-  it("is a system error (kind corrupt, reason unreadable ETOOBIG), never the empty graph, and is not rewritten", () => {
+  it("is a system error (kind corrupt, reason too_large with the file and the limit), never the empty graph, and is not rewritten", () => {
     const dataDir = tmpDataDir();
     const file = argumentGraphPath(dataDir, "doi:10.1/a");
     mkdirSync(join(file, ".."), { recursive: true });
@@ -311,7 +311,11 @@ describe("the old-format graph file over its limit", () => {
       } catch (err) {
         expect(err).toMatchObject({
           kind: "corrupt",
-          problem: { reason: "unreadable", code: "ETOOBIG" },
+          problem: {
+            reason: "too_large",
+            file: "doi%3A10%2E1%2Fa.json",
+            limit: L.legacyGraphBytes,
+          },
         });
       }
     });
