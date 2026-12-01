@@ -423,9 +423,11 @@ describe("a scan that cannot finish says so", () => {
     const count = await pending;
     expect(performance.now() - started).toBeLessThan(3000);
     expect(count.files[0]?.problem).toBe("scan_failed");
-    // and none starts while it is closing
+    // a scan that begins after the closing is not affected by it (another workbench may live on in the same process)
+    tuneReferenceScan();
     const after = await readReferenceCountAsync(root, { key: "K" });
-    expect(after.files[0]?.problem).toBe("scan_failed");
+    expect(after).toEqual(readReferenceCount(root, { key: "K" }));
+    expect(after.known).toBe(3);
   });
 });
 

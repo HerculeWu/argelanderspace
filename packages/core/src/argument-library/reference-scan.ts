@@ -134,18 +134,20 @@ function intern(name: string): string {
 }
 
 const live = new Set<Worker>();
-let closing = false;
+/** Counts the closings: a scan that began before one is over (it finishes as `scan_failed`), one that begins after is not. */
+let epoch = 0;
 
-/** End the worker at work and let the scans under way finish as `scan_failed` (the workbench is closing). */
+/**
+ * End the worker at work and let the scans under way finish as `scan_failed` (the workbench is closing). A scan that begins
+ * afterwards runs normally: several workbenches may live and die in one process (tests, the desktop app).
+ */
 export function stopReferenceScans(): void {
-  closing = true;
+  epoch += 1;
   for (const w of [...live]) void w.terminate().catch(() => undefined);
   live.clear();
 }
-/** For tests: scans may run again after `stopReferenceScans`. */
-export function resumeReferenceScans(): void {
-  closing = false;
-}
+/** Kept for the tests' symmetry; a closing no longer outlives the scans it ended. */
+export function resumeReferenceScans(): void {}
 
 /** Give the event loop back (a macrotask), so timers, I/O and requests run between slices of work. */
 const giveBack = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -155,6 +157,7 @@ const stampOf = (st: BigIntStats): string =>
 
 /** One scan of a Project folder, start to end. */
 async function scan(projectRoot: string): Promise<ScannedEntry[]> {
+  const myEpoch = epoch;
   counters.scans += 1;
   const started = tuning.now();
   const deadline = started + tuning.totalMs;
@@ -216,7 +219,7 @@ async function scan(projectRoot: string): Promise<ScannedEntry[]> {
   }
   if (jobs.length === 0) return result;
   counters.read += jobs.length;
-  const answers = await runWorker(jobs, deadline);
+  const answers = await runWorker(jobs, deadline, myEpoch);
   for (const [id, slot] of slots) {
     const base = result[slot.index] as ScannedEntry;
     const answered = answers.get(id);
@@ -241,11 +244,11 @@ async function scan(projectRoot: string): Promise<ScannedEntry[]> {
 type Answers = Map<number, FileScan> & { failure: "too_slow" | "scan_failed" };
 
 /** Hand the jobs to one worker; resolves with what came back by the deadline (or the worker's end), and why the rest did not. */
-function runWorker(jobs: ScanJob[], deadline: number): Promise<Answers> {
+function runWorker(jobs: ScanJob[], deadline: number, myEpoch: number): Promise<Answers> {
   const answers = new Map<number, FileScan>() as Answers;
   answers.failure = "scan_failed";
   return new Promise((resolve) => {
-    if (closing) return resolve(answers);
+    if (myEpoch !== epoch) return resolve(answers);
     let done = false;
     let worker: Worker | undefined;
     const finish = (failure: "too_slow" | "scan_failed") => {
