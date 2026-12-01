@@ -1132,10 +1132,18 @@ try {
       "GLOSSARY.md",
     ];
     const guideRecord = JSON.parse(readFileSync(join(researchDir, "PINNED.json"), "utf8"));
+    // a missing file is one FAIL line, never a throw that ends the whole smoke
+    const isRegularFile = (path) => {
+      try {
+        return statSync(path).isFile();
+      } catch {
+        return false;
+      }
+    };
     check(
       guideFiles.every(
         (file) =>
-          statSync(join(researchDir, file)).isFile() &&
+          isRegularFile(join(researchDir, file)) &&
           guideRecord.files.some((entry) => entry.path === file)
       ),
       "the installed package has the four files `argument guide` hands over (read-a-paper and what it points at), each listed in PINNED.json"
